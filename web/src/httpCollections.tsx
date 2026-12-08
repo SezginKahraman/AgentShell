@@ -375,6 +375,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
   const [collectionName, setCollectionName] = useState('')
   const [curl, setCurl] = useState('')
   const [importOpen, setImportOpen] = useState(false)
+  const [renamingBody, setRenamingBody] = useState<string | null>(null)
   const [copiedCurl, setCopiedCurl] = useState(false)
   useEffect(() => {
     if (!copiedCurl) return
@@ -1311,38 +1312,40 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
             </section>
           </div>}
           {editorTab === 'body' && <div className="grid gap-2">
-            <div className="grid items-end gap-2 grid-cols-[minmax(120px,1fr)_minmax(120px,1fr)_auto] max-[880px]:grid-cols-1 @max-[880px]:grid-cols-1">
-              <label className={editorLabel}>Saved body
-                <select className={field32} aria-label="Saved body" data-testid="http-body-template" value={draft.activeBodyID} onChange={event => {
-                  const next = switchBodyTemplate(draft, event.target.value)
-                  setDraft(next)
-                  if (!dirty) void persistDraft(request, next)
-                }}>
-                  {draft.bodyTemplates.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-                </select>
-              </label>
-              <label className={editorLabel}>Name
-                <input className={field32} aria-label="Body template name" data-testid="http-body-template-name" value={draft.bodyTemplates.find(item => item.id === draft.activeBodyID)?.name ?? ''} onChange={event => setDraft(current => ({
-                  ...current,
-                  bodyTemplates: current.bodyTemplates.map(item => item.id === current.activeBodyID ? { ...item, name: event.target.value } : item),
-                }))} onBlur={() => {
-                  setDraft(renameBodyTemplate(draft, draft.activeBodyID, draft.bodyTemplates.find(item => item.id === draft.activeBodyID)?.name ?? ''))
-                }} />
-              </label>
-              <div className="flex flex-wrap gap-1.5">
-                <button type="button" className={btn} data-testid="http-beautify-body" disabled={beautifyHTTPBody(draft.body) === draft.body} onClick={() => setDraft(current => {
-                  const body = beautifyHTTPBody(current.body)
-                  return { ...current, body, bodyTemplates: current.bodyTemplates.map(item => item.id === current.activeBodyID ? { ...item, body } : item) }
-                })}>Beautify</button>
-                <button type="button" className={btn} data-testid="http-add-body-template" disabled={draft.bodyTemplates.length >= MAX_BODY_TEMPLATES} onClick={() => {
-                  setDraft(addBodyTemplate(draft, newBodyTemplateID(), `Template ${draft.bodyTemplates.length + 1}`, draft.body))
-                }}>New</button>
-                <button type="button" className={btn} data-testid="http-delete-body-template" disabled={draft.bodyTemplates.length <= 1} onClick={() => {
-                  setDraft(removeBodyTemplate(draft, draft.activeBodyID))
-                }}>Delete</button>
+            {/* Kayıtlı gövdeler çip olarak: tıkla geç, çift tıkla adlandır, × ile sil, + ile mevcut gövdeden yenisini aç. */}
+            <div className="flex min-w-0 items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-1.5" role="tablist" aria-label="Saved bodies" data-testid="http-body-template">
+                {draft.bodyTemplates.map(item => {
+                  const active = item.id === draft.activeBodyID
+                  return <div key={item.id} className={cn('flex max-w-64 min-w-0 items-center rounded-full border border-line bg-subtle text-[12px] leading-[1.35] text-muted hover:border-line-strong', active && 'border-green-border bg-green-soft font-medium text-green-strong hover:border-green-border')}>
+                    {renamingBody === item.id
+                      ? <input className="m-0 w-auto max-w-56 min-w-20 border-0 bg-transparent px-2.5 py-1 text-[12px] leading-[1.35] text-strong outline-none [field-sizing:content]" autoFocus aria-label="Body template name" data-testid="http-body-template-name" value={item.name}
+                        onChange={event => setDraft(current => ({ ...current, bodyTemplates: current.bodyTemplates.map(template => template.id === item.id ? { ...template, name: event.target.value } : template) }))}
+                        onBlur={() => { setDraft(current => renameBodyTemplate(current, item.id, item.name)); setRenamingBody(null) }}
+                        onKeyDown={event => { if (event.key === 'Enter' || event.key === 'Escape') { event.preventDefault(); event.currentTarget.blur() } }} />
+                      : <button type="button" role="tab" aria-selected={active} data-testid={`http-body-template-tab-${item.id}`} className="min-w-0 cursor-pointer truncate border-0 bg-transparent px-2.5 py-1 text-inherit" title={active ? `${item.name} · double-click to rename` : item.name}
+                        onClick={() => {
+                          if (active) return
+                          const next = switchBodyTemplate(draft, item.id)
+                          setDraft(next)
+                          if (!dirty) void persistDraft(request, next)
+                        }}
+                        onDoubleClick={() => { if (active) setRenamingBody(item.id) }}>{item.name}</button>}
+                    {active && draft.bodyTemplates.length > 1 && <button type="button" className="-ml-1 mr-1 flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-inherit opacity-70 hover:bg-green-border/40 hover:opacity-100 [&_svg]:size-3" data-testid="http-delete-body-template" aria-label={`Delete ${item.name}`} title={`Delete ${item.name}`} onMouseDown={event => event.preventDefault()} onClick={() => { setRenamingBody(null); setDraft(current => removeBodyTemplate(current, item.id)) }}><X /></button>}
+                  </div>
+                })}
+                <button type="button" className={cn(iconButtonGhost, 'size-6')} data-testid="http-add-body-template" aria-label="New saved body" title="New saved body from the current body" disabled={draft.bodyTemplates.length >= MAX_BODY_TEMPLATES} onClick={() => {
+                  const id = newBodyTemplateID()
+                  setDraft(addBodyTemplate(draft, id, `Template ${draft.bodyTemplates.length + 1}`, draft.body))
+                  setRenamingBody(id)
+                }}><Plus /></button>
               </div>
+              <button type="button" className={btnSmall} data-testid="http-beautify-body" disabled={beautifyHTTPBody(draft.body) === draft.body} onClick={() => setDraft(current => {
+                const body = beautifyHTTPBody(current.body)
+                return { ...current, body, bodyTemplates: current.bodyTemplates.map(item => item.id === current.activeBodyID ? { ...item, body } : item) }
+              })}>Beautify</button>
             </div>
-            <label className={editorLabel} title="Send uses this body without saving it. Save writes the selected template.">Body<TemplateField multiline minHeight={140} ariaLabel="Request body" value={draft.body} vars={resolved.vars} envName={httpEnv} onDefineVar={saveVar} onChange={body => setDraft(current => ({
+            <label className={editorLabel} title="Send uses this body without saving it. Save writes the selected template."><span className="sr-only">Body</span><TemplateField multiline minHeight={140} ariaLabel="Request body" value={draft.body} vars={resolved.vars} envName={httpEnv} onDefineVar={saveVar} onChange={body => setDraft(current => ({
               ...current,
               body,
               bodyTemplates: current.bodyTemplates.map(item => item.id === current.activeBodyID ? { ...item, body } : item),
