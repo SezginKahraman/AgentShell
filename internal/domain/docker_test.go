@@ -150,6 +150,52 @@ func TestDeriveDockerRunState(t *testing.T) {
 	}
 }
 
+func TestParseDockerConversion(t *testing.T) {
+	rabbit := `export PATH="$HOME/.orbstack/bin:$PATH"; docker compose up -d rabbitmq && { i=0; until [ "$(docker inspect -f '{{.State.Health.Status}}' hotel-rabbitmq)" = healthy ]; do i=$((i+1)); [ $i -gt 60 ] && exit 1; sleep 2; done; }`
+	cases := []struct {
+		name    string
+		command string
+		want    DockerSpec
+		ok      bool
+	}{
+		{"vault with an export prefix", `export PATH="$HOME/.orbstack/bin:$PATH"; docker compose up -d vault`,
+			DockerSpec{ComposeServices: []string{"vault"}, StopPolicy: DockerStopPolicyStop}, true},
+		{"redis with four services", `export PATH="$HOME/.orbstack/bin:$PATH"; docker compose up -d redis-master redis-slave1 redis-slave2 redis-sentinel`,
+			DockerSpec{ComposeServices: []string{"redis-master", "redis-slave1", "redis-slave2", "redis-sentinel"}, StopPolicy: DockerStopPolicyStop}, true},
+		{"rabbitmq drops the readiness loop", rabbit,
+			DockerSpec{ComposeServices: []string{"rabbitmq"}, StopPolicy: DockerStopPolicyStop}, true},
+		{"plain containers with an inline PATH", `PATH="$HOME/.orbstack/bin:$PATH" docker start hotel-php nginx`,
+			DockerSpec{Containers: []string{"hotel-php", "nginx"}, StopPolicy: DockerStopPolicyStop}, true},
+		{"compose file flag", `docker compose -f other.yml up -d x`,
+			DockerSpec{ComposeFiles: []string{"other.yml"}, ComposeServices: []string{"x"}, StopPolicy: DockerStopPolicyStop}, true},
+		{"profile and long flags", `docker compose --file a.yml -f b.yml --profile dev up --detach svc`,
+			DockerSpec{ComposeFiles: []string{"a.yml", "b.yml"}, ComposeProfiles: []string{"dev"}, ComposeServices: []string{"svc"}, StopPolicy: DockerStopPolicyStop}, true},
+		{"quoted file with a space", `docker compose -f "my compose.yml" up -d x`,
+			DockerSpec{ComposeFiles: []string{"my compose.yml"}, ComposeServices: []string{"x"}, StopPolicy: DockerStopPolicyStop}, true},
+		{"multi-line composer script", "set -e\ncomposer install\nphp artisan migrate", DockerSpec{}, false},
+		{"another command after the docker call", `docker compose up -d vault && curl localhost`, DockerSpec{}, false},
+		{"a command before the docker call", `make build; docker compose up -d vault`, DockerSpec{}, false},
+		{"up without detach", `docker compose up vault`, DockerSpec{}, false},
+		{"up with no services", `docker compose up -d`, DockerSpec{}, false},
+		{"an unknown flag", `docker compose up -d --build vault`, DockerSpec{}, false},
+		{"docker run is not a launcher we can convert", `docker run -d redis`, DockerSpec{}, false},
+		{"no docker at all", `go run ./cmd/api`, DockerSpec{}, false},
+		{"an invalid container name", `docker start 'bad name'`, DockerSpec{}, false},
+		{"empty", `   `, DockerSpec{}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := ParseDockerConversion(CommandDefinition{Command: tc.command})
+			if ok != tc.ok {
+				t.Fatalf("ok = %v, want %v (spec %+v)", ok, tc.ok, got)
+			}
+			if ok && !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("spec = %+v\nwant   %+v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestDockerSpecMemberKeys(t *testing.T) {
 	compose := DockerSpec{ComposeProject: "hotel", ComposeServices: []string{"redis-master", "vault"}}
 	if got := compose.MemberKeys(); !reflect.DeepEqual(got, []string{"service:hotel/redis-master", "service:hotel/vault"}) {

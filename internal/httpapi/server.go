@@ -141,6 +141,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		}
 		s.environmentsAPI(w, r)
 		return
+	case "docker":
+		s.dockerAPI(w, r, parts[2:])
+		return
 	case "http-collections":
 		s.httpCollectionsAPI(w, r, parts[2:])
 		return
@@ -709,6 +712,10 @@ func (s *Server) promoteRun(w http.ResponseWriter, r *http.Request, id string) {
 		respond(w, nil, e)
 		return
 	}
+	if run.Shell == dockerRunShell {
+		writeError(w, http.StatusBadRequest, "docker Runs already belong to a launcher")
+		return
+	}
 	c := domain.CommandDefinition{Name: run.Label, Command: run.Command, Cwd: canonicalPath(run.Cwd), Shell: run.Shell, Kind: run.Kind, ConcurrencyPolicy: "forbid", ExpectedPorts: append([]domain.ExpectedPort(nil), run.ExpectedPorts...), ProjectID: run.ProjectID, CreatedFromRunID: run.ID, DiscoverySource: "run", Env: map[string]string{}}
 	if c.Name == "" {
 		c.Name = run.Command
@@ -811,6 +818,10 @@ func (s *Server) commands(w http.ResponseWriter, r *http.Request, parts []string
 			v.ID = runtimepkg.NewID("command")
 			v.CreatedAt = now
 			v.UpdatedAt = now
+			if prepErr := s.prepareDockerCommand(ctx, &v); prepErr != nil {
+				writeCommandError(w, prepErr)
+				return
+			}
 			e := validateCommand(&v)
 			if e == nil {
 				e = s.validateCommandRelations(ctx, &v)
@@ -882,6 +893,10 @@ func (s *Server) commands(w http.ResponseWriter, r *http.Request, parts []string
 		case "stop":
 			v, e := s.manager.StopCommand(ctx, id)
 			respondAction(w, v, e)
+		case "recreate":
+			s.recreateCommand(w, r, id)
+		case "convert-docker":
+			s.convertDocker(w, r, id)
 		case "restart":
 			if !s.accepting(w) {
 				return
@@ -919,6 +934,10 @@ func (s *Server) commands(w http.ResponseWriter, r *http.Request, parts []string
 		v.Fingerprint = ""
 		v.UpdatedAt = time.Now().UTC()
 		defaultsCommand(&v)
+		if prepErr := s.prepareDockerCommand(ctx, &v); prepErr != nil {
+			writeCommandError(w, prepErr)
+			return
+		}
 		e = validateCommand(&v)
 		if e == nil {
 			e = s.validateCommandRelations(ctx, &v)
@@ -1171,6 +1190,9 @@ type commandView struct {
 	RunCount          int                       `json:"run_count"`
 	PortVerifications []domain.PortVerification `json:"port_verifications,omitempty"`
 	Origin            string                    `json:"origin,omitempty"`
+	Containers        []domain.ContainerState   `json:"containers,omitempty"`
+	DockerNote        string                    `json:"docker_note,omitempty"`
+	DockerReachable   *bool                     `json:"docker_reachable,omitempty"`
 }
 
 func (s *Server) commandViews(ctx context.Context) ([]commandView, error) {
@@ -1207,6 +1229,7 @@ func (s *Server) commandViewsFiltered(ctx context.Context, projectID, collection
 	out := make([]commandView, 0, len(commands))
 	for _, c := range commands {
 		v := makeCommandView(c, byCommand[c.ID])
+		s.decorateDockerView(&v)
 		if workspaceID != nil {
 			v.Origin = domain.VisibilityOrigin(c.ProjectID, *workspaceID)
 		}
@@ -1229,10 +1252,16 @@ func (s *Server) commandView(ctx context.Context, id string) (commandView, error
 			own = append(own, r)
 		}
 	}
-	return makeCommandView(c, own), nil
+	view := makeCommandView(c, own)
+	s.decorateDockerView(&view)
+	return view, nil
 }
 func makeCommandView(c domain.CommandDefinition, runs []domain.Run) commandView {
 	v := commandView{CommandDefinition: c, Status: "stopped", RunCount: len(runs)}
+	// Docker launcher'ının durumu Docker'dan gelir; external (port) dalları ona hiç uygulanmaz.
+	if c.Driver == domain.DriverDocker {
+		return makeDockerCommandView(v, runs)
+	}
 	if c.LifecycleMode == "external" {
 		v.ObservedState = "unknown"
 		v.StateConfidence = "unknown"
@@ -1596,6 +1625,8 @@ type commandPatch struct {
 	Tags              *[]string                  `json:"tags,omitempty"`
 	ConcurrencyPolicy *string                    `json:"concurrency_policy,omitempty"`
 	Favorite          *bool                      `json:"favorite,omitempty"`
+	Driver            *string                    `json:"driver,omitempty"`
+	Docker            *domain.DockerSpec         `json:"docker,omitempty"`
 }
 
 func (p commandPatch) apply(v *domain.CommandDefinition) {
@@ -1664,6 +1695,17 @@ func (p commandPatch) apply(v *domain.CommandDefinition) {
 	}
 	if p.Favorite != nil {
 		v.Favorite = *p.Favorite
+	}
+	if p.Driver != nil {
+		v.Driver = strings.TrimSpace(*p.Driver)
+		// Docker sürücüsünden çıkarken blok da gider; yeni blok verilmediyse eski kalmaz.
+		if v.Driver != domain.DriverDocker && p.Docker == nil {
+			v.Docker = nil
+		}
+	}
+	if p.Docker != nil {
+		spec := *p.Docker
+		v.Docker = &spec
 	}
 }
 
