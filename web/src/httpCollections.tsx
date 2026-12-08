@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
-import { Boxes, Briefcase, ChevronDown, ChevronsDownUp, ChevronsUpDown, Copy, CopyPlus, Download, Folder, FolderInput, FolderPlus, Globe2, Pencil, Upload, GripVertical, Loader2, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Play, Plus, Save, Trash2 } from 'lucide-react'
+import { Boxes, Briefcase, ChevronDown, ChevronsDownUp, ChevronsUpDown, Copy, CopyPlus, Download, Folder, FolderInput, FolderPlus, Globe2, Pencil, Upload, GripVertical, Loader2, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Play, Plus, Save, SquareTerminal, Trash2 } from 'lucide-react'
 import type { AgentShellApi } from './api/client'
 import { EnvPicker, setLibraryValue } from './environments'
 import { button, buttonPrimary, buttonSmall, cn, iconButton, iconButtonGhost } from './ui'
@@ -1255,11 +1255,11 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
         {!collapsed.requests && <div role="separator" aria-orientation="vertical" aria-label="Resize requests" aria-valuemin={MIN_RAIL} aria-valuemax={MAX_RAIL} aria-valuenow={railWidths.requests} tabIndex={0} data-testid="resize-http-requests" title="Drag to resize" className={railSplitter} onPointerDown={event => resizeRail('requests', event)} onKeyDown={event => { if (event.key === 'ArrowLeft') nudgeRail('requests', -16); if (event.key === 'ArrowRight') nudgeRail('requests', 16) }} />}
         {request ? <div className="flex min-h-0 min-w-0 flex-col gap-3 px-4 pt-3 pb-4">
           <div className="flex min-w-0 shrink-0 flex-col gap-2.5 min-[881px]:max-h-[55%] min-[881px]:overflow-auto [&>*]:shrink-0">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <input className="m-0 w-[min(360px,100%)] min-w-0 rounded-md border border-transparent bg-transparent px-1.5 py-1 !text-[15px] !leading-[1.3] font-semibold text-strong ![outline:0] hover:border-line-strong focus:border-line-strong" aria-label="Request name" data-testid="http-request-name" value={draft.name} onChange={event => setDraft(current => ({ ...current, name: event.target.value }))} onBlur={() => { void saveRequestName() }} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur() } }} />
-            <span className={cn('inline-flex items-center gap-1.5 text-[12px]', saving ? 'text-muted' : dirty ? 'text-amber-text' : 'text-faint')}><i className={cn('size-[7px] rounded-full', saving ? 'bg-muted' : dirty ? 'bg-amber' : 'bg-green')} aria-hidden="true" /><span data-testid="http-save-state">{saveLabel}</span></span>
-            <div className="ml-auto flex items-center gap-1.5">
-              <button type="button" className={cn(btnSmall, importOpen && buttonPrimary)} data-testid="import-curl" aria-pressed={importOpen} title={importOpen ? 'Hide curl' : 'Edit as curl or import a curl command'} onClick={() => setImportOpen(open => !open)}>curl</button>
+          <div className="flex min-w-0 items-center gap-2">
+            <input className="m-0 min-w-0 flex-1 truncate rounded-md border border-transparent bg-transparent px-1.5 py-1 !text-[15px] !leading-[1.3] font-semibold text-strong ![outline:0] hover:border-line-strong focus:border-line-strong" aria-label="Request name" data-testid="http-request-name" value={draft.name} onChange={event => setDraft(current => ({ ...current, name: event.target.value }))} onBlur={() => { void saveRequestName() }} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur() } }} />
+            <div className="flex shrink-0 items-center gap-1.5">
+              <span className={cn('mr-1.5 inline-flex items-center gap-1.5 text-[12px] whitespace-nowrap', saving ? 'text-muted' : dirty ? 'text-amber-text' : 'text-faint')}><i className={cn('size-[7px] rounded-full', saving ? 'bg-muted' : dirty ? 'bg-amber' : 'bg-green')} aria-hidden="true" /><span data-testid="http-save-state">{saveLabel}</span></span>
+              <button type="button" className={cn(btnSmall, importOpen && buttonPrimary)} data-testid="import-curl" aria-pressed={importOpen} title={importOpen ? 'Hide curl' : 'Edit as curl or import a curl command'} onClick={() => setImportOpen(open => !open)}><SquareTerminal /> curl</button>
               <button type="button" className={cn(iconButtonGhost, 'hover:bg-red-soft hover:text-red-text')} data-testid="delete-http-request" aria-label="Delete request" title="Delete request" onClick={removeRequest}><Trash2 /></button>
             </div>
           </div>
