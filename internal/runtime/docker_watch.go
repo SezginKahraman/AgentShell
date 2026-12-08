@@ -31,6 +31,8 @@ type DockerStatus struct {
 	Socket    string   `json:"socket,omitempty"`
 	Tried     []string `json:"tried,omitempty"`
 	Error     string   `json:"error,omitempty"`
+	// Checked ilk ping denemesinden sonra true olur; o zamana dek Reachable=false "bilinmiyor" demektir, "erişilemiyor" değil.
+	Checked bool `json:"checked"`
 }
 
 // DockerStatus son bilinen erişilebilirlik durumunun kopyasını döner.
@@ -43,10 +45,11 @@ func (m *Manager) DockerStatus() DockerStatus {
 }
 
 // setDockerStatus durumu kaydeder; erişilebilirlik değiştiyse paneli yeniden yüklesin diye "catalog" olayı yayımlar.
-// İlk belirleme yayımlanmaz: panel durumu anlık görüntüyle zaten alır.
+// İlk belirleme de yayımlanır: ilk pingden önce yüklenen panel "denetlenmedi" görür ve bu olayla tazelenir.
 func (m *Manager) setDockerStatus(next DockerStatus) {
+	next.Checked = true
 	m.docker.mu.Lock()
-	changed := m.docker.statusKnown && m.docker.status.Reachable != next.Reachable
+	changed := !m.docker.statusKnown || m.docker.status.Reachable != next.Reachable
 	m.docker.status, m.docker.statusKnown = next, true
 	m.docker.mu.Unlock()
 	if changed && m.bus != nil {

@@ -257,6 +257,20 @@ func TestDockerReconcileClosesStopped(t *testing.T) {
 	}
 }
 
+func TestDockerStatusIsUncheckedUntilTheFirstPing(t *testing.T) {
+	idle := newDockerRig(t)
+	if status := idle.m.DockerStatus(); status.Checked || status.Reachable {
+		t.Fatalf("a manager that never pinged Docker must report unchecked: %+v", status)
+	}
+	watched := newWatchedDockerRig(t)
+	waitFor(t, "the first ping to be recorded", func() bool { return watched.m.DockerStatus().Checked })
+	if status := watched.m.DockerStatus(); !status.Reachable {
+		t.Fatalf("status = %+v", status)
+	}
+	watched.fake.Stop()
+	waitFor(t, "the loss to be recorded", func() bool { s := watched.m.DockerStatus(); return !s.Reachable && s.Checked })
+}
+
 func TestDockerUnreachableMarksUnknown(t *testing.T) {
 	rig := newWatchedDockerRig(t)
 	rig.addContainer("p1", "hotel-php", "", "", "", true)

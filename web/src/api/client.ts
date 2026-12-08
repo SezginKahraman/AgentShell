@@ -1,4 +1,4 @@
-import type { CheckDefinition, CheckInput, Collection, CollectionInput, CommandSource, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPFolder, HTTPCompareResult, HTTPFolderInput, HTTPRequest, HTTPRequestInput, LogResponse, NeededStack, Project, ProjectInput, PromoteRunInput, PromoteRunResult, Run, RuntimeInfo, SavedCommand, ShutdownResult, Snapshot, Stack, StackInput, Summary, Listener } from '../types'
+import type { CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, CommandSource, ComposeInspectInput, ComposeProject, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPFolder, HTTPCompareResult, HTTPFolderInput, HTTPRequest, HTTPRequestInput, LogResponse, NeededStack, Project, ProjectInput, PromoteRunInput, PromoteRunResult, Run, RuntimeInfo, SavedCommand, ShutdownResult, Snapshot, Stack, StackInput, Summary, Listener } from '../types'
 import type { PostmanCollectionDocument } from '../httpCollectionTransfer'
 import type { PostmanEnvironmentDocument } from '../environmentTransfer'
 
@@ -22,6 +22,11 @@ export interface AgentShellApi {
   stackAction(id: string, action: 'start' | 'stop' | 'restart', commandIDs?: string[], parameters?: Record<string, Record<string, string>>, startPrerequisites?: boolean, environment?: string): Promise<void>
   promoteRun(id: string, input: PromoteRunInput): Promise<PromoteRunResult>
   updateCommand(id: string, input: Partial<SavedCommand>): Promise<SavedCommand>
+	createCommand(input: CommandInput): Promise<SavedCommand>
+	recreateCommand(id: string): Promise<void>
+	getDockerStatus(): Promise<DockerStatus>
+	inspectCompose(input: ComposeInspectInput): Promise<ComposeProject>
+	convertDocker(id: string, dryRun: boolean): Promise<ConvertDockerResult>
   updateStack(id: string, input: Partial<Stack>): Promise<Stack>
 	createStack(input: StackInput): Promise<Stack>
 	deleteCommand(id: string): Promise<void>
@@ -114,6 +119,11 @@ export class HttpApi implements AgentShellApi {
 	}
   promoteRun(id: string, input: PromoteRunInput) { return request<PromoteRunResult>(`/api/runs/${id}/promote`, { method: 'POST', body: JSON.stringify(input) }) }
   updateCommand(id: string, input: Partial<SavedCommand>) { return request<SavedCommand>(`/api/commands/${id}`, { method: 'PUT', body: JSON.stringify(input) }) }
+	createCommand(input: CommandInput) { return request<SavedCommand>('/api/commands', { method: 'POST', body: JSON.stringify(input) }) }
+	async recreateCommand(id: string) { await request(`/api/commands/${id}/recreate`, { method: 'POST' }) }
+	getDockerStatus() { return request<DockerStatus>('/api/docker/status') }
+	inspectCompose(input: ComposeInspectInput) { return request<ComposeProject>('/api/docker/compose/inspect', { method: 'POST', body: JSON.stringify(input) }) }
+	convertDocker(id: string, dryRun: boolean) { return request<ConvertDockerResult>(`/api/commands/${id}/convert-docker`, { method: 'POST', body: JSON.stringify({ dry_run: dryRun }) }) }
   updateStack(id: string, input: Partial<Stack>) { return request<Stack>(`/api/stacks/${id}`, { method: 'PUT', body: JSON.stringify(input) }) }
 	createStack(input: StackInput) { return request<Stack>('/api/stacks', { method: 'POST', body: JSON.stringify(input) }) }
 	async deleteCommand(id: string) { await request(`/api/commands/${id}`, { method: 'DELETE' }) }

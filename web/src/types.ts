@@ -7,6 +7,36 @@ export interface PortVerification { port: number; name?: string; protocol?: stri
 export interface Listener { port: number; address?: string; protocol?: string; name?: string; pid?: number; run_id?: string; run_label?: string; status?: string; attribution?: 'managed' | 'external'; confidence?: 'exact' | 'high' }
 export interface ProcessInfo { pid: number; ppid?: number; command?: string; cpu_percent?: number; memory_bytes?: number }
 
+export type ContainerHealth = 'healthy' | 'starting' | 'unhealthy' | 'none'
+export interface ContainerState {
+  id: string
+  name: string
+  service?: string
+  state: 'created' | 'running' | 'restarting' | 'paused' | 'exited' | 'dead' | 'removed' | string
+  health?: ContainerHealth | string
+  exit_code?: number
+  restart_count?: number
+  restart_policy?: string
+  health_log?: string
+  ports?: number[]
+  died_at?: string
+}
+export interface DockerSpec {
+  compose_files?: string[]
+  compose_profiles?: string[]
+  compose_project?: string
+  compose_services?: string[]
+  containers?: string[]
+  stop_policy?: 'stop' | 'keep'
+}
+export interface DockerStatus { reachable: boolean; checked: boolean; socket?: string; tried?: string[]; error?: string }
+export interface ComposeService { name: string; image?: string; container_name?: string; ports?: number[]; healthcheck: boolean }
+export interface ComposeProject { name: string; services: ComposeService[] }
+export interface ComposeInspectInput { cwd: string; compose_files?: string[]; compose_profiles?: string[] }
+export interface StackChange { stack_id: string; stack_name: string; command_id: string; wait_for_from: string; wait_for_to: string }
+export interface ConvertDockerResult { command: SavedCommand; stack_changes: StackChange[] }
+export interface CommandInput { name: string; command: string; cwd: string; kind: 'service' | 'task'; project_id?: string; collection_id?: string; description?: string; tags?: string[]; driver?: 'docker'; docker?: DockerSpec }
+
 export interface Run {
   id: string
   label: string
@@ -37,6 +67,8 @@ export interface Run {
 	check_definition_id?: string
 	check_owner_type?: 'stack' | 'command' | 'run'
 	check_owner_id?: string
+	containers?: ContainerState[]
+	docker_note?: string
 }
 
 export interface Summary { running: number; ports: number; failed: number; commands: number }
@@ -74,6 +106,11 @@ export interface SavedCommand {
 	run_count?: number
 	visible_in?: string[]
 	origin?: 'owned' | 'referenced'
+	driver?: 'docker'
+	docker?: DockerSpec
+	containers?: ContainerState[]
+	docker_note?: string
+	docker_reachable?: boolean
 }
 
 export interface CommandSource { available: boolean; path?: string; content?: string; truncated?: boolean; reason?: string }

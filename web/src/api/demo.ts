@@ -1,5 +1,5 @@
 import type { AgentShellApi } from './client'
-import type { CheckDefinition, CheckInput, Collection, CollectionInput, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPRequest, HTTPRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput } from '../types'
+import type { CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, ComposeInspectInput, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPRequest, HTTPRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput } from '../types'
 import { httpCollectionVars, interpolateTemplate } from '../httpInterpolate'
 import { exportPostmanCollectionDocument, parseHTTPCollectionDocument } from '../httpCollectionTransfer'
 import { importPostmanEnvironmentDocument, postmanEnvironmentDocument } from '../environmentTransfer'
@@ -26,6 +26,31 @@ const history: Run[] = [
   { id: 'hist-build', label: 'Web build', command: 'npm run build', cwd: '~/projects/butcembu-web', kind: 'task', source: 'Claude Code', output_preview: 'building application\nERROR build failed: module not found', status: 'failed', exit_code: 1, command_definition_id: 'cmd-build', started_at: iso(36), ended_at: iso(35.75) },
 ]
 
+const demoComposeProject: ComposeProject = {
+	name: 'shared',
+	services: [
+		{ name: 'mysql', image: 'mysql:8.4', ports: [3306], healthcheck: true },
+		{ name: 'redis', image: 'redis:7', ports: [6379], healthcheck: false },
+		{ name: 'rabbitmq', image: 'rabbitmq:4-management', ports: [5672, 15672], healthcheck: true },
+	],
+}
+const dockerContainer = (name: string, state: string, health: string, ports: number[] = [], extra: Partial<ContainerState> = {}): ContainerState => ({ id: `demo-${name}`, name, state, health, exit_code: 0, restart_count: 0, ports, ...extra })
+// Docker launcher'ı çalışırken Docker'ın bildireceği container listesi; compose hizmetleri demo projesinden, hazır container'lar adıyla gelir.
+const demoContainers = (command: SavedCommand): ContainerState[] => [
+	...(command.docker?.compose_services ?? []).map(service => {
+		const known = demoComposeProject.services.find(item => item.name === service)
+		return dockerContainer(`${demoComposeProject.name}-${service}-1`, 'running', known?.healthcheck === false ? 'none' : 'healthy', known?.ports ?? [], { service })
+	}),
+	...(command.docker?.containers ?? []).map(name => dockerContainer(name, 'running', name === 'hotel-vault' ? 'healthy' : 'none')),
+]
+const applyDockerState = (command: SavedCommand, active: boolean) => {
+	if (command.driver !== 'docker') return
+	command.containers = active ? demoContainers(command) : undefined
+	command.docker_note = undefined
+	command.observed_state = active ? 'running' : 'stopped'
+	command.state_confidence = 'high'
+}
+
 const commands: SavedCommand[] = [
   { id: 'cmd-api', name: 'Backend API', command: 'make go', cwd: '~/projects/butcembu-api', project_id: 'project-api', collection_id: 'collection-core', kind: 'service', description: 'Primary internal HTTP API', expected_ports: [{ port: 8080, name: 'HTTP API', protocol: 'http' }], tags: ['internal', 'backend'], favorite: true, status: 'running', active_run_id: 'run-api', created_by: 'Claude Code', discovery_source: 'Makefile', fingerprint: 'demo-api' },
   { id: 'cmd-web', name: 'Frontend', command: 'npm run dev', cwd: '~/projects/butcembu-web', project_id: 'project-web', collection_id: 'collection-web-dev', kind: 'service', expected_ports: [{ port: 3000, name: 'Web', protocol: 'http' }], tags: ['web'], favorite: true, status: 'running', active_run_id: 'run-web', created_by: 'User' },
@@ -35,6 +60,9 @@ const commands: SavedCommand[] = [
   { id: 'cmd-vault-unseal', name: 'Vault unseal', command: 'docker exec -i hotel-vault vault operator unseal -', cwd: '~/projects/shared', kind: 'task', tags: ['vault', 'security'], status: 'stopped', created_by: 'Claude Code', parameters: [{ key: 'unseal_key', label: 'Vault unseal key', description: 'Used once through stdin for this Run.', type: 'secret', required: true, binding: 'stdin', placeholder: 'Enter the unseal key' }] },
   { id: 'cmd-global-db', name: 'Local PostgreSQL', command: 'docker compose up -d postgres', stop_command: 'docker compose stop postgres', lifecycle_mode: 'external', expected_ports: [{ port: 5432, name: 'PostgreSQL', service: 'postgresql' }], cwd: '~/projects/shared', kind: 'service', tags: ['global', 'database'], status: 'stopped', favorite: true, created_by: 'User' },
 	{ id: 'cmd-external-infra', name: 'Detached infrastructure', command: 'docker compose up -d mysql redis', stop_command: 'docker compose stop mysql redis', restart_command: 'docker compose restart mysql redis', lifecycle_mode: 'external', expected_ports: [{ port: 3306, name: 'MySQL', service: 'mysql' }], port_verifications: [{ port: 3306, name: 'MySQL', before: 'closed', after: 'listening', current: 'listening', status: 'verified', confidence: 'high', checked_at: iso(19.9) }], cwd: '~/projects/shared', kind: 'service', tags: ['infra', 'external'], status: 'external', observed_state: 'running', state_confidence: 'high', state_detail: 'All expected ports changed from closed to listening after start. External health is verified; process ownership is not managed.', can_stop: true, last_run: history[3], run_count: 1, created_by: 'AI' },
+	{ id: 'cmd-docker-vault', name: 'Vault', command: 'docker: hotel-vault', cwd: '~/projects/shared', kind: 'service', driver: 'docker', lifecycle_mode: 'managed', docker: { containers: ['hotel-vault'], stop_policy: 'keep' }, description: 'Secrets store; stays up when stacks stop.', tags: ['vault'], status: 'running', can_stop: true, observed_state: 'running', state_confidence: 'high', docker_reachable: true, active_run_id: 'run-docker-vault', containers: [dockerContainer('hotel-vault', 'running', 'healthy', [8200])], created_by: 'User' },
+	{ id: 'cmd-docker-redis', name: 'Redis', command: 'docker: redis-master, redis-replica-1, redis-replica-2, redis-sentinel', cwd: '~/projects/shared', kind: 'service', driver: 'docker', lifecycle_mode: 'managed', docker: { compose_files: ['compose.yaml'], compose_project: 'shared', compose_services: ['redis-master', 'redis-replica-1', 'redis-replica-2', 'redis-sentinel'], stop_policy: 'stop' }, description: 'Redis with two replicas and a sentinel.', tags: ['cache'], status: 'running', can_stop: true, observed_state: 'running', state_confidence: 'high', docker_reachable: true, active_run_id: 'run-docker-redis', docker_note: 'degraded: shared-redis-sentinel-1 exited (code 1)', containers: [dockerContainer('shared-redis-master-1', 'running', 'none', [6379], { service: 'redis-master' }), dockerContainer('shared-redis-replica-1-1', 'running', 'none', [6380], { service: 'redis-replica-1' }), dockerContainer('shared-redis-replica-2-1', 'running', 'none', [6381], { service: 'redis-replica-2' }), dockerContainer('shared-redis-sentinel-1', 'exited', 'none', [26379], { service: 'redis-sentinel', exit_code: 1 })], created_by: 'User' },
+	{ id: 'cmd-docker-rabbitmq', name: 'RabbitMQ', command: 'docker: rabbitmq', cwd: '~/projects/shared', kind: 'service', driver: 'docker', lifecycle_mode: 'managed', docker: { compose_files: ['compose.yaml'], compose_project: 'shared', compose_services: ['rabbitmq'], stop_policy: 'stop' }, tags: ['queue'], status: 'running', can_stop: true, observed_state: 'running', state_confidence: 'high', docker_reachable: true, active_run_id: 'run-docker-rabbitmq', containers: [dockerContainer('shared-rabbitmq-1', 'running', 'starting', [5672, 15672], { service: 'rabbitmq' })], created_by: 'User' },
 ]
 
 const projects: Project[] = [
@@ -51,7 +79,12 @@ const collections: Collection[] = [
 
 const stacks: Stack[] = [
 	{ id: 'stack-internal', name: 'Internal Microservices', project_id: 'project-api', collection_id: 'collection-core', description: 'Core APIs and background workers', favorite: true, created_by: 'Claude Code', status: 'partial', start_strategy: 'parallel', failure_policy: 'stop', environment: 'local', resolved_environment: 'local', running_count: 1, total_count: 2, depends_on_stacks: [{ stack_id: 'stack-external', wait_timeout_ms: 90000 }], members: [{ command_id: 'cmd-api', position: 0, wait_for: 'ready', wait_timeout_ms: 30000, name: 'Backend API', status: 'running', active_run_id: 'run-api' }, { command_id: 'cmd-worker', position: 1, depends_on: ['cmd-api'], wait_for: 'spawn', wait_timeout_ms: 30000, name: 'Notification Worker', status: 'stopped' }] },
-	{ id: 'stack-external', name: 'External infrastructure', description: 'Detached resources with port-based observed state.', status: 'running', start_strategy: 'parallel', failure_policy: 'stop', environment: 'local', resolved_environment: 'local', running_count: 1, total_count: 1, members: [{ command_id: 'cmd-external-infra', position: 0, wait_for: 'ready', wait_timeout_ms: 30000, name: 'Detached infrastructure', status: 'external', lifecycle_mode: 'external', observed_state: 'running', state_confidence: 'high', state_detail: 'Expected MySQL port is listening; process ownership remains external.', port_verifications: [{ port: 3306, name: 'MySQL', before: 'closed', after: 'listening', current: 'listening', status: 'verified', confidence: 'high', checked_at: iso(19.9) }], can_stop: true }] },
+	{ id: 'stack-external', name: 'External infrastructure', description: 'Detached resources with port-based observed state.', status: 'running', start_strategy: 'parallel', failure_policy: 'stop', environment: 'local', resolved_environment: 'local', running_count: 1, total_count: 1, members: [{ command_id: 'cmd-external-infra', position: 0, wait_for: 'exit', wait_timeout_ms: 30000, name: 'Detached infrastructure', status: 'external', lifecycle_mode: 'external', observed_state: 'running', state_confidence: 'high', state_detail: 'Expected MySQL port is listening; process ownership remains external.', port_verifications: [{ port: 3306, name: 'MySQL', before: 'closed', after: 'listening', current: 'listening', status: 'verified', confidence: 'high', checked_at: iso(19.9) }], can_stop: true }] },
+	{ id: 'stack-docker', name: 'Docker infrastructure', description: 'Containers whose state comes from Docker.', status: 'running', start_strategy: 'parallel', failure_policy: 'stop', environment: 'local', resolved_environment: 'local', running_count: 3, total_count: 3, members: [
+		{ command_id: 'cmd-docker-vault', position: 0, wait_for: 'ready', wait_timeout_ms: 30000, name: 'Vault', status: 'running', observed_state: 'running', can_stop: true, active_run_id: 'run-docker-vault' },
+		{ command_id: 'cmd-docker-redis', position: 1, wait_for: 'ready', wait_timeout_ms: 30000, name: 'Redis', status: 'running', observed_state: 'running', can_stop: true, active_run_id: 'run-docker-redis' },
+		{ command_id: 'cmd-docker-rabbitmq', position: 2, wait_for: 'ready', wait_timeout_ms: 30000, name: 'RabbitMQ', status: 'running', observed_state: 'running', can_stop: true, active_run_id: 'run-docker-rabbitmq' },
+	] },
 ]
 
 let environmentLibrary: EnvironmentLibrary = { names: ['local', 'prod', 'stage', 'test'], keys: ['API_URL'], secret_keys: [], values: { API_URL: { local: 'http://127.0.0.1:8080', prod: 'https://api.example.com', stage: 'https://staging.example.com', test: 'http://127.0.0.1:8081' } } }
@@ -147,6 +180,7 @@ export class DemoApi implements AgentShellApi {
 		item.status = action === 'stop' ? 'stopped' : external ? 'external' : 'running'
 		item.can_stop = action !== 'stop'
 		item.active_run_id = action === 'stop' || external ? undefined : item.active_run_id ?? `demo-${id}`
+		applyDockerState(item, action !== 'stop')
 		if (external) {
 			item.observed_state = action === 'stop' ? 'stopped' : 'unknown'
 			item.state_confidence = 'action'
@@ -199,6 +233,8 @@ export class DemoApi implements AgentShellApi {
 		const selected = action === 'start' && commandIDs ? new Set(commandIDs) : undefined
 		stack.members?.forEach(member => {
 			if (selected && !selected.has(member.command_id)) return
+			// stop_policy keep: stack durdurulurken bu container'lar çalışmaya devam eder.
+			if (action === 'stop' && commands.find(item => item.id === member.command_id)?.docker?.stop_policy === 'keep') return
 			member.status = action === 'stop' ? 'stopped' : 'running'
 			member.can_stop = action !== 'stop'
 			if (member.lifecycle_mode === 'external') {
@@ -207,7 +243,7 @@ export class DemoApi implements AgentShellApi {
 				if (action === 'stop') member.status = 'stopped'
 			}
 			const command = commands.find(item => item.id === member.command_id)
-			if (command) { command.status = member.status; command.can_stop = member.can_stop; if (command.lifecycle_mode === 'external') command.observed_state = member.observed_state }
+			if (command) { command.status = member.status; command.can_stop = member.can_stop; if (command.lifecycle_mode === 'external') command.observed_state = member.observed_state; applyDockerState(command, action !== 'stop') }
 		})
 		stack.running_count = stack.members?.filter(member => runningStatus(member.status)).length ?? 0
 		stack.status = stack.running_count === 0 ? 'stopped' : stack.running_count === (stack.total_count ?? stack.members?.length ?? 0) ? 'running' : 'partial'
@@ -222,6 +258,56 @@ export class DemoApi implements AgentShellApi {
     commands.push(command); this.emit(); return { action: 'created', command: structuredClone(command) }
   }
   async updateCommand(id: string, input: Partial<SavedCommand>) { const item = commands.find(value => value.id === id); if (!item) throw new Error('Command not found'); Object.assign(item, input); this.emit(); return structuredClone(item) }
+	async getDockerStatus(): Promise<DockerStatus> { return { reachable: true, checked: true, socket: '/demo/docker.sock' } }
+	async inspectCompose(_input: ComposeInspectInput): Promise<ComposeProject> { return structuredClone(demoComposeProject) }
+	async createCommand(input: CommandInput) {
+		const item: SavedCommand = { ...structuredClone(input), id: demoID('cmd'), tags: input.tags ?? [], status: 'stopped', created_by: 'User', favorite: false }
+		if (input.driver === 'docker') {
+			const spec = structuredClone(input.docker ?? {})
+			for (const service of spec.compose_services ?? []) {
+				if (!demoComposeProject.services.some(known => known.name === service)) throw new Error(`service "${service}" is not defined in compose project ${demoComposeProject.name}`)
+			}
+			if (spec.compose_services?.length) spec.compose_project = demoComposeProject.name
+			spec.stop_policy = spec.stop_policy ?? 'stop'
+			item.docker = spec
+			item.lifecycle_mode = 'managed'
+			item.command = `docker: ${[...(spec.compose_services ?? []), ...(spec.containers ?? [])].join(', ')}`
+			item.observed_state = 'stopped'
+			item.state_confidence = 'high'
+			item.docker_reachable = true
+		}
+		commands.push(item); this.emit(); return structuredClone(item)
+	}
+	async recreateCommand(id: string) {
+		const item = commands.find(value => value.id === id)
+		if (!item) throw new Error('Command not found')
+		if (item.driver !== 'docker' || !item.docker?.compose_services?.length) throw new Error('recreate applies only to docker launchers that use compose_services')
+		item.status = 'running'; item.can_stop = true; item.active_run_id = item.active_run_id ?? `demo-${id}`
+		applyDockerState(item, true); this.emit()
+	}
+	async convertDocker(id: string, dryRun: boolean): Promise<ConvertDockerResult> {
+		const item = commands.find(value => value.id === id)
+		if (!item) throw new Error('Command not found')
+		const services = item.driver === 'docker' ? undefined : /^docker compose up -d (.+)$/.exec(item.command)?.[1]?.split(' ')
+		if (!services) {
+			const error = new Error(item.driver === 'docker' ? 'launcher already uses the docker driver' : "this launcher's commands are not a recognizable docker compose up or docker start") as Error & { status: number }
+			error.status = 422
+			throw error
+		}
+		const converted: SavedCommand = { ...structuredClone(item), driver: 'docker', lifecycle_mode: 'managed', stop_command: '', restart_command: '', command: `docker: ${services.join(', ')}`, docker: { compose_project: demoComposeProject.name, compose_services: services, stop_policy: 'stop' } }
+		const changes = stacks.flatMap(stack => (stack.members ?? []).filter(member => member.command_id === id && member.wait_for === 'exit').map(member => ({ stack_id: stack.id, stack_name: stack.name, command_id: member.command_id, wait_for_from: 'exit', wait_for_to: 'ready' })))
+		if (!dryRun) {
+			Object.assign(item, converted)
+			item.state_detail = undefined
+			item.port_verifications = undefined
+			item.docker_reachable = true
+			applyDockerState(item, item.can_stop ?? false)
+			item.status = item.can_stop ? 'running' : 'stopped'
+			stacks.forEach(stack => stack.members?.forEach(member => { if (member.command_id === id) { member.lifecycle_mode = 'managed'; member.status = item.status; member.state_detail = undefined; member.port_verifications = undefined; if (member.wait_for === 'exit') member.wait_for = 'ready' } }))
+			this.emit()
+		}
+		return structuredClone({ command: dryRun ? converted : item, stack_changes: changes })
+	}
   async updateStack(id: string, input: Partial<Stack>) {
 		const item = stacks.find(value => value.id === id)
 		if (!item) throw new Error('Stack not found')
