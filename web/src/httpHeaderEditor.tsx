@@ -114,7 +114,7 @@ export function HeaderEditor({
 
   if (bulk) {
     return <div className="grid gap-2">
-      <div className="flex items-center justify-between text-[10px] text-muted">
+      <div className="flex items-center justify-between text-[12px] text-muted">
         <span>JSON</span>
         <button type="button" className={btnSmall} data-testid="http-headers-rows" disabled={rowsFromHeaderJSON(value) == null} onClick={() => setBulk(false)}>Key-value</button>
       </div>
@@ -123,7 +123,7 @@ export function HeaderEditor({
   }
 
   return <div className="grid gap-2">
-    <div className="flex items-center justify-between text-[10px] text-muted">
+    <div className="flex items-center justify-between text-[12px] text-muted">
       <span>Headers</span>
       <button type="button" className={btnSmall} data-testid="http-headers-bulk" onClick={() => setBulk(true)}>Bulk edit</button>
     </div>

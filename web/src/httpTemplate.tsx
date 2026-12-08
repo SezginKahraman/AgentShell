@@ -200,11 +200,11 @@ export function TemplateField({
     {editor && onDefineVar ? <form className={cn('http-var-editor absolute z-[5] grid min-w-[min(280px,calc(100%-16px))] gap-2 rounded-[10px] border border-line-strong !border-l-[3px] bg-surface p-2.5 shadow-[0_12px_32px_var(--shadow-color)]', editorBorder[tone])} data-testid="http-var-editor" style={{ left: editor.x, top: editor.y }} onMouseDown={event => event.stopPropagation()} onSubmit={event => { event.preventDefault(); void saveEditor() }}>
       <header className="flex min-h-0 items-center justify-between gap-2 p-0">
         <code className="font-mono text-[11px] leading-none text-strong">{editor.key}</code>
-        <em className={cn('m-0 inline-block align-middle rounded-full border px-2 py-1 font-mono text-[8px] leading-none tracking-[.06em] whitespace-nowrap uppercase not-italic', badgeTone[tone])}>{envName}</em>
+        <em className={cn('m-0 inline-block align-middle rounded-full border px-2 py-1 font-mono text-[11px] leading-none tracking-[.06em] whitespace-nowrap uppercase not-italic', badgeTone[tone])}>{envName}</em>
       </header>
-      <p className="m-0 text-[10px] leading-[1.45] text-muted">Saves to this profile in the workspace library. Mark the key secret in Settings to keep it out of chat.</p>
+      <p className="m-0 text-[12px] leading-[1.45] text-muted">Saves to this profile in the workspace library. Mark the key secret in Settings to keep it out of chat.</p>
       <input ref={editorInputRef} className="h-[34px] min-h-[34px] w-full rounded-md border border-line bg-inset px-[9px] font-mono !text-[11px] !leading-[1.4] text-strong ![outline:0] focus:border-blue" data-testid="http-var-editor-value" value={editor.value} placeholder="http://127.0.0.1:8091" onChange={event => setEditor(current => current ? { ...current, value: event.target.value } : null)} disabled={editor.busy} />
-      {editor.error ? <span className="text-[10px] text-red-text">{editor.error}</span> : null}
+      {editor.error ? <span className="text-[12px] text-red-text">{editor.error}</span> : null}
       <div className="flex justify-end gap-1.5">
         <button type="button" className={btnSmall} onClick={() => setEditor(null)} disabled={editor.busy}>Cancel</button>
         <button type="submit" className={btnSmallPrimary} data-testid="http-var-editor-save" disabled={editor.busy || !editor.value.trim()}>{editor.busy ? 'Saving…' : 'Save'}</button>

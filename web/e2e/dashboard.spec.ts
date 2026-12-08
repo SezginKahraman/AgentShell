@@ -507,7 +507,8 @@ test('tests page lists, searches, runs and opens the owning stack or launcher', 
   await expect(page.getByTestId('test-card-check-health')).toHaveCount(0)
 
   await page.getByTestId('tests-filter-kind-all').click()
-  await page.getByTestId('test-card-check-health').click()
+  // Kartın ortası sahip bağlantısına düşebilir; kartın boş köşesine tıkla.
+  await page.getByTestId('test-card-check-health').click({ position: { x: 12, y: 12 } })
   const drawer = page.getByTestId('test-detail-drawer')
   await expect(drawer).toBeVisible()
   await expect(page.getByTestId('check-detail-panel')).toContainText('http://127.0.0.1:8080/health')

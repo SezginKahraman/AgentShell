@@ -14,6 +14,7 @@
     "lucide-react": "latest",
     "react": "latest",
     "react-dom": "latest",
+    "tailwind-merge": "^3.7.3",
     "vite": "latest"
   },
   "devDependencies": {

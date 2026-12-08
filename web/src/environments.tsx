@@ -37,7 +37,7 @@ const toneBadge: Record<EnvTone, string> = {
 const smallButton = cn(button, buttonSmall, 'px-[11px]!')
 const primaryButton = cn(button, buttonPrimary, 'border-green-border! bg-green-soft! text-green-strong! hover:border-green-border!')
 const dangerIcon = cn(iconButton, iconButtonDangerSubtle, 'text-red-text!')
-const pickerLabel = 'text-[9px] leading-none font-bold tracking-[.08em] text-muted uppercase'
+const pickerLabel = 'text-[12px] leading-none font-bold tracking-[.08em] text-muted uppercase'
 const keyInput = 'h-9 min-h-9 w-full rounded-[7px] border border-line bg-inset px-2.5 font-mono text-[11px] leading-[1.4] text-strong outline-none focus:border-blue'
 const keyRow = 'col-span-full grid min-h-[52px] grid-cols-subgrid items-center gap-3 px-3 py-2 *:self-center'
 
@@ -83,7 +83,7 @@ export function stackEnvironmentLabel(stack: Pick<Stack, 'environment' | 'resolv
 
 export function EnvBadge({ stack }: { stack: Pick<Stack, 'environment' | 'resolved_environment'> }) {
   const label = stackEnvironmentLabel(stack)
-  return <em className={cn('ml-2 inline-block rounded-full border px-2 py-1 align-middle font-mono text-[8px] leading-none font-normal tracking-[.06em] whitespace-nowrap uppercase not-italic', toneBadge[envTone(label)])} data-testid="stack-env-badge">{label}</em>
+  return <em className={cn('ml-2 inline-block rounded-full border px-2 py-1 align-middle font-mono text-[11px] leading-none font-normal tracking-[.06em] whitespace-nowrap uppercase not-italic', toneBadge[envTone(label)])} data-testid="stack-env-badge">{label}</em>
 }
 
 export function EnvPicker({ names, value, onChange, label, testId, ariaLabel, emptyLabel, compact, removable, onRemove }: {
@@ -327,8 +327,8 @@ export function EnvironmentsPanel({ api }: { api: AgentShellApi }) {
       {!jsonView && <>
       <div className={cn('grid grid-cols-[max-content_minmax(0,1fr)_auto] overflow-hidden rounded-[10px] border border-line border-l-[3px] bg-surface', toneBorder[tone])}>
         <div className="col-span-full grid grid-cols-subgrid items-baseline gap-3 border-b border-line px-3 py-2.5">
-          <span className="text-[9px] font-bold tracking-[.08em] text-muted uppercase">Keys</span>
-          <small className="col-start-2 justify-self-end font-mono text-[10px] leading-none text-faint">{library.keys.length ? `${setCount}/${library.keys.length} set in ${selectedName}` : `Editing ${selectedName}`}</small>
+          <span className="text-[12px] font-bold tracking-[.08em] text-muted uppercase">Keys</span>
+          <small className="col-start-2 justify-self-end font-mono text-[12px] leading-none text-faint">{library.keys.length ? `${setCount}/${library.keys.length} set in ${selectedName}` : `Editing ${selectedName}`}</small>
         </div>
         {library.keys.length ? library.keys.map((key, index) => {
           const value = library.values?.[key]?.[selectedName] ?? ''
@@ -345,7 +345,7 @@ export function EnvironmentsPanel({ api }: { api: AgentShellApi }) {
               {isSecret ? <button type="button" className="absolute top-1 right-1 inline-flex size-7 cursor-pointer items-center justify-center border-0 bg-transparent p-0 text-muted hover:text-strong [&_svg]:size-3.5" data-testid={`env-reveal-${key}`} aria-label={isRevealed ? `Hide ${key}` : `Reveal ${key}`} onClick={() => setRevealed(current => ({ ...current, [key]: !current[key] }))}>{isRevealed ? <EyeOff /> : <Eye />}</button> : null}
             </div>
             <div className="flex items-center justify-self-end gap-1">
-              <button type="button" className={cn('min-h-7 cursor-pointer rounded-full border border-line bg-surface px-2 text-[9px] leading-none font-bold tracking-[.04em] text-muted uppercase disabled:opacity-50', isSecret && 'border-amber-border! bg-amber-soft! text-amber-text!')} data-testid={`env-secret-${key}`} aria-pressed={isSecret} disabled={busy} onClick={() => setSecret(key, !isSecret)}>{isSecret ? 'Secret' : 'Mark secret'}</button>
+              <button type="button" className={cn('min-h-7 cursor-pointer rounded-full border border-line bg-surface px-2 text-[12px] leading-none font-bold tracking-[.04em] text-muted uppercase disabled:opacity-50', isSecret && 'border-amber-border! bg-amber-soft! text-amber-text!')} data-testid={`env-secret-${key}`} aria-pressed={isSecret} disabled={busy} onClick={() => setSecret(key, !isSecret)}>{isSecret ? 'Secret' : 'Mark secret'}</button>
               <button type="button" className={cn(dangerIcon, '[&_svg]:size-3.5!')} aria-label={`Remove ${key}`} disabled={busy} onClick={() => removeKey(key)}><Trash2 /></button>
             </div>
           </article>

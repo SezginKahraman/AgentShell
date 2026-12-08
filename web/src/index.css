@@ -82,7 +82,7 @@
   --text-strong: #0f172a;
   --text-secondary: #475569;
   --muted: #64748b;
-  --text-faint: #94a3b8;
+  --text-faint: #6b7789;
   --control-bg: #ffffff;
   --control-hover: #f1f5f9;
   --chip-bg: #f1f5f9;
@@ -146,8 +146,8 @@
   --text: #f2f3f1;
   --text-strong: #ffffff;
   --text-secondary: #a7aba6;
-  --muted: #70756f;
-  --text-faint: #555a54;
+  --muted: #8a8f89;
+  --text-faint: #7a7f79;
   --control-bg: #101110;
   --control-hover: #161816;
   --chip-bg: #191b19;
@@ -199,10 +199,13 @@
     margin: 0;
     min-height: 100vh;
     min-width: 320px;
+    font-size: 13px;
     transition: background-color .18s ease, color .18s ease;
   }
   button, input, select, textarea { font: inherit; }
   button, a { -webkit-tap-highlight-color: transparent; }
   button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
-  button:disabled { cursor: not-allowed; opacity: .45; }
+  button:disabled { cursor: not-allowed; opacity: .5; }
+  .lucide { stroke-width: 1.75; }
+  .lucide-play { fill: currentColor; }
 }

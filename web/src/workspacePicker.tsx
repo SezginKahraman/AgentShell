@@ -12,7 +12,7 @@ const modal = 'fixed top-1/2 left-1/2 z-50 max-h-[86vh] -translate-x-1/2 -transl
 const modalTitle = 'mt-[18px] mb-2 text-[18px]'
 const modalText = 'm-0 text-[11px] leading-[1.6] text-muted'
 const modalFooter = 'mt-[22px] flex justify-end gap-2'
-const modalLabel = 'mt-3 flex flex-col gap-1.5 text-[9px] text-muted'
+const modalLabel = 'mt-3 flex flex-col gap-1.5 text-[12px] text-muted'
 const modalInput = 'h-9 rounded-md border border-line-strong bg-subtle px-2.5 text-strong outline-none focus:border-blue'
 const railPicker = 'min-[881px]:[.sidebar.sidebar-rail:not(.sidebar-peek)_&]:mx-0 min-[881px]:[.sidebar.sidebar-rail:not(.sidebar-peek)_&]:mb-3'
 const railButton = 'min-[881px]:[.sidebar.sidebar-rail:not(.sidebar-peek)_&]:min-h-[42px] min-[881px]:[.sidebar.sidebar-rail:not(.sidebar-peek)_&]:justify-center min-[881px]:[.sidebar.sidebar-rail:not(.sidebar-peek)_&]:border-transparent min-[881px]:[.sidebar.sidebar-rail:not(.sidebar-peek)_&]:bg-transparent min-[881px]:[.sidebar.sidebar-rail:not(.sidebar-peek)_&]:p-0'
@@ -90,22 +90,22 @@ export function WorkspacePicker({
       <FolderOpen className="size-4 shrink-0 text-muted" />
       <span className={cn('grid min-w-0 flex-1 gap-[3px] overflow-hidden', railHidden)}>
         <strong className="block truncate text-[13px]">{selected?.name ?? 'All Workspaces'}</strong>
-        <small className="truncate text-[10px] text-muted">{selected ? workspaceStatusLabel(selectedStats!) : `${allRunning} running · ${allPorts} ports`}</small>
+        <small className="truncate text-[12px] text-muted">{selected ? workspaceStatusLabel(selectedStats!) : `${allRunning} running · ${allPorts} ports`}</small>
       </span>
       <ChevronDown className={cn('size-4 shrink-0 text-muted', railHidden)} />
     </button>
       {open && createPortal(<div ref={menu} className="fixed z-[80] grid max-h-[min(420px,calc(100vh-24px))] gap-0.5 overflow-auto rounded-xl border border-line-strong bg-raised p-2 shadow-float" role="listbox" aria-label="Switch workspace" style={{ top: menuPos.top, left: menuPos.left, width: menuPos.width }}>
-      <div className="px-2 pt-1 pb-1.5 text-[9px] font-bold tracking-[.08em] text-faint uppercase">Switch workspace</div>
+      <div className="px-2 pt-1 pb-1.5 text-[12px] font-bold tracking-[.08em] text-faint uppercase">Switch workspace</div>
       <button type="button" role="option" aria-selected={!selectedID} className={option(!selectedID)} data-testid="workspace-option-all" onClick={() => choose(null)}>
-        <span className="grid min-w-0"><strong className="block text-[12px] wrap-anywhere">All Workspaces</strong><small className="mt-0.5 block text-[10px] text-muted">Unfiltered view across every project</small></span>
+        <span className="grid min-w-0"><strong className="block text-[12px] wrap-anywhere">All Workspaces</strong><small className="mt-0.5 block text-[12px] text-muted">Unfiltered view across every project</small></span>
       </button>
       {(focusWorkspaces(data.projects).length ? [{ label: 'Product', items: productWorkspaces(data.projects) }, { label: 'Focus', items: focusWorkspaces(data.projects) }] : [{ label: '', items: data.projects }]).map(group => (
         <div key={group.label || 'all'}>
-          {group.label ? <div className="px-2 pt-1 pb-1.5 text-[9px] font-bold tracking-[.08em] text-faint uppercase">{group.label}</div> : null}
+          {group.label ? <div className="px-2 pt-1 pb-1.5 text-[12px] font-bold tracking-[.08em] text-faint uppercase">{group.label}</div> : null}
           {group.items.map(project => {
             const stats = workspaceStats(data, project.id)
             return <button type="button" role="option" aria-selected={selectedID === project.id} className={option(selectedID === project.id)} data-testid={`workspace-option-${project.id}`} key={project.id} onClick={() => choose(project.id)}>
-              <span className="grid min-w-0"><strong className="block text-[12px] wrap-anywhere">{project.name}</strong><small className="mt-0.5 block text-[10px] text-muted">{workspaceKind(project) === 'focus' ? 'Focus · ' : ''}{workspaceStatusLabel(stats)}</small></span>
+              <span className="grid min-w-0"><strong className="block text-[12px] wrap-anywhere">{project.name}</strong><small className="mt-0.5 block text-[12px] text-muted">{workspaceKind(project) === 'focus' ? 'Focus · ' : ''}{workspaceStatusLabel(stats)}</small></span>
             </button>
           })}
         </div>
@@ -165,7 +165,7 @@ export function WorkspaceManageDialog({
           const stats = workspaceStats(data, project.id)
           return <button type="button" key={project.id} className={cn('flex w-full cursor-pointer items-center gap-2.5 rounded-[10px] border border-line bg-subtle px-3 py-2.5 text-left text-inherit hover:border-line-strong hover:bg-hover', selectedID === project.id && 'border-line-strong bg-hover!')} data-testid={`manage-workspace-${project.id}`} onClick={() => { onSelect(project.id); close() }}>
             <FolderOpen />
-            <span><strong className="block text-[13px]">{project.name}</strong><small className="mt-[3px] block text-[10px] text-muted">{workspaceKind(project) === 'focus' ? 'Focus' : 'Product'}{project.root_path ? ` · ${project.root_path}` : ''} · {workspaceStatusLabel(stats)}</small></span>
+            <span><strong className="block text-[13px]">{project.name}</strong><small className="mt-[3px] block text-[12px] text-muted">{workspaceKind(project) === 'focus' ? 'Focus' : 'Product'}{project.root_path ? ` · ${project.root_path}` : ''} · {workspaceStatusLabel(stats)}</small></span>
           </button>
         })}
         {!data.projects.length && <p>No workspaces yet. Create one from a root folder.</p>}

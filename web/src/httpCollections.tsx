@@ -2,19 +2,17 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointer
 import { ChevronDown, ChevronsDownUp, ChevronsUpDown, Copy, Download, Folder, Globe2, GripVertical, Loader2, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Play, Plus, Save, Trash2 } from 'lucide-react'
 import type { AgentShellApi } from './api/client'
 import { EnvPicker, setLibraryValue } from './environments'
-import { button, buttonPrimary, buttonSmall, cn, iconButton } from './ui'
+import { button, buttonPrimary, buttonSmall, cn, iconButton, iconButtonGhost } from './ui'
 
-const press = 'enabled:active:!translate-y-px disabled:!translate-none disabled:!opacity-[.48]'
-const btn = cn(button, press)
-const btnSmall = cn(btn, buttonSmall, '!min-h-[31px] !px-[11px] !text-[11px]')
-const primary = '!border-green-border !bg-green-soft !text-green-strong hover:!border-green-border hover:!bg-green-soft'
-const btnPrimary = cn(btn, buttonPrimary, primary)
-const btnSmallPrimary = cn(btnSmall, buttonPrimary, primary)
-const iconBtn = cn(iconButton, press)
-const iconBtn28 = cn(iconBtn, '!size-7 !min-h-7 [&_svg]:!size-3.5')
+const btn = button
+const btnSmall = cn(button, buttonSmall)
+const btnPrimary = cn(button, buttonPrimary)
+const btnSmallPrimary = cn(btnSmall, buttonPrimary)
+const iconBtn = iconButton
+const iconBtn28 = iconButtonGhost
 const spin = 'animate-[spin_0.8s_linear_infinite] motion-reduce:animate-none'
 const field = 'w-full rounded-md border border-line-strong bg-inset px-[9px] py-2 font-mono !text-[13px] !leading-[1.45] text-strong ![outline:0]'
-const field34 = cn(field, 'h-[34px] min-h-[34px]')
+const field32 = cn(field, 'h-8 min-h-8 py-0')
 const editorLabel = 'grid gap-[5px] text-[12px] text-muted'
 const modKey = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+'
 const collectionField = 'flex min-w-0 items-center gap-2 text-[12px] text-muted'
@@ -1156,7 +1154,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
         >
           <GripVertical />
         </button>
-        <button type="button" className={cn(iconBtn, 'http-folder-toggle [&_svg]:!size-3.5')} aria-expanded={open} aria-label={open ? `Collapse ${folder.name}` : `Expand ${folder.name}`} onClick={() => setOpenFolders(current => ({ ...current, [folder.id]: !open }))}>
+        <button type="button" className={cn(iconButtonGhost, 'http-folder-toggle size-6')} aria-expanded={open} aria-label={open ? `Collapse ${folder.name}` : `Expand ${folder.name}`} onClick={() => setOpenFolders(current => ({ ...current, [folder.id]: !open }))}>
           <ChevronDown className={cn('transition-transform duration-[120ms] ease-[ease]', !open && '-rotate-90')} />
         </button>
         <Folder className="size-3.5 shrink-0" />
@@ -1213,7 +1211,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
         <div className="ml-auto flex flex-wrap items-center gap-1.5 [&_.env-picker]:!w-auto [&_.env-picker]:min-w-0 [&_.env-picker-button]:!ml-0 [&_.env-picker-button]:!min-h-[31px]">
           <EnvPicker compact names={envNames} value={httpEnv} testId="http-collection-environment" ariaLabel={stack ? 'Stack environment' : 'Collection environment'} onChange={saveEnvironment} />
           <button type="button" className={btnSmall} data-testid="export-http-collection" title="Export collection" onClick={() => { void exportCollection() }}><Download /> Export</button>
-          <button type="button" className={cn(btnSmall, '!px-2')} data-testid="delete-http-collection" aria-label="Delete collection" title="Delete collection" onClick={removeCollection}><Trash2 /></button>
+          <button type="button" className={cn(iconButtonGhost, 'hover:bg-red-soft hover:text-red-text')} data-testid="delete-http-collection" aria-label="Delete collection" title="Delete collection" onClick={removeCollection}><Trash2 /></button>
         </div>
       </header>
       {error && <div className="bg-red-soft px-4 py-2 text-[13px] text-red-text" role="alert">{error}</div>}
@@ -1224,7 +1222,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
               {collapsed.requests ? <PanelLeftOpen /> : <PanelLeftClose />}
             </button>
             <strong className={cn('min-w-0 flex-[1_1_auto] truncate text-[13px]', collapsed.requests && 'hidden')}>Requests</strong>
-            <button type="button" className={cn(btnSmall, 'w-9 flex-none', collapsed.requests && 'hidden')} data-testid="new-http-request" onClick={addRequest} disabled={!collection}><Plus /></button>
+            <button type="button" className={cn(iconBtn28, 'flex-none', collapsed.requests && 'hidden')} data-testid="new-http-request" aria-label="New request" title="New request" onClick={addRequest} disabled={!collection}><Plus /></button>
           </div>
           {!collapsed.requests && listedRequests.map(item => {
             const title = item.id === request?.id ? draft.name : item.name
@@ -1244,8 +1242,8 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
             <input className="m-0 w-[min(360px,100%)] min-w-0 rounded-md border border-transparent bg-transparent px-1.5 py-1 !text-[15px] !leading-[1.3] font-semibold text-strong ![outline:0] hover:border-line-strong focus:border-line-strong" aria-label="Request name" data-testid="http-request-name" value={draft.name} onChange={event => setDraft(current => ({ ...current, name: event.target.value }))} onBlur={() => { void saveRequestName() }} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur() } }} />
             <span className={cn('inline-flex items-center gap-1.5 text-[12px]', saving ? 'text-muted' : dirty ? 'text-amber-text' : 'text-faint')}><i className={cn('size-[7px] rounded-full', saving ? 'bg-muted' : dirty ? 'bg-amber' : 'bg-green')} aria-hidden="true" /><span data-testid="http-save-state">{saveLabel}</span></span>
             <div className="ml-auto flex items-center gap-1.5">
-              <button type="button" className={cn(btnSmall, importOpen && primary)} data-testid="import-curl" aria-pressed={importOpen} title={importOpen ? 'Hide curl' : 'Edit as curl or import a curl command'} onClick={() => setImportOpen(open => !open)}>curl</button>
-              <button type="button" className={cn(btnSmall, '!px-2')} data-testid="delete-http-request" aria-label="Delete request" title="Delete request" onClick={removeRequest}><Trash2 /></button>
+              <button type="button" className={cn(btnSmall, importOpen && buttonPrimary)} data-testid="import-curl" aria-pressed={importOpen} title={importOpen ? 'Hide curl' : 'Edit as curl or import a curl command'} onClick={() => setImportOpen(open => !open)}>curl</button>
+              <button type="button" className={cn(iconButtonGhost, 'hover:bg-red-soft hover:text-red-text')} data-testid="delete-http-request" aria-label="Delete request" title="Delete request" onClick={removeRequest}><Trash2 /></button>
             </div>
           </div>
           <div className={cn('grid grid-cols-[104px_minmax(0,1fr)_auto] gap-2', 'max-[880px]:grid-cols-[104px_minmax(0,1fr)] @max-[880px]:grid-cols-[104px_minmax(0,1fr)]')}>
@@ -1277,21 +1275,21 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
             {editorTabs.map(item => <button key={item.id} type="button" role="tab" aria-selected={editorTab === item.id} data-testid={`http-tab-${item.id}`} className={cn('-mb-px cursor-pointer border-0 border-b-2 border-solid bg-transparent px-2.5 py-2 text-[13px] leading-none text-muted hover:text-strong', editorTab === item.id ? '!border-b-green font-medium text-strong' : '!border-b-transparent')} onClick={() => setEditorTab(item.id)}>{item.label}{item.badge ? <span className="ml-1.5 text-[11px] text-faint">{item.badge}</span> : null}</button>)}
           </div>
           {editorTab === 'settings' && <div className="grid items-end gap-2 grid-cols-[160px]">
-            <label className={editorLabel}>Timeout (ms)<input className={field34} aria-label="Request timeout" data-testid="http-request-timeout" inputMode="numeric" value={draft.timeout} onChange={event => setDraft(current => ({ ...current, timeout: event.target.value }))} /></label>
+            <label className={editorLabel}>Timeout (ms)<input className={field32} aria-label="Request timeout" data-testid="http-request-timeout" inputMode="numeric" value={draft.timeout} onChange={event => setDraft(current => ({ ...current, timeout: event.target.value }))} /></label>
           </div>}
           {editorTab === 'headers' && <HeaderEditor value={draft.headers} vars={resolved.vars} envName={httpEnv} onDefineVar={saveVar} onChange={headers => setDraft(current => ({ ...current, headers }))} />}
           {editorTab === 'scripts' && <div className="grid gap-2">
             <section className="overflow-hidden rounded-lg border border-line">
               <header className="flex items-center justify-between py-1.5 pr-2 pl-3">
                 <span className="text-[12px]">Pre-request</span>
-                <button type="button" className={cn(iconBtn, '[&_svg]:!size-3.5')} data-testid="http-pre-script-toggle" aria-expanded={scriptsOpen.pre} aria-label={scriptsOpen.pre ? 'Collapse pre-request' : 'Expand pre-request'} onClick={() => setScriptsOpen(current => ({ ...current, pre: !current.pre }))}><ChevronDown className={cn('transition-transform duration-[120ms] ease-[ease]', !scriptsOpen.pre && '-rotate-90')} /></button>
+                <button type="button" className={cn(iconButtonGhost, 'size-6')} data-testid="http-pre-script-toggle" aria-expanded={scriptsOpen.pre} aria-label={scriptsOpen.pre ? 'Collapse pre-request' : 'Expand pre-request'} onClick={() => setScriptsOpen(current => ({ ...current, pre: !current.pre }))}><ChevronDown className={cn('transition-transform duration-[120ms] ease-[ease]', !scriptsOpen.pre && '-rotate-90')} /></button>
               </header>
               {scriptsOpen.pre && <textarea className="min-h-[140px] w-full resize-y border-t border-line bg-inset px-[9px] py-2 font-mono !text-[12px] !leading-[1.45] text-strong ![outline:0]" aria-label="Pre-request script" data-testid="http-pre-script" spellCheck={false} placeholder={'package hook\n\nfunc Pre(req *Request) error {\n\treturn nil\n}'} value={draft.preScript} onChange={event => setDraft(current => ({ ...current, preScript: event.target.value }))} />}
             </section>
             <section className="overflow-hidden rounded-lg border border-line">
               <header className="flex items-center justify-between py-1.5 pr-2 pl-3">
                 <span className="text-[12px]">Post-response</span>
-                <button type="button" className={cn(iconBtn, '[&_svg]:!size-3.5')} data-testid="http-post-script-toggle" aria-expanded={scriptsOpen.post} aria-label={scriptsOpen.post ? 'Collapse post-response' : 'Expand post-response'} onClick={() => setScriptsOpen(current => ({ ...current, post: !current.post }))}><ChevronDown className={cn('transition-transform duration-[120ms] ease-[ease]', !scriptsOpen.post && '-rotate-90')} /></button>
+                <button type="button" className={cn(iconButtonGhost, 'size-6')} data-testid="http-post-script-toggle" aria-expanded={scriptsOpen.post} aria-label={scriptsOpen.post ? 'Collapse post-response' : 'Expand post-response'} onClick={() => setScriptsOpen(current => ({ ...current, post: !current.post }))}><ChevronDown className={cn('transition-transform duration-[120ms] ease-[ease]', !scriptsOpen.post && '-rotate-90')} /></button>
               </header>
               {scriptsOpen.post && <textarea className="min-h-[140px] w-full resize-y border-t border-line bg-inset px-[9px] py-2 font-mono !text-[12px] !leading-[1.45] text-strong ![outline:0]" aria-label="Post-response script" data-testid="http-post-script" spellCheck={false} placeholder={'package hook\n\nfunc Post(req *Request, res *Response) error {\n\treturn nil\n}'} value={draft.postScript} onChange={event => setDraft(current => ({ ...current, postScript: event.target.value }))} />}
             </section>
@@ -1299,7 +1297,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
           {editorTab === 'body' && <div className="grid gap-2">
             <div className="grid items-end gap-2 grid-cols-[minmax(120px,1fr)_minmax(120px,1fr)_auto] max-[880px]:grid-cols-1 @max-[880px]:grid-cols-1">
               <label className={editorLabel}>Saved body
-                <select className={field34} aria-label="Saved body" data-testid="http-body-template" value={draft.activeBodyID} onChange={event => {
+                <select className={field32} aria-label="Saved body" data-testid="http-body-template" value={draft.activeBodyID} onChange={event => {
                   const next = switchBodyTemplate(draft, event.target.value)
                   setDraft(next)
                   if (!dirty) void persistDraft(request, next)
@@ -1308,7 +1306,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
                 </select>
               </label>
               <label className={editorLabel}>Name
-                <input className={field34} aria-label="Body template name" data-testid="http-body-template-name" value={draft.bodyTemplates.find(item => item.id === draft.activeBodyID)?.name ?? ''} onChange={event => setDraft(current => ({
+                <input className={field32} aria-label="Body template name" data-testid="http-body-template-name" value={draft.bodyTemplates.find(item => item.id === draft.activeBodyID)?.name ?? ''} onChange={event => setDraft(current => ({
                   ...current,
                   bodyTemplates: current.bodyTemplates.map(item => item.id === current.activeBodyID ? { ...item, name: event.target.value } : item),
                 }))} onBlur={() => {
@@ -1316,14 +1314,14 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
                 }} />
               </label>
               <div className="flex flex-wrap gap-1.5">
-                <button type="button" className={cn(btnSmall, '!min-h-[34px]')} data-testid="http-beautify-body" disabled={beautifyHTTPBody(draft.body) === draft.body} onClick={() => setDraft(current => {
+                <button type="button" className={btn} data-testid="http-beautify-body" disabled={beautifyHTTPBody(draft.body) === draft.body} onClick={() => setDraft(current => {
                   const body = beautifyHTTPBody(current.body)
                   return { ...current, body, bodyTemplates: current.bodyTemplates.map(item => item.id === current.activeBodyID ? { ...item, body } : item) }
                 })}>Beautify</button>
-                <button type="button" className={cn(btnSmall, '!min-h-[34px]')} data-testid="http-add-body-template" disabled={draft.bodyTemplates.length >= MAX_BODY_TEMPLATES} onClick={() => {
+                <button type="button" className={btn} data-testid="http-add-body-template" disabled={draft.bodyTemplates.length >= MAX_BODY_TEMPLATES} onClick={() => {
                   setDraft(addBodyTemplate(draft, newBodyTemplateID(), `Template ${draft.bodyTemplates.length + 1}`, draft.body))
                 }}>New</button>
-                <button type="button" className={cn(btnSmall, '!min-h-[34px]')} data-testid="http-delete-body-template" disabled={draft.bodyTemplates.length <= 1} onClick={() => {
+                <button type="button" className={btn} data-testid="http-delete-body-template" disabled={draft.bodyTemplates.length <= 1} onClick={() => {
                   setDraft(removeBodyTemplate(draft, draft.activeBodyID))
                 }}>Delete</button>
               </div>
@@ -1346,7 +1344,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
         <span className="flex size-[42px] items-center justify-center rounded-lg border border-green-border bg-green-soft text-green [&_svg]:h-5"><Folder /></span>
         <h2 id="http-folder-title" className="mt-[18px] mb-2 text-[18px]">{folderDraft.id ? 'Rename folder' : 'New folder'}</h2>
         <p className="m-0 text-[11px] leading-[1.6] text-muted">{folderDraft.parentID ? `Creates a folder inside ${folders.find(folder => folder.id === folderDraft.parentID)?.name ?? 'this folder'}.` : 'Groups collections on this page. Requests stay inside their collection.'}</p>
-        <label className="mt-3 flex flex-col gap-1.5 text-[9px] text-muted">Name<input className="h-9 rounded-md border border-line-strong bg-subtle px-2.5 text-strong focus:border-blue" autoFocus data-testid="http-folder-name" value={folderDraft.name} placeholder="Availability" onChange={event => setFolderDraft(current => current ? { ...current, name: event.target.value } : current)} required /></label>
+        <label className="mt-3 flex flex-col gap-1.5 text-[12px] text-muted">Name<input className="h-9 rounded-md border border-line-strong bg-subtle px-2.5 text-strong focus:border-blue" autoFocus data-testid="http-folder-name" value={folderDraft.name} placeholder="Availability" onChange={event => setFolderDraft(current => current ? { ...current, name: event.target.value } : current)} required /></label>
         <footer className="mt-[22px] flex justify-end gap-2">
           <button type="button" className={btn} onClick={() => setFolderDraft(null)}>Cancel</button>
           <button type="submit" className={btnPrimary} data-testid="http-folder-save" disabled={!folderDraft.name.trim()}>{folderDraft.id ? 'Rename' : 'Create'}</button>
@@ -1401,8 +1399,8 @@ export function StackHTTPPanel({ collections, stack, library, environment, api, 
     {!requests.length ? <p className="p-4 text-[11px] leading-[1.5] text-muted">No HTTP collections bound to this stack. Bind one from HTTP.</p> : <>
       <div className="overflow-hidden rounded-lg border border-line">
         {requests.map(item => <button key={item.id} type="button" className={cn('flex w-full cursor-pointer items-center gap-2.5 border-0 border-b border-line bg-transparent px-3 py-2.5 text-left text-inherit last:border-b-0', item.id === selected?.id && 'bg-selected')} data-testid={`stack-http-request-${item.id}`} onClick={() => setSelectedID(item.id)}>
-          <em className="min-w-[42px] rounded border border-blue-border bg-blue-soft px-[5px] py-[3px] text-center font-mono text-[8px] leading-normal text-blue-text not-italic">{item.method ?? 'GET'}</em>
-          <span className="grid min-w-0 gap-0.5"><strong className="truncate text-[12px]">{item.name}</strong><small className="text-[10px] text-muted">{item.collectionName}{item.last_result?.status ? ` · ${item.last_result.status}` : ''}</small></span>
+          <em className="min-w-[42px] rounded border border-blue-border bg-blue-soft px-[5px] py-[3px] text-center font-mono text-[11px] leading-normal text-blue-text not-italic">{item.method ?? 'GET'}</em>
+          <span className="grid min-w-0 gap-0.5"><strong className="truncate text-[12px]">{item.name}</strong><small className="text-[12px] text-muted">{item.collectionName}{item.last_result?.status ? ` · ${item.last_result.status}` : ''}</small></span>
         </button>)}
       </div>
       {selected && <HTTPResponsePane
