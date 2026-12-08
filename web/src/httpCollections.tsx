@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
-import { ChevronDown, ChevronsDownUp, ChevronsUpDown, Copy, Download, Folder, Globe2, GripVertical, Loader2, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Play, Plus, Trash2 } from 'lucide-react'
+import { ChevronDown, ChevronsDownUp, ChevronsUpDown, Copy, Download, Folder, Globe2, GripVertical, Loader2, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Play, Plus, Save, Trash2 } from 'lucide-react'
 import type { AgentShellApi } from './api/client'
 import { EnvPicker, setLibraryValue } from './environments'
 import { button, buttonPrimary, buttonSmall, cn, iconButton } from './ui'
@@ -13,11 +13,21 @@ const btnSmallPrimary = cn(btnSmall, buttonPrimary, primary)
 const iconBtn = cn(iconButton, press)
 const iconBtn28 = cn(iconBtn, '!size-7 !min-h-7 [&_svg]:!size-3.5')
 const spin = 'animate-[spin_0.8s_linear_infinite] motion-reduce:animate-none'
-const field = 'w-full rounded-md border border-line-strong bg-inset px-[9px] py-2 font-mono !text-[12px] !leading-[1.45] text-strong ![outline:0]'
+const field = 'w-full rounded-md border border-line-strong bg-inset px-[9px] py-2 font-mono !text-[13px] !leading-[1.45] text-strong ![outline:0]'
 const field34 = cn(field, 'h-[34px] min-h-[34px]')
-const editorLabel = 'grid gap-[5px] text-[10px] text-muted'
-const responsePre = 'm-0 overflow-visible font-mono text-[11px] leading-[1.55] wrap-anywhere whitespace-pre-wrap [word-break:break-word]'
-const pill = 'rounded-full border px-[7px] py-1 font-mono text-[9px] leading-none'
+const editorLabel = 'grid gap-[5px] text-[12px] text-muted'
+const modKey = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+'
+const collectionField = 'flex min-w-0 items-center gap-2 text-[12px] text-muted'
+const collectionSelect = 'h-8 w-[150px] max-w-full min-w-0 rounded-md border border-line bg-surface px-2 !text-[13px] text-strong'
+const methodTone: Record<string, string> = {
+  GET: 'text-green-strong',
+  POST: 'text-amber-text',
+  PUT: 'text-blue-text',
+  PATCH: 'text-purple-text',
+  DELETE: 'text-red-text',
+}
+const responsePre = 'm-0 overflow-visible font-mono text-[12.5px] leading-[1.55] wrap-anywhere whitespace-pre-wrap [word-break:break-word]'
+const pill = 'rounded-full border px-2 py-1 font-mono text-[11px] leading-none'
 const statusToneClass = {
   ok: 'border-green-border bg-green-soft text-green-strong',
   warn: 'border-amber-border bg-amber-soft text-amber-text',
@@ -217,7 +227,15 @@ function CurlStrip({ curl, testId, copied, onCopy }: { curl: string; testId: str
   </div>
 }
 
-export function HTTPResponsePane({ result, sending, pendingLabel, testId, empty, headerTestId, actions, curl }: {
+function formatBytes(size: number) {
+  if (size < 1024) return `${size} B`
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`
+  return `${(size / (1024 * 1024)).toFixed(1)} MB`
+}
+
+type ResponseTab = 'body' | 'headers' | 'log'
+
+export function HTTPResponsePane({ result, sending, pendingLabel, testId, empty, headerTestId, actions, curl, fill = false }: {
   result?: HTTPResult
   sending?: boolean
   pendingLabel?: string
@@ -226,17 +244,20 @@ export function HTTPResponsePane({ result, sending, pendingLabel, testId, empty,
   headerTestId?: string
   actions?: ReactNode
   curl?: string
+  // Sayfada kalan yüksekliği doldurur; yoksa yükseklik ekranın yarısıyla sınırlı.
+  fill?: boolean
 }) {
   const headers = Object.entries(result?.headers ?? {})
   const rawBody = result?.body ?? ''
   const [beautified, setBeautified] = useState(false)
+  const [tab, setTab] = useState<ResponseTab>('body')
   const formatted = rawBody ? formatHTTPBody(rawBody) : ''
   const body = rawBody ? (beautified ? beautifyHTTPBody(rawBody) : formatted) : ''
   const canBeautify = !!rawBody && beautifyHTTPBody(rawBody) !== body
   const tone = responseStatusTone(result?.status, result?.error)
   const [copied, setCopied] = useState<'request' | 'response' | 'body' | ''>('')
   const resultKey = `${result?.sent_at ?? ''}\n${result?.status ?? ''}\n${result?.error ?? ''}\n${rawBody}`
-  useEffect(() => { setCopied(''); setBeautified(false) }, [resultKey])
+  useEffect(() => { setCopied(''); setBeautified(false); setTab('body') }, [resultKey])
   useEffect(() => {
     if (!copied) return
     const timer = window.setTimeout(() => setCopied(''), 1400)
@@ -249,35 +270,44 @@ export function HTTPResponsePane({ result, sending, pendingLabel, testId, empty,
     void navigator.clipboard?.writeText(text).then(() => setCopied(kind)).catch(() => undefined)
   }
 
-  const copyBody = 'inline-flex cursor-pointer items-center gap-[5px] rounded-full border border-terminal-line bg-[color-mix(in_srgb,var(--terminal-surface)_88%,#000)] px-[9px] py-[5px] font-mono text-[9px] leading-none tracking-[.04em] text-terminal-muted hover:border-green-border hover:text-terminal-text focus-visible:!border-green-border focus-visible:!text-terminal-text focus-visible:!outline-2 focus-visible:!outline-offset-2 focus-visible:!outline-green disabled:!cursor-default disabled:opacity-[.45] disabled:hover:border-terminal-line disabled:hover:text-terminal-muted [&_svg]:size-[11px]'
-  return <section className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-line bg-terminal p-0" data-testid={testId} aria-busy={sending || undefined}>
+  const tabs: { id: ResponseTab; label: string; count?: number }[] = [
+    { id: 'body', label: 'Body' },
+    { id: 'headers', label: 'Headers', count: headers.length },
+    ...(result?.script_log ? [{ id: 'log' as const, label: 'Script log' }] : []),
+  ]
+  const copyBody = 'inline-flex cursor-pointer items-center gap-[5px] rounded-full border border-terminal-line bg-[color-mix(in_srgb,var(--terminal-surface)_88%,#000)] px-[9px] py-[5px] font-mono text-[11px] leading-none tracking-[.04em] text-terminal-muted hover:border-green-border hover:text-terminal-text focus-visible:!border-green-border focus-visible:!text-terminal-text focus-visible:!outline-2 focus-visible:!outline-offset-2 focus-visible:!outline-green disabled:!cursor-default disabled:opacity-[.45] disabled:hover:border-terminal-line disabled:hover:text-terminal-muted [&_svg]:size-[11px]'
+  return <section className={cn('flex min-w-0 flex-col overflow-hidden rounded-lg border border-line bg-terminal p-0', fill && 'min-h-0 flex-1')} data-testid={testId} aria-busy={sending || undefined}>
     {curl ? <CurlStrip curl={curl} testId={testId} copied={copied === 'request'} onCopy={() => copy('request', curl)} /> : null}
     <header className="flex min-h-11 min-w-0 items-center gap-2.5 border-b border-line bg-linear-to-b from-raised to-surface px-3 py-[7px] max-[880px]:flex-wrap max-[880px]:items-start">
-      <span className="flex gap-[5px]" aria-hidden="true"><i className="size-2 rounded-full bg-terminal-red" /><i className="size-2 rounded-full bg-terminal-yellow" /><i className="size-2 rounded-full bg-terminal-green" /></span>
       <div className="grid min-w-0 flex-1 gap-0.5">
-        <strong className="text-[11px]">Response</strong>
-        <small className="truncate font-mono text-[10px] leading-[1.3] text-faint" title={sending ? pendingLabel || undefined : summary || undefined}>{sending ? (pendingLabel || 'Sending…') : (summary || 'idle')}</small>
+        <strong className="text-[13px]">Response</strong>
+        <small className="truncate font-mono text-[11px] leading-[1.3] text-faint" title={sending ? pendingLabel || undefined : summary || undefined}>{sending ? (pendingLabel || 'Sending…') : (summary || 'idle')}</small>
       </div>
-      {sending ? <div className="flex flex-[0_1_auto] flex-wrap items-center justify-end gap-1.5 max-[880px]:w-full"><span className={cn(pill, statusToneClass.sending)}>Sending</span></div> : result ? <div className="flex flex-[0_1_auto] flex-wrap items-center justify-end gap-1.5 max-[880px]:w-full">
+      {sending ? <div className="flex flex-[0_1_auto] flex-wrap items-center justify-end gap-1.5 max-[880px]:w-full"><span className={cn(pill, statusToneClass.sending)}>Sending</span></div> : result ? <div className="flex flex-[0_1_auto] flex-wrap items-center justify-end gap-1.5 max-[880px]:w-full" data-testid={`${testId}-meta`}>
         <span className={cn(pill, statusToneClass[tone])}>{result.status || 'error'}</span>
+        {result.duration_ms ? <span className={cn(pill, 'border-line bg-inset text-muted')}>{result.duration_ms} ms</span> : null}
+        {rawBody ? <span className={cn(pill, 'border-line bg-inset text-muted')}>{formatBytes(new TextEncoder().encode(rawBody).length)}</span> : null}
         {result.environment ? <span className={cn(pill, 'border-line bg-inset text-muted')}>{result.environment}</span> : null}
-        {result.duration_ms ? <span className={cn(pill, 'border-line bg-inset text-muted')}>{result.duration_ms}ms</span> : null}
       </div> : null}
       <div className="flex shrink-0 items-center gap-1.5 max-[880px]:w-full max-[880px]:justify-end">
         {dump && !sending ? <button type="button" className={btnSmall} data-testid={`${testId}-copy-response`} onClick={() => copy('response', dump)}>{copied === 'response' ? 'Copied' : 'Copy response'}</button> : null}
         {actions}
       </div>
     </header>
-    <div className="http-response-screen grid max-h-[min(52vh,520px)] min-h-[168px] min-w-0 grid-cols-[minmax(0,1fr)] gap-3 overflow-auto bg-[radial-gradient(circle_at_50%_0,var(--terminal-surface)_0,var(--terminal-bg)_58%)] px-4 py-3.5 text-terminal-text">
+    {result && !sending ? <div className="flex items-center gap-1 border-b border-line bg-surface px-2" role="tablist" aria-label="Response">
+      {tabs.map(item => <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} data-testid={`${testId}-tab-${item.id}`} className={cn('-mb-px cursor-pointer border-0 border-b-2 border-solid bg-transparent px-2.5 py-2 text-[13px] leading-none text-muted hover:text-strong', tab === item.id ? '!border-b-green font-medium text-strong' : '!border-b-transparent')} onClick={() => setTab(item.id)}>{item.label}{item.count ? <span className="ml-1.5 text-[11px] text-faint">{item.count}</span> : null}</button>)}
+    </div> : null}
+    <div className={cn('http-response-screen grid min-h-[168px] min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-3 overflow-auto bg-[radial-gradient(circle_at_50%_0,var(--terminal-surface)_0,var(--terminal-bg)_58%)] px-4 py-3.5 text-terminal-text', fill ? 'min-h-0 flex-1' : 'max-h-[min(52vh,520px)]')}>
       {sending ? <div className="flex min-h-[140px] flex-col items-center justify-center gap-2.5 text-center text-terminal-muted" data-testid={`${testId}-pending`}>
         <Loader2 className={cn('size-[18px]', spin)} aria-hidden="true" />
-        <p className="m-0 font-mono text-[12px] leading-[1.4] text-terminal-text">Waiting for response…</p>
-        {pendingLabel ? <small className="font-mono text-[10px] leading-[1.4]">{pendingLabel}</small> : null}
-      </div> : !result ? <p className="m-0 font-mono text-[11px] leading-[1.5] text-terminal-muted">{empty}</p> : <>
-        {result.script_log && <pre className={cn(responsePre, 'text-muted')} data-testid={`${testId}-script-log`}>{result.script_log}</pre>}
+        <p className="m-0 font-mono text-[13px] leading-[1.4] text-terminal-text">Waiting for response…</p>
+        {pendingLabel ? <small className="font-mono text-[11px] leading-[1.4]">{pendingLabel}</small> : null}
+      </div> : !result ? <p className="m-0 font-mono text-[12px] leading-[1.5] text-terminal-muted">{empty}</p> : <>
         {result.error && <pre className={cn(responsePre, 'text-terminal-red')}>{result.error}</pre>}
-        {!!headers.length && <dl className="m-0 mb-3 grid gap-[3px] border-b border-dashed border-terminal-line p-0 pb-3" data-testid={headerTestId}>{headers.map(([key, value]) => <div className="grid grid-cols-[minmax(80px,180px)_minmax(0,1fr)] gap-2 font-mono text-[11px] leading-[1.45]" key={key}><dt className="font-medium text-terminal-muted">{key}</dt><dd className="m-0 wrap-anywhere text-terminal-text">{value}</dd></div>)}</dl>}
-        {body && <div className="grid min-w-0 gap-2">
+        {tab === 'log' && <pre className={cn(responsePre, 'text-terminal-muted')} data-testid={`${testId}-script-log`}>{result.script_log}</pre>}
+        {tab === 'headers' && (headers.length ? <dl className="m-0 grid gap-1 p-0" data-testid={headerTestId}>{headers.map(([key, value]) => <div className="grid grid-cols-[minmax(80px,220px)_minmax(0,1fr)] gap-3 font-mono text-[12px] leading-[1.5]" key={key}><dt className="font-medium text-terminal-muted">{key}</dt><dd className="m-0 wrap-anywhere text-terminal-text">{value}</dd></div>)}</dl> : <p className="m-0 font-mono text-[12px] text-terminal-muted">No headers</p>)}
+        {tab === 'body' && !body && !result.error && <p className="m-0 font-mono text-[12px] text-terminal-muted">Empty body</p>}
+        {tab === 'body' && body && <div className="grid min-w-0 gap-2">
           <div className="sticky top-0 left-0 z-[1] flex w-max items-center justify-start gap-2 bg-terminal py-0.5">
             <button type="button" className={copyBody} data-testid={`${testId}-copy-body`} aria-label={copied === 'body' ? 'Copied response body' : 'Copy response body'} onClick={() => copy('body', body)}><Copy />{copied === 'body' ? 'Copied' : 'Copy body'}</button>
             <button type="button" className={copyBody} data-testid={`${testId}-beautify`} disabled={!canBeautify} onClick={() => setBeautified(true)}>Beautify</button>
@@ -307,7 +337,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
   const [drag, setDrag] = useState<DragGhost | null>(null)
   const [closedFolders, setClosedFolders] = useState<Record<string, boolean>>({})
   const [folderDraft, setFolderDraft] = useState<{ id?: string; name: string; parentID?: string } | null>(null)
-  const [editorTab, setEditorTab] = useState<'headers' | 'body' | 'scripts'>('body')
+  const [editorTab, setEditorTab] = useState<'headers' | 'body' | 'scripts' | 'settings'>('body')
   const [scriptsOpen, setScriptsOpen] = useState({ pre: true, post: true })
   const [library, setLibrary] = useState<EnvironmentLibrary>({ names: ['local', 'prod', 'stage', 'test'], keys: [], values: {} })
   const [draft, setDraft] = useState<HTTPRequestDraft>(() => draftFromRequest(emptyRequest('')))
@@ -439,6 +469,28 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
 
   const dirty = baselineRef.current ? isDraftDirty(baselineRef.current, draft) : false
   const saveLabel = saving ? 'Saving…' : dirty ? 'Unsaved' : 'Saved'
+  const headerCount = (() => {
+    try { return Object.keys(JSON.parse(draft.headers || '{}') as object).length } catch { return 0 }
+  })()
+  const editorTabs: { id: typeof editorTab; label: string; badge?: string | number }[] = [
+    { id: 'headers', label: 'Headers', badge: headerCount || undefined },
+    { id: 'body', label: 'Body' },
+    { id: 'scripts', label: 'Scripts', badge: draft.preScript.trim() || draft.postScript.trim() ? '●' : undefined },
+    { id: 'settings', label: 'Settings' },
+  ]
+
+  // ⌘/Ctrl+Enter gönderir, ⌘/Ctrl+S kaydeder; son render'daki fonksiyonlar ref'ten okunur.
+  const shortcutsRef = useRef({ send: () => {}, save: () => {} })
+  shortcutsRef.current = { send: () => { void send() }, save: () => { void persistDraft() } }
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey) return
+      if (event.key === 'Enter') { event.preventDefault(); shortcutsRef.current.send() }
+      if (event.key.toLowerCase() === 's') { event.preventDefault(); shortcutsRef.current.save() }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   useEffect(() => {
     const onLeave = (event: BeforeUnloadEvent) => {
@@ -1087,7 +1139,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
   const railHead = (isCollapsed: boolean) => cn('flex flex-nowrap items-center gap-2', isCollapsed ? 'justify-center px-1.5 py-2.5' : 'justify-between py-2.5 pr-2 pl-3')
   const oneColumn = 'max-[880px]:!grid-cols-1 @max-[880px]:!grid-cols-1'
   const railSplitter = 'relative z-20 hidden h-full min-h-full w-1.5 cursor-col-resize touch-none self-stretch border-0 bg-transparent p-0 before:absolute before:inset-y-0 before:-left-1 before:-right-3 before:content-[""] after:pointer-events-none after:absolute after:inset-y-0 after:left-0 after:w-px after:bg-line hover:before:bg-blue/30 focus-visible:before:bg-blue/30 min-[881px]:block'
-  return <section className={cn('grid min-h-[calc(100vh-120px)] min-w-0 gap-0 overflow-hidden rounded-[10px] border border-line bg-surface', collapsed.collections ? 'grid-cols-[44px_minmax(0,1fr)]' : 'grid-cols-[var(--http-collections)_6px_minmax(0,1fr)]', oneColumn)} style={{ ['--http-collections' as string]: `${railWidths.collections}px` }} data-testid="http-page">
+  return <section className={cn('grid min-h-[calc(100vh-120px)] min-w-0 min-[881px]:h-[calc(100vh-120px)] gap-0 overflow-hidden rounded-[10px] border border-line bg-surface', collapsed.collections ? 'grid-cols-[44px_minmax(0,1fr)]' : 'grid-cols-[var(--http-collections)_6px_minmax(0,1fr)]', oneColumn)} style={{ ['--http-collections' as string]: `${railWidths.collections}px` }} data-testid="http-page">
     <aside className={cn('http-rail', railPane(collapsed.collections), !collapsed.collections && 'min-[881px]:border-r-0')}>
       <div className={railHead(collapsed.collections)}>
         <button type="button" className={cn(iconBtn28, 'shrink-0')} data-testid="http-toggle-collections" aria-expanded={!collapsed.collections} aria-label={collapsed.collections ? 'Show collections' : 'Hide collections'} title={collapsed.collections ? 'Show collections' : 'Hide collections'} onClick={() => togglePanel('collections')}>
@@ -1108,27 +1160,19 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
       {!collapsed.collections && looseCollections.map(item => renderCollection(item))}
     </aside>
     {!collapsed.collections && <div role="separator" aria-orientation="vertical" aria-label="Resize collections" aria-valuemin={MIN_RAIL} aria-valuemax={MAX_RAIL} aria-valuenow={railWidths.collections} tabIndex={0} data-testid="resize-http-collections" title="Drag to resize" className={railSplitter} onPointerDown={event => resizeRail('collections', event)} onKeyDown={event => { if (event.key === 'ArrowLeft') nudgeRail('collections', -16); if (event.key === 'ArrowRight') nudgeRail('collections', 16) }} />}
-    {!collection ? <div className="grid place-content-center gap-2 p-4 text-center text-[11px] leading-[1.5] text-muted"><strong>HTTP collections</strong><span>Saved API requests, separate from Tests. Assign a workspace to keep a collection in that Project; a stack bind is optional.</span></div> : <div className="flex min-w-0 flex-col">
-      <header className="flex min-w-0 flex-wrap items-start justify-between gap-3 border-b border-line px-4 py-3.5">
-        <div className="min-w-0 flex-[1_1_220px]">
-          <input className="mb-2 w-[min(420px,100%)] rounded-md border border-transparent bg-transparent px-1.5 py-1 !text-[16px] !leading-[1.3] text-strong hover:border-line-strong focus:border-line-strong" aria-label="Collection name" data-testid="http-collection-name" value={collectionName} onChange={event => setCollectionName(event.target.value)} onBlur={saveCollectionName} />
-          <div className="flex flex-wrap items-end gap-2">
-            <label className="grid w-[180px] max-w-full min-w-0 shrink-0 gap-1.5 text-[9px] font-bold tracking-[.08em] text-muted uppercase">Workspace<select className="h-[34px] w-full min-w-0 rounded-lg border border-line bg-surface px-2.5 !font-medium !text-[11px] !leading-[1.2] tracking-normal text-strong normal-case" aria-label="Collection workspace" data-testid="http-collection-workspace" value={collection.project_id ?? ''} onChange={event => saveCollectionWorkspace(event.target.value)}><option value="">All Workspaces</option>{workspaceProjects.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-            <label className="grid w-[180px] max-w-full min-w-0 shrink-0 gap-1.5 text-[9px] font-bold tracking-[.08em] text-muted uppercase">Stack<select className="h-[34px] w-full min-w-0 rounded-lg border border-line bg-surface px-2.5 !font-medium !text-[11px] !leading-[1.2] tracking-normal text-strong normal-case" aria-label="Bound stack" data-testid="http-collection-stack" value={collection.stack_id ?? ''} onChange={event => saveCollectionBind(event.target.value)}><option value="">No stack</option>{workspaceStacks.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-            {stack ? <button type="button" className={cn(btnSmall, 'mb-px')} data-testid="http-open-stack" onClick={() => openStack(stack)}>Open stack</button> : null}
-            {request ? <>
-              <button type="button" className={cn(btnSmall, 'mb-px', importOpen && primary)} data-testid="import-curl" aria-pressed={importOpen} title={importOpen ? 'Hide curl' : 'Show curl'} onClick={() => setImportOpen(open => !open)}>curl</button>
-              <button type="button" className={cn(btnSmall, 'mb-px')} data-testid="delete-http-request" onClick={removeRequest}><Trash2 /> Delete request</button>
-            </> : null}
-          </div>
-        </div>
-        <div className="flex flex-[0_1_auto] flex-wrap items-center gap-2 [&_.env-picker]:!w-auto [&_.env-picker]:min-w-0 [&_.env-picker-button]:!ml-0 [&_.env-picker-button]:!min-h-[31px]">
+    {!collection ? <div className="grid place-content-center gap-2 p-4 text-center text-[13px] leading-[1.5] text-muted"><strong>HTTP collections</strong><span>Saved API requests, separate from Tests. Assign a workspace to keep a collection in that Project; a stack bind is optional.</span></div> : <div className="flex min-h-0 min-w-0 flex-col">
+      <header className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-line px-4 py-2.5">
+        <input className="w-[min(260px,100%)] min-w-0 rounded-md border border-transparent bg-transparent px-1.5 py-1 !text-[15px] !leading-[1.3] font-semibold text-strong hover:border-line-strong focus:border-line-strong" aria-label="Collection name" data-testid="http-collection-name" value={collectionName} onChange={event => setCollectionName(event.target.value)} onBlur={saveCollectionName} />
+        <label className={collectionField}><span>Workspace</span><select className={collectionSelect} aria-label="Collection workspace" data-testid="http-collection-workspace" value={collection.project_id ?? ''} onChange={event => saveCollectionWorkspace(event.target.value)}><option value="">All Workspaces</option>{workspaceProjects.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        <label className={collectionField}><span>Stack</span><select className={collectionSelect} aria-label="Bound stack" data-testid="http-collection-stack" value={collection.stack_id ?? ''} onChange={event => saveCollectionBind(event.target.value)}><option value="">No stack</option>{workspaceStacks.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        {stack ? <button type="button" className={btnSmall} data-testid="http-open-stack" onClick={() => openStack(stack)}>Open stack</button> : null}
+        <div className="ml-auto flex flex-wrap items-center gap-1.5 [&_.env-picker]:!w-auto [&_.env-picker]:min-w-0 [&_.env-picker-button]:!ml-0 [&_.env-picker-button]:!min-h-[31px]">
           <EnvPicker compact names={envNames} value={httpEnv} testId="http-collection-environment" ariaLabel={stack ? 'Stack environment' : 'Collection environment'} onChange={saveEnvironment} />
-          <button type="button" className={btnSmall} data-testid="export-http-collection" onClick={() => { void exportCollection() }}><Download /> Export</button>
-          <button type="button" className={btnSmall} data-testid="delete-http-collection" onClick={removeCollection}><Trash2 /> Delete</button>
+          <button type="button" className={btnSmall} data-testid="export-http-collection" title="Export collection" onClick={() => { void exportCollection() }}><Download /> Export</button>
+          <button type="button" className={cn(btnSmall, '!px-2')} data-testid="delete-http-collection" aria-label="Delete collection" title="Delete collection" onClick={removeCollection}><Trash2 /></button>
         </div>
       </header>
-      {error && <div className="bg-red-soft px-4 py-2 text-[11px] text-red-text" role="alert">{error}</div>}
+      {error && <div className="bg-red-soft px-4 py-2 text-[13px] text-red-text" role="alert">{error}</div>}
       <div className={cn('grid min-h-0 min-w-0 flex-1', collapsed.requests ? 'grid-cols-[44px_minmax(0,1fr)]' : 'grid-cols-[var(--http-requests)_6px_minmax(0,1fr)]', oneColumn)} style={{ ['--http-requests' as string]: `${railWidths.requests}px` }}>
         <div className={cn('http-requests', railPane(collapsed.requests), !collapsed.requests && 'min-[881px]:border-r-0')}>
           <div className={railHead(collapsed.requests)}>
@@ -1145,20 +1189,30 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
               { id: 'duplicate', label: 'Duplicate', onSelect: () => { void duplicateRequest(item) } },
               { id: 'delete', label: 'Delete', onSelect: () => { void removeRequestItem(item) } },
             ]} />}>
-              <em className="mt-[3px] min-w-12 shrink-0 rounded border border-blue-border bg-blue-soft px-1.5 py-1 text-center font-mono text-[9px] leading-none text-blue-text">{item.method ?? 'GET'}</em><span className="line-clamp-2 min-w-0 text-[13px] leading-[1.4] whitespace-normal">{title}</span>
+              <em className={cn('mt-[2px] w-12 shrink-0 text-left font-mono text-[11px] leading-[1.4] font-semibold not-italic', methodTone[item.method ?? 'GET'] ?? 'text-muted')}>{item.method ?? 'GET'}</em><span className="line-clamp-2 min-w-0 text-[13px] leading-[1.4] whitespace-normal">{title}</span>
             </SortableRow>
           })}
         </div>
         {!collapsed.requests && <div role="separator" aria-orientation="vertical" aria-label="Resize requests" aria-valuemin={MIN_RAIL} aria-valuemax={MAX_RAIL} aria-valuenow={railWidths.requests} tabIndex={0} data-testid="resize-http-requests" title="Drag to resize" className={railSplitter} onPointerDown={event => resizeRail('requests', event)} onKeyDown={event => { if (event.key === 'ArrowLeft') nudgeRail('requests', -16); if (event.key === 'ArrowRight') nudgeRail('requests', 16) }} />}
-        {request ? <div className="grid content-start gap-2.5 px-4 pt-3.5 pb-5">
-          <input className="m-0 w-[min(420px,100%)] rounded-md border border-transparent bg-transparent px-1.5 py-1 !text-[16px] !leading-[1.3] text-strong ![outline:0] hover:border-line-strong focus:border-line-strong" aria-label="Request name" data-testid="http-request-name" value={draft.name} onChange={event => setDraft(current => ({ ...current, name: event.target.value }))} onBlur={() => { void saveRequestName() }} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur() } }} />
-          <div className={cn('grid grid-cols-[96px_minmax(0,1fr)_auto] gap-2', 'max-[880px]:grid-cols-[96px_minmax(0,1fr)] @max-[880px]:grid-cols-[96px_minmax(0,1fr)]')}>
-            <select className={field} aria-label="HTTP method" value={draft.method} onChange={event => setDraft(current => ({ ...current, method: event.target.value as HTTPRequestDraft['method'] }))}>{methods.map(method => <option key={method}>{method}</option>)}</select>
-            <TemplateField ariaLabel="Request URL" testId="http-request-url" value={draft.url} vars={resolved.vars} envName={httpEnv} onDefineVar={saveVar} onChange={url => setDraft(current => ({ ...current, url }))} />
-            <div className="flex shrink-0 items-center gap-2 max-[880px]:col-span-full max-[880px]:justify-end @max-[880px]:col-span-full @max-[880px]:justify-end">
-              <button type="button" className={btnPrimary} data-testid="send-http-request" onClick={send} disabled={sending || busy === request.id || !accepting}>{sending ? <Loader2 className={spin} /> : <Play />} {sending ? 'Sending…' : 'Send'}</button>
+        {request ? <div className="flex min-h-0 min-w-0 flex-col gap-3 px-4 pt-3 pb-4">
+          <div className="flex min-w-0 shrink-0 flex-col gap-2.5 min-[881px]:max-h-[55%] min-[881px]:overflow-auto [&>*]:shrink-0">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <input className="m-0 w-[min(360px,100%)] min-w-0 rounded-md border border-transparent bg-transparent px-1.5 py-1 !text-[15px] !leading-[1.3] font-semibold text-strong ![outline:0] hover:border-line-strong focus:border-line-strong" aria-label="Request name" data-testid="http-request-name" value={draft.name} onChange={event => setDraft(current => ({ ...current, name: event.target.value }))} onBlur={() => { void saveRequestName() }} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur() } }} />
+            <span className={cn('inline-flex items-center gap-1.5 text-[12px]', saving ? 'text-muted' : dirty ? 'text-amber-text' : 'text-faint')}><i className={cn('size-[7px] rounded-full', saving ? 'bg-muted' : dirty ? 'bg-amber' : 'bg-green')} aria-hidden="true" /><span data-testid="http-save-state">{saveLabel}</span></span>
+            <div className="ml-auto flex items-center gap-1.5">
+              <button type="button" className={cn(btnSmall, importOpen && primary)} data-testid="import-curl" aria-pressed={importOpen} title={importOpen ? 'Hide curl' : 'Edit as curl or import a curl command'} onClick={() => setImportOpen(open => !open)}>curl</button>
+              <button type="button" className={cn(btnSmall, '!px-2')} data-testid="delete-http-request" aria-label="Delete request" title="Delete request" onClick={removeRequest}><Trash2 /></button>
             </div>
           </div>
+          <div className={cn('grid grid-cols-[104px_minmax(0,1fr)_auto] gap-2', 'max-[880px]:grid-cols-[104px_minmax(0,1fr)] @max-[880px]:grid-cols-[104px_minmax(0,1fr)]')}>
+            <select className={cn(field, 'font-semibold', methodTone[draft.method])} aria-label="HTTP method" value={draft.method} onChange={event => setDraft(current => ({ ...current, method: event.target.value as HTTPRequestDraft['method'] }))}>{methods.map(method => <option key={method}>{method}</option>)}</select>
+            <TemplateField ariaLabel="Request URL" testId="http-request-url" value={draft.url} vars={resolved.vars} envName={httpEnv} onDefineVar={saveVar} onChange={url => setDraft(current => ({ ...current, url }))} />
+            <div className="flex shrink-0 items-center gap-2 max-[880px]:col-span-full max-[880px]:justify-end @max-[880px]:col-span-full @max-[880px]:justify-end">
+              <button type="button" className={btnPrimary} data-testid="send-http-request" title={`Send (${modKey}Enter)`} onClick={send} disabled={sending || busy === request.id || !accepting}>{sending ? <Loader2 className={spin} /> : <Play />} {sending ? 'Sending…' : 'Send'}<kbd className="font-sans text-[11px] opacity-60">{modKey}↵</kbd></button>
+              <button type="button" className={btn} data-testid="http-save-request" title={`Save (${modKey}S)`} disabled={!dirty || saving} onClick={() => { void persistDraft() }}><Save /> Save<kbd className="font-sans text-[11px] opacity-60">{modKey}S</kbd></button>
+            </div>
+          </div>
+          <p className="m-0 overflow-hidden font-mono text-[12px] leading-[1.4] text-ellipsis whitespace-nowrap text-muted" data-testid="http-url-preview" title={resolved.preview}>{resolved.preview}</p>
           {importOpen && <div className="grid gap-2 rounded-lg border border-line bg-inset p-2.5">
             <label className={editorLabel}>curl for this request<TemplateField multiline minHeight={90} ariaLabel="curl for this request" testId="curl-preview" value={requestCurl} vars={resolved.vars} envName={httpEnv} onDefineVar={saveVar} onFocus={() => { curlFocusedRef.current = true }} onChange={value => {
               setRequestCurl(value)
@@ -1176,16 +1230,12 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
             <label className={editorLabel}>Import another request<TemplateField multiline minHeight={90} ariaLabel="curl command" testId="curl-input" value={curl} vars={resolved.vars} envName={httpEnv} onDefineVar={saveVar} placeholder="Paste a curl command to add a new request" onChange={setCurl} /></label>
             <button type="button" className={btnSmallPrimary} data-testid="import-curl-submit" onClick={importCurl} disabled={!curl.trim()}>Import</button>
           </div>}
-          <div className="grid items-end gap-2 grid-cols-[140px]">
-            <label className={editorLabel}>Timeout ms<input className={field34} aria-label="Request timeout" data-testid="http-request-timeout" inputMode="numeric" value={draft.timeout} onChange={event => setDraft(current => ({ ...current, timeout: event.target.value }))} /></label>
+          <div className="flex items-center gap-1 border-b border-line" role="tablist" aria-label="Request editor">
+            {editorTabs.map(item => <button key={item.id} type="button" role="tab" aria-selected={editorTab === item.id} data-testid={`http-tab-${item.id}`} className={cn('-mb-px cursor-pointer border-0 border-b-2 border-solid bg-transparent px-2.5 py-2 text-[13px] leading-none text-muted hover:text-strong', editorTab === item.id ? '!border-b-green font-medium text-strong' : '!border-b-transparent')} onClick={() => setEditorTab(item.id)}>{item.label}{item.badge ? <span className="ml-1.5 text-[11px] text-faint">{item.badge}</span> : null}</button>)}
           </div>
-          <p className="m-0 overflow-hidden font-mono text-[11px] leading-[1.4] text-ellipsis whitespace-nowrap text-muted" data-testid="http-url-preview">{resolved.preview}</p>
-          <fieldset className="m-0 h-fit w-fit self-start rounded-md border border-line px-1.5 pt-1 pb-1.5">
-            <legend className="px-1 text-[9px] font-bold tracking-[.08em] text-muted uppercase">Editor</legend>
-            <div className="flex items-center gap-0.5" role="tablist" aria-label="Request editor">
-              {([['headers', 'Headers'], ['body', 'Body'], ['scripts', 'Scripts']] as const).map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={editorTab === id} data-testid={`http-tab-${id}`} className={cn('min-h-0 cursor-pointer rounded border-0 bg-transparent px-[7px] py-[3px] text-[11px] leading-none font-medium text-muted', editorTab === id && 'bg-inset text-strong')} onClick={() => setEditorTab(id)}>{label}</button>)}
-            </div>
-          </fieldset>
+          {editorTab === 'settings' && <div className="grid items-end gap-2 grid-cols-[160px]">
+            <label className={editorLabel}>Timeout (ms)<input className={field34} aria-label="Request timeout" data-testid="http-request-timeout" inputMode="numeric" value={draft.timeout} onChange={event => setDraft(current => ({ ...current, timeout: event.target.value }))} /></label>
+          </div>}
           {editorTab === 'headers' && <HeaderEditor value={draft.headers} vars={resolved.vars} envName={httpEnv} onDefineVar={saveVar} onChange={headers => setDraft(current => ({ ...current, headers }))} />}
           {editorTab === 'scripts' && <div className="grid gap-2">
             <section className="overflow-hidden rounded-lg border border-line">
@@ -1203,7 +1253,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
               {scriptsOpen.post && <textarea className="min-h-[140px] w-full resize-y border-t border-line bg-inset px-[9px] py-2 font-mono !text-[12px] !leading-[1.45] text-strong ![outline:0]" aria-label="Post-response script" data-testid="http-post-script" spellCheck={false} placeholder={'package hook\n\nfunc Post(req *Request, res *Response) error {\n\treturn nil\n}'} value={draft.postScript} onChange={event => setDraft(current => ({ ...current, postScript: event.target.value }))} />}
             </section>
           </div>}
-          {editorTab === 'body' && <div className="grid gap-2 rounded-lg border border-line bg-subtle p-2.5">
+          {editorTab === 'body' && <div className="grid gap-2">
             <div className="grid items-end gap-2 grid-cols-[minmax(120px,1fr)_minmax(120px,1fr)_auto] max-[880px]:grid-cols-1 @max-[880px]:grid-cols-1">
               <label className={editorLabel}>Saved body
                 <select className={field34} aria-label="Saved body" data-testid="http-body-template" value={draft.activeBodyID} onChange={event => {
@@ -1223,7 +1273,6 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
                 }} />
               </label>
               <div className="flex flex-wrap gap-1.5">
-                <button type="button" className={cn(btnSmallPrimary, '!min-h-[34px]')} data-testid="http-save-body" disabled={!dirty || saving} onClick={() => void persistDraft()}>Save</button>
                 <button type="button" className={cn(btnSmall, '!min-h-[34px]')} data-testid="http-beautify-body" disabled={beautifyHTTPBody(draft.body) === draft.body} onClick={() => setDraft(current => {
                   const body = beautifyHTTPBody(current.body)
                   return { ...current, body, bodyTemplates: current.bodyTemplates.map(item => item.id === current.activeBodyID ? { ...item, body } : item) }
@@ -1236,18 +1285,15 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
                 }}>Delete</button>
               </div>
             </div>
-            <p className="m-0 flex flex-wrap gap-x-3 gap-y-2 text-[11px] leading-[1.45] text-muted">
-              <span className={cn('text-[10px] font-bold tracking-[.06em] uppercase', saving ? 'text-muted' : dirty ? 'text-amber-text' : 'text-green-strong')} data-testid="http-save-state">{saveLabel}</span>
-              Send uses this body without saving it. Save writes the template. New copies it as a draft. Delete drops it. Refresh warns, then discards.
-            </p>
-            <label className={editorLabel}>Body<TemplateField multiline minHeight={72} ariaLabel="Request body" value={draft.body} vars={resolved.vars} envName={httpEnv} onDefineVar={saveVar} onChange={body => setDraft(current => ({
+            <label className={editorLabel} title="Send uses this body without saving it. Save writes the selected template.">Body<TemplateField multiline minHeight={140} ariaLabel="Request body" value={draft.body} vars={resolved.vars} envName={httpEnv} onDefineVar={saveVar} onChange={body => setDraft(current => ({
               ...current,
               body,
               bodyTemplates: current.bodyTemplates.map(item => item.id === current.activeBodyID ? { ...item, body } : item),
             }))} /></label>
           </div>}
-          <HTTPResponsePane testId="http-response" headerTestId="http-response-headers" result={request.last_result} sending={sending} pendingLabel={`${draft.method} ${resolved.preview || draft.url}`.trim()} empty="Send to capture the last result here. This is not a process Run." curl={paneCurl} />
-        </div> : <div className="grid place-content-center gap-2 p-4 text-center text-[11px] leading-[1.5] text-muted"><strong>No requests</strong><span>Add a request or import curl.</span></div>}
+          </div>
+          <HTTPResponsePane fill testId="http-response" headerTestId="http-response-headers" result={request.last_result} sending={sending} pendingLabel={`${draft.method} ${resolved.preview || draft.url}`.trim()} empty={`Press Send (${modKey}Enter) to see the response here.`} curl={paneCurl} />
+        </div> : <div className="grid place-content-center gap-2 p-4 text-center text-[13px] leading-[1.5] text-muted"><strong>No requests</strong><span>Add a request or import curl.</span></div>}
       </div>
     </div>}
     {drag && <div className="pointer-events-none fixed top-0 left-0 z-40 max-w-[240px] translate-x-[14px] translate-y-4 overflow-hidden rounded-lg border border-line-strong bg-surface px-3 py-2 text-[13px] text-ellipsis whitespace-nowrap shadow-[0_10px_28px_rgba(0,0,0,.18)]" style={{ left: drag.x, top: drag.y }}>{drag.title}</div>}
