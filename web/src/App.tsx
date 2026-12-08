@@ -397,14 +397,15 @@ function PageLoading() {
   </div>
 }
 
-function SummaryCards({ snapshot }: { snapshot: Snapshot }) {
-  const cards = [
-    ['Running', snapshot.summary.running, 'Active processes', 'green'],
-    ['Listening Ports', snapshot.summary.ports, 'Open on localhost', 'blue'],
-    ['Failed', snapshot.summary.failed, 'Last 24 hours', snapshot.summary.failed ? 'red' : 'gray'],
-    ['Commands', snapshot.summary.commands, 'Today', 'gray'],
+function SummaryCards({ snapshot, navigate }: { snapshot: Snapshot; navigate: (page: Page) => void }) {
+  // Kartlar ilgili sayfaya götürür; sayı ve başlık tek satırda durur, pano dikeyde yer kazanır.
+  const cards: [string, number, string, string, Page][] = [
+    ['Running', snapshot.summary.running, 'Active processes', 'green', 'runs'],
+    ['Listening Ports', snapshot.summary.ports, 'Open on localhost', 'blue', 'ports'],
+    ['Failed', snapshot.summary.failed, 'Last 24 hours', snapshot.summary.failed ? 'red' : 'gray', 'history'],
+    ['Commands', snapshot.summary.commands, 'Today', 'gray', 'history'],
   ]
-  return <div className="mb-[18px] grid grid-cols-4 gap-3 max-[880px]:grid-cols-2 max-[620px]:gap-2">{cards.map(([label, value, caption, tone]) => <article className={cn(cardSurface, 'min-h-[104px] px-[18px] py-4 max-[620px]:min-h-[90px] max-[620px]:p-3')} key={label as string}><strong className={cn('mb-1 block font-mono text-2xl font-semibold max-[620px]:text-[20px]', summaryTone(tone as string))}>{value}</strong><h3 className="mt-0 mb-1.5 text-[13px]">{label}</h3><p className="m-0 text-[11px] text-muted">{caption}</p></article>)}</div>
+  return <div className="mb-4 grid grid-cols-4 gap-3 max-[880px]:grid-cols-2 max-[620px]:gap-2">{cards.map(([label, value, caption, tone, target]) => <button type="button" key={label} className={cn(cardSurface, 'flex min-h-16 cursor-pointer items-center gap-3.5 px-4 py-3 text-left text-inherit hover:border-line-strong')} onClick={() => navigate(target)}><strong className={cn('min-w-[2ch] font-mono text-[22px] leading-none font-semibold', summaryTone(tone))}>{value}</strong><span className="min-w-0"><span className="block text-[13px] font-medium text-strong">{label}</span><span className="block truncate text-[11px] text-muted">{caption}</span></span></button>)}</div>
 }
 
 function PortAction({ port }: { port: Listener }) {
@@ -443,6 +444,21 @@ function HistoryTable({ runs, onSelect, onRunAgain, onPromote, full = false, acc
 	})}</tbody></table></div>
 }
 
+// Pano için tek satırlık komut listesi; çıktı ve ayrıntı satıra tıklayınca açılan run panelinde.
+// Tam tablo History sayfasında kalır.
+function RecentRunsList({ runs, onSelect, onPromote, limit = 6 }: { runs: Run[]; onSelect: (r: Run, tab?: DetailTab) => void; onPromote?: (r: Run) => void; limit?: number }) {
+  const shown = runs.slice(0, limit)
+  if (!shown.length) return <p className="m-0 border-t border-line px-[15px] py-3 text-[12px] text-muted">No commands yet.</p>
+  return <ul className="m-0 list-none border-t border-line p-0">{shown.map(run => <li key={run.id} className="grid min-h-10 grid-cols-[88px_8px_minmax(0,1fr)_56px_auto_28px] items-center gap-3 border-b border-line px-[15px] last:border-b-0 hover:bg-hover max-[620px]:grid-cols-[8px_minmax(0,1fr)_28px] max-[620px]:[&>.optional]:hidden" data-testid={`recent-run-${run.id}`}>
+    <span className="optional font-mono text-[12px] text-muted">{time(run.started_at)}</span>
+    <i className={cn('block size-2 rounded-full', runDot(run.status))} title={run.status} />
+    <button type="button" className="command-link min-w-0 cursor-pointer border-0 bg-transparent p-0 text-left text-inherit" data-testid={`history-command-${run.id}`} title={run.command} onClick={() => onSelect(run, 'Logs')}><strong className="block truncate font-mono text-[12px] font-normal text-strong">{run.command}</strong></button>
+    <span className="optional text-right text-[12px] text-muted">{duration(run.started_at, run.ended_at)}</span>
+    <span className={cn('optional rounded border border-line bg-chip px-[5px] py-[2px] text-[11px] whitespace-nowrap', sourceTone(run.source))}>{run.source ?? 'User'}</span>
+    {run.command_definition_id ? <span className="flex justify-center text-green [&_svg]:size-3.5" title="Saved as a launcher"><Check /></span> : <button type="button" className={cn(iconButtonGhost, '!size-7')} data-testid={`history-promote-${run.id}`} aria-label={`Save ${run.command} as a launcher`} title="Save launcher" onClick={() => onPromote?.(run)}><BookmarkPlus /></button>}
+  </li>)}</ul>
+}
+
 function PortsTable({ ports, full = false }: { ports: Listener[]; full?: boolean }) {
   const shown = full ? ports : ports.slice(0, 5)
   return <div className="overflow-x-auto [&_table]:w-full [&_table]:min-w-[560px] [&_table]:border-collapse [&_th]:h-9 [&_th]:border-t [&_th]:border-line [&_th]:bg-table [&_th]:px-3 [&_th]:text-left [&_th]:text-[12px] [&_th]:font-medium [&_th]:whitespace-nowrap [&_th]:text-muted [&_td]:h-11 [&_td]:border-t [&_td]:border-line [&_td]:px-3 [&_td]:text-[13px] [&_td]:whitespace-nowrap [&_td]:text-secondary [&_td_strong]:font-medium [&_td_strong]:text-strong [&_tbody_tr]:cursor-pointer [&_tbody_tr:hover]:bg-hover"><table><thead><tr><th>Port</th><th>Service</th><th>Run</th><th>PID</th><th>Status</th><th /></tr></thead><tbody>{shown.map((port, index) => <tr key={`${port.port}-${index}`}><td><strong>{port.port}</strong></td><td>{port.name ?? port.protocol ?? 'Unknown'}</td><td>{port.run_label ?? '—'}</td><td>{port.pid || '—'}</td><td><Status value={port.status ?? 'listening'} />{port.attribution === 'external' && <small className="mt-1 block text-[11px] text-faint">External transition · {port.confidence ?? 'inferred'} confidence</small>}</td><td><PortAction port={port} /></td></tr>)}</tbody></table></div>
@@ -452,7 +468,7 @@ function Panel({ title, action, children, className = '' }: { title: string; act
   return <section className={cn('mb-4 overflow-hidden rounded-[7px] border border-line bg-glass shadow-card', className)}><header className="flex min-h-11 items-center justify-between px-[15px]"><h2 className="m-0 text-[13px]">{title}</h2>{action}</header>{children}</section>
 }
 
-const QUICK_LAUNCH_PREVIEW = 5
+const QUICK_LAUNCH_PREVIEW = 6
 
 function QuickLaunchPanel({ data, busy, accepting, commandAction, stackAction, openCommand, openStack, manage }: { data: Snapshot; busy: string; accepting: boolean; commandAction: (command: SavedCommand, action: 'start' | 'stop' | 'restart') => void; stackAction: (stack: Stack, action: 'start' | 'stop' | 'restart') => void; openCommand: (command: SavedCommand) => void; openStack: (stack: Stack) => void; manage: () => void }) {
   const commands = data.commands.filter(command => command.favorite)
@@ -478,18 +494,20 @@ function QuickLaunchPanel({ data, busy, accepting, commandAction, stackAction, o
     return Number(rightActive) - Number(leftActive)
   })
   const preview = favorites.slice(0, QUICK_LAUNCH_PREVIEW)
-  const hidden = Math.max(0, favorites.length - preview.length)
-  const allFavoritesButton = (testId: string) => <button type="button" className={textButton} data-testid={testId} onClick={manage}>All favorites{favorites.length ? ` (${favorites.length})` : ''} <ChevronRight /></button>
-  const launchCard = 'grid min-h-[106px] grid-cols-[minmax(0,1fr)_auto] overflow-hidden rounded-[7px] border border-line bg-[linear-gradient(145deg,var(--surface-gradient-a),var(--surface-gradient-b))] hover:border-line-strong'
-  const launchMain = 'flex min-w-0 cursor-pointer items-start gap-[11px] border-0 bg-transparent p-[13px] text-left text-inherit'
+  const allFavoritesButton = <button type="button" className={textButton} data-testid="all-favorites" onClick={manage}>All favorites{favorites.length ? ` (${favorites.length})` : ''} <ChevronRight /></button>
+  // Kart tek sütun: başlık satırı, durum satırı, içerik, kapsam; düğmeler altta sağda. Böylece başlık
+  // ayrı bir düğme sütunu yüzünden kısalmaz ve kartlar aynı yükseklikte hizalanır.
+  const launchCard = 'flex min-h-[150px] min-w-0 flex-col rounded-[7px] border border-line bg-[linear-gradient(145deg,var(--surface-gradient-a),var(--surface-gradient-b))] p-[13px] hover:border-line-strong'
+  const launchMain = 'flex min-w-0 flex-1 cursor-pointer items-start gap-[11px] border-0 bg-transparent p-0 text-left text-inherit'
   const launchIcon = 'flex size-9 shrink-0 items-center justify-center rounded-[7px] border border-line bg-raised [&_svg]:size-4'
-  const launchCopy = 'block w-full min-w-0 [&_strong]:truncate [&_strong]:text-[13px] [&_small]:text-[11px] [&_small]:text-faint [&_small]:uppercase [&_code]:mt-[9px] [&_code]:block [&_code]:truncate [&_code]:font-mono [&_code]:text-[12px] [&_code]:text-secondary [&_em]:mt-1.5 [&_em]:block [&_em]:truncate [&_em]:text-[11px] [&_em]:text-faint [&_em]:not-italic'
-  const launchFoot = 'flex flex-col content-center justify-center gap-1.5 border-l border-line p-[9px]'
-  const launchAction = cn(button, buttonSmall, 'min-w-[94px] whitespace-nowrap')
+  const launchTitle = (name: string, kind: string) => <span className="flex min-w-0 items-baseline gap-[7px]"><strong className="truncate text-[13px]">{name}</strong><small className="shrink-0 text-[11px] text-faint uppercase">{kind}</small></span>
+  const launchScope = (text: string) => <em className="mt-1.5 block truncate text-[11px] text-faint not-italic">{text}</em>
+  const launchFoot = 'mt-3 flex items-center justify-end gap-1.5'
+  const launchAction = cn(button, buttonSmall, 'whitespace-nowrap')
 
-  return <Panel title="Favorites & Quick launch" action={allFavoritesButton('all-favorites')}>
+  return <Panel title="Favorites & Quick launch" action={allFavoritesButton}>
     {!favorites.length ? <Empty title="No favorites yet" detail="Star a saved launcher or stack to keep it ready here." /> : <>
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(min(330px,100%),1fr))] gap-2.5 px-3 pb-3">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(min(300px,100%),1fr))] gap-2.5 px-3 pb-3">
       {preview.map(entry => {
         if (entry.type === 'command') {
           const command = entry.item
@@ -497,12 +515,12 @@ function QuickLaunchPanel({ data, busy, accepting, commandAction, stackAction, o
           return <article className={launchCard} key={command.id} data-testid={`quick-command-${command.id}`}>
             <button className={launchMain} onClick={() => openCommand(command)} aria-label={`View ${command.name} details`}>
               <span className={launchIcon}>{command.kind === 'service' ? <Server /> : <Zap />}</span>
-              <span className={launchCopy}><span className="flex min-w-0 items-baseline gap-[7px]"><strong>{command.name}</strong><small>{command.lifecycle_mode === 'external' ? `${command.kind} · external` : command.kind}</small></span><Status className="mt-[5px]" value={commandDisplayState(command)} /><code>{command.command}</code><em>{scope(command.project_id, command.collection_id)}</em></span>
+              <span className="block w-full min-w-0">{launchTitle(command.name, command.lifecycle_mode === 'external' ? `${command.kind} · external` : command.kind)}<Status className="mt-[5px]" value={commandDisplayState(command)} /><code className="mt-[9px] block truncate font-mono text-[12px] text-secondary">{command.command}</code>{launchScope(scope(command.project_id, command.collection_id))}</span>
             </button>
             <footer className={launchFoot}>
               {command.status === 'stopping' ? <button className={cn(launchAction, buttonDanger)} disabled><RefreshCw /> Stopping…</button> : canStop ? <>
+                <IconButton className="!size-7" testId={`quick-restart-command-${command.id}`} label={`Restart ${command.name}`} onClick={() => commandAction(command, 'restart')} disabled={busy === command.id || !accepting}><RotateCcw /></IconButton>
                 <button data-testid={`quick-stop-command-${command.id}`} className={cn(launchAction, buttonDanger)} onClick={() => commandAction(command, 'stop')} disabled={busy === command.id}><Square /> Stop</button>
-                <IconButton className="h-7 w-full" testId={`quick-restart-command-${command.id}`} label={`Restart ${command.name}`} onClick={() => commandAction(command, 'restart')} disabled={busy === command.id || !accepting}><RotateCcw /></IconButton>
               </> : <button data-testid={`quick-start-command-${command.id}`} className={cn(launchAction, buttonPrimary)} onClick={() => commandAction(command, 'start')} disabled={busy === command.id || !accepting}><Play /> {command.kind === 'task' ? 'Run' : 'Start'}</button>}
             </footer>
           </article>
@@ -515,7 +533,9 @@ function QuickLaunchPanel({ data, busy, accepting, commandAction, stackAction, o
         return <article className={cn(launchCard, 'border-l-[3px] border-l-purple')} key={stack.id} data-testid={`quick-stack-${stack.id}`}>
           <button className={launchMain} onClick={() => openStack(stack)} aria-label={`View ${stack.name} details`}>
             <span className={launchIcon}><Boxes /></span>
-            <span className={launchCopy}><span className="flex min-w-0 items-baseline gap-[7px]"><strong>{stack.name}</strong><small>stack · {active}/{total} running · {stack.resolved_environment || stack.environment || 'local'}</small></span><Status className="mt-[5px]" value={stack.status} /><EnvBadge stack={stack} /><em>{scope(stack.project_id, stack.collection_id)}</em></span>
+            <span className="block w-full min-w-0">{launchTitle(stack.name, 'stack')}<span className="mt-[5px] flex min-w-0 items-center gap-2"><Status value={stack.status} /><span className="truncate text-[12px] text-muted">{stack.resolved_environment || stack.environment || 'local'}</span></span>
+              <span className="mt-[11px] flex items-center gap-2" aria-label={`${active} of ${total} running`}><i className="block h-1.5 flex-1 overflow-hidden rounded-full bg-inset"><b className="block h-full rounded-full bg-green" style={{ width: `${total ? Math.round((active / total) * 100) : 0}%` }} /></i><small className="font-mono text-[11px] text-muted">{active}/{total}</small></span>
+              {launchScope(scope(stack.project_id, stack.collection_id))}</span>
           </button>
           <footer className={launchFoot}>
             {isActive && <button data-testid={`quick-stop-stack-${stack.id}`} className={cn(launchAction, buttonDanger)} onClick={() => stackAction(stack, 'stop')} disabled={busy === stack.id}><Square /> Stop all</button>}
@@ -524,7 +544,6 @@ function QuickLaunchPanel({ data, busy, accepting, commandAction, stackAction, o
         </article>
       })}
       </div>
-      {hidden > 0 && <div className="flex items-center justify-between gap-3 border-t border-line px-3 pt-2.5 pb-3 text-[11px] text-muted"><span>Showing {preview.length} of {favorites.length}</span>{allFavoritesButton('all-favorites-more')}</div>}
     </>}
   </Panel>
 }
@@ -553,20 +572,20 @@ function Dashboard({ data, select, runAction, busy, navigate, promote, accepting
       </Panel>}
       <QuickLaunchPanel data={data} busy={busy} accepting={accepting} commandAction={commandAction} stackAction={stackAction} openCommand={openCommand} openStack={openStack} manage={() => navigate('services')} />
       {!!failures.length && <Panel title="Recent failures" action={<button className={textButton} onClick={() => navigate('history')}>View all <ChevronRight /></button>}>
-        <HistoryTable runs={failures} onSelect={select} onPromote={promote} />
+        <RecentRunsList runs={failures} onSelect={select} onPromote={promote} limit={5} />
       </Panel>}
       <Panel title="Recent Runs" action={<button className={textButton} onClick={() => navigate('history')}>View all <ChevronRight /></button>}>
-        <HistoryTable runs={data.history} onSelect={select} onPromote={promote} />
+        <RecentRunsList runs={data.history} onSelect={select} onPromote={promote} />
       </Panel>
     </>
   }
-  return <><SummaryCards snapshot={data} />
+  return <><SummaryCards snapshot={data} navigate={navigate} />
     <QuickLaunchPanel data={data} busy={busy} accepting={accepting} commandAction={commandAction} stackAction={stackAction} openCommand={openCommand} openStack={openStack} manage={() => navigate('services')} />
     {!!activeRuns.length && <Panel title="Active Runs" action={<button className={textButton} onClick={() => navigate('runs')}>View all <ChevronRight /></button>}>
       <div className="px-3 pb-3">{activeRuns.slice(0, 3).map(run => <RunCard key={run.id} run={run} select={tab => select(run, tab)} act={a => runAction(run, a)} busy={busy === run.id} accepting={accepting} />)}</div>
     </Panel>}
     <div className="block">
-      <Panel title="Command History" action={<button className={textButton} onClick={() => navigate('history')}>View all <ChevronRight /></button>}><HistoryTable runs={data.history} onSelect={select} onPromote={promote} /></Panel>
+      <Panel title="Command History" action={<button className={textButton} onClick={() => navigate('history')}>View all <ChevronRight /></button>}><RecentRunsList runs={data.history} onSelect={select} onPromote={promote} /></Panel>
       {!!data.ports.length && <Panel title="Port Overview" action={<button className={textButton} onClick={() => navigate('ports')}>View all <ChevronRight /></button>}><PortsTable ports={data.ports} /></Panel>}
     </div>
   </>
