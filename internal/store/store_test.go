@@ -384,3 +384,24 @@ func TestHTTPCollectionsCRUDAndStackUnbind(t *testing.T) {
 		t.Fatalf("cascade delete request: %v", err)
 	}
 }
+
+// Sürücü, iptal edilen bir sorgudan sonra bağlantıyı atıp yenisini açar.
+// Yeni bağlantı da busy_timeout ve foreign_keys ile gelmeli.
+func TestReplacementConnectionKeepsPragmas(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "pragmas.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	s.db.SetMaxIdleConns(0) // her sorgu yeni bağlantıyla koşsun
+	var busy, fk int
+	if err := s.db.QueryRow(`PRAGMA busy_timeout`).Scan(&busy); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.QueryRow(`PRAGMA foreign_keys`).Scan(&fk); err != nil {
+		t.Fatal(err)
+	}
+	if busy != 5000 || fk != 1 {
+		t.Fatalf("busy_timeout=%d foreign_keys=%d", busy, fk)
+	}
+}

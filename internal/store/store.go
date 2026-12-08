@@ -24,7 +24,9 @@ func Open(path string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", path)
+	// Bağlantı başına PRAGMA'lar DSN'de: sürücü iptal edilen sorgudan sonra
+	// bağlantıyı yeniler, migrate'teki PRAGMA'lar yalnız ilk bağlantıya uygulanır.
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)")
 	if err != nil {
 		return nil, err
 	}
