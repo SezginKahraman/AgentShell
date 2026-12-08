@@ -17,7 +17,7 @@ const editorLabel = 'grid gap-[5px] text-[12px] text-muted'
 const modKey = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+'
 // Başlık çubuğu tek satıra sığsın diye alan adı yazı yerine ikonla gösterilir; ad ekran okuyucuya ve tooltip'e kalır.
 const collectionField = 'flex min-w-0 items-center gap-1.5 text-muted [&_svg]:size-3.5 [&_svg]:shrink-0'
-const collectionSelect = 'h-8 w-[128px] max-w-full min-w-0 rounded-md border border-line bg-surface px-2 !text-[13px] text-strong'
+const collectionSelect = 'h-8 w-[120px] max-w-full min-w-0 rounded-md border border-line bg-surface px-2 !text-[13px] text-strong'
 const methodTone: Record<string, string> = {
   GET: 'text-green-strong',
   POST: 'text-amber-text',
@@ -1226,7 +1226,8 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
         {stack ? <button type="button" className={btnSmall} data-testid="http-open-stack" onClick={() => openStack(stack)}>Open stack</button> : null}
         <div className="ml-auto flex flex-wrap items-center gap-1.5 [&_.env-picker]:!w-auto [&_.env-picker]:min-w-0 [&_.env-picker-button]:!ml-0 [&_.env-picker-button]:!min-h-8 [&_.env-picker-button]:!min-w-[120px]">
           <EnvPicker compact names={envNames} value={httpEnv} testId="http-collection-environment" ariaLabel={stack ? 'Stack environment' : 'Collection environment'} onChange={saveEnvironment} />
-          <button type="button" className={btnSmall} data-testid="export-http-collection" title="Export collection" onClick={() => { void exportCollection() }}><Download /> Export</button>
+          {request && <button type="button" className={btnSmall} data-testid="http-save-request" title={`Save (${modKey}S)`} disabled={!dirty || saving} onClick={() => { void persistDraft() }}><Save /> Save<kbd className="font-sans text-[11px] opacity-60">{modKey}S</kbd></button>}
+          <button type="button" className={iconButtonGhost} data-testid="export-http-collection" aria-label="Export collection" title="Export collection" onClick={() => { void exportCollection() }}><Download /></button>
           <button type="button" className={cn(iconButtonGhost, 'hover:bg-red-soft hover:text-red-text')} data-testid="delete-http-collection" aria-label="Delete collection" title="Delete collection" onClick={removeCollection}><Trash2 /></button>
         </div>
       </header>
@@ -1267,7 +1268,6 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
             <TemplateField ariaLabel="Request URL" testId="http-request-url" value={draft.url} vars={resolved.vars} envName={httpEnv} onDefineVar={saveVar} onChange={url => setDraft(current => ({ ...current, url }))} />
             <div className="flex shrink-0 items-center gap-2 max-[880px]:col-span-full max-[880px]:justify-end @max-[880px]:col-span-full @max-[880px]:justify-end">
               <button type="button" className={btnPrimary} data-testid="send-http-request" title={`Send (${modKey}Enter)`} onClick={send} disabled={sending || busy === request.id || !accepting}>{sending ? <Loader2 className={spin} /> : <Play />} {sending ? 'Sending…' : 'Send'}<kbd className="font-sans text-[11px] opacity-60">{modKey}↵</kbd></button>
-              <button type="button" className={btn} data-testid="http-save-request" title={`Save (${modKey}S)`} disabled={!dirty || saving} onClick={() => { void persistDraft() }}><Save /> Save<kbd className="font-sans text-[11px] opacity-60">{modKey}S</kbd></button>
             </div>
           </div>
           <p className="m-0 overflow-hidden font-mono text-[12px] leading-[1.4] text-ellipsis whitespace-nowrap text-muted" data-testid="http-url-preview" title={resolved.preview}>{resolved.preview}</p>
