@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
-import { Boxes, Briefcase, X, ChevronDown, ChevronsDownUp, ChevronsUpDown, Copy, CopyPlus, Download, Folder, FolderInput, FolderPlus, Globe2, Pencil, Upload, GripVertical, Loader2, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Play, Plus, Save, SquareTerminal, Trash2 } from 'lucide-react'
+import { createPortal } from 'react-dom'
+import { Boxes, Briefcase, Maximize2, Minimize2, X, ChevronDown, ChevronsDownUp, ChevronsUpDown, Copy, CopyPlus, Download, Folder, FolderInput, FolderPlus, Globe2, Pencil, Upload, GripVertical, Loader2, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Play, Plus, Save, SquareTerminal, Trash2 } from 'lucide-react'
 import type { AgentShellApi } from './api/client'
 import { EnvPicker, setLibraryValue } from './environments'
 import { button, buttonPrimary, buttonSmall, cn, iconButton, iconButtonGhost } from './ui'
@@ -282,6 +283,8 @@ export function HTTPResponsePane({ result, sending, pendingLabel, testId, empty,
   const canBeautify = !!rawBody && beautifyHTTPBody(rawBody) !== body
   const tone = responseStatusTone(result?.status, result?.error)
   const [copied, setCopied] = useState<'request' | 'response' | 'body' | ''>('')
+  // Tam ekranda panel body'ye taşınır: çekmece gibi transform'lu bir kabın içinde fixed konum kayar.
+  const [expanded, setExpanded] = useState(false)
   const resultKey = `${result?.sent_at ?? ''}\n${result?.status ?? ''}\n${result?.error ?? ''}\n${rawBody}`
   useEffect(() => { setCopied(''); setBeautified(false); setTab('body') }, [resultKey])
   useEffect(() => {
@@ -302,7 +305,7 @@ export function HTTPResponsePane({ result, sending, pendingLabel, testId, empty,
     ...(result?.script_log ? [{ id: 'log' as const, label: 'Script log' }] : []),
   ]
   const copyBody = 'inline-flex cursor-pointer items-center gap-[5px] rounded-full border border-terminal-line bg-[color-mix(in_srgb,var(--terminal-surface)_88%,#000)] px-[9px] py-[5px] font-mono text-[11px] leading-none tracking-[.04em] text-terminal-muted hover:border-green-border hover:text-terminal-text focus-visible:!border-green-border focus-visible:!text-terminal-text focus-visible:!outline-2 focus-visible:!outline-offset-2 focus-visible:!outline-green disabled:!cursor-default disabled:opacity-[.45] disabled:hover:border-terminal-line disabled:hover:text-terminal-muted [&_svg]:size-[11px]'
-  return <section className={cn('flex min-w-0 flex-col overflow-hidden rounded-lg border border-line bg-terminal p-0', fill && 'min-h-0 flex-1')} data-testid={testId} aria-busy={sending || undefined}>
+  const pane = <section className={cn('flex min-w-0 flex-col overflow-hidden rounded-lg border border-line bg-terminal p-0', fill && 'min-h-0 flex-1', expanded && 'fixed inset-4 z-50 shadow-float')} data-testid={testId} aria-busy={sending || undefined}>
     {curl ? <CurlStrip curl={curl} testId={testId} copied={copied === 'request'} onCopy={() => copy('request', curl)} /> : null}
     <header className="flex min-h-11 min-w-0 items-center gap-2.5 border-b border-line bg-linear-to-b from-raised to-surface px-3 py-[7px] max-[880px]:flex-wrap max-[880px]:items-start">
       <div className="grid min-w-0 flex-1 gap-0.5">
@@ -318,12 +321,13 @@ export function HTTPResponsePane({ result, sending, pendingLabel, testId, empty,
       <div className="flex shrink-0 items-center gap-1.5 max-[880px]:w-full max-[880px]:justify-end">
         {dump && !sending ? <button type="button" className={btnSmall} data-testid={`${testId}-copy-response`} onClick={() => copy('response', dump)}>{copied === 'response' ? 'Copied' : 'Copy response'}</button> : null}
         {actions}
+        <button type="button" className={iconButtonGhost} data-testid={`${testId}-fullscreen`} aria-pressed={expanded} aria-label={expanded ? 'Exit full screen' : 'Full screen'} title={expanded ? 'Exit full screen (Esc)' : 'Full screen'} onClick={() => setExpanded(value => !value)}>{expanded ? <Minimize2 /> : <Maximize2 />}</button>
       </div>
     </header>
     {result && !sending ? <div className="flex items-center gap-1 border-b border-line bg-surface px-2" role="tablist" aria-label="Response">
       {tabs.map(item => <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} data-testid={`${testId}-tab-${item.id}`} className={cn('-mb-px cursor-pointer border-0 border-b-2 border-solid bg-transparent px-2.5 py-2 text-[13px] leading-none text-muted hover:text-strong', tab === item.id ? '!border-b-green font-medium text-strong' : '!border-b-transparent')} onClick={() => setTab(item.id)}>{item.label}{item.count ? <span className="ml-1.5 text-[11px] text-faint">{item.count}</span> : null}</button>)}
     </div> : null}
-    <div className={cn('http-response-screen grid min-h-[168px] min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-3 overflow-auto bg-[radial-gradient(circle_at_50%_0,var(--terminal-surface)_0,var(--terminal-bg)_58%)] px-4 py-3.5 text-terminal-text', fill ? 'min-h-0 flex-1' : 'max-h-[min(52vh,520px)]')}>
+    <div className={cn('http-response-screen grid min-h-[168px] min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-3 overflow-auto bg-[radial-gradient(circle_at_50%_0,var(--terminal-surface)_0,var(--terminal-bg)_58%)] px-4 py-3.5 text-terminal-text', fill || expanded ? 'min-h-0 flex-1' : 'max-h-[min(52vh,520px)]')}>
       {sending ? <div className="flex min-h-[140px] flex-col items-center justify-center gap-2.5 text-center text-terminal-muted" data-testid={`${testId}-pending`}>
         <Loader2 className={cn('size-[18px]', spin)} aria-hidden="true" />
         <p className="m-0 font-mono text-[13px] leading-[1.4] text-terminal-text">Waiting for response…</p>
@@ -344,6 +348,11 @@ export function HTTPResponsePane({ result, sending, pendingLabel, testId, empty,
       </>}
     </div>
   </section>
+  if (!expanded) return pane
+  return createPortal(<>
+    <button type="button" className="modal-scrim fixed inset-0 z-[49] border-0 bg-overlay-strong" aria-label="Exit full screen" onClick={() => setExpanded(false)} />
+    {pane}
+  </>, document.body)
 }
 
 export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openStack, projects, workspaceID }: {

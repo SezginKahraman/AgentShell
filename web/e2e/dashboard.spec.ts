@@ -891,6 +891,22 @@ test('HTTP curl copy resolves variables to their values', async ({ page }) => {
   expect(await page.evaluate(() => navigator.clipboard.readText())).not.toContain('{{API_URL}}')
 })
 
+test('HTTP response pane opens full screen and closes with Escape', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'HTTP', exact: true }).click()
+  await page.getByTestId('send-http-request').click()
+  await expect(page.getByTestId('http-response')).toContainText('"status": "ok"')
+  const viewport = page.viewportSize()!
+  await page.getByTestId('http-response-fullscreen').click()
+  await expect(page.getByTestId('http-response-fullscreen')).toHaveAttribute('aria-pressed', 'true')
+  const box = await page.getByTestId('http-response').boundingBox()
+  expect(box!.width).toBeGreaterThan(viewport.width - 40)
+  expect(box!.height).toBeGreaterThan(viewport.height - 40)
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('http-response-fullscreen')).toHaveAttribute('aria-pressed', 'false')
+  expect((await page.getByTestId('http-response').boundingBox())!.width).toBeLessThan(viewport.width - 200)
+})
+
 test('HTTP folders start closed and open around the selected collection', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'HTTP', exact: true }).click()
