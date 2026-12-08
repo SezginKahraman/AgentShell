@@ -46,6 +46,9 @@ type Config struct {
 	StopGrace           time.Duration
 	PollInterval        time.Duration
 	ExternalPortTimeout time.Duration
+	// DockerSocket ve DockerBinary testler içindir: doluysa Docker soketi keşfedilmez / docker ikilisi aranmaz.
+	DockerSocket string
+	DockerBinary string
 }
 
 type Manager struct {
@@ -57,6 +60,7 @@ type Manager struct {
 	cmds        map[string]*exec.Cmd
 	stopping    map[string]bool
 	forceKilled map[string]bool
+	docker      dockerDriver
 	ctx         context.Context
 	cancel      context.CancelFunc
 	closeOnce   sync.Once
@@ -83,7 +87,9 @@ func (m *Manager) Close() {
 		ctx := context.Background()
 		runs, _ := m.store.Runs(ctx, 1000)
 		for i := range runs {
-			if runs[i].Active() {
+			// Docker Run'ları kapanışta durdurulmaz: container'lar çalışmaya devam eder ve
+			// sonraki Runtime onları yeniden bağlar.
+			if runs[i].Active() && runs[i].Shell != dockerShell {
 				_, _ = m.stop(ctx, runs[i].ID, "AgentShell Runtime shutting down")
 			}
 		}
@@ -91,6 +97,9 @@ func (m *Manager) Close() {
 		for time.Now().Before(deadline) {
 			remaining := false
 			for i := range runs {
+				if runs[i].Shell == dockerShell {
+					continue
+				}
 				current, err := m.store.Run(ctx, runs[i].ID)
 				if err == nil && current.Active() {
 					remaining = true
@@ -103,6 +112,7 @@ func (m *Manager) Close() {
 			time.Sleep(25 * time.Millisecond)
 		}
 		m.cancel()
+		m.closeAllDockerHandles()
 	})
 }
 func (m *Manager) Store() *store.Store { return m.store }
@@ -384,6 +394,10 @@ func (m *Manager) Stop(ctx context.Context, id string) (*domain.Run, error) {
 	return m.stop(ctx, id, "requested")
 }
 func (m *Manager) stop(ctx context.Context, id, reason string) (*domain.Run, error) {
+	// Docker Run'ını durdurmak launcher'ın tüm container'larını durdurmaktır; process yolu uygulanmaz.
+	if peek, peekErr := m.store.Run(ctx, id); peekErr == nil && peek.Active() && peek.Shell == dockerShell {
+		return m.stopDockerRun(ctx, peek, reason)
+	}
 	m.mu.Lock()
 	r, err := m.store.Run(ctx, id)
 	if err != nil {
@@ -445,6 +459,10 @@ func (m *Manager) Restart(ctx context.Context, id string) (*domain.Run, error) {
 	old, err := m.store.Run(ctx, id)
 	if err != nil {
 		return nil, err
+	}
+	// Docker Run'ının komutu bir özettir, çalıştırılamaz: yeniden başlatmak launcher'ı yeniden başlatır.
+	if old.Shell == dockerShell && old.CommandDefinitionID != "" {
+		return m.RestartCommand(ctx, old.CommandDefinitionID)
 	}
 	if old.CheckDefinitionID != "" {
 		check, checkErr := m.store.Check(ctx, old.CheckDefinitionID)
@@ -514,6 +532,10 @@ func (m *Manager) startCommandLocked(ctx context.Context, id string, stackRunID 
 	if err != nil {
 		return nil, err
 	}
+	// Docker sürücüsü concurrency_policy ve lifecycle_mode'u kullanmaz.
+	if c.Driver == domain.DriverDocker {
+		return m.startDockerCommand(ctx, c, stackRunID, false)
+	}
 	active, err := m.store.ActiveRunsForCommand(ctx, id)
 	if err != nil {
 		return nil, err
@@ -576,6 +598,9 @@ func (m *Manager) StopCommand(ctx context.Context, id string) ([]domain.Run, err
 		}
 		runs[i] = *r
 	}
+	if c.Driver == domain.DriverDocker {
+		return runs, nil
+	}
 	if lifecycleMode(c) == "external" {
 		if len(runs) > 0 {
 			if e := m.waitCommandStopped(ctx, id); e != nil {
@@ -600,6 +625,9 @@ func (m *Manager) RestartCommandWithParameters(ctx context.Context, id string, v
 	c, err := m.store.Command(ctx, id)
 	if err != nil {
 		return nil, err
+	}
+	if c.Driver == domain.DriverDocker {
+		return m.restartDockerCommand(ctx, c)
 	}
 	transientEnv, stdin, err := domain.ResolveCommandParameters(c.Parameters, values)
 	if err != nil {
@@ -1339,7 +1367,8 @@ func (m *Manager) observe() {
 	}
 	for i := range runs {
 		r := &runs[i]
-		if !r.Active() {
+		// Docker Run'larının process'i yoktur; durumları sürücüden gelir.
+		if !r.Active() || r.Shell == dockerShell {
 			continue
 		}
 		procs, _ := platform.Processes(ctx, r.ProcessGroupID)

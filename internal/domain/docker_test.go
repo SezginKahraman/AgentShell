@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestValidateDockerCommand(t *testing.T) {
@@ -81,6 +82,72 @@ func TestNormalizeDockerSpec(t *testing.T) {
 		t.Fatalf("stop policy = %q", keep.StopPolicy)
 	}
 	NormalizeDockerSpec(nil)
+}
+
+func TestDeriveDockerRunState(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	ago := func(d time.Duration) *time.Time { v := now.Add(-d); return &v }
+	running := func(name, health string) ContainerState {
+		return ContainerState{ID: name + "-id", Name: name, State: "running", Health: health}
+	}
+	exited := func(name string, code int) ContainerState {
+		return ContainerState{ID: name + "-id", Name: name, State: "exited", Health: "none", ExitCode: code}
+	}
+	cases := []struct {
+		name       string
+		containers []ContainerState
+		ownStop    bool
+		want       DockerRunState
+	}{
+		{"all running and healthy", []ContainerState{running("a", "healthy"), running("b", "healthy")}, false,
+			DockerRunState{Status: RunRunning, Readiness: ReadinessReady}},
+		{"one health starting", []ContainerState{running("a", "healthy"), running("b", "starting")}, false,
+			DockerRunState{Status: RunRunning, Readiness: ReadinessWaiting}},
+		{"one unhealthy", []ContainerState{running("a", "healthy"), {ID: "b", Name: "b", State: "running", Health: "unhealthy", HealthLog: "connection refused"}}, false,
+			DockerRunState{Status: RunRunning, Readiness: ReadinessWaiting, Note: "unhealthy: b: connection refused"}},
+		{"unhealthy without a log line", []ContainerState{{ID: "b", Name: "b", State: "running", Health: "unhealthy"}}, false,
+			DockerRunState{Status: RunRunning, Readiness: ReadinessWaiting, Note: "unhealthy: b"}},
+		{"running without a healthcheck is ready", []ContainerState{running("a", "none")}, false,
+			DockerRunState{Status: RunRunning, Readiness: ReadinessReady}},
+		{"created is still waiting", []ContainerState{{ID: "a", Name: "a", State: "created", Health: "none"}}, false,
+			DockerRunState{Status: RunRunning, Readiness: ReadinessWaiting}},
+		{"one of four exited", []ContainerState{running("redis-master", "none"), running("redis-slave1", "none"), exited("redis-slave2", 1), running("redis-sentinel", "none")}, false,
+			DockerRunState{Status: RunRunning, Readiness: ReadinessWaiting, Note: "degraded: redis-slave2 exited (code 1)"}},
+		{"two of four exited are both named", []ContainerState{running("redis-master", "none"), exited("redis-slave1", 0), exited("redis-slave2", 1), running("redis-sentinel", "none")}, false,
+			DockerRunState{Status: RunRunning, Readiness: ReadinessWaiting, Note: "degraded: redis-slave1 exited (code 0), redis-slave2 exited (code 1)"}},
+		{"all exited after our own stop", []ContainerState{exited("a", 0), exited("b", 0)}, true,
+			DockerRunState{Status: RunStopped, Readiness: ReadinessUnknown, Closed: true}},
+		{"all exited on their own with code 137", []ContainerState{exited("redis-master", 137), exited("redis-slave1", 1)}, false,
+			DockerRunState{Status: RunFailed, Readiness: ReadinessUnknown, Closed: true, StopReason: "container redis-master exited (code 137)"}},
+		{"restart policy within the grace window", []ContainerState{{ID: "a", Name: "a", State: "exited", Health: "none", ExitCode: 1, RestartCount: 2, RestartPolicy: "always", DiedAt: ago(10 * time.Second)}}, false,
+			DockerRunState{Status: RunRunning, Readiness: ReadinessWaiting, Note: "restarting (2)"}},
+		{"restart policy past the grace window", []ContainerState{{ID: "a", Name: "a", State: "exited", Health: "none", ExitCode: 1, RestartPolicy: "always", DiedAt: ago(31 * time.Second)}}, false,
+			DockerRunState{Status: RunFailed, Readiness: ReadinessUnknown, Closed: true, StopReason: "container a exited (code 1)"}},
+		{"on-failure does not restart a clean exit", []ContainerState{{ID: "a", Name: "a", State: "exited", Health: "none", ExitCode: 0, RestartPolicy: "on-failure", DiedAt: ago(2 * time.Second)}}, false,
+			DockerRunState{Status: RunFailed, Readiness: ReadinessUnknown, Closed: true, StopReason: "container a exited (code 0)"}},
+		{"unless-stopped within the grace window", []ContainerState{{ID: "a", Name: "a", State: "exited", ExitCode: 3, RestartPolicy: "unless-stopped", DiedAt: ago(5 * time.Second)}}, false,
+			DockerRunState{Status: RunRunning, Readiness: ReadinessWaiting, Note: "restarting (0)"}},
+		{"docker reports the container as restarting", []ContainerState{{ID: "a", Name: "a", State: "restarting", RestartCount: 4, RestartPolicy: "always"}}, false,
+			DockerRunState{Status: RunRunning, Readiness: ReadinessWaiting, Note: "restarting (4)"}},
+		{"our own stop ignores the restart policy", []ContainerState{{ID: "a", Name: "a", State: "exited", RestartPolicy: "always", DiedAt: ago(time.Second)}}, true,
+			DockerRunState{Status: RunStopped, Readiness: ReadinessUnknown, Closed: true}},
+		{"removed container", []ContainerState{{ID: "a", Name: "vault", State: "removed"}}, false,
+			DockerRunState{Status: RunFailed, Readiness: ReadinessUnknown, Closed: true, StopReason: "container vault was removed outside AgentShell"}},
+		{"removed container during our own stop is a plain stop", []ContainerState{{ID: "a", Name: "vault", State: "removed"}}, true,
+			DockerRunState{Status: RunStopped, Readiness: ReadinessUnknown, Closed: true}},
+		{"one removed while another runs", []ContainerState{running("a", "none"), {ID: "b", Name: "b", State: "removed"}}, false,
+			DockerRunState{Status: RunRunning, Readiness: ReadinessWaiting, Note: "degraded: b was removed"}},
+		{"no containers at all", nil, false,
+			DockerRunState{Status: RunFailed, Readiness: ReadinessUnknown, Closed: true, StopReason: "no containers found"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := DeriveDockerRunState(tc.containers, tc.ownStop, now)
+			if got != tc.want {
+				t.Fatalf("state = %+v\nwant   %+v", got, tc.want)
+			}
+		})
+	}
 }
 
 func TestDockerSpecMemberKeys(t *testing.T) {

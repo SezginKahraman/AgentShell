@@ -109,6 +109,113 @@ func ValidateDockerCommand(c CommandDefinition) error {
 	return nil
 }
 
+// DockerRunState container durumlarından türetilen Run durumudur. Closed true ise Run kapanır:
+// Status stopped ya da failed olur ve StopReason nedeni taşır.
+type DockerRunState struct {
+	Status     RunStatus
+	Readiness  Readiness
+	Note       string
+	StopReason string
+	Closed     bool
+}
+
+// containerRestarting container'ın Docker'ın yeniden başlatma politikası nedeniyle toparlanıyor sayılıp
+// sayılmayacağını söyler: Docker "restarting" diyorsa, ya da politikası olan bir container yakın zamanda
+// (DockerRestartGrace içinde) öldüyse. on-failure temiz (0) çıkışta yeniden başlatmaz.
+func containerRestarting(c ContainerState, now time.Time) bool {
+	if c.State == "restarting" {
+		return true
+	}
+	if c.State != "exited" && c.State != "dead" {
+		return false
+	}
+	switch c.RestartPolicy {
+	case "always", "unless-stopped":
+	case "on-failure":
+		if c.ExitCode == 0 {
+			return false
+		}
+	default:
+		return false
+	}
+	return c.DiedAt != nil && now.Sub(*c.DiedAt) < DockerRestartGrace
+}
+
+// DeriveDockerRunState Docker'ın bildirdiği container durumlarından Run durumunu çıkarır (spec'teki durum tabloları).
+// ownStop AgentShell'in kendi durdurması sürüyorsa true'dur: bu durumda ölen container'lar dış durdurma sayılmaz.
+func DeriveDockerRunState(containers []ContainerState, ownStop bool, now time.Time) DockerRunState {
+	if len(containers) == 0 {
+		return DockerRunState{Status: RunFailed, Readiness: ReadinessUnknown, Closed: true, StopReason: "no containers found"}
+	}
+	alive, ready := 0, true
+	var degraded, restarting, unhealthy []string
+	restartCount := 0
+	firstRemoved, firstDown := "", ""
+	for _, c := range containers {
+		switch {
+		case c.State == "removed":
+			if firstRemoved == "" {
+				firstRemoved = c.Name
+			}
+			degraded = append(degraded, c.Name+" was removed")
+		case ownStop && (c.State == "exited" || c.State == "dead"):
+			// Kendi durdurmamız: ölen container normal kapanıştır.
+		case containerRestarting(c, now):
+			alive++
+			ready = false
+			restartCount = c.RestartCount
+			restarting = append(restarting, c.Name)
+		case c.State == "exited" || c.State == "dead":
+			if firstDown == "" {
+				firstDown = fmt.Sprintf("container %s exited (code %d)", c.Name, c.ExitCode)
+			}
+			degraded = append(degraded, fmt.Sprintf("%s exited (code %d)", c.Name, c.ExitCode))
+		default:
+			alive++
+			if c.State != "running" {
+				ready = false
+			}
+			switch c.Health {
+			case "starting":
+				ready = false
+			case "unhealthy":
+				ready = false
+				if c.HealthLog != "" {
+					unhealthy = append(unhealthy, c.Name+": "+c.HealthLog)
+				} else {
+					unhealthy = append(unhealthy, c.Name)
+				}
+			}
+		}
+	}
+	if alive == 0 {
+		switch {
+		case ownStop:
+			return DockerRunState{Status: RunStopped, Readiness: ReadinessUnknown, Closed: true}
+		case firstRemoved != "":
+			return DockerRunState{Status: RunFailed, Readiness: ReadinessUnknown, Closed: true, StopReason: "container " + firstRemoved + " was removed outside AgentShell"}
+		default:
+			return DockerRunState{Status: RunFailed, Readiness: ReadinessUnknown, Closed: true, StopReason: firstDown}
+		}
+	}
+	var notes []string
+	if len(degraded) > 0 {
+		ready = false
+		notes = append(notes, "degraded: "+strings.Join(degraded, ", "))
+	}
+	if len(restarting) > 0 {
+		notes = append(notes, fmt.Sprintf("restarting (%d)", restartCount))
+	}
+	if len(unhealthy) > 0 {
+		notes = append(notes, "unhealthy: "+strings.Join(unhealthy, ", "))
+	}
+	state := DockerRunState{Status: RunRunning, Readiness: ReadinessWaiting, Note: strings.Join(notes, "; ")}
+	if ready {
+		state.Readiness = ReadinessReady
+	}
+	return state
+}
+
 // MemberKeys üyeleri çakışma denetimi için anahtarlar: "service:<project>/<name>" ya da "container:<name>".
 func (s DockerSpec) MemberKeys() []string {
 	keys := make([]string, 0, len(s.ComposeServices)+len(s.Containers))

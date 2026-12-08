@@ -36,6 +36,7 @@ type Server struct {
 	logs       map[string][]byte
 	calls      []string
 	subs       map[chan []byte]struct{}
+	hooks      map[string][]func()
 
 	done chan struct{}
 	once sync.Once
@@ -57,7 +58,7 @@ func NewServer(t testing.TB) *Server {
 	s := &Server{
 		t: t, dir: dir, socket: filepath.Join(dir, "s"),
 		containers: map[string]*dockerapi.ContainerInfo{}, logs: map[string][]byte{}, subs: map[chan []byte]struct{}{},
-		done: make(chan struct{}),
+		hooks: map[string][]func(){}, done: make(chan struct{}),
 	}
 	listener, err := net.Listen("unix", s.socket)
 	if err != nil {
@@ -96,6 +97,32 @@ func (s *Server) AddContainer(info dockerapi.ContainerInfo) {
 	}
 	copied := info
 	s.containers[info.ID] = &copied
+}
+
+// Remove bir container'ı siler; sonraki inspect 404 döner (docker compose down gibi).
+func (s *Server) Remove(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	info := s.lookup(id)
+	if info == nil {
+		s.t.Fatalf("dockertest: unknown container %q", id)
+	}
+	delete(s.containers, info.ID)
+	for i, candidate := range s.order {
+		if candidate == info.ID {
+			s.order = append(s.order[:i], s.order[i+1:]...)
+			break
+		}
+	}
+}
+
+// OnCall method ve path (sürüm öneki ve sorgu olmadan, örn. "/containers/c1/stop") eşleşen her istekte,
+// istek işlenmeden önce fn'i çağırır. Aynı yola birden fazla kanca eklenebilir; fn sunucu kilidi tutulmadan çalışır.
+func (s *Server) OnCall(method, path string, fn func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := method + " " + path
+	s.hooks[key] = append(s.hooks[key], fn)
 }
 
 // Update var olan bir container'ı mutate ile değiştirir.
@@ -174,9 +201,14 @@ func notFound(w http.ResponseWriter, ref string) {
 func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	path := versionPrefix.ReplaceAllString(r.URL.Path, "")
 	if path != "/_ping" {
+		call := r.Method + " " + path
 		s.mu.Lock()
-		s.calls = append(s.calls, r.Method+" "+path)
+		s.calls = append(s.calls, call)
+		hooks := append([]func(){}, s.hooks[call]...)
 		s.mu.Unlock()
+		for _, hook := range hooks {
+			hook()
+		}
 	}
 	switch {
 	case path == "/_ping":
