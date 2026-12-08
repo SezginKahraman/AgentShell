@@ -36,17 +36,19 @@ type DockerSpec struct {
 // ContainerState Docker'ın bildirdiği tek bir container'ın anlık durumudur.
 // State: created|running|restarting|paused|exited|dead|removed. Health: healthy|starting|unhealthy|none.
 type ContainerState struct {
-	ID            string     `json:"id"`
-	Name          string     `json:"name"`
-	Service       string     `json:"service,omitempty"`
-	State         string     `json:"state"`
-	Health        string     `json:"health,omitempty"`
-	ExitCode      int        `json:"exit_code"`
-	RestartCount  int        `json:"restart_count"`
-	RestartPolicy string     `json:"restart_policy,omitempty"`
-	HealthLog     string     `json:"health_log,omitempty"`
-	Ports         []int      `json:"ports,omitempty"`
-	DiedAt        *time.Time `json:"died_at,omitempty"`
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Service       string `json:"service,omitempty"`
+	State         string `json:"state"`
+	Health        string `json:"health,omitempty"`
+	ExitCode      int    `json:"exit_code"`
+	RestartCount  int    `json:"restart_count"`
+	RestartPolicy string `json:"restart_policy,omitempty"`
+	// RestartMax on-failure:N politikasındaki N'dir (MaximumRetryCount); 0 sınırsız demektir.
+	RestartMax int        `json:"restart_max,omitempty"`
+	HealthLog  string     `json:"health_log,omitempty"`
+	Ports      []int      `json:"ports,omitempty"`
+	DiedAt     *time.Time `json:"died_at,omitempty"`
 }
 
 func trimNonEmpty(values []string) []string {
@@ -121,7 +123,10 @@ type DockerRunState struct {
 
 // containerRestarting container'ın Docker'ın yeniden başlatma politikası nedeniyle toparlanıyor sayılıp
 // sayılmayacağını söyler: Docker "restarting" diyorsa, ya da politikası olan bir container yakın zamanda
-// (DockerRestartGrace içinde) öldüyse. on-failure temiz (0) çıkışta yeniden başlatmaz.
+// (DockerRestartGrace içinde) öldüyse. Docker'ın yeniden başlatmayacağı durumlar toparlanma sayılmaz:
+// on-failure temiz (0) çıkışta ya da deneme sınırı (RestartMax) dolunca, unless-stopped ise exited kaldığında
+// (yeniden başlatacak container "restarting" görünür; exited elle durdurma demektir). always için süre tanınır:
+// Docker daemon'ı yeniden başlayınca onu yine başlatır.
 func containerRestarting(c ContainerState, now time.Time) bool {
 	if c.State == "restarting" {
 		return true
@@ -130,9 +135,9 @@ func containerRestarting(c ContainerState, now time.Time) bool {
 		return false
 	}
 	switch c.RestartPolicy {
-	case "always", "unless-stopped":
+	case "always":
 	case "on-failure":
-		if c.ExitCode == 0 {
+		if c.ExitCode == 0 || (c.RestartMax > 0 && c.RestartCount >= c.RestartMax) {
 			return false
 		}
 	default:

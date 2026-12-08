@@ -172,7 +172,8 @@ type ContainerInfo struct {
 	} `json:"Config"`
 	HostConfig struct {
 		RestartPolicy struct {
-			Name string `json:"Name"`
+			Name              string `json:"Name"`
+			MaximumRetryCount int    `json:"MaximumRetryCount"`
 		} `json:"RestartPolicy"`
 	} `json:"HostConfig"`
 	NetworkSettings struct {
@@ -195,6 +196,7 @@ func (i ContainerInfo) ToState() domain.ContainerState {
 		ExitCode:      i.State.ExitCode,
 		RestartCount:  i.RestartCount,
 		RestartPolicy: i.HostConfig.RestartPolicy.Name,
+		RestartMax:    i.HostConfig.RestartPolicy.MaximumRetryCount,
 	}
 	if state.State == "" {
 		if i.State.Running {

@@ -325,6 +325,7 @@ func TestToStateHealthPortsAndExit(t *testing.T) {
 	info.State.FinishedAt = "2026-12-08T10:00:00.5Z"
 	info.RestartCount = 3
 	info.HostConfig.RestartPolicy.Name = "on-failure"
+	info.HostConfig.RestartPolicy.MaximumRetryCount = 3
 	info.State.Health = &struct {
 		Status string `json:"Status"`
 		Log    []struct {
@@ -338,7 +339,7 @@ func TestToStateHealthPortsAndExit(t *testing.T) {
 		HostPort string `json:"HostPort"`
 	}{"5672/tcp": {{HostIP: "0.0.0.0", HostPort: "5672"}, {HostIP: "::", HostPort: "5672"}}, "15672/tcp": {{HostPort: "15672"}}, "4369/tcp": nil}
 	state := info.ToState()
-	if state.Health != "unhealthy" || state.ExitCode != 137 || state.RestartCount != 3 || state.RestartPolicy != "on-failure" {
+	if state.Health != "unhealthy" || state.ExitCode != 137 || state.RestartCount != 3 || state.RestartPolicy != "on-failure" || state.RestartMax != 3 {
 		t.Fatalf("state = %+v", state)
 	}
 	if len(state.HealthLog) != 300 || strings.TrimSpace(state.HealthLog) != state.HealthLog {
