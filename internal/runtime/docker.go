@@ -285,6 +285,9 @@ func (m *Manager) startDockerCommand(ctx context.Context, c domain.CommandDefini
 	if err := domain.ValidateDockerCommand(c); err != nil {
 		return nil, err
 	}
+	if err := m.guardDisk(); err != nil {
+		return nil, err
+	}
 	active, err := m.store.ActiveRunsForCommand(ctx, c.ID)
 	if err != nil {
 		return nil, err

@@ -131,7 +131,10 @@ export interface MCPClient {
   connected_at: string
   last_seen_at: string
 }
+export type DiskLevel = 'ok' | 'low' | 'critical'
+export interface DiskInfo { free_bytes: number; total_bytes: number; level: DiskLevel }
 export interface RuntimeInfo {
+  disk?: DiskInfo
   status: RuntimeStatus
   instance_id: string
   pid: number

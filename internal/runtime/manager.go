@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -49,10 +50,28 @@ type Config struct {
 	// DockerSocket ve DockerBinary testler içindir: doluysa Docker soketi keşfedilmez / docker ikilisi aranmaz.
 	DockerSocket string
 	DockerBinary string
-	// Aşağıdakiler yalnız testler içindir: izleyiciyi kapatır, geri çekilme adımlarını ve grace zamanlayıcısını kısaltır.
+	// DiskLowBytes altında panel uyarır, DiskCriticalBytes altında yeni Run başlatılmaz.
+	// Sıfır değer varsayılanı (10 GiB / 3 GiB) kullanır.
+	DiskLowBytes      uint64
+	DiskCriticalBytes uint64
+	// Aşağıdakiler yalnız testler içindir: izleyiciyi kapatır, geri çekilme adımlarını ve grace zamanlayıcısını kısaltır;
+	// boş alan okumasını değiştirir ve gözlemin diske yazılma aralığını kısaltır.
 	dockerNoWatcher bool
 	dockerBackoff   []time.Duration
 	dockerTick      time.Duration
+	freeSpace       func(path string) (free, total uint64, err error)
+	persistEvery    time.Duration
+}
+
+// observationPersistEvery CPU ve bellek değişimlerinin en geç bu aralıkla diske yazılmasını sağlar.
+const observationPersistEvery = 30 * time.Second
+
+// persistedObservation bir Run'ın en son diske yazılan gözleminin özetidir.
+type persistedObservation struct {
+	pids      string
+	listeners string
+	readiness domain.Readiness
+	writtenAt time.Time
 }
 
 type Manager struct {
@@ -65,9 +84,14 @@ type Manager struct {
 	stopping    map[string]bool
 	forceKilled map[string]bool
 	docker      dockerDriver
-	ctx         context.Context
-	cancel      context.CancelFunc
-	closeOnce   sync.Once
+	disk        diskMonitor
+	// observed her Run'ın diske yazılan son gözlemini tutar; observationWrites yazma sayısıdır (testler okur).
+	observedMu        sync.Mutex
+	observed          map[string]persistedObservation
+	observationWrites atomic.Int64
+	ctx               context.Context
+	cancel            context.CancelFunc
+	closeOnce         sync.Once
 }
 
 func NewManager(s *store.Store, b *events.Bus, cfg Config) *Manager {
@@ -80,8 +104,18 @@ func NewManager(s *store.Store, b *events.Bus, cfg Config) *Manager {
 	if cfg.ExternalPortTimeout <= 0 {
 		cfg.ExternalPortTimeout = 10 * time.Second
 	}
+	if cfg.DiskLowBytes == 0 {
+		cfg.DiskLowBytes = defaultDiskLowBytes
+	}
+	if cfg.DiskCriticalBytes == 0 {
+		cfg.DiskCriticalBytes = defaultDiskCriticalBytes
+	}
+	if cfg.persistEvery <= 0 {
+		cfg.persistEvery = observationPersistEvery
+	}
 	ctx, cancel := context.WithCancel(context.Background())
-	m := &Manager{store: s, bus: b, cfg: cfg, cmds: map[string]*exec.Cmd{}, stopping: map[string]bool{}, forceKilled: map[string]bool{}, ctx: ctx, cancel: cancel}
+	m := &Manager{store: s, bus: b, cfg: cfg, cmds: map[string]*exec.Cmd{}, stopping: map[string]bool{}, forceKilled: map[string]bool{}, observed: map[string]persistedObservation{}, ctx: ctx, cancel: cancel}
+	m.checkDisk()
 	m.reconcile()
 	go m.poll()
 	if !cfg.dockerNoWatcher {
@@ -141,6 +175,9 @@ func NewID(prefix string) string {
 func (m *Manager) Start(ctx context.Context, spec domain.StartSpec) (*domain.Run, error) {
 	if strings.TrimSpace(spec.Command) == "" {
 		return nil, errors.New("command is required")
+	}
+	if err := m.guardDisk(); err != nil {
+		return nil, err
 	}
 	cwd, err := canonicalDir(spec.Cwd)
 	if err != nil {
@@ -1430,7 +1467,58 @@ func (m *Manager) poll() {
 		case <-m.ctx.Done():
 			return
 		case <-t.C:
+			m.checkDisk()
 			m.observe()
+		}
+	}
+}
+
+// signature PID, listener ve hazır olma durumunu karşılaştırılabilir bir metne indirger.
+func observationSignature(procs []domain.Process, listeners []domain.Listener) (pids, listens string) {
+	ids := make([]int, 0, len(procs))
+	for _, p := range procs {
+		ids = append(ids, p.PID)
+	}
+	sort.Ints(ids)
+	var b strings.Builder
+	for _, id := range ids {
+		fmt.Fprintf(&b, "%d,", id)
+	}
+	pids = b.String()
+	keys := make([]string, 0, len(listeners))
+	for _, l := range listeners {
+		keys = append(keys, fmt.Sprintf("%d/%s/%s/%d", l.PID, l.Address, l.Transport, l.Port))
+	}
+	sort.Strings(keys)
+	return pids, strings.Join(keys, ",")
+}
+
+// persistObservation gözlemi yalnız PID kümesi, listener'lar ya da hazır olma durumu değiştiyse
+// ya da son yazımdan beri persistEvery geçtiyse diske yazar (CPU ve bellek bu aralıkla tazelenir).
+func (m *Manager) persistObservation(ctx context.Context, r *domain.Run) {
+	pids, listens := observationSignature(r.Processes, r.Listeners)
+	now := time.Now()
+	m.observedMu.Lock()
+	last, seen := m.observed[r.ID]
+	unchanged := seen && last.pids == pids && last.listeners == listens && last.readiness == r.Readiness && now.Sub(last.writtenAt) < m.cfg.persistEvery
+	if !unchanged {
+		m.observed[r.ID] = persistedObservation{pids: pids, listeners: listens, readiness: r.Readiness, writtenAt: now}
+	}
+	m.observedMu.Unlock()
+	if unchanged {
+		return
+	}
+	m.observationWrites.Add(1)
+	_ = m.store.UpdateRunObservation(ctx, r)
+}
+
+// forgetObservations artık aktif olmayan Run'ların önbellek kayıtlarını siler.
+func (m *Manager) forgetObservations(active map[string]bool) {
+	m.observedMu.Lock()
+	defer m.observedMu.Unlock()
+	for id := range m.observed {
+		if !active[id] {
+			delete(m.observed, id)
 		}
 	}
 }
@@ -1441,12 +1529,15 @@ func (m *Manager) observe() {
 	if e != nil {
 		return
 	}
+	observing := map[string]bool{}
+	defer func() { m.forgetObservations(observing) }()
 	for i := range runs {
 		r := &runs[i]
 		// Docker Run'larının process'i yoktur; durumları sürücüden gelir.
 		if !r.Active() || r.Shell == dockerShell {
 			continue
 		}
+		observing[r.ID] = true
 		procs, _ := platform.Processes(ctx, r.ProcessGroupID)
 		pids := map[int]bool{}
 		r.CPUPercent = 0
@@ -1493,7 +1584,7 @@ func (m *Manager) observe() {
 				r.Readiness = domain.ReadinessWaiting
 			}
 		}
-		_ = m.store.UpdateRunObservation(ctx, r)
+		m.persistObservation(ctx, r)
 		m.publish(*r)
 	}
 	m.observeExternalPortHealth(runs)

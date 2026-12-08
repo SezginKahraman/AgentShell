@@ -169,7 +169,7 @@ func (s *Server) runtimeAPI(w http.ResponseWriter, r *http.Request, parts []stri
 	if len(parts) == 0 {
 		switch r.Method {
 		case http.MethodGet:
-			writeJSON(w, http.StatusOK, s.runtimeSnapshot(r.Context()))
+			writeJSON(w, http.StatusOK, runtimeInfo{Snapshot: s.runtimeSnapshot(r.Context()), Disk: s.manager.Disk()})
 		case http.MethodPost:
 			writeError(w, http.StatusNotFound, "not found")
 		default:
@@ -247,6 +247,12 @@ func (s *Server) runtimeClients(w http.ResponseWriter, r *http.Request, parts []
 		return
 	}
 	writeError(w, http.StatusNotFound, "not found")
+}
+
+// runtimeInfo /api/runtime yanıtıdır: yaşam döngüsü anlık görüntüsüne veri dizininin disk durumu eklenir.
+type runtimeInfo struct {
+	lifecycle.Snapshot
+	Disk runtimepkg.DiskStatus `json:"disk"`
 }
 
 func (s *Server) runtimeSnapshot(ctx context.Context) lifecycle.Snapshot {
@@ -1820,6 +1826,8 @@ func fail(w http.ResponseWriter, e error) {
 		status = 404
 	} else if errors.Is(e, store.ErrConflict) {
 		status = http.StatusConflict
+	} else if errors.Is(e, runtimepkg.ErrDiskCritical) {
+		status = http.StatusInsufficientStorage
 	} else if errors.Is(e, domain.ErrInvalidCommandParameters) || errors.Is(e, domain.ErrInvalidEnvironment) || errors.Is(e, domain.ErrHTTPRequest) {
 		status = http.StatusBadRequest
 	}

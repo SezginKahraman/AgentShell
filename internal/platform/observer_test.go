@@ -2,8 +2,39 @@ package platform
 
 import (
 	"net"
+	"strings"
 	"testing"
+	"unicode/utf8"
 )
+
+func TestDiskSpaceReportsFreeAndTotal(t *testing.T) {
+	free, total, err := DiskSpace(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total == 0 || free > total {
+		t.Fatalf("free=%d total=%d", free, total)
+	}
+	if _, _, err := DiskSpace("/nonexistent/agentshell-disk-test"); err == nil {
+		t.Fatal("missing path must return an error")
+	}
+}
+
+func TestTruncateCommandCapsLongCommandLines(t *testing.T) {
+	if got := truncateCommand("short"); got != "short" {
+		t.Fatalf("short command changed: %q", got)
+	}
+	long := strings.Repeat("a", 5000)
+	got := truncateCommand(long)
+	if len(got) != maxCommandBytes+len("…") || !strings.HasSuffix(got, "…") {
+		t.Fatalf("len=%d suffix=%q", len(got), got[len(got)-4:])
+	}
+	// Çok baytlı karakter sınırda bölünmemeli.
+	multi := strings.Repeat("ş", 3000)
+	if cut := truncateCommand(multi); !utf8.ValidString(cut) {
+		t.Fatal("truncation split a UTF-8 character")
+	}
+}
 
 func TestParseProcAddress(t *testing.T) {
 	address, port := parseProcAddress("0100007F:1F90")

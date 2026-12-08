@@ -11,10 +11,23 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/agentshell/agentshell/internal/domain"
 )
+
+// DiskSpace, path'in bulunduğu birimdeki boş ve toplam alanı bayt olarak döner.
+// Boş alan, root olmayan süreçlerin kullanabildiği miktardır (Bavail).
+func DiskSpace(path string) (free, total uint64, err error) {
+	var stat syscall.Statfs_t
+	if err := syscall.Statfs(path, &stat); err != nil {
+		return 0, 0, err
+	}
+	blockSize := uint64(stat.Bsize)
+	return uint64(stat.Bavail) * blockSize, uint64(stat.Blocks) * blockSize, nil
+}
 
 // StartToken distinguishes a process from a later process that reuses its PID.
 func StartToken(ctx context.Context, pid int) string {
@@ -33,6 +46,21 @@ func Alive(pid int, token string) bool {
 	defer cancel()
 	current := StartToken(ctx, pid)
 	return current != "" && (token == "" || current == token)
+}
+
+// maxCommandBytes saklanan süreç komut satırının üst sınırıdır; çok uzun satırlar her poll'da veritabanını şişirir.
+const maxCommandBytes = 2048
+
+// truncateCommand komutu maxCommandBytes'a kısaltır ve sona "…" ekler. UTF-8 karakterini ortadan bölmez.
+func truncateCommand(command string) string {
+	if len(command) <= maxCommandBytes {
+		return command
+	}
+	cut := maxCommandBytes
+	for cut > 0 && !utf8.RuneStart(command[cut]) {
+		cut--
+	}
+	return command[:cut] + "…"
 }
 
 // Processes returns the processes in pgid. ps is available on both supported platforms.
@@ -59,7 +87,7 @@ func Processes(ctx context.Context, pgid int) ([]domain.Process, error) {
 		}
 		cpu, _ := strconv.ParseFloat(f[3], 64)
 		rss, _ := strconv.ParseInt(f[4], 10, 64)
-		result = append(result, domain.Process{PID: p, PPID: pp, PGID: pg, CPUPercent: cpu, MemoryBytes: rss * 1024, Command: strings.Join(f[5:], " ")})
+		result = append(result, domain.Process{PID: p, PPID: pp, PGID: pg, CPUPercent: cpu, MemoryBytes: rss * 1024, Command: truncateCommand(strings.Join(f[5:], " "))})
 	}
 	return result, s.Err()
 }

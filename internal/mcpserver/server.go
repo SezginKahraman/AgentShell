@@ -201,7 +201,7 @@ func mutating(title string, destructive, idempotent bool) *mcp.ToolAnnotations {
 }
 
 func registerRuntimeTools(server *mcp.Server, client *daemonClient) {
-	addTool(server, "get_runtime", "Get runtime status", toolIntent+"Read the live AgentShell Runtime identity, lifecycle state, managed run count, database path, and currently leased MCP bridge clients.", readOnly("Get runtime status"), nil,
+	addTool(server, "get_runtime", "Get runtime status", toolIntent+"Read the live AgentShell Runtime identity, lifecycle state, managed run count, database path, currently leased MCP bridge clients, and disk (free_bytes, total_bytes, level ok|low|critical) of the data directory. At level critical (under 3 GiB free) AgentShell refuses to start new runs, launchers, stacks, and checks with an error that starts with \"disk is almost full\"; stopping and HTTP sends still work.", readOnly("Get runtime status"), nil,
 		func(ctx context.Context, _ EmptyInput) (map[string]any, error) {
 			return client.do(ctx, http.MethodGet, "/api/runtime", nil, nil)
 		})

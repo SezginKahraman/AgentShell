@@ -575,6 +575,41 @@ func TestDirectRunRejectsUnknownProject(t *testing.T) {
 	}
 }
 
+func TestRuntimeReportsDiskAndStartIsRefusedWhenCritical(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bus := events.New()
+	// Eşikler gerçek diskin üstünde: veri dizini her zaman kritik sayılır, diski doldurmaya gerek kalmaz.
+	manager := runtimepkg.NewManager(st, bus, runtimepkg.Config{DataDir: dir, StopGrace: 50 * time.Millisecond, DiskLowBytes: 1 << 63, DiskCriticalBytes: 1 << 62})
+	controller := lifecycle.New(runtimeinstance.Record{InstanceID: "runtime-disk-test", PID: os.Getpid(), APIURL: "http://127.0.0.1:4242", StartedAt: time.Now().UTC()}, filepath.Join(dir, "test.db"), bus)
+	srv := httptest.NewServer(New(manager, nil, WithRuntime(controller)))
+	t.Cleanup(func() { srv.Close(); controller.Close(); manager.Close(); st.Close() })
+
+	var info struct {
+		Status string `json:"status"`
+		Disk   struct {
+			FreeBytes  uint64 `json:"free_bytes"`
+			TotalBytes uint64 `json:"total_bytes"`
+			Level      string `json:"level"`
+		} `json:"disk"`
+	}
+	if status := request(t, srv.Client(), http.MethodGet, srv.URL+"/api/runtime", nil, &info); status != http.StatusOK || info.Status != "running" {
+		t.Fatalf("status=%d info=%+v", status, info)
+	}
+	if info.Disk.Level != "critical" || info.Disk.TotalBytes == 0 || info.Disk.FreeBytes == 0 {
+		t.Fatalf("disk=%+v", info.Disk)
+	}
+
+	var failure map[string]string
+	status := request(t, srv.Client(), http.MethodPost, srv.URL+"/api/runs", map[string]any{"command": "true", "cwd": dir}, &failure)
+	if status != http.StatusInsufficientStorage || !strings.HasPrefix(failure["error"], "disk is almost full (") || !strings.HasSuffix(failure["error"], "GB free); free space before starting new runs") {
+		t.Fatalf("status=%d body=%v", status, failure)
+	}
+}
+
 func TestRuntimeStatusMCPLeasesAndConfirmedShutdown(t *testing.T) {
 	dir := t.TempDir()
 	st, err := store.Open(filepath.Join(dir, "test.db"))
