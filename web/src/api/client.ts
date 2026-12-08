@@ -172,6 +172,12 @@ export class HttpApi implements AgentShellApi {
     source.addEventListener('catalog', handler)
     source.addEventListener('runtime', handler)
     source.onmessage = handler
+    // Sunucu yeniden başlayınca EventSource kendiliğinden yeniden bağlanır; aradaki olaylar kaçtığı için yeniden yükle.
+    let opened = false
+    source.onopen = () => {
+      if (opened) onChange('reconnect')
+      opened = true
+    }
     return () => source.close()
   }
 }
