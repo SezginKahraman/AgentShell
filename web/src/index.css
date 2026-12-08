@@ -158,10 +158,10 @@
   --green-border: #276b36;
   --green-glow: rgba(85, 216, 90, .24);
   --on-accent: #f2f3f1;
-  --blue: #b56be3;
-  --blue-soft: #27172f;
-  --blue-border: #5b376d;
-  --blue-text: #cf91f2;
+  --blue: #4f9dff;
+  --blue-soft: #0e1d33;
+  --blue-border: #22426e;
+  --blue-text: #7db4ff;
   --amber: #ff9800;
   --amber-soft: #33200a;
   --amber-border: #774a08;
@@ -208,4 +208,14 @@
   button:disabled { cursor: not-allowed; opacity: .5; }
   .lucide { stroke-width: 1.75; }
   .lucide-play { fill: currentColor; }
+}
+
+/* Katmansız: Tailwind'in px-* yardımcılarından sonra gelsin ki metin oka binmesin. */
+select:not([multiple]):not([size]) {
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238a94a3' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-position: right 8px center;
+  background-repeat: no-repeat;
+  background-size: 12px;
+  padding-right: 26px;
 }

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
-import { ChevronDown, ChevronsDownUp, ChevronsUpDown, Copy, Download, Folder, Globe2, GripVertical, Loader2, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Play, Plus, Save, Trash2 } from 'lucide-react'
+import { Boxes, Briefcase, ChevronDown, ChevronsDownUp, ChevronsUpDown, Copy, CopyPlus, Download, Folder, FolderInput, FolderPlus, Globe2, Pencil, Upload, GripVertical, Loader2, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Play, Plus, Save, Trash2 } from 'lucide-react'
 import type { AgentShellApi } from './api/client'
 import { EnvPicker, setLibraryValue } from './environments'
 import { button, buttonPrimary, buttonSmall, cn, iconButton, iconButtonGhost } from './ui'
@@ -15,8 +15,9 @@ const field = 'w-full rounded-md border border-line-strong bg-inset px-[9px] py-
 const field32 = cn(field, 'h-8 min-h-8 py-0')
 const editorLabel = 'grid gap-[5px] text-[12px] text-muted'
 const modKey = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+'
-const collectionField = 'flex min-w-0 items-center gap-2 text-[12px] text-muted'
-const collectionSelect = 'h-8 w-[150px] max-w-full min-w-0 rounded-md border border-line bg-surface px-2 !text-[13px] text-strong'
+// Başlık çubuğu tek satıra sığsın diye alan adı yazı yerine ikonla gösterilir; ad ekran okuyucuya ve tooltip'e kalır.
+const collectionField = 'flex min-w-0 items-center gap-1.5 text-muted [&_svg]:size-3.5 [&_svg]:shrink-0'
+const collectionSelect = 'h-8 w-[128px] max-w-full min-w-0 rounded-md border border-line bg-surface px-2 !text-[13px] text-strong'
 const methodTone: Record<string, string> = {
   GET: 'text-green-strong',
   POST: 'text-amber-text',
@@ -122,6 +123,17 @@ function readRailWidths(): { collections: number; requests: number } {
 
 export { formatHTTPBody }
 
+function menuIcon(id: string) {
+  if (id === 'rename') return <Pencil />
+  if (id === 'duplicate') return <CopyPlus />
+  if (id === 'delete') return <Trash2 />
+  if (id === 'import') return <Upload />
+  if (id === 'new') return <Plus />
+  if (id === 'folder') return <FolderPlus />
+  if (id.startsWith('folder-') || id === 'root') return <FolderInput />
+  return null
+}
+
 function RowMenu({ testId, label, items, flush = false, className }: { testId: string; label: string; items: { id: string; label: string; testId?: string; onSelect: () => void }[]; flush?: boolean; className?: string }) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
@@ -138,7 +150,7 @@ function RowMenu({ testId, label, items, flush = false, className }: { testId: s
       <MoreHorizontal />
     </button>
     {open && <div className="absolute top-[30px] right-1 z-[6] grid min-w-[168px] rounded-lg border border-line-strong bg-surface p-1 shadow-[0_10px_28px_rgba(0,0,0,.16)]" role="menu">
-      {items.map(item => <button key={item.id} type="button" role="menuitem" className="cursor-pointer rounded-md border-0 bg-transparent px-2.5 py-[7px] text-left !text-[12px] !leading-[1.35] text-inherit hover:bg-subtle" data-testid={item.testId ?? `${testId}-${item.id}`} onClick={event => { event.stopPropagation(); setOpen(false); item.onSelect() }}>{item.label}</button>)}
+      {items.map(item => <button key={item.id} type="button" role="menuitem" className={cn('flex cursor-pointer items-center gap-2 rounded-md border-0 bg-transparent px-2.5 py-[7px] text-left text-[13px] leading-[1.35] text-inherit hover:bg-subtle [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-muted', item.id === 'delete' && 'text-red-text hover:bg-red-soft [&_svg]:text-red-text')} data-testid={item.testId ?? `${testId}-${item.id}`} onClick={event => { event.stopPropagation(); setOpen(false); item.onSelect() }}>{menuIcon(item.id)}{item.label}</button>)}
     </div>}
   </div>
 }
@@ -173,7 +185,7 @@ function SortableRow({
   const dragging = drag?.id === id && drag.kind === kind
   const drop = !!drag && drag.kind === kind && drag.id !== id && drag.overID === id && drag.overKind === kind
   return <div
-    className={cn('relative flex w-full min-w-0 items-stretch border-b border-line', indented && 'pl-2', active && 'bg-selected', dragging && 'opacity-[.45]', drop && 'bg-blue-soft shadow-[inset_0_2px_0_var(--blue)]')}
+    className={cn('group/row relative flex w-full min-w-0 items-stretch border-b border-line', indented && 'pl-2', active && 'bg-selected', dragging && 'opacity-[.45]', drop && 'bg-blue-soft shadow-[inset_0_2px_0_var(--blue)]')}
     data-drag-id={id}
     data-drag-kind={kind}
     onPointerDown={event => {
@@ -199,7 +211,7 @@ function SortableRow({
   >
     <button
       type="button"
-      className="http-drag-handle flex shrink-0 cursor-grab items-center justify-center border-0 bg-transparent py-[10px] pr-0.5 pl-2 text-muted active:cursor-grabbing [&_svg]:size-3.5"
+      className="http-drag-handle flex shrink-0 cursor-grab items-center justify-center border-0 bg-transparent py-[10px] pr-0.5 pl-2 text-muted opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100 active:cursor-grabbing [&_svg]:size-3.5"
       data-testid={dragTestId}
       aria-label={`Reorder ${title}`}
       title={`Reorder ${title}`}
@@ -211,7 +223,7 @@ function SortableRow({
     >
       <GripVertical />
     </button>
-    <button type="button" className="http-rail-pick flex min-w-0 flex-1 cursor-pointer items-start gap-3 border-0 bg-transparent py-3 pr-3.5 pl-1.5 text-left text-inherit [&_svg]:mt-0.5 [&_svg]:size-4 [&_svg]:shrink-0" title={title} data-testid={testId} onClick={onSelect}>
+    <button type="button" className="http-rail-pick flex min-w-0 flex-1 cursor-pointer items-center gap-3 border-0 bg-transparent py-2.5 pr-3.5 pl-1.5 text-left text-inherit [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted" title={title} data-testid={testId} onClick={onSelect}>
       {children}
     </button>
     {menu}
@@ -1055,6 +1067,8 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
     const startX = event.clientX
     const start = railWidthsRef.current[panel]
     const pointerId = event.pointerId
+    const handle = event.currentTarget
+    handle.dataset.active = 'true'
     const previousCursor = document.body.style.cursor
     const previousSelect = document.body.style.userSelect
     document.body.style.cursor = 'col-resize'
@@ -1069,6 +1083,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
       if (pointer.pointerId !== pointerId) return
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', up)
+      delete handle.dataset.active
       document.body.style.cursor = previousCursor
       document.body.style.userSelect = previousSelect
       try { localStorage.setItem(RAIL_WIDTH_KEY, JSON.stringify(railWidthsRef.current)) } catch { /* ignore quota / private mode */ }
@@ -1104,7 +1119,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
     const home = workspaceProjects.find(project => project.id === item.project_id)
     return <SortableRow key={item.id} id={item.id} kind="collection" indented={indented} testId={`http-collection-${item.id}`} dragTestId={`http-collection-drag-${item.id}`} active={item.id === collection?.id} title={item.name} drag={drag} onDragStart={beginDrag('collection', item.name)} onSelect={() => selectCollection(item.id)} menu={<RowMenu testId={`http-collection-menu-${item.id}`} label={`Actions for ${item.name}`} items={collectionMenu(item)} />}>
       <Globe2 />
-      <span className="grid min-w-0 gap-1"><strong className="truncate text-[13px] leading-[1.35]">{item.name}</strong><small className="line-clamp-2 text-[11px] leading-[1.4] text-muted">{bound ? bound.name : home?.name ?? 'All Workspaces'} · {item.requests?.length ?? 0} request{(item.requests?.length ?? 0) === 1 ? '' : 's'}</small></span>
+      <span className="grid min-w-0 gap-1"><strong className="truncate text-[13px] leading-[1.35]">{item.name}</strong><small className="truncate text-[11px] leading-[1.4] text-muted">{bound ? bound.name : home?.name ?? 'All Workspaces'} · {item.requests?.length ?? 0} request{(item.requests?.length ?? 0) === 1 ? '' : 's'}</small></span>
     </SortableRow>
   }
   const renderFolder = (folder: HTTPFolder): ReactNode => {
@@ -1115,7 +1130,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
     const inside = collections.filter(item => item.folder_id === folder.id)
     return <div key={folder.id} className="border-b border-line" data-testid={`http-folder-${folder.id}`}>
       <div
-        className={cn('flex min-w-0 items-center gap-1.5 py-1 pr-1 pl-0', dragging && 'opacity-[.45]', dropHere && 'bg-blue-soft shadow-[inset_0_2px_0_var(--blue)]')}
+        className={cn('group/row flex min-w-0 items-center gap-1.5 py-1 pr-1 pl-0', dragging && 'opacity-[.45]', dropHere && 'bg-blue-soft shadow-[inset_0_2px_0_var(--blue)]')}
         data-folder-drop={folder.id}
         data-drag-id={folder.id}
         data-drag-kind="folder"
@@ -1142,7 +1157,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
       >
         <button
           type="button"
-          className="http-drag-handle flex shrink-0 cursor-grab items-center justify-center border-0 bg-transparent !py-1.5 !pr-0.5 !pl-1.5 text-muted active:cursor-grabbing [&_svg]:size-3.5"
+          className="http-drag-handle flex shrink-0 cursor-grab items-center justify-center border-0 bg-transparent py-1.5 pr-0.5 pl-1.5 text-muted opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100 active:cursor-grabbing [&_svg]:size-3.5"
           data-testid={`http-folder-drag-${folder.id}`}
           aria-label={`Reorder ${folder.name}`}
           title={`Reorder ${folder.name}`}
@@ -1157,8 +1172,8 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
         <button type="button" className={cn(iconButtonGhost, 'http-folder-toggle size-6')} aria-expanded={open} aria-label={open ? `Collapse ${folder.name}` : `Expand ${folder.name}`} onClick={() => setOpenFolders(current => ({ ...current, [folder.id]: !open }))}>
           <ChevronDown className={cn('transition-transform duration-[120ms] ease-[ease]', !open && '-rotate-90')} />
         </button>
-        <Folder className="size-3.5 shrink-0" />
-        <strong className="min-w-0 flex-1 truncate text-[12px]">{folder.name}</strong>
+        <Folder className="size-4 shrink-0 text-muted" />
+        <strong className="min-w-0 flex-1 truncate text-[13px]">{folder.name}</strong>
         <small className="text-[11px] text-muted">{inside.length + children.length}</small>
         <RowMenu testId={`http-folder-menu-${folder.id}`} label={`Actions for ${folder.name}`} items={[
           { id: 'folder', label: 'Folder', testId: `http-folder-create-${folder.id}`, onSelect: () => setFolderDraft({ name: '', parentID: folder.id }) },
@@ -1180,7 +1195,8 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
 
   const railHead = (isCollapsed: boolean) => cn('flex flex-nowrap items-center gap-2', isCollapsed ? 'justify-center px-1.5 py-2.5' : 'justify-between py-2.5 pr-2 pl-3')
   const oneColumn = 'max-[880px]:!grid-cols-1 @max-[880px]:!grid-cols-1'
-  const railSplitter = 'relative z-20 hidden h-full min-h-full w-1.5 cursor-col-resize touch-none self-stretch border-0 bg-transparent p-0 before:absolute before:inset-y-0 before:-left-1 before:-right-3 before:content-[""] after:pointer-events-none after:absolute after:inset-y-0 after:left-0 after:w-px after:bg-line hover:before:bg-blue/30 focus-visible:before:bg-blue/30 min-[881px]:block'
+  // Görünen kısım tek bir çizgi: üstüne gelince, klavyeyle odaklanınca ya da sürüklerken 3px vurgu rengine döner. Tutma alanı görünmez.
+  const railSplitter = 'relative z-20 hidden h-full min-h-full w-1.5 cursor-col-resize touch-none self-stretch border-0 bg-transparent p-0 outline-none before:absolute before:inset-y-0 before:-inset-x-1 before:content-[""] after:pointer-events-none after:absolute after:inset-y-0 after:left-1/2 after:w-px after:-translate-x-1/2 after:bg-line after:transition-colors hover:after:w-[3px] hover:after:bg-blue focus-visible:after:w-[3px] focus-visible:after:bg-blue data-[active=true]:after:w-[3px] data-[active=true]:after:bg-blue min-[881px]:block'
   return <section className={cn('grid min-h-[calc(100vh-120px)] min-w-0 min-[881px]:h-[calc(100vh-120px)] gap-0 overflow-hidden rounded-[10px] border border-line bg-surface', collapsed.collections ? 'grid-cols-[44px_minmax(0,1fr)]' : 'grid-cols-[var(--http-collections)_6px_minmax(0,1fr)]', oneColumn)} style={{ ['--http-collections' as string]: `${railWidths.collections}px` }} data-testid="http-page">
     <aside className={cn('http-rail', railPane(collapsed.collections), !collapsed.collections && 'min-[881px]:border-r-0')}>
       <div className={railHead(collapsed.collections)}>
@@ -1203,12 +1219,12 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
     </aside>
     {!collapsed.collections && <div role="separator" aria-orientation="vertical" aria-label="Resize collections" aria-valuemin={MIN_RAIL} aria-valuemax={MAX_RAIL} aria-valuenow={railWidths.collections} tabIndex={0} data-testid="resize-http-collections" title="Drag to resize" className={railSplitter} onPointerDown={event => resizeRail('collections', event)} onKeyDown={event => { if (event.key === 'ArrowLeft') nudgeRail('collections', -16); if (event.key === 'ArrowRight') nudgeRail('collections', 16) }} />}
     {!collection ? <div className="grid place-content-center gap-2 p-4 text-center text-[13px] leading-[1.5] text-muted"><strong>HTTP collections</strong><span>Saved API requests, separate from Tests. Assign a workspace to keep a collection in that Project; a stack bind is optional.</span></div> : <div className="flex min-h-0 min-w-0 flex-col">
-      <header className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-line px-4 py-2.5">
-        <input className="w-[min(260px,100%)] min-w-0 rounded-md border border-transparent bg-transparent px-1.5 py-1 !text-[15px] !leading-[1.3] font-semibold text-strong hover:border-line-strong focus:border-line-strong" aria-label="Collection name" data-testid="http-collection-name" value={collectionName} onChange={event => setCollectionName(event.target.value)} onBlur={saveCollectionName} />
-        <label className={collectionField}><span>Workspace</span><select className={collectionSelect} aria-label="Collection workspace" data-testid="http-collection-workspace" value={collection.project_id ?? ''} onChange={event => saveCollectionWorkspace(event.target.value)}><option value="">All Workspaces</option>{workspaceProjects.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-        <label className={collectionField}><span>Stack</span><select className={collectionSelect} aria-label="Bound stack" data-testid="http-collection-stack" value={collection.stack_id ?? ''} onChange={event => saveCollectionBind(event.target.value)}><option value="">No stack</option>{workspaceStacks.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+      <header className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-2 border-b border-line px-4 py-2.5">
+        <input className="max-w-[260px] min-w-[110px] flex-[1_1_140px] rounded-md border border-transparent bg-transparent px-1.5 py-1 !text-[15px] !leading-[1.3] font-semibold text-strong hover:border-line-strong focus:border-line-strong" aria-label="Collection name" data-testid="http-collection-name" value={collectionName} onChange={event => setCollectionName(event.target.value)} onBlur={saveCollectionName} />
+        <label className={collectionField} title="Workspace"><Briefcase /><span className="sr-only">Workspace</span><select className={collectionSelect} aria-label="Collection workspace" data-testid="http-collection-workspace" value={collection.project_id ?? ''} onChange={event => saveCollectionWorkspace(event.target.value)}><option value="">All Workspaces</option>{workspaceProjects.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        <label className={collectionField} title="Stack"><Boxes /><span className="sr-only">Stack</span><select className={collectionSelect} aria-label="Bound stack" data-testid="http-collection-stack" value={collection.stack_id ?? ''} onChange={event => saveCollectionBind(event.target.value)}><option value="">No stack</option>{workspaceStacks.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
         {stack ? <button type="button" className={btnSmall} data-testid="http-open-stack" onClick={() => openStack(stack)}>Open stack</button> : null}
-        <div className="ml-auto flex flex-wrap items-center gap-1.5 [&_.env-picker]:!w-auto [&_.env-picker]:min-w-0 [&_.env-picker-button]:!ml-0 [&_.env-picker-button]:!min-h-[31px]">
+        <div className="ml-auto flex flex-wrap items-center gap-1.5 [&_.env-picker]:!w-auto [&_.env-picker]:min-w-0 [&_.env-picker-button]:!ml-0 [&_.env-picker-button]:!min-h-8 [&_.env-picker-button]:!min-w-[120px]">
           <EnvPicker compact names={envNames} value={httpEnv} testId="http-collection-environment" ariaLabel={stack ? 'Stack environment' : 'Collection environment'} onChange={saveEnvironment} />
           <button type="button" className={btnSmall} data-testid="export-http-collection" title="Export collection" onClick={() => { void exportCollection() }}><Download /> Export</button>
           <button type="button" className={cn(iconButtonGhost, 'hover:bg-red-soft hover:text-red-text')} data-testid="delete-http-collection" aria-label="Delete collection" title="Delete collection" onClick={removeCollection}><Trash2 /></button>
@@ -1231,7 +1247,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
               { id: 'duplicate', label: 'Duplicate', onSelect: () => { void duplicateRequest(item) } },
               { id: 'delete', label: 'Delete', onSelect: () => { void removeRequestItem(item) } },
             ]} />}>
-              <em className={cn('mt-[2px] w-12 shrink-0 text-left font-mono text-[11px] leading-[1.4] font-semibold not-italic', methodTone[item.method ?? 'GET'] ?? 'text-muted')}>{item.method ?? 'GET'}</em><span className="line-clamp-2 min-w-0 text-[13px] leading-[1.4] whitespace-normal">{title}</span>
+              <em className={cn('w-12 shrink-0 text-left font-mono text-[11px] leading-[1.4] font-semibold not-italic', methodTone[item.method ?? 'GET'] ?? 'text-muted')}>{item.method ?? 'GET'}</em><span className="min-w-0 truncate text-[13px] leading-[1.4]">{title}</span>
             </SortableRow>
           })}
         </div>
@@ -1339,7 +1355,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
     </div>}
     {drag && <div className="pointer-events-none fixed top-0 left-0 z-40 max-w-[240px] translate-x-[14px] translate-y-4 overflow-hidden rounded-lg border border-line-strong bg-surface px-3 py-2 text-[13px] text-ellipsis whitespace-nowrap shadow-[0_10px_28px_rgba(0,0,0,.18)]" style={{ left: drag.x, top: drag.y }}>{drag.title}</div>}
     {folderDraft && <>
-      <button type="button" className="fixed inset-0 z-[49] border-0 bg-overlay-strong" aria-label="Cancel folder" onClick={() => setFolderDraft(null)} />
+      <button type="button" className="modal-scrim fixed inset-0 z-[49] border-0 bg-overlay-strong" aria-label="Cancel folder" onClick={() => setFolderDraft(null)} />
       <form className="fixed top-1/2 left-1/2 z-50 max-h-[86vh] w-[min(540px,calc(100vw-28px))] -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-[10px] border border-line-strong bg-raised p-[25px] shadow-[0_24px_80px_var(--shadow-color-strong)]" role="dialog" aria-modal="true" aria-labelledby="http-folder-title" data-testid="http-folder-dialog" onSubmit={event => { event.preventDefault(); void saveFolderDraft() }}>
         <span className="flex size-[42px] items-center justify-center rounded-lg border border-green-border bg-green-soft text-green [&_svg]:h-5"><Folder /></span>
         <h2 id="http-folder-title" className="mt-[18px] mb-2 text-[18px]">{folderDraft.id ? 'Rename folder' : 'New folder'}</h2>

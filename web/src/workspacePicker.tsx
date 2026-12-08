@@ -7,7 +7,7 @@ import { workspaceStats, workspaceStatusLabel } from './workspace'
 import { focusWorkspaces, productWorkspaces, workspaceKind } from './visibility'
 
 const primaryButton = cn(button, buttonPrimary, 'border-green-border! bg-green-soft! text-green-strong! hover:border-green-border!')
-const scrim = 'fixed inset-0 z-[49] border-0 bg-overlay-strong'
+const scrim = 'modal-scrim fixed inset-0 z-[49] border-0 bg-overlay-strong'
 const modal = 'fixed top-1/2 left-1/2 z-50 max-h-[86vh] -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-[10px] border border-line-strong bg-raised p-[25px] shadow-float'
 const modalTitle = 'mt-[18px] mb-2 text-[18px]'
 const modalText = 'm-0 text-[11px] leading-[1.6] text-muted'

@@ -4,7 +4,7 @@ import { Braces, Check, ChevronDown, Download, Eye, EyeOff, Plus, Trash2, Upload
 import type { AgentShellApi } from './api/client'
 import { downloadEnvironmentLibrary, downloadPostmanEnvironment, environmentLibraryJSON, isPostmanEnvironment, parseEnvironmentLibraryImport } from './environmentTransfer'
 import type { EnvironmentLibrary, Stack } from './types'
-import { button, buttonPrimary, buttonSmall, cn, iconButton, iconButtonDangerSubtle } from './ui'
+import { button, buttonPrimary, buttonSmall, cn, iconButtonGhost } from './ui'
 
 export type EnvTone = 'local' | 'prod' | 'stage' | 'test' | 'custom'
 
@@ -34,9 +34,9 @@ const toneBadge: Record<EnvTone, string> = {
   custom: 'border-amber-border bg-amber-soft text-amber-text',
 }
 
-const smallButton = cn(button, buttonSmall, 'px-[11px]!')
-const primaryButton = cn(button, buttonPrimary, 'border-green-border! bg-green-soft! text-green-strong! hover:border-green-border!')
-const dangerIcon = cn(iconButton, iconButtonDangerSubtle, 'text-red-text!')
+const smallButton = cn(button, buttonSmall)
+const primaryButton = cn(button, buttonPrimary)
+const dangerIcon = cn(iconButtonGhost, 'text-red-text hover:bg-red-soft hover:text-red-text')
 const pickerLabel = 'text-[12px] leading-none font-bold tracking-[.08em] text-muted uppercase'
 const keyInput = 'h-9 min-h-9 w-full rounded-[7px] border border-line bg-inset px-2.5 font-mono text-[11px] leading-[1.4] text-strong outline-none focus:border-blue'
 const keyRow = 'col-span-full grid min-h-[52px] grid-cols-subgrid items-center gap-3 px-3 py-2 *:self-center'
@@ -133,12 +133,13 @@ export function EnvPicker({ names, value, onChange, label, testId, ariaLabel, em
       if (buttonRef.current?.contains(target) || menu.current?.contains(target)) return
       setOpen(false)
     }
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false) }
+    // Yakalama evresinde: Escape önce açık listeyi kapatsın, arkadaki çekmece ya da pencere açık kalsın.
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); setOpen(false) } }
     window.addEventListener('pointerdown', onPointer)
-    window.addEventListener('keydown', onKey)
+    window.addEventListener('keydown', onKey, true)
     return () => {
       window.removeEventListener('pointerdown', onPointer)
-      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('keydown', onKey, true)
     }
   }, [open])
 
@@ -149,7 +150,7 @@ export function EnvPicker({ names, value, onChange, label, testId, ariaLabel, em
 
   return <div className={cn('env-picker relative min-w-40', compact ? 'flex w-full items-center gap-3' : 'grid gap-1.5', '[.stack-env-bar_&]:ml-0 [.stack-env-bar_&]:min-w-0 [.stack-env-bar_&]:flex-1', '[.orchestration-member>&]:mt-3', '[.http-bind_&]:w-auto [.http-bind_&]:gap-1.5')}>
     {label ? <span className={pickerLabel}>{label}</span> : null}
-    <button ref={buttonRef} type="button" className={cn('env-picker-button flex min-h-9 min-w-40 cursor-pointer items-center gap-2 rounded-lg border border-line bg-surface pr-2 pl-2.5 text-left text-strong hover:border-line-strong hover:bg-hover', open && 'border-line-strong bg-hover!', compact && 'ml-auto', compact && '[.http-bind_&]:ml-0')} data-testid={`${testId}-toggle`} aria-haspopup="listbox" aria-expanded={open} aria-label={ariaLabel ?? label ?? 'Environment'} onClick={() => setOpen(current => !current)}>
+    <button ref={buttonRef} type="button" className={cn('env-picker-button flex min-h-8 min-w-40 cursor-pointer items-center gap-2 rounded-lg border border-line bg-surface pr-2 pl-2.5 text-left text-strong hover:border-line-strong hover:bg-hover', open && 'border-line-strong bg-hover!', compact && 'ml-auto', compact && '[.http-bind_&]:ml-0')} data-testid={`${testId}-toggle`} aria-haspopup="listbox" aria-expanded={open} aria-label={ariaLabel ?? label ?? 'Environment'} onClick={() => setOpen(current => !current)}>
       <i className={cn('h-3.5 w-[3px] shrink-0 rounded-[2px]', toneBar[tone])} />
       <strong className="min-w-0 flex-1 truncate font-mono text-[11px] leading-none font-semibold">{display}</strong>
       <ChevronDown className="size-3.5 shrink-0 text-muted" />
@@ -165,7 +166,7 @@ export function EnvPicker({ names, value, onChange, label, testId, ariaLabel, em
             <span className={cn('min-w-0 flex-1 truncate text-[11px] leading-none font-semibold', name ? 'font-mono' : 'font-[inherit]')}>{name || emptyLabel}</span>
             {selected ? <Check className="size-[13px] shrink-0 text-green" /> : null}
           </button>
-          {canRemove ? <button type="button" className={cn(dangerIcon, 'size-7! [&_svg]:size-3!')} data-testid={`env-remove-name-${name}`} aria-label={`Remove ${name} profile`} title={`Remove ${name}`} onClick={event => { event.stopPropagation(); onRemove?.(name) }}><Trash2 /></button> : null}
+          {canRemove ? <button type="button" className={cn(dangerIcon, 'size-6 [&_svg]:size-3')} data-testid={`env-remove-name-${name}`} aria-label={`Remove ${name} profile`} title={`Remove ${name}`} onClick={event => { event.stopPropagation(); onRemove?.(name) }}><Trash2 /></button> : null}
         </div>
       })}
     </div>, document.body)}
@@ -303,7 +304,7 @@ export function EnvironmentsPanel({ api }: { api: AgentShellApi }) {
         <h2 className="m-0 text-[13px]">Environments</h2>
         <p className="mt-1 mb-0 max-w-[56ch] p-0 text-[11px] leading-normal text-muted">Workspace keys for the selected profile. Mark a key secret to keep its value out of chat and MCP; Send still interpolates it locally.</p>
         <div className="mt-2.5 flex flex-wrap items-center gap-2">
-          <button type="button" className={cn('inline-flex min-h-7 cursor-pointer items-center gap-1.5 rounded-full border border-line-strong bg-surface px-2.5 text-[11px] leading-none text-muted [&_svg]:size-[13px]', jsonView && 'border-blue-border! bg-blue-soft! text-blue-text!')} data-testid="env-json-toggle" aria-pressed={jsonView} onClick={() => setJsonView(current => !current)}><Braces /> JSON</button>
+          <button type="button" className={cn(smallButton, jsonView && 'border-blue-border bg-blue-soft text-blue-text')} data-testid="env-json-toggle" aria-pressed={jsonView} onClick={() => setJsonView(current => !current)}><Braces /> JSON</button>
           <button type="button" className={smallButton} data-testid="env-export" onClick={() => setExportOpen(true)}><Download /> Export</button>
           <input ref={importRef} type="file" accept="application/json,.json" hidden data-testid="env-import-file" onChange={event => { void importLibrary(event.target.files?.[0]) }} />
           <button type="button" className={smallButton} data-testid="env-import" onClick={() => importRef.current?.click()} disabled={busy}><Upload /> Import</button>
@@ -315,13 +316,13 @@ export function EnvironmentsPanel({ api }: { api: AgentShellApi }) {
           <span className={pickerLabel}>New</span>
           <div className="flex items-center gap-2">
             <input className="h-auto min-h-9 w-[140px] rounded-md border border-line bg-surface px-2.5 font-mono text-[11px] leading-[1.4] text-strong outline-none focus:border-blue" data-testid="env-add-name" value={nameDraft} onChange={event => setNameDraft(event.target.value)} placeholder="preview" onKeyDown={event => event.key === 'Enter' && (event.preventDefault(), addName())} />
-            <button className={cn(smallButton, 'min-h-9! [&_svg]:size-3!')} data-testid="env-add-name-save" onClick={addName} disabled={busy || !nameDraft.trim()}><Plus /> Add</button>
+            <button className={button} data-testid="env-add-name-save" onClick={addName} disabled={busy || !nameDraft.trim()}><Plus /> Add</button>
           </div>
         </div>
       </div>
     </header>
     {error && <p className="px-4 pb-2.5 text-[11px] text-red">{error}</p>}
-    {exportOpen && <><button type="button" className="fixed inset-0 z-[49] border-0 bg-overlay-strong" aria-label="Cancel export" onClick={() => setExportOpen(false)} /><section className="fixed top-1/2 left-1/2 z-50 max-h-[86vh] w-[min(470px,calc(100vw-28px))] max-w-[440px] -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-[10px] border border-line-strong bg-raised p-[25px] shadow-float" role="dialog" aria-modal="true" aria-labelledby="env-export-title" data-testid="env-export-dialog"><h2 id="env-export-title" className="mt-[18px] mb-2 text-[18px]">Export environments</h2><p className="m-0 text-[13px] leading-normal text-muted">The file contains every profile. Hide secrets writes <code>***</code> for secret cells. Show secrets writes the stored values.</p><footer className="mt-[22px] flex flex-wrap justify-end gap-2"><button type="button" className={button} onClick={() => setExportOpen(false)}>Cancel</button><button type="button" className={button} data-testid="env-export-hide" onClick={() => exportLibrary(false)}>Hide secrets</button><button type="button" className={primaryButton} data-testid="env-export-show" onClick={() => exportLibrary(true)}>Show secrets</button></footer><h3 className="mt-6 mb-2 text-[15px]">Postman environment · {selectedName}</h3><p className="m-0 text-[13px] leading-normal text-muted">Only the <strong>{selectedName}</strong> profile, as a file Postman imports. Secret keys are typed <code>secret</code>; Hide secrets leaves their values empty.</p><footer className="mt-4 flex flex-wrap justify-end gap-2"><button type="button" className={button} data-testid="env-export-postman-hide" onClick={() => { void exportPostman(false) }}>Postman · hide secrets</button><button type="button" className={primaryButton} data-testid="env-export-postman-show" onClick={() => { void exportPostman(true) }}>Postman · show secrets</button></footer></section></>}
+    {exportOpen && <><button type="button" className="modal-scrim fixed inset-0 z-[49] border-0 bg-overlay-strong" aria-label="Cancel export" onClick={() => setExportOpen(false)} /><section className="fixed top-1/2 left-1/2 z-50 max-h-[86vh] w-[min(470px,calc(100vw-28px))] max-w-[440px] -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-[10px] border border-line-strong bg-raised p-[25px] shadow-float" role="dialog" aria-modal="true" aria-labelledby="env-export-title" data-testid="env-export-dialog"><h2 id="env-export-title" className="mt-[18px] mb-2 text-[18px]">Export environments</h2><p className="m-0 text-[13px] leading-normal text-muted">The file contains every profile. Hide secrets writes <code>***</code> for secret cells. Show secrets writes the stored values.</p><footer className="mt-[22px] flex flex-wrap justify-end gap-2"><button type="button" className={button} onClick={() => setExportOpen(false)}>Cancel</button><button type="button" className={button} data-testid="env-export-hide" onClick={() => exportLibrary(false)}>Hide secrets</button><button type="button" className={primaryButton} data-testid="env-export-show" onClick={() => exportLibrary(true)}>Show secrets</button></footer><h3 className="mt-6 mb-2 text-[15px]">Postman environment · {selectedName}</h3><p className="m-0 text-[13px] leading-normal text-muted">Only the <strong>{selectedName}</strong> profile, as a file Postman imports. Secret keys are typed <code>secret</code>; Hide secrets leaves their values empty.</p><footer className="mt-4 flex flex-wrap justify-end gap-2"><button type="button" className={button} data-testid="env-export-postman-hide" onClick={() => { void exportPostman(false) }}>Postman · hide secrets</button><button type="button" className={primaryButton} data-testid="env-export-postman-show" onClick={() => { void exportPostman(true) }}>Postman · show secrets</button></footer></section></>}
     <div className="grid gap-0 px-4 pb-4" data-testid="environments-table">
       {jsonView ? <textarea className="min-h-[280px] w-full resize-y rounded-[10px] border border-line bg-inset p-3 font-mono text-[12px] leading-[1.45] text-strong" data-testid="env-json-view" aria-label="Environment library JSON" readOnly spellCheck={false} value={environmentLibraryJSON(library)} /> : null}
       {!jsonView && <>
@@ -345,15 +346,15 @@ export function EnvironmentsPanel({ api }: { api: AgentShellApi }) {
               {isSecret ? <button type="button" className="absolute top-1 right-1 inline-flex size-7 cursor-pointer items-center justify-center border-0 bg-transparent p-0 text-muted hover:text-strong [&_svg]:size-3.5" data-testid={`env-reveal-${key}`} aria-label={isRevealed ? `Hide ${key}` : `Reveal ${key}`} onClick={() => setRevealed(current => ({ ...current, [key]: !current[key] }))}>{isRevealed ? <EyeOff /> : <Eye />}</button> : null}
             </div>
             <div className="flex items-center justify-self-end gap-1">
-              <button type="button" className={cn('min-h-7 cursor-pointer rounded-full border border-line bg-surface px-2 text-[12px] leading-none font-bold tracking-[.04em] text-muted uppercase disabled:opacity-50', isSecret && 'border-amber-border! bg-amber-soft! text-amber-text!')} data-testid={`env-secret-${key}`} aria-pressed={isSecret} disabled={busy} onClick={() => setSecret(key, !isSecret)}>{isSecret ? 'Secret' : 'Mark secret'}</button>
-              <button type="button" className={cn(dangerIcon, '[&_svg]:size-3.5!')} aria-label={`Remove ${key}`} disabled={busy} onClick={() => removeKey(key)}><Trash2 /></button>
+              <button type="button" className={cn(smallButton, isSecret && 'border-amber-border bg-amber-soft text-amber-text')} data-testid={`env-secret-${key}`} aria-pressed={isSecret} disabled={busy} onClick={() => setSecret(key, !isSecret)}>{isSecret ? 'Secret' : 'Mark secret'}</button>
+              <button type="button" className={dangerIcon} aria-label={`Remove ${key}`} disabled={busy} onClick={() => removeKey(key)}><Trash2 /></button>
             </div>
           </article>
         }) : <p className="col-span-full m-0 px-3 py-[18px] text-[12px] text-muted">No keys yet. Add <code className="font-mono text-[11px] leading-none">API_URL</code> or similar — each profile gets its own value.</p>}
         <div className={cn(keyRow, 'border-t border-dashed border-line bg-subtle')}>
           <span aria-hidden="true" />
           <input className={keyInput} data-testid="env-add-key" value={keyDraft} onChange={event => setKeyDraft(event.target.value)} placeholder="API_URL" onKeyDown={event => event.key === 'Enter' && (event.preventDefault(), addKey())} />
-          <button className={cn(smallButton, 'h-9 min-h-9!')} data-testid="env-add-key-save" onClick={addKey} disabled={busy || !keyDraft.trim()}><Plus /> Add key</button>
+          <button className={button} data-testid="env-add-key-save" onClick={addKey} disabled={busy || !keyDraft.trim()}><Plus /> Add key</button>
         </div>
       </div></>}
     </div>
