@@ -21,7 +21,9 @@ One workspace document (`GET`/`PUT /api/environments`, MCP `list_environments` /
 - `secret_keys` — subset of `keys` whose cells are secrets (for example `GOOGLE_TOKEN`).
 - `values` — key → name → string. A missing value does not set the key; `""` sets empty. A cell whose text starts with `package hook` is shared Go for HTTP pre/post scripts. See [HTTP collections](http-collections.md).
 
-Dashboard `GET`/`PUT /api/environments` returns full cells so Settings can edit them. MCP `list_environments` and `get_workspace_context` replace secret cells with `***`. On MCP `update_environments`, a secret cell of `***` keeps the stored value. HTTP Send interpolates the real value inside AgentShell and persists `last_result` after redacting. One-shot launcher start parameters (`type=secret`) stay separate.
+Dashboard `GET`/`PUT /api/environments` returns full cells so Settings can edit them. MCP `list_environments` and `get_workspace_context` replace secret cells with `***` (`redact_secrets=1` is a query parameter, not part of the path). On MCP `update_environments`, a secret cell of `***` keeps the stored value. HTTP Send interpolates the real value inside AgentShell and persists `last_result` after redacting. One-shot launcher start parameters (`type=secret`) stay separate.
+
+Keys are `[A-Za-z_][A-Za-z0-9_]*`. `POST /api/environments/import` and MCP `import_postman_environment` merge a Postman environment file into one column without replacing the rest of the library. `LOCAL` becomes `local` and `PROD` becomes `prod`. A trailing `-LOCAL`, `-PROD`, `-STAGE`, or `-TEST` (also `_` or space) selects that column, so `HOT-CORE-LOCAL` lands in `local`. Query `column` (MCP field `column`) overrides the file name. A value with `type: secret`, or a name containing `token`, `key`, `secret`, or `password`, is added to `secret_keys`. Names Postman allows and this library does not, such as `User-Agent` or `X-Mobile App`, are rewritten (`User_Agent`, `X_Mobile_App`) and listed in `warnings`. Disabled values are skipped and reported. The MCP response redacts secret cells.
 
 `apply_catalog` does not replace this library.
 

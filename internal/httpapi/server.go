@@ -127,6 +127,10 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		s.catalogAPI(w, r, parts[2:])
 		return
 	case "environments":
+		if len(parts) == 3 && parts[2] == "import" {
+			s.importEnvironment(w, r)
+			return
+		}
 		if len(parts) != 2 {
 			writeError(w, 404, "not found")
 			return

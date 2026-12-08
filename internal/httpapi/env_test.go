@@ -132,3 +132,28 @@ func TestStackEnvironmentValidationAndResolvedName(t *testing.T) {
 		t.Fatalf("remapped stack status=%d view=%v", status, view)
 	}
 }
+
+func TestImportPostmanEnvironmentHTTP(t *testing.T) {
+	srv, _ := testServer(t)
+	client := srv.Client()
+	var imported map[string]any
+	if status := request(t, client, http.MethodPost, srv.URL+"/api/environments/import?redact_secrets=1", map[string]any{
+		"name": "LOCAL",
+		"values": []map[string]any{
+			{"key": "token", "value": "sekret", "type": "secret"},
+			{"key": "User-Agent", "value": "AgentShell"},
+		},
+	}, &imported); status != http.StatusOK {
+		t.Fatalf("status=%d body=%v", status, imported)
+	}
+	values, _ := imported["values"].(map[string]any)
+	token, _ := values["token"].(map[string]any)
+	agent, _ := values["User_Agent"].(map[string]any)
+	if token["local"] != "***" || agent["local"] != "AgentShell" {
+		t.Fatalf("imported=%v", imported)
+	}
+	warnings, _ := imported["warnings"].([]any)
+	if len(warnings) == 0 {
+		t.Fatalf("expected a rename warning: %v", imported)
+	}
+}

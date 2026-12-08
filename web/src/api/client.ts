@@ -43,7 +43,7 @@ export interface AgentShellApi {
   sendHTTPRequest(id: string, overlay?: Partial<Pick<HTTPRequestInput, 'method' | 'url' | 'headers' | 'body' | 'pre_script' | 'post_script' | 'timeout_ms'>>): Promise<HTTPRequest>
   importHTTPRequest(collectionID: string, curl: string): Promise<HTTPRequest>
   exportHTTPCollection(id: string): Promise<HTTPCollectionDocument>
-  importHTTPCollection(document: unknown): Promise<HTTPCollection>
+  importHTTPCollection(document: unknown, projectID?: string): Promise<HTTPCollection & { warnings?: string[] }>
   subscribe(onChange: (event?: string) => void): () => void
 }
 
@@ -132,7 +132,12 @@ export class HttpApi implements AgentShellApi {
   sendHTTPRequest(id: string, overlay?: Partial<Pick<HTTPRequestInput, 'method' | 'url' | 'headers' | 'body' | 'pre_script' | 'post_script' | 'timeout_ms'>>) { return request<HTTPRequest>(`/api/http-requests/${id}/send`, { method: 'POST', body: overlay ? JSON.stringify(overlay) : undefined }) }
   importHTTPRequest(collectionID: string, curl: string) { return request<HTTPRequest>(`/api/http-collections/${collectionID}/import`, { method: 'POST', body: JSON.stringify({ curl }) }) }
   exportHTTPCollection(id: string) { return request<HTTPCollectionDocument>(`/api/http-collections/${id}/export`) }
-  importHTTPCollection(document: unknown) { return request<HTTPCollection>('/api/http-collections/import', { method: 'POST', body: JSON.stringify(document) }) }
+  importHTTPCollection(document: unknown, projectID?: string) {
+		const params = new URLSearchParams()
+		if (projectID) params.set('project_id', projectID)
+		const query = params.toString()
+		return request<HTTPCollection & { warnings?: string[] }>(`/api/http-collections/import${query ? `?${query}` : ''}`, { method: 'POST', body: JSON.stringify(document) })
+	}
   subscribe(onChange: (event?: string) => void) {
     const source = new EventSource('/api/events')
     const handler = (event: Event) => onChange(event.type)

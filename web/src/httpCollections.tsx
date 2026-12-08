@@ -38,7 +38,7 @@ import { collectionDeletePrompt, confirmedHTTPCollectionDelete, requestDeleteWar
 import { addBodyTemplate, applyCurlToDraft, curlFromDraft, draftFromRequest, isDraftDirty, MAX_BODY_TEMPLATES, newBodyTemplateID, removeBodyTemplate, renameBodyTemplate, switchBodyTemplate, type HTTPRequestDraft } from './httpDraft'
 import { HeaderEditor } from './httpHeaderEditor'
 import { httpCollectionVars, interpolateTemplate, maskSecretVars } from './httpInterpolate'
-import { downloadHTTPCollection, parseHTTPCollectionDocument } from './httpCollectionTransfer'
+import { downloadHTTPCollection } from './httpCollectionTransfer'
 import { bySortOrder, reorderByID, sortOrderPatches } from './httpSortOrder'
 import { TemplateField } from './httpTemplate'
 import type { EnvironmentLibrary, HTTPCollection, HTTPFolder, HTTPRequest, HTTPResult, Project, Snapshot, Stack } from './types'
@@ -606,8 +606,9 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
     setError('')
     setNotice('')
     try {
-      const created = await api.importHTTPCollection(parseHTTPCollectionDocument(JSON.parse(await file.text())))
-      if (workspaceID) await api.updateHTTPCollection(created.id, { project_id: workspaceID })
+      const created = await api.importHTTPCollection(JSON.parse(await file.text()), workspaceID || undefined)
+      if (created.warnings?.length) setNotice(created.warnings.join(' '))
+      if (workspaceID && created.project_id !== workspaceID) await api.updateHTTPCollection(created.id, { project_id: workspaceID })
       await refresh()
       setSelectedCollectionID(created.id)
       setSelectedRequestID(created.requests?.[0]?.id ?? '')
@@ -1111,9 +1112,9 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
       <header className="flex min-w-0 flex-wrap items-start justify-between gap-3 border-b border-line px-4 py-3.5">
         <div className="min-w-0 flex-[1_1_220px]">
           <input className="mb-2 w-[min(420px,100%)] rounded-md border border-transparent bg-transparent px-1.5 py-1 !text-[16px] !leading-[1.3] text-strong hover:border-line-strong focus:border-line-strong" aria-label="Collection name" data-testid="http-collection-name" value={collectionName} onChange={event => setCollectionName(event.target.value)} onBlur={saveCollectionName} />
-          <div className="flex flex-wrap items-end gap-x-3 gap-y-2.5">
-            <label className="grid gap-1.5 text-[9px] font-bold tracking-[.08em] text-muted uppercase">Workspace<select className="h-[34px] w-[min(180px,100%)] max-w-full min-w-0 rounded-lg border border-line bg-surface px-2.5 !font-medium !text-[11px] !leading-[1.2] tracking-normal text-strong normal-case" aria-label="Collection workspace" data-testid="http-collection-workspace" value={collection.project_id ?? ''} onChange={event => saveCollectionWorkspace(event.target.value)}><option value="">All Workspaces</option>{workspaceProjects.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-            <label className="grid gap-1.5 text-[9px] font-bold tracking-[.08em] text-muted uppercase">Stack<select className="h-[34px] w-[min(180px,100%)] max-w-full min-w-0 rounded-lg border border-line bg-surface px-2.5 !font-medium !text-[11px] !leading-[1.2] tracking-normal text-strong normal-case" aria-label="Bound stack" data-testid="http-collection-stack" value={collection.stack_id ?? ''} onChange={event => saveCollectionBind(event.target.value)}><option value="">No stack</option>{workspaceStacks.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="grid w-[180px] max-w-full min-w-0 shrink-0 gap-1.5 text-[9px] font-bold tracking-[.08em] text-muted uppercase">Workspace<select className="h-[34px] w-full min-w-0 rounded-lg border border-line bg-surface px-2.5 !font-medium !text-[11px] !leading-[1.2] tracking-normal text-strong normal-case" aria-label="Collection workspace" data-testid="http-collection-workspace" value={collection.project_id ?? ''} onChange={event => saveCollectionWorkspace(event.target.value)}><option value="">All Workspaces</option>{workspaceProjects.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+            <label className="grid w-[180px] max-w-full min-w-0 shrink-0 gap-1.5 text-[9px] font-bold tracking-[.08em] text-muted uppercase">Stack<select className="h-[34px] w-full min-w-0 rounded-lg border border-line bg-surface px-2.5 !font-medium !text-[11px] !leading-[1.2] tracking-normal text-strong normal-case" aria-label="Bound stack" data-testid="http-collection-stack" value={collection.stack_id ?? ''} onChange={event => saveCollectionBind(event.target.value)}><option value="">No stack</option>{workspaceStacks.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
             {stack ? <button type="button" className={cn(btnSmall, 'mb-px')} data-testid="http-open-stack" onClick={() => openStack(stack)}>Open stack</button> : null}
             {request ? <>
               <button type="button" className={cn(btnSmall, 'mb-px', importOpen && primary)} data-testid="import-curl" aria-pressed={importOpen} title={importOpen ? 'Hide curl' : 'Show curl'} onClick={() => setImportOpen(open => !open)}>curl</button>

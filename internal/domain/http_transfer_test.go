@@ -168,6 +168,316 @@ func TestParsePostmanCollectionV21(t *testing.T) {
 	}
 }
 
+func TestParsePostmanAuthBodiesAndMerge(t *testing.T) {
+	raw := []byte(`{
+		"info": {"name": "Intern", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
+		"variable": [{"key": "base", "value": "https://example.com"}],
+		"item": [{
+			"name": "InternApi",
+			"description": "folder note",
+			"auth": {"type": "bearer", "bearer": [{"key": "token", "value": "folder-token"}]},
+			"item": [
+				{
+					"name": "Hotel A",
+					"event": [{"listen": "prerequest", "script": {"exec": ["pm.environment.set('a', 'b')"]}}, {"listen": "test", "script": {"exec": ["pm.test('x', function() {})"]}}],
+					"request": {
+						"method": "POST",
+						"header": [{"key": "apiKey", "value": "literal-key"}],
+						"body": {"mode": "raw", "raw": "{\"password\":\"s3cret\",\"client_secret\":\"abc\",\"city\":\"IST\"}", "options": {"raw": {"language": "json"}}},
+						"url": {"raw": "{{API_URL}}/hotels"},
+						"auth": {"type": "noauth"}
+					},
+					"response": [{
+						"name": "Ankara",
+						"originalRequest": {"method": "POST", "body": {"mode": "raw", "raw": "{\"password\":\"s3cret\",\"city\":\"ANK\"}"}}
+					}]
+				},
+				{
+					"name": "Hotel B",
+					"request": {
+						"method": "POST",
+						"header": [{"key": "apiKey", "value": "literal-key"}],
+						"body": {"mode": "raw", "raw": "{\"password\":\"s3cret\",\"client_secret\":\"abc\",\"city\":\"AYT\"}", "options": {"raw": {"language": "json"}}},
+						"url": "{{API_URL}}/hotels",
+						"auth": {"type": "noauth"}
+					}
+				},
+				{
+					"name": "Upload",
+					"request": {
+						"method": "POST",
+						"body": {"mode": "formdata", "formdata": [{"key": "a", "value": "b"}, {"key": "file", "type": "file", "value": "/tmp/a"}]},
+						"url": "https://example.com/upload",
+						"auth": {"type": "basic", "basic": [{"key": "username", "value": "user"}, {"key": "password", "value": "pass"}]}
+					}
+				},
+				{
+					"name": "Search",
+					"request": {
+						"method": "GET",
+						"url": "https://example.com/search",
+						"auth": {"type": "apikey", "apikey": [{"key": "key", "value": "api_key"}, {"key": "value", "value": "{{API_KEY}}"}, {"key": "in", "value": "query"}]}
+					}
+				},
+				{
+					"name": "OAuth",
+					"request": {
+						"method": "GET",
+						"url": "https://example.com/oauth",
+						"auth": {"type": "oauth2", "oauth2": [{"key": "accessToken", "value": "{{TOKEN}}"}, {"key": "headerPrefix", "value": "Bearer"}]}
+					}
+				},
+				{
+					"name": "Inherited",
+					"request": {"method": "GET", "url": "https://example.com/inherited"}
+				}
+			]
+		}]
+	}`)
+	got, err := ImportHTTPCollectionDocument(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]HTTPRequestDocument{}
+	for _, req := range got.Document.Requests {
+		byName[req.Name] = req
+	}
+	hotels, ok := byName["InternApi"]
+	if !ok {
+		t.Fatalf("merged request missing: %+v", got.Document.Requests)
+	}
+	if hotels.Headers["Content-Type"] != "application/json" || hotels.Headers["apiKey"] != "{{API_KEY}}" {
+		t.Fatalf("hotel headers=%v", hotels.Headers)
+	}
+	if _, auth := hotels.Headers["Authorization"]; auth {
+		t.Fatalf("noauth should not inherit folder bearer: %v", hotels.Headers)
+	}
+	if !strings.Contains(hotels.Body, `"password":"{{PASSWORD}}"`) || !strings.Contains(hotels.Body, `"client_secret":"{{CLIENT_SECRET}}"`) {
+		t.Fatalf("body=%s", hotels.Body)
+	}
+	if len(hotels.BodyTemplates) < 2 {
+		t.Fatalf("templates=%+v", hotels.BodyTemplates)
+	}
+	var sawB, sawExample bool
+	for _, item := range hotels.BodyTemplates {
+		if item.Name == "Hotel B" && strings.Contains(item.Body, "AYT") {
+			sawB = true
+		}
+		if item.Name == "Ankara" {
+			sawExample = true
+		}
+	}
+	if !sawB || !sawExample {
+		t.Fatalf("templates=%+v", hotels.BodyTemplates)
+	}
+	upload := byName["InternApi / Upload"]
+	if upload.Headers["Content-Type"] != "application/x-www-form-urlencoded" || upload.Body != "a=b" {
+		t.Fatalf("upload=%+v", upload)
+	}
+	if upload.Headers["Authorization"] != "Basic dXNlcjpwYXNz" {
+		t.Fatalf("basic=%v", upload.Headers["Authorization"])
+	}
+	search := byName["InternApi / Search"]
+	if search.URL != "https://example.com/search?api_key={{API_KEY}}" {
+		t.Fatalf("query auth=%q", search.URL)
+	}
+	oauth := byName["InternApi / OAuth"]
+	if oauth.Headers["Authorization"] != "Bearer {{TOKEN}}" {
+		t.Fatalf("oauth=%v", oauth.Headers)
+	}
+	inherited := byName["InternApi / Inherited"]
+	if inherited.Headers["Authorization"] != "Bearer folder-token" {
+		t.Fatalf("folder auth=%v", inherited.Headers)
+	}
+	secretValues := map[string]string{}
+	for _, secret := range got.Secrets {
+		secretValues[secret.Key] = secret.Value
+	}
+	if secretValues["API_KEY"] != "literal-key" || secretValues["PASSWORD"] != "s3cret" || secretValues["CLIENT_SECRET"] != "abc" {
+		t.Fatalf("secrets=%v", got.Secrets)
+	}
+	joined := strings.Join(got.Warnings, "\n")
+	for _, want := range []string{"pre-request", "test scripts", "request descriptions", "collection or folder variables", "example responses", "file fields", "merged 1 requests"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("warnings missing %q: %s", want, joined)
+		}
+	}
+}
+
+func TestImportPostmanEnvironmentColumn(t *testing.T) {
+	lib := EnvironmentLibrary{Names: []string{"local", "prod"}, Keys: []string{"API_URL"}, Values: map[string]map[string]string{
+		"API_URL": {"local": "http://local"},
+	}}
+	raw := []byte(`{
+		"name": "PROD",
+		"values": [
+			{"key": "API_URL", "value": "https://prod.example", "enabled": true},
+			{"key": "token", "value": "sekret", "type": "secret"},
+			{"key": "User-Agent", "value": "AgentShell"},
+			{"key": "X-Mobile App", "value": "ios"},
+			{"key": "1bad!", "value": "x"},
+			{"key": "skip", "value": "no", "enabled": false}
+		]
+	}`)
+	got, warnings, err := ImportPostmanEnvironment(lib, raw, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Values["API_URL"]["local"] != "http://local" || got.Values["API_URL"]["prod"] != "https://prod.example" {
+		t.Fatalf("values=%v", got.Values)
+	}
+	if got.Values["token"]["prod"] != "sekret" || got.Values["User_Agent"]["prod"] != "AgentShell" || got.Values["X_Mobile_App"]["prod"] != "ios" {
+		t.Fatalf("imported=%v", got.Values)
+	}
+	if got.Values["_1bad"]["prod"] != "x" {
+		t.Fatalf("normalized=%v warnings=%v", got.Values, warnings)
+	}
+	if !stringListHas(got.SecretKeys, "token") {
+		t.Fatalf("secret_keys=%v", got.SecretKeys)
+	}
+	if stringListHas(got.SecretKeys, "API_URL") || stringListHas(got.SecretKeys, "User_Agent") || stringListHas(got.SecretKeys, "X_Mobile_App") {
+		t.Fatalf("non-secrets marked secret: %v", got.SecretKeys)
+	}
+	joined := strings.Join(warnings, "\n")
+	if !strings.Contains(joined, "disabled") || !strings.Contains(joined, "1bad!") || !strings.Contains(joined, "User-Agent") || !strings.Contains(joined, "X-Mobile App") {
+		t.Fatalf("warnings=%v", warnings)
+	}
+}
+
+func TestImportPostmanLiftsFormJSONAndReusesKey(t *testing.T) {
+	raw := []byte(`{
+		"info": {"name": "Secrets", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
+		"item": [
+			{
+				"name": "InternApi",
+				"item": [{
+					"name": "UrlShortener",
+					"request": {
+						"method": "POST",
+						"url": "https://example.com/short",
+						"body": {"mode": "urlencoded", "urlencoded": [{"key": "apiKey", "value": "literal-key"}, {"key": "name", "value": "home"}]}
+					},
+					"response": [{
+						"name": "Success",
+						"originalRequest": {"method": "POST", "body": {"mode": "urlencoded", "urlencoded": [{"key": "apiKey", "value": "literal-key"}, {"key": "name", "value": "other"}]}}
+					}]
+				}]
+			},
+			{
+				"name": "Account / App / Login",
+				"request": {
+					"method": "POST",
+					"url": "https://example.com/login",
+					"body": {"mode": "raw", "raw": "{\"username\":\"ada@example.com\",\"nickname\":\"admin\",\"password\":\"s3cret\",\"apiKey\":\"literal-key\",\"city\":\"IST\"}", "options": {"raw": {"language": "json"}}}
+				},
+				"response": [{
+					"name": "Retry",
+					"originalRequest": {"method": "POST", "body": {"mode": "raw", "raw": "{\"username\":\"ada@example.com\",\"apiKey\":\"literal-key\",\"city\":\"ANK\"}", "options": {"raw": {"language": "json"}}}}
+				}]
+			}
+		]
+	}`)
+	got, err := ImportHTTPCollectionDocument(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]HTTPRequestDocument{}
+	for _, req := range got.Document.Requests {
+		byName[req.Name] = req
+	}
+	shortener := byName["InternApi / UrlShortener"]
+	if shortener.Body != "apiKey={{API_KEY}}&name=home" {
+		t.Fatalf("form body=%q", shortener.Body)
+	}
+	var success string
+	for _, item := range shortener.BodyTemplates {
+		if item.Name == "Success" {
+			success = item.Body
+		}
+	}
+	if success != "apiKey={{API_KEY}}&name=other" {
+		t.Fatalf("success template=%q templates=%+v", success, shortener.BodyTemplates)
+	}
+	login := byName["Account / App / Login"]
+	if !strings.Contains(login.Body, `"apiKey":"{{API_KEY}}"`) || !strings.Contains(login.Body, `"username":"{{USERNAME}}"`) || !strings.Contains(login.Body, `"password":"{{PASSWORD}}"`) || !strings.Contains(login.Body, `"nickname":"admin"`) || !strings.Contains(login.Body, `"city":"IST"`) {
+		t.Fatalf("login body=%s", login.Body)
+	}
+	var retry string
+	for _, item := range login.BodyTemplates {
+		if item.Name == "Retry" {
+			retry = item.Body
+		}
+	}
+	if !strings.Contains(retry, `"apiKey":"{{API_KEY}}"`) || !strings.Contains(retry, `"username":"{{USERNAME}}"`) || !strings.Contains(retry, `"city":"ANK"`) {
+		t.Fatalf("retry template=%s", retry)
+	}
+	lib := EnvironmentLibrary{
+		Names: []string{"local"}, Keys: []string{"internApiKey"}, SecretKeys: []string{"internApiKey"},
+		Values: map[string]map[string]string{"internApiKey": {"local": "literal-key"}},
+	}
+	next, renames, warnings, err := StoreImportedSecrets(lib, "local", got.Secrets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	RewriteImportPlaceholders(&got.Document, renames)
+	if renames["API_KEY"] != "internApiKey" || stringListHas(next.Keys, "API_KEY") {
+		t.Fatalf("renames=%v keys=%v warnings=%v", renames, next.Keys, warnings)
+	}
+	if !strings.Contains(got.Document.Requests[0].Body, "{{internApiKey}}") {
+		t.Fatalf("rewritten=%+v", got.Document.Requests[0])
+	}
+	if next.Values["internApiKey"]["local"] != "literal-key" || !stringListHas(next.SecretKeys, "USERNAME") || !stringListHas(next.SecretKeys, "PASSWORD") {
+		t.Fatalf("library=%+v", next)
+	}
+}
+
+func TestImportPostmanEnvironmentSuffixColumnAndSecretNames(t *testing.T) {
+	lib := EnvironmentLibrary{Names: []string{"local", "prod"}, Keys: []string{"API_URL"}, Values: map[string]map[string]string{
+		"API_URL": {"local": "http://local"},
+	}}
+	raw := []byte(`{"name":"HOT-CORE-LOCAL","values":[{"key":"clientSecret","value":"abc"},{"key":"db_password","value":"p"}]}`)
+	got, warnings, err := ImportPostmanEnvironment(lib, raw, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Values["clientSecret"]["local"] != "abc" || got.Values["db_password"]["local"] != "p" || got.Values["API_URL"]["local"] != "http://local" {
+		t.Fatalf("values=%v", got.Values)
+	}
+	if _, ok := got.Values["clientSecret"]["hot-core-local"]; ok {
+		t.Fatalf("opened a custom column: %v", got.Names)
+	}
+	if !stringListHas(got.SecretKeys, "clientSecret") || !stringListHas(got.SecretKeys, "db_password") {
+		t.Fatalf("secret_keys=%v", got.SecretKeys)
+	}
+	if !strings.Contains(strings.Join(warnings, "\n"), `mapped environment "HOT-CORE-LOCAL" to column "local"`) {
+		t.Fatalf("warnings=%v", warnings)
+	}
+	forced, notes, err := ImportPostmanEnvironment(lib, raw, "prod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if forced.Values["clientSecret"]["prod"] != "abc" || forced.Values["clientSecret"]["local"] != "" {
+		t.Fatalf("override=%v", forced.Values)
+	}
+	if !strings.Contains(strings.Join(notes, "\n"), `into column "prod"`) {
+		t.Fatalf("notes=%v", notes)
+	}
+	if _, _, err := ImportPostmanEnvironment(lib, raw, "custom"); err == nil {
+		t.Fatal("reserved column accepted")
+	}
+}
+
+func TestOmitHTTPResultBodies(t *testing.T) {
+	list := []HTTPCollection{{Requests: []HTTPRequest{{LastResult: &HTTPResult{Status: 200, Body: "huge", Headers: map[string]string{"Content-Type": "text/plain"}}}}}}
+	got := OmitHTTPResultBodies(list)
+	if got[0].Requests[0].LastResult.Body != "" || got[0].Requests[0].LastResult.Status != 200 || got[0].Requests[0].LastResult.Headers["Content-Type"] != "text/plain" {
+		t.Fatalf("stripped=%+v", got[0].Requests[0].LastResult)
+	}
+	if list[0].Requests[0].LastResult.Body != "huge" {
+		t.Fatal("omit mutated the source body")
+	}
+}
+
 func TestParseHTTPCollectionDocumentRejectsUnknown(t *testing.T) {
 	_, err := ParseHTTPCollectionDocument([]byte(`{"foo":1}`))
 	if err == nil || !errors.Is(err, ErrHTTPCollectionImport) {

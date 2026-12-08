@@ -344,7 +344,7 @@ export class DemoApi implements AgentShellApi {
 		if (!collection) throw new Error('HTTP collection not found')
 		return exportHTTPCollectionDocument(collection)
 	}
-  async importHTTPCollection(document: unknown) {
+  async importHTTPCollection(document: unknown, _projectID?: string) {
 		const parsed = parseHTTPCollectionDocument(document)
 		const created = await this.createHTTPCollection({
 			name: parsed.name,

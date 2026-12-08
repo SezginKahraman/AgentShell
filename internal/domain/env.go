@@ -1,6 +1,8 @@
 package domain
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -425,6 +427,355 @@ func RestrictExtrasToNames(extras map[string]map[string]string, names []string) 
 		}
 	}
 	return out
+}
+
+// NormalizeImportedEnvKey keeps a Postman name when it is already a valid key.
+// Other names are rewritten to a valid key and reported.
+func NormalizeImportedEnvKey(raw string) (string, bool, error) {
+	key := strings.TrimSpace(raw)
+	if key == "" {
+		return "", false, fmt.Errorf("%w: empty key", ErrInvalidEnvironment)
+	}
+	if ValidEnvKey(key) {
+		return key, false, nil
+	}
+	var b strings.Builder
+	underscore := false
+	for _, r := range key {
+		if (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_' {
+			b.WriteRune(r)
+			underscore = false
+			continue
+		}
+		if !underscore {
+			b.WriteByte('_')
+			underscore = true
+		}
+	}
+	normalized := strings.Trim(b.String(), " _.")
+	if normalized == "" {
+		return "", false, fmt.Errorf("%w: invalid key %q", ErrInvalidEnvironment, raw)
+	}
+	if normalized[0] >= '0' && normalized[0] <= '9' {
+		normalized = "_" + normalized
+	}
+	if !ValidEnvKey(normalized) {
+		return "", false, fmt.Errorf("%w: invalid key %q", ErrInvalidEnvironment, raw)
+	}
+	return normalized, true, nil
+}
+
+// PostmanEnvironmentColumn maps a Postman environment name onto a library column.
+// LOCAL, PROD, STAGE, and TEST match those columns. A trailing -LOCAL, _PROD,
+// or similar suffix does too, so HOT-CORE-LOCAL lands in local.
+func PostmanEnvironmentColumn(name string) (string, string, error) {
+	return resolvePostmanEnvironmentColumn(name, "")
+}
+
+func resolvePostmanEnvironmentColumn(name, override string) (string, string, error) {
+	raw := strings.TrimSpace(name)
+	if column := strings.ToLower(strings.TrimSpace(override)); column != "" {
+		if !ValidEnvironmentName(column) {
+			return "", "", fmt.Errorf("%w: column %q", ErrInvalidEnvironment, override)
+		}
+		note := ""
+		if raw != "" && !strings.EqualFold(raw, column) {
+			note = fmt.Sprintf("imported environment %q into column %q", raw, column)
+		}
+		return column, note, nil
+	}
+	if raw == "" {
+		return "", "", fmt.Errorf("%w: environment name is required", ErrInvalidEnvironment)
+	}
+	if column, ok := environmentSuffixColumn(raw); ok {
+		note := ""
+		if !strings.EqualFold(raw, column) {
+			note = fmt.Sprintf("mapped environment %q to column %q", raw, column)
+		}
+		return column, note, nil
+	}
+	column := strings.ToLower(raw)
+	if ValidEnvironmentName(column) {
+		return column, "", nil
+	}
+	var b strings.Builder
+	dash := false
+	for _, r := range column {
+		switch {
+		case r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_' || r == '-':
+			b.WriteRune(r)
+			dash = false
+		case r == ' ':
+			if !dash && b.Len() > 0 {
+				b.WriteByte('-')
+				dash = true
+			}
+		}
+	}
+	cleaned := strings.Trim(b.String(), "-_")
+	if cleaned != "" && cleaned[0] >= '0' && cleaned[0] <= '9' {
+		cleaned = "env-" + cleaned
+	}
+	if len(cleaned) > 32 {
+		cleaned = strings.Trim(cleaned[:32], "-_")
+	}
+	if !ValidEnvironmentName(cleaned) {
+		return "", "", fmt.Errorf("%w: environment name %q", ErrInvalidEnvironment, raw)
+	}
+	return cleaned, fmt.Sprintf("renamed environment %q to %q", raw, cleaned), nil
+}
+
+func environmentSuffixColumn(name string) (string, bool) {
+	known := map[string]struct{}{"local": {}, "prod": {}, "stage": {}, "test": {}}
+	if _, ok := known[strings.ToLower(strings.TrimSpace(name))]; ok {
+		return strings.ToLower(strings.TrimSpace(name)), true
+	}
+	parts := strings.FieldsFunc(name, func(r rune) bool {
+		return r == '-' || r == '_' || r == ' ' || r == '.'
+	})
+	if len(parts) < 2 {
+		return "", false
+	}
+	last := strings.ToLower(parts[len(parts)-1])
+	if _, ok := known[last]; ok {
+		return last, true
+	}
+	return "", false
+}
+
+// ImportPostmanEnvironment merges one Postman environment file into a library column.
+// LOCAL becomes local and PROD becomes prod. A name ending in -LOCAL, -PROD, -STAGE,
+// or -TEST uses that column; column overrides the name. type=secret values, and names
+// containing token, key, secret, or password, are marked secret_keys. Other columns stay.
+func ImportPostmanEnvironment(lib EnvironmentLibrary, raw []byte, column string) (EnvironmentLibrary, []string, error) {
+	var src struct {
+		Name   string `json:"name"`
+		Values []struct {
+			Key     string `json:"key"`
+			Value   string `json:"value"`
+			Type    string `json:"type"`
+			Enabled *bool  `json:"enabled"`
+		} `json:"values"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(raw), &src); err != nil {
+		return EnvironmentLibrary{}, nil, fmt.Errorf("%w: %v", ErrInvalidEnvironment, err)
+	}
+	column, renameNote, err := resolvePostmanEnvironmentColumn(src.Name, column)
+	if err != nil {
+		return EnvironmentLibrary{}, nil, err
+	}
+	var warnings []string
+	if renameNote != "" {
+		warnings = append(warnings, renameNote)
+	}
+	names := append([]string{}, lib.Names...)
+	if !stringListHas(names, column) {
+		names = append(names, column)
+	}
+	keys := append([]string{}, lib.Keys...)
+	secretKeys := append([]string{}, lib.SecretKeys...)
+	values := cloneEnvironmentValues(lib.Values)
+	disabled := 0
+	for _, item := range src.Values {
+		if item.Enabled != nil && !*item.Enabled {
+			disabled++
+			continue
+		}
+		key, renamed, keyErr := NormalizeImportedEnvKey(item.Key)
+		if keyErr != nil {
+			warnings = append(warnings, fmt.Sprintf("skipped environment value %q", strings.TrimSpace(item.Key)))
+			continue
+		}
+		if renamed {
+			warnings = append(warnings, fmt.Sprintf("renamed environment key %q to %q", strings.TrimSpace(item.Key), key))
+		}
+		if !stringListHas(keys, key) {
+			keys = append(keys, key)
+		}
+		if postmanValueIsSecret(item.Type, key) && !stringListHas(secretKeys, key) {
+			secretKeys = append(secretKeys, key)
+		}
+		row := values[key]
+		if row == nil {
+			row = map[string]string{}
+		}
+		row[column] = item.Value
+		values[key] = row
+	}
+	if disabled > 0 {
+		warnings = append(warnings, fmt.Sprintf("skipped %d disabled environment values", disabled))
+	}
+	next, err := NormalizeEnvironmentLibrary(EnvironmentLibrary{Names: names, Keys: keys, SecretKeys: secretKeys, Values: values})
+	if err != nil {
+		return EnvironmentLibrary{}, warnings, err
+	}
+	return next, warnings, nil
+}
+
+func postmanValueIsSecret(kind, key string) bool {
+	if strings.EqualFold(strings.TrimSpace(kind), "secret") {
+		return true
+	}
+	name := strings.ToLower(key)
+	return strings.Contains(name, "token") || strings.Contains(name, "key") || strings.Contains(name, "secret") || strings.Contains(name, "password")
+}
+
+// StoreImportedSecrets writes import-time credentials into one library column.
+// A column that already holds a different value keeps it; the returned rename map
+// tells the caller which {{KEY}} placeholders to retarget.
+func StoreImportedSecrets(lib EnvironmentLibrary, profile string, secrets []HTTPImportSecret) (EnvironmentLibrary, map[string]string, []string, error) {
+	profile = strings.ToLower(strings.TrimSpace(profile))
+	if !ValidEnvironmentName(profile) {
+		profile = DefaultEnvironmentName
+	}
+	if len(secrets) == 0 {
+		return lib, nil, nil, nil
+	}
+	names := append([]string{}, lib.Names...)
+	if !stringListHas(names, profile) {
+		names = append(names, profile)
+	}
+	keys := append([]string{}, lib.Keys...)
+	secretKeys := append([]string{}, lib.SecretKeys...)
+	values := cloneEnvironmentValues(lib.Values)
+	renames := map[string]string{}
+	var warnings []string
+	for _, secret := range secrets {
+		target := secret.Key
+		reused := false
+		if existingKey := reuseSecretKey(values, keys, profile, secret.Key, secret.Value); existingKey != "" && existingKey != secret.Key {
+			target = existingKey
+			reused = true
+			renames[secret.Key] = target
+			warnings = append(warnings, fmt.Sprintf("reused %s for imported %s", target, secret.Key))
+		}
+		row := values[target]
+		existing := ""
+		if row != nil {
+			existing = row[profile]
+		}
+		if existing != "" && existing != secret.Value {
+			target = nextEnvironmentKey(keys, target)
+			renames[secret.Key] = target
+			warnings = append(warnings, fmt.Sprintf("stored imported %s as %s because %s already has a different value in %s", secret.Key, target, secret.Key, profile))
+			row = values[target]
+		} else if existing != secret.Value && !reused {
+			warnings = append(warnings, fmt.Sprintf("stored %s as a secret in %s", target, profile))
+		}
+		if !stringListHas(keys, target) {
+			keys = append(keys, target)
+		}
+		if !stringListHas(secretKeys, target) {
+			secretKeys = append(secretKeys, target)
+		}
+		if row == nil {
+			row = map[string]string{}
+		}
+		row[profile] = secret.Value
+		values[target] = row
+	}
+	next, err := NormalizeEnvironmentLibrary(EnvironmentLibrary{Names: names, Keys: keys, SecretKeys: secretKeys, Values: values})
+	if err != nil {
+		return EnvironmentLibrary{}, nil, warnings, err
+	}
+	if len(renames) == 0 {
+		renames = nil
+	}
+	return next, renames, warnings, nil
+}
+
+func reuseSecretKey(values map[string]map[string]string, order []string, profile, proposed, value string) string {
+	if value == "" {
+		return ""
+	}
+	seen := map[string]bool{}
+	var keys []string
+	for _, key := range order {
+		if !seen[key] {
+			seen[key] = true
+			keys = append(keys, key)
+		}
+	}
+	for key := range values {
+		if !seen[key] {
+			keys = append(keys, key)
+		}
+	}
+	var matches []string
+	for _, key := range keys {
+		row := values[key]
+		if row == nil {
+			continue
+		}
+		cell := row[profile]
+		if cell == value {
+			matches = append(matches, key)
+			continue
+		}
+		if cell != "" {
+			continue
+		}
+		for _, other := range row {
+			if other == value {
+				matches = append(matches, key)
+				break
+			}
+		}
+	}
+	for _, key := range matches {
+		if key == proposed {
+			return key
+		}
+	}
+	proposedCompact := strings.ToLower(strings.ReplaceAll(proposed, "_", ""))
+	best := ""
+	for _, key := range matches {
+		compact := strings.ToLower(strings.ReplaceAll(key, "_", ""))
+		if compact != proposedCompact && !strings.Contains(compact, proposedCompact) && !strings.Contains(proposedCompact, compact) {
+			continue
+		}
+		if best == "" || len(compact) > len(strings.ToLower(strings.ReplaceAll(best, "_", ""))) {
+			best = key
+		}
+	}
+	if best != "" {
+		return best
+	}
+	if len(matches) == 1 {
+		return matches[0]
+	}
+	return ""
+}
+
+func nextEnvironmentKey(keys []string, base string) string {
+	for n := 2; n < 100; n++ {
+		candidate := fmt.Sprintf("%s_%d", base, n)
+		if !stringListHas(keys, candidate) {
+			return candidate
+		}
+	}
+	return base + "_IMPORT"
+}
+
+func cloneEnvironmentValues(in map[string]map[string]string) map[string]map[string]string {
+	out := make(map[string]map[string]string, len(in))
+	for key, row := range in {
+		copied := make(map[string]string, len(row))
+		for name, value := range row {
+			copied[name] = value
+		}
+		out[key] = copied
+	}
+	return out
+}
+
+func stringListHas(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
 }
 
 func NormalizeStackEnvironment(name string, names []string) (string, error) {

@@ -78,6 +78,30 @@ func RemapHTTPCollectionEnvironment(collection *HTTPCollection, deleted, fallbac
 	}
 }
 
+// OmitHTTPResultBodies copies collections with last_result bodies cleared.
+// Status, headers, and errors stay so a list can omit large payloads.
+func OmitHTTPResultBodies(list []HTTPCollection) []HTTPCollection {
+	out := make([]HTTPCollection, len(list))
+	for i, collection := range list {
+		out[i] = collection
+		if len(collection.Requests) == 0 {
+			continue
+		}
+		requests := make([]HTTPRequest, len(collection.Requests))
+		for j, request := range collection.Requests {
+			requests[j] = request
+			if request.LastResult == nil || request.LastResult.Body == "" {
+				continue
+			}
+			copied := *request.LastResult
+			copied.Body = ""
+			requests[j].LastResult = &copied
+		}
+		out[i].Requests = requests
+	}
+	return out
+}
+
 func NormalizeHTTPMethod(method string) (string, error) {
 	method = strings.ToUpper(strings.TrimSpace(method))
 	if method == "" {

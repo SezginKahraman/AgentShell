@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -53,6 +54,39 @@ func (s *Server) environmentsAPI(w http.ResponseWriter, r *http.Request) {
 	default:
 		method(w)
 	}
+}
+
+func (s *Server) importEnvironment(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		method(w)
+		return
+	}
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	ctx := r.Context()
+	current, err := s.store.EnvironmentLibrary(ctx)
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	next, warnings, err := domain.ImportPostmanEnvironment(current, raw, r.URL.Query().Get("column"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err = s.store.SaveEnvironmentLibrary(ctx, next); err != nil {
+		respond(w, nil, err)
+		return
+	}
+	respond(w, environmentImportResponse{EnvironmentLibrary: maybeRedactEnvironmentLibrary(r, next), Warnings: warnings}, nil)
+}
+
+type environmentImportResponse struct {
+	domain.EnvironmentLibrary
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 func maybeRedactEnvironmentLibrary(r *http.Request, lib domain.EnvironmentLibrary) domain.EnvironmentLibrary {

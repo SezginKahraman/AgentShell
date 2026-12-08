@@ -1695,3 +1695,45 @@ func (in ImportHTTPRequestInput) validate() error {
 	}
 	return nil
 }
+
+type ImportHTTPCollectionInput struct {
+	ProjectID string         `json:"project_id,omitempty" jsonschema:"Optional dashboard workspace (Project) that owns the imported collection"`
+	FolderID  string         `json:"folder_id,omitempty" jsonschema:"Optional HTTP folder that groups the imported collection"`
+	Document  map[string]any `json:"document" jsonschema:"AgentShell collection export or Postman Collection v2.0/v2.1 object"`
+}
+
+func (in ImportHTTPCollectionInput) validate() error {
+	if len(in.Document) == 0 {
+		return fmt.Errorf("document is required")
+	}
+	if in.ProjectID != "" {
+		if err := identifier("project_id", in.ProjectID); err != nil {
+			return err
+		}
+	}
+	if in.FolderID != "" {
+		if err := identifier("folder_id", in.FolderID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type ImportPostmanEnvironmentInput struct {
+	Name   string           `json:"name" jsonschema:"Postman environment name, such as LOCAL, PROD, or HOT-CORE-LOCAL"`
+	Column string           `json:"column,omitempty" jsonschema:"Optional library column that overrides the file name. A trailing -LOCAL, -PROD, -STAGE, or -TEST already selects that column."`
+	Values []map[string]any `json:"values" jsonschema:"Postman environment values with key, value, and optional type secret"`
+}
+
+func (in ImportPostmanEnvironmentInput) validate() error {
+	if strings.TrimSpace(in.Name) == "" {
+		return fmt.Errorf("name is required")
+	}
+	if column := strings.ToLower(strings.TrimSpace(in.Column)); column != "" && !domain.ValidEnvironmentName(column) {
+		return fmt.Errorf("column is invalid")
+	}
+	if in.Values == nil {
+		return fmt.Errorf("values is required")
+	}
+	return nil
+}

@@ -20,6 +20,9 @@ func (s *Server) httpCollectionsAPI(w http.ResponseWriter, r *http.Request, part
 		switch r.Method {
 		case http.MethodGet:
 			list, err := s.store.HTTPCollections(ctx)
+			if err == nil && r.URL.Query().Get("omit_result_body") == "1" {
+				list = domain.OmitHTTPResultBodies(list)
+			}
 			respond(w, list, err)
 		case http.MethodPost:
 			var collection domain.HTTPCollection
@@ -217,16 +220,35 @@ func (s *Server) importHTTPCollection(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	doc, err := domain.ParseHTTPCollectionDocument(raw)
+	imported, err := domain.ImportHTTPCollectionDocument(raw)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	doc := imported.Document
 	ctx := r.Context()
 	lib, err := s.store.EnvironmentLibrary(ctx)
 	if err != nil {
 		respond(w, nil, err)
 		return
+	}
+	profile := strings.TrimSpace(doc.Environment)
+	if profile == "" {
+		profile = domain.DefaultEnvironmentName
+	}
+	var nextLib domain.EnvironmentLibrary
+	storeSecrets := false
+	if len(imported.Secrets) > 0 {
+		next, renames, notes, secretErr := domain.StoreImportedSecrets(lib, profile, imported.Secrets)
+		if secretErr != nil {
+			writeError(w, http.StatusBadRequest, secretErr.Error())
+			return
+		}
+		domain.RewriteImportPlaceholders(&doc, renames)
+		imported.Warnings = append(imported.Warnings, notes...)
+		nextLib = next
+		storeSecrets = true
+		lib = next
 	}
 	listed, err := s.store.HTTPCollections(ctx)
 	if err != nil {
@@ -238,6 +260,8 @@ func (s *Server) importHTTPCollection(w http.ResponseWriter, r *http.Request) {
 		ID:          runtimepkg.NewID("httpcol"),
 		Name:        doc.Name,
 		Description: doc.Description,
+		ProjectID:   strings.TrimSpace(r.URL.Query().Get("project_id")),
+		FolderID:    strings.TrimSpace(r.URL.Query().Get("folder_id")),
 		SortOrder:   len(listed),
 		CreatedAt:   now,
 		UpdatedAt:   now,
@@ -250,6 +274,12 @@ func (s *Server) importHTTPCollection(w http.ResponseWriter, r *http.Request) {
 	if err = s.validateHTTPCollection(ctx, &collection); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	if storeSecrets {
+		if err = s.store.SaveEnvironmentLibrary(ctx, nextLib); err != nil {
+			respond(w, nil, err)
+			return
+		}
 	}
 	if err = s.store.SaveHTTPCollection(ctx, &collection); err != nil {
 		respond(w, nil, err)
@@ -288,7 +318,12 @@ func (s *Server) importHTTPCollection(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		s.catalog("http_collection.imported", saved)
 	}
-	respondAction(w, saved, err)
+	respondAction(w, httpCollectionImportResponse{HTTPCollection: saved, Warnings: imported.Warnings}, err)
+}
+
+type httpCollectionImportResponse struct {
+	domain.HTTPCollection
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 func (s *Server) importHTTPRequest(w http.ResponseWriter, r *http.Request, collectionID string) {
