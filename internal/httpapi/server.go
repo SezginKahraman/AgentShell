@@ -2135,8 +2135,13 @@ func (s *Server) validateStackRelations(ctx context.Context, v *domain.Stack) er
 		}
 	}
 	for _, m := range v.Members {
-		if _, e := s.store.Command(ctx, m.CommandID); e != nil {
+		member, e := s.store.Command(ctx, m.CommandID)
+		if e != nil {
 			return e
+		}
+		// Docker Run'ı uzun ömürlüdür: "exit" beklemek sonsuza dek beklemek olur.
+		if member.Driver == domain.DriverDocker && m.WaitFor == "exit" {
+			return errors.New(errDockerWaitForExit)
 		}
 	}
 	return nil

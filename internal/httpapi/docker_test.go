@@ -541,6 +541,106 @@ func TestDockerConvertRejections(t *testing.T) {
 	}
 }
 
+func TestDockerStackRejectsWaitForExitOnDockerMembers(t *testing.T) {
+	api := newDockerAPI(t)
+	_, vault := api.saveLauncher(t, "Vault", map[string]any{"compose_services": []string{"vault"}})
+	var tool map[string]any
+	if status := api.call(t, http.MethodPost, "/api/commands", map[string]any{"name": "Tool", "cwd": api.dir, "kind": "task", "command": "echo hi"}, &tool); status != http.StatusCreated {
+		t.Fatalf("tool = %d %v", status, tool)
+	}
+	const want = "wait_for exit is not allowed for docker launchers"
+	var out map[string]any
+	if status := api.call(t, http.MethodPost, "/api/stacks", map[string]any{"name": "Infra", "members": []map[string]any{{"command_id": vault["id"], "wait_for": "exit"}}}, &out); status != http.StatusBadRequest || errorOf(out) != want {
+		t.Fatalf("status=%d out=%v", status, out)
+	}
+	// ready ve spawn docker üyeleri için geçerlidir; süreç üyesinde exit serbesttir.
+	out = nil
+	status := api.call(t, http.MethodPost, "/api/stacks", map[string]any{"name": "Infra", "members": []map[string]any{{"command_id": vault["id"], "wait_for": "ready"}, {"command_id": tool["id"], "wait_for": "exit"}}}, &out)
+	if status != http.StatusCreated {
+		t.Fatalf("a valid stack = %d %v", status, out)
+	}
+	var updated map[string]any
+	status = api.call(t, http.MethodPut, "/api/stacks/"+out["id"].(string), map[string]any{"members": []map[string]any{{"command_id": vault["id"], "wait_for": "exit"}}}, &updated)
+	if status != http.StatusBadRequest || errorOf(updated) != want {
+		t.Fatalf("update = %d %v", status, updated)
+	}
+}
+
+func TestDockerCatalogApplyChecksOverlapButAllowsReapply(t *testing.T) {
+	api := newDockerAPI(t)
+	sub := filepath.Join(api.dir, "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	project := map[string]any{"name": "Hotel", "root_path": api.dir}
+	vault := func(key, name, cwd string, spec map[string]any) map[string]any {
+		return map[string]any{"key": key, "name": name, "cwd": cwd, "kind": "service", "driver": "docker", "docker": spec}
+	}
+	apply := func(dry bool, commands ...map[string]any) (int, map[string]any) {
+		var out map[string]any
+		status := api.call(t, http.MethodPost, "/api/catalog/apply", map[string]any{"dry_run": dry, "project": project, "commands": commands}, &out)
+		return status, out
+	}
+	first := vault("vault", "Vault", api.dir, map[string]any{"compose_services": []string{"vault"}})
+	if status, out := apply(false, first); status != http.StatusOK {
+		t.Fatalf("first apply = %d %v", status, out)
+	}
+	// Aynı katalog tekrar uygulanınca launcher kendi üyeleriyle çakışmaz; değişiklik güncelleme olur.
+	if status, out := apply(false, first); status != http.StatusOK {
+		t.Fatalf("re-apply = %d %v", status, out)
+	}
+	changed := vault("vault", "Vault", api.dir, map[string]any{"compose_services": []string{"vault"}, "stop_policy": "keep"})
+	if status, out := apply(false, changed); status != http.StatusOK {
+		t.Fatalf("changed re-apply = %d %v", status, out)
+	}
+
+	// Başka bir anahtar ve dizinle aynı hizmeti isteyen farklı bir launcher çakışır (dry run dahil).
+	rival := vault("vault-b", "Vault B", sub, map[string]any{"compose_services": []string{"vault"}})
+	for _, dry := range []bool{true, false} {
+		if status, out := apply(dry, first, rival); status != http.StatusConflict || !strings.Contains(errorOf(out), "vault") {
+			t.Fatalf("dry=%v rival = %d %v", dry, status, out)
+		}
+	}
+	// Aynı katalogdaki iki launcher aynı hizmeti isteyemez.
+	a := vault("a", "Redis A", api.dir, map[string]any{"compose_services": []string{"redis-master"}})
+	b := vault("b", "Redis B", sub, map[string]any{"compose_services": []string{"redis-master"}})
+	if status, out := apply(true, a, b); status != http.StatusConflict || !strings.Contains(errorOf(out), "Redis A") {
+		t.Fatalf("same-catalog overlap = %d %v", status, out)
+	}
+	// API ile kaydedilmiş bir launcher'ın üyesi katalogdan alınamaz.
+	if status, saved := api.saveLauncher(t, "Redis api", map[string]any{"compose_services": []string{"redis-slave1"}}); status != http.StatusCreated {
+		t.Fatalf("api launcher = %d %v", status, saved)
+	}
+	grab := vault("grab", "Grab", sub, map[string]any{"compose_services": []string{"redis-slave1"}})
+	if status, out := apply(true, grab); status != http.StatusConflict || !strings.Contains(errorOf(out), "Redis api") {
+		t.Fatalf("against an api launcher = %d %v", status, out)
+	}
+	// Çakışma kataloğu kısmen uygulamaz: Vault B yaratılmadı.
+	var list []map[string]any
+	api.call(t, http.MethodGet, "/api/commands", nil, &list)
+	for _, item := range list {
+		if item["name"] == "Vault B" || item["name"] == "Redis A" {
+			t.Fatalf("a conflicting catalog must not be applied: %v", item["name"])
+		}
+	}
+}
+
+func TestDockerCatalogStackRejectsWaitForExitOnDockerMembers(t *testing.T) {
+	api := newDockerAPI(t)
+	body := map[string]any{
+		"dry_run": true,
+		"project": map[string]any{"name": "Hotel", "root_path": api.dir},
+		"commands": []map[string]any{
+			{"key": "vault", "name": "Vault", "cwd": api.dir, "kind": "service", "driver": "docker", "docker": map[string]any{"compose_services": []string{"vault"}}},
+		},
+		"stacks": []map[string]any{{"key": "infra", "name": "Infra", "members": []map[string]any{{"command_key": "vault", "wait_for": "exit"}}}},
+	}
+	var out map[string]any
+	if status := api.call(t, http.MethodPost, "/api/catalog/apply", body, &out); status != http.StatusBadRequest || errorOf(out) != "wait_for exit is not allowed for docker launchers" {
+		t.Fatalf("status=%d out=%v", status, out)
+	}
+}
+
 func TestDockerConvertConflictsWithAnotherLauncherOverService(t *testing.T) {
 	api := newDockerAPI(t)
 	if status, _ := api.saveLauncher(t, "Vault docker", map[string]any{"compose_services": []string{"vault"}}); status != http.StatusCreated {

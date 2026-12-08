@@ -89,7 +89,7 @@ func (s *Server) catalogAPI(w http.ResponseWriter, r *http.Request, parts []stri
 	}
 	bundle, err := s.validateCatalogInput(r, &input)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeCommandError(w, err)
 		return
 	}
 	result, err := s.store.ApplyCatalog(r.Context(), bundle, input.DryRun)
@@ -143,6 +143,11 @@ func (s *Server) validateCatalogInput(r *http.Request, input *catalogApplyInput)
 			return out, errors.New("unknown collection parent_key: " + v.ParentKey)
 		}
 	}
+	overlap, err := s.newCatalogOverlap(r.Context(), out.Project)
+	if err != nil {
+		return out, err
+	}
+	dockerKeys := map[string]bool{}
 	commandKeys := map[string]bool{}
 	for _, v := range input.Commands {
 		v.Key = strings.TrimSpace(v.Key)
@@ -166,6 +171,12 @@ func (s *Server) validateCatalogInput(r *http.Request, input *catalogApplyInput)
 		defaultsCommand(&c)
 		if err = s.prepareDockerFields(r.Context(), &c); err != nil {
 			return out, err
+		}
+		if err = overlap.check(v.Key, c); err != nil {
+			return out, err
+		}
+		if c.Driver == domain.DriverDocker && v.Key != "" {
+			dockerKeys[v.Key] = true
 		}
 		if err = validateCommand(&c); err != nil {
 			return out, err
@@ -212,6 +223,9 @@ func (s *Server) validateCatalogInput(r *http.Request, input *catalogApplyInput)
 		for _, member := range v.Members {
 			if member.WaitFor != "" && member.WaitFor != "spawn" && member.WaitFor != "ready" && member.WaitFor != "exit" {
 				return out, errors.New("invalid stack member wait_for")
+			}
+			if member.WaitFor == "exit" && dockerKeys[member.CommandKey] {
+				return out, errors.New(errDockerWaitForExit)
 			}
 			if member.WaitTimeoutMS != 0 && (member.WaitTimeoutMS < 100 || member.WaitTimeoutMS > 600000) {
 				return out, errors.New("stack member wait_timeout_ms must be between 100 and 600000")

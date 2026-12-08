@@ -20,7 +20,76 @@ const (
 	errDockerBinaryMissing = "docker binary not found (looked in PATH and ~/.orbstack/bin)"
 	errNotConvertible      = "this launcher's commands are not a recognizable docker compose up or docker start"
 	errStopBeforeConvert   = "stop the launcher before converting it"
+	errDockerWaitForExit   = "wait_for exit is not allowed for docker launchers"
 )
+
+// catalogOverlap katalog uygulamasında docker üye çakışmalarını denetler: kayıtlı docker launcher'larına karşı
+// (uygulamanın yerine geçeceği launcher hariç) ve aynı katalogdaki önceki launcher'lara karşı.
+type catalogOverlap struct {
+	existing  []domain.CommandDefinition
+	projectID string
+	claimed   map[string]string // üye anahtarı -> katalogdaki launcher adı
+}
+
+// newCatalogOverlap katalog projesini (id ya da kök yoluyla) çözer; henüz yoksa projeye ait launcher da yoktur.
+func (s *Server) newCatalogOverlap(ctx context.Context, project domain.Project) (*catalogOverlap, error) {
+	existing, err := s.store.Commands(ctx)
+	if err != nil {
+		return nil, err
+	}
+	overlap := &catalogOverlap{existing: existing, projectID: project.ID, claimed: map[string]string{}}
+	if overlap.projectID == "" {
+		projects, listErr := s.store.Projects(ctx)
+		if listErr != nil {
+			return nil, listErr
+		}
+		for _, candidate := range projects {
+			if candidate.RootPath == project.RootPath {
+				overlap.projectID = candidate.ID
+			}
+		}
+	}
+	return overlap, nil
+}
+
+// check key'li katalog launcher'ının üyelerini denetler ve sahipliğini kaydeder. Yerine geçeceği kayıtlı launcher
+// aynı projede aynı stable_key'e ya da aynı parmak izine sahip olandır; yalnız o dışlanır.
+func (o *catalogOverlap) check(key string, c domain.CommandDefinition) error {
+	if c.Driver != domain.DriverDocker || c.Docker == nil {
+		return nil
+	}
+	fingerprint := ""
+	if o.projectID != "" {
+		probe := c
+		probe.ProjectID, probe.StableKey = o.projectID, key
+		fingerprint = domain.CommandFingerprint(probe)
+	}
+	members := c.Docker.MemberKeys()
+	for _, other := range o.existing {
+		if other.Driver != domain.DriverDocker || other.Docker == nil {
+			continue
+		}
+		if o.projectID != "" && other.ProjectID == o.projectID && ((key != "" && other.StableKey == key) || other.Fingerprint == fingerprint) {
+			continue
+		}
+		for _, theirs := range other.Docker.MemberKeys() {
+			for _, mine := range members {
+				if mine == theirs {
+					return fmt.Errorf("%w: %s is already managed by launcher %q", store.ErrConflict, dockerMemberLabel(mine), other.Name)
+				}
+			}
+		}
+	}
+	for _, mine := range members {
+		if owner, taken := o.claimed[mine]; taken {
+			return fmt.Errorf("%w: %s is claimed by both launcher %q and launcher %q in this catalog", store.ErrConflict, dockerMemberLabel(mine), owner, c.Name)
+		}
+	}
+	for _, mine := range members {
+		o.claimed[mine] = c.Name
+	}
+	return nil
+}
 
 // dockerAPI /api/docker/* yollarını sunar.
 func (s *Server) dockerAPI(w http.ResponseWriter, r *http.Request, parts []string) {

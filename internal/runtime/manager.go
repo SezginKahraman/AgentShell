@@ -914,6 +914,10 @@ func (m *Manager) RestartStackWithPrerequisites(ctx context.Context, id string, 
 		return nil, err
 	}
 	for _, member := range stack.Members {
+		// Çalışmaya devam eden keep üyesi beklenmez: durdurulmadı.
+		if _, keeps := m.dockerKeptByStack(ctx, member.CommandID); keeps {
+			continue
+		}
 		if err = m.waitCommandStopped(ctx, member.CommandID); err != nil {
 			return nil, err
 		}
@@ -1229,6 +1233,52 @@ func stackMemberCondition(run *domain.Run, mode string) (bool, error) {
 	}
 	return false, nil
 }
+
+// stackNoteShell yığın durdurma notu Run'larının Shell değeridir (süreci yoktur, tamamlanmış kayıttır).
+const stackNoteShell = "native/stack"
+
+// dockerKeptByStack launcher stop_policy=keep olan ve şu an çalışan bir docker launcher'ı ise adını ve true döner.
+func (m *Manager) dockerKeptByStack(ctx context.Context, commandID string) (string, bool) {
+	c, err := m.store.Command(ctx, commandID)
+	if err != nil || c.Driver != domain.DriverDocker || c.Docker == nil || c.Docker.StopPolicy != domain.DockerStopPolicyKeep {
+		return "", false
+	}
+	active, err := m.store.ActiveRunsForCommand(ctx, commandID)
+	if err != nil || len(active) == 0 {
+		return "", false
+	}
+	return c.Name, true
+}
+
+// recordStackStopNote atlanan keep üyelerini tamamlanmış küçük bir Run'ın günlüğüne yazar; kullanıcı yığın durunca
+// neden bazı container'ların çalışmaya devam ettiğini Run geçmişinden görür.
+func (m *Manager) recordStackStopNote(ctx context.Context, s domain.Stack, kept []string) (*domain.Run, error) {
+	now := time.Now().UTC()
+	zero := 0
+	run := &domain.Run{ID: NewID("run"), Label: s.Name + " · Stop", Command: "stop stack " + s.Name, Cwd: m.cfg.DataDir, Shell: stackNoteShell, Kind: "task", Source: RunSource(ctx, "catalog"), Status: domain.RunCompleted, Readiness: domain.ReadinessUnknown, CreatedAt: now, StartedAt: &now, EndedAt: &now, ExitCode: &zero, StackRunID: NewID("stackrun"), ProjectID: s.ProjectID}
+	runDir := filepath.Join(m.cfg.DataDir, "runs", run.ID)
+	if err := os.MkdirAll(runDir, 0o700); err != nil {
+		return nil, err
+	}
+	run.StdoutPath = filepath.Join(runDir, "stdout.log")
+	run.StderrPath = filepath.Join(runDir, "stderr.log")
+	run.CombinedPath = filepath.Join(runDir, "combined.log")
+	var text strings.Builder
+	for _, name := range kept {
+		text.WriteString(name + " kept running (stop_policy=keep)\n")
+	}
+	for path, content := range map[string]string{run.StdoutPath: text.String(), run.StderrPath: "", run.CombinedPath: text.String()} {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			return nil, err
+		}
+	}
+	if err := m.store.SaveRun(ctx, run); err != nil {
+		return nil, err
+	}
+	m.publish(*run)
+	return run, nil
+}
+
 func (m *Manager) StopStack(ctx context.Context, id string) ([]domain.Run, error) {
 	s, err := m.store.Stack(ctx, id)
 	if err != nil {
@@ -1239,12 +1289,24 @@ func (m *Manager) StopStack(ctx context.Context, id string) ([]domain.Run, error
 		return nil, err
 	}
 	var out []domain.Run
+	var kept []string
 	for i := len(ordered) - 1; i >= 0; i-- {
+		// stop_policy=keep olan docker launcher'ı yığın durunca çalışmaya devam eder (ör. Vault: yeniden
+		// başlatmak onu mühürler). Kartındaki Stop düğmesi onu yine durdurur.
+		if name, keeps := m.dockerKeptByStack(ctx, ordered[i].CommandID); keeps {
+			kept = append(kept, name)
+			continue
+		}
 		r, e := m.StopCommand(ctx, ordered[i].CommandID)
 		if e != nil {
 			return out, e
 		}
 		out = append(out, r...)
+	}
+	if len(kept) > 0 {
+		if note, noteErr := m.recordStackStopNote(ctx, s, kept); noteErr == nil {
+			out = append(out, *note)
+		}
 	}
 	return out, nil
 }
