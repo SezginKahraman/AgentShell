@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Boxes, Briefcase, Maximize2, Minimize2, X, ChevronDown, ChevronsDownUp, ChevronsUpDown, Copy, CopyPlus, Download, Folder, FolderInput, FolderPlus, Globe2, Pencil, Upload, GripVertical, Loader2, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Play, Plus, Save, SquareTerminal, TestTube2, Trash2 } from 'lucide-react'
+import { GitCompare, Maximize2, Minimize2, X, ChevronDown, ChevronsDownUp, ChevronsUpDown, Copy, CopyPlus, Download, Folder, FolderInput, FolderPlus, Globe2, Pencil, Upload, GripVertical, Loader2, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Play, Plus, Save, SquareTerminal, TestTube2, Trash2 } from 'lucide-react'
 import type { AgentShellApi } from './api/client'
 import { EnvPicker, setLibraryValue } from './environments'
 import { button, buttonPrimary, buttonSmall, cn, iconButton, iconButtonGhost } from './ui'
@@ -16,9 +16,9 @@ const field = 'w-full rounded-md border border-line-strong bg-inset px-[9px] py-
 const field32 = cn(field, 'h-8 min-h-8 py-0')
 const editorLabel = 'grid gap-[5px] text-[12px] text-muted'
 const modKey = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+'
-// Başlık çubuğu tek satıra sığsın diye alan adı yazı yerine ikonla gösterilir; ad ekran okuyucuya ve tooltip'e kalır.
-const collectionField = 'flex min-w-0 items-center gap-1.5 text-muted [&_svg]:size-3.5 [&_svg]:shrink-0'
-const collectionSelect = 'h-8 w-[120px] max-w-full min-w-0 rounded-md border border-line bg-surface px-2 !text-[13px] text-strong'
+// Başlık çubuğu tek satıra sığsın diye alan adı görünmez; ad ekran okuyucuya ve tooltip'e kalır.
+const collectionField = 'flex min-w-0 items-center'
+const collectionSelect = 'h-8 w-[140px] max-w-full min-w-0 rounded-md border border-line bg-surface px-2 !text-[13px] text-strong'
 export const methodTone: Record<string, string> = {
   GET: 'text-green-strong',
   POST: 'text-amber-text',
@@ -46,6 +46,7 @@ import { beautifyHTTPBody, formatHTTPBody } from './httpBeautify'
 import { curlCanCollapse, curlFromHTTPRequest, curlPreviewLine } from './httpCurl'
 import { collectionDeletePrompt, confirmedHTTPCollectionDelete, requestDeleteWarning } from './httpDeleteConfirm'
 import { addBodyTemplate, applyCurlToDraft, curlFromDraft, draftFromRequest, isDraftDirty, MAX_BODY_TEMPLATES, newBodyTemplateID, removeBodyTemplate, renameBodyTemplate, switchBodyTemplate, type HTTPRequestDraft } from './httpDraft'
+import { HTTPCompareView } from './httpCompare'
 import { SaveAsTestDialog } from './saveAsTest'
 import { HeaderEditor } from './httpHeaderEditor'
 import { httpCollectionVars, interpolateTemplate, maskSecretVars } from './httpInterpolate'
@@ -380,6 +381,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
   const [openFolders, setOpenFolders] = useState<Record<string, boolean>>({})
   const [folderDraft, setFolderDraft] = useState<{ id?: string; name: string; parentID?: string } | null>(null)
   const [testDialogOpen, setTestDialogOpen] = useState(false)
+  const [compareOpen, setCompareOpen] = useState(false)
   const [editorTab, setEditorTab] = useState<'headers' | 'body' | 'scripts' | 'settings'>('body')
   const [scriptsOpen, setScriptsOpen] = useState({ pre: true, post: true })
   const [library, setLibrary] = useState<EnvironmentLibrary>({ names: ['local', 'prod', 'stage', 'test'], keys: [], values: {} })
@@ -1234,8 +1236,8 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
     {!collection ? <div className="grid place-content-center gap-2 p-4 text-center text-[13px] leading-[1.5] text-muted"><strong>HTTP collections</strong><span>Saved API requests, separate from Tests. Assign a workspace to keep a collection in that Project; a stack bind is optional.</span></div> : <div className="flex min-h-0 min-w-0 flex-col">
       <header className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-2 border-b border-line px-4 py-2.5">
         <input className="max-w-[260px] min-w-[110px] flex-[1_1_140px] rounded-md border border-transparent bg-transparent px-1.5 py-1 !text-[15px] !leading-[1.3] font-semibold text-strong hover:border-line-strong focus:border-line-strong" aria-label="Collection name" data-testid="http-collection-name" value={collectionName} onChange={event => setCollectionName(event.target.value)} onBlur={saveCollectionName} />
-        <label className={collectionField} title="Workspace"><Briefcase /><span className="sr-only">Workspace</span><select className={collectionSelect} aria-label="Collection workspace" data-testid="http-collection-workspace" value={collection.project_id ?? ''} onChange={event => saveCollectionWorkspace(event.target.value)}><option value="">All Workspaces</option>{workspaceProjects.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-        <label className={collectionField} title="Stack"><Boxes /><span className="sr-only">Stack</span><select className={collectionSelect} aria-label="Bound stack" data-testid="http-collection-stack" value={collection.stack_id ?? ''} onChange={event => saveCollectionBind(event.target.value)}><option value="">No stack</option>{workspaceStacks.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        <label className={collectionField} title="Workspace"><span className="sr-only">Workspace</span><select className={collectionSelect} aria-label="Collection workspace" data-testid="http-collection-workspace" value={collection.project_id ?? ''} onChange={event => saveCollectionWorkspace(event.target.value)}><option value="">All Workspaces</option>{workspaceProjects.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        <label className={collectionField} title="Stack"><span className="sr-only">Stack</span><select className={collectionSelect} aria-label="Bound stack" data-testid="http-collection-stack" value={collection.stack_id ?? ''} onChange={event => saveCollectionBind(event.target.value)}><option value="">No stack</option>{workspaceStacks.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
         {stack ? <button type="button" className={btnSmall} data-testid="http-open-stack" onClick={() => openStack(stack)}>Open stack</button> : null}
         <div className="ml-auto flex flex-wrap items-center gap-1.5 [&_.env-picker]:!w-auto [&_.env-picker]:min-w-0 [&_.env-picker-button]:!ml-0 [&_.env-picker-button]:!min-h-8 [&_.env-picker-button]:!min-w-[120px]">
           <EnvPicker compact names={envNames} value={httpEnv} testId="http-collection-environment" ariaLabel={stack ? 'Stack environment' : 'Collection environment'} onChange={saveEnvironment} />
@@ -1281,6 +1283,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
             <select className={cn(field, 'font-semibold', methodTone[draft.method])} aria-label="HTTP method" value={draft.method} onChange={event => setDraft(current => ({ ...current, method: event.target.value as HTTPRequestDraft['method'] }))}>{methods.map(method => <option key={method}>{method}</option>)}</select>
             <TemplateField ariaLabel="Request URL" testId="http-request-url" value={draft.url} vars={resolved.vars} envName={httpEnv} onDefineVar={saveVar} onChange={url => setDraft(current => ({ ...current, url }))} />
             <div className="flex shrink-0 items-center gap-2 max-[880px]:col-span-full max-[880px]:justify-end @max-[880px]:col-span-full @max-[880px]:justify-end">
+              <button type="button" className={btn} data-testid="compare-http-request" title="Send to two environments and compare the responses" onClick={() => setCompareOpen(true)} disabled={!accepting}><GitCompare /> Compare</button>
               <button type="button" className={btnPrimary} data-testid="send-http-request" title={`Send (${modKey}Enter)`} onClick={send} disabled={sending || busy === request.id || !accepting}>{sending ? <Loader2 className={spin} /> : <Play />} {sending ? 'Sending…' : 'Send'}<kbd className="font-sans text-[11px] opacity-60">{modKey}↵</kbd></button>
             </div>
           </div>
@@ -1370,6 +1373,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
       </div>
     </div>}
     {drag && <div className="pointer-events-none fixed top-0 left-0 z-40 max-w-[240px] translate-x-[14px] translate-y-4 overflow-hidden rounded-lg border border-line-strong bg-surface px-3 py-2 text-[13px] text-ellipsis whitespace-nowrap shadow-[0_10px_28px_rgba(0,0,0,.18)]" style={{ left: drag.x, top: drag.y }}>{drag.title}</div>}
+    {compareOpen && request && <HTTPCompareView request={request} collection={collection} stack={stack} library={library} dirty={dirty} api={api} close={() => setCompareOpen(false)} />}
     {testDialogOpen && request && <SaveAsTestDialog request={request} collection={collection} stacks={data.stacks} dirty={dirty} api={api} refresh={refresh} close={() => setTestDialogOpen(false)} openTests={openTests} />}
     {folderDraft && <>
       <button type="button" className="modal-scrim fixed inset-0 z-[49] border-0 bg-overlay-strong" aria-label="Cancel folder" onClick={() => setFolderDraft(null)} />

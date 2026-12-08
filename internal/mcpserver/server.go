@@ -600,6 +600,19 @@ func registerCatalogTools(server *mcp.Server, client *daemonClient) {
 			return client.do(ctx, http.MethodPost, httpRequestPath(input.ID)+"/send", nil, nil)
 		})
 
+	addTool(server, "compare_http_request", "Compare HTTP request across environments", toolIntent+"Send one saved HTTP collection request to exactly two environment profiles (for example local and prod) at the same time and compare the responses. Each side resolves {{KEY}} from its own named profile instead of the stack or collection environment; the saved pre_script runs (its req.Env writes are not persisted) and post_script does not. last_result is never written. GET, HEAD and OPTIONS run directly; any other method is rejected unless confirm_unsafe=true, because it is sent to both environments, prod included. Returns status, duration and host per side plus a field-level diff summary (paths of added, removed and changed JSON fields), not the full bodies.", mutating("Compare HTTP request across environments", false, false), CompareHTTPRequestInput.validate,
+		func(ctx context.Context, input CompareHTTPRequestInput) (map[string]any, error) {
+			payload, err := objectPayload(input, "request_id")
+			if err != nil {
+				return nil, err
+			}
+			result, err := client.do(ctx, http.MethodPost, httpRequestPath(input.RequestID)+"/compare", nil, payload)
+			if err != nil {
+				return nil, err
+			}
+			return summarizeHTTPCompare(result), nil
+		})
+
 	addTool(server, "import_http_request", "Import curl as HTTP request", toolIntent+"Parse a curl command into a saved HTTP collection request. Origin matching the bound stack environment is rewritten to {{KEY}}. This does not send the request. Prefer this over save_http_request when the user pasted curl. Never import curl -u credentials.", mutating("Import curl as HTTP request", false, false), ImportHTTPRequestInput.validate,
 		func(ctx context.Context, input ImportHTTPRequestInput) (map[string]any, error) {
 			payload, err := objectPayload(input, "collection_id")

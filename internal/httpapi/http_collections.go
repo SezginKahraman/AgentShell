@@ -101,6 +101,11 @@ func (s *Server) httpCollectionsAPI(w http.ResponseWriter, r *http.Request, part
 	}
 }
 
+type httpCompareInput struct {
+	Environments  []string `json:"environments"`
+	ConfirmUnsafe bool     `json:"confirm_unsafe"`
+}
+
 func (s *Server) httpRequestsAPI(w http.ResponseWriter, r *http.Request, parts []string) {
 	ctx := r.Context()
 	if len(parts) == 0 {
@@ -157,6 +162,23 @@ func (s *Server) httpRequestsAPI(w http.ResponseWriter, r *http.Request, parts [
 		}
 		s.catalog("http_request.sent", sent)
 		respond(w, sent, nil)
+		return
+	}
+	if len(parts) == 2 && parts[1] == "compare" {
+		if r.Method != http.MethodPost {
+			method(w)
+			return
+		}
+		if !s.accepting(w) {
+			return
+		}
+		var input httpCompareInput
+		if !decode(w, r, &input) {
+			return
+		}
+		// Karşılaştırma last_result yazmaz ve katalog olayı üretmez; istek kayıtlı hâliyle gönderilir.
+		result, compareErr := s.manager.CompareHTTPRequest(ctx, request, input.Environments, input.ConfirmUnsafe)
+		respond(w, result, compareErr)
 		return
 	}
 	if len(parts) > 1 {

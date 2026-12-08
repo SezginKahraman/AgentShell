@@ -1,4 +1,4 @@
-import type { CheckDefinition, CheckInput, Collection, CollectionInput, CommandSource, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPFolder, HTTPFolderInput, HTTPRequest, HTTPRequestInput, LogResponse, NeededStack, Project, ProjectInput, PromoteRunInput, PromoteRunResult, Run, RuntimeInfo, SavedCommand, ShutdownResult, Snapshot, Stack, StackInput, Summary, Listener } from '../types'
+import type { CheckDefinition, CheckInput, Collection, CollectionInput, CommandSource, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPFolder, HTTPCompareResult, HTTPFolderInput, HTTPRequest, HTTPRequestInput, LogResponse, NeededStack, Project, ProjectInput, PromoteRunInput, PromoteRunResult, Run, RuntimeInfo, SavedCommand, ShutdownResult, Snapshot, Stack, StackInput, Summary, Listener } from '../types'
 import type { PostmanCollectionDocument } from '../httpCollectionTransfer'
 import type { PostmanEnvironmentDocument } from '../environmentTransfer'
 
@@ -44,6 +44,7 @@ export interface AgentShellApi {
   updateHTTPRequest(id: string, input: Partial<HTTPRequestInput>): Promise<HTTPRequest>
   deleteHTTPRequest(id: string): Promise<void>
   sendHTTPRequest(id: string, overlay?: Partial<Pick<HTTPRequestInput, 'method' | 'url' | 'headers' | 'body' | 'pre_script' | 'post_script' | 'timeout_ms'>>): Promise<HTTPRequest>
+  compareHTTPRequest(id: string, environments: string[], confirmUnsafe?: boolean): Promise<HTTPCompareResult>
   importHTTPRequest(collectionID: string, curl: string): Promise<HTTPRequest>
   exportHTTPCollection(id: string): Promise<PostmanCollectionDocument>
   importHTTPCollection(document: unknown, projectID?: string): Promise<HTTPCollection & { warnings?: string[] }>
@@ -135,6 +136,7 @@ export class HttpApi implements AgentShellApi {
   updateHTTPRequest(id: string, input: Partial<HTTPRequestInput>) { return request<HTTPRequest>(`/api/http-requests/${id}`, { method: 'PUT', body: JSON.stringify(input) }) }
   async deleteHTTPRequest(id: string) { await request(`/api/http-requests/${id}`, { method: 'DELETE' }) }
   sendHTTPRequest(id: string, overlay?: Partial<Pick<HTTPRequestInput, 'method' | 'url' | 'headers' | 'body' | 'pre_script' | 'post_script' | 'timeout_ms'>>) { return request<HTTPRequest>(`/api/http-requests/${id}/send`, { method: 'POST', body: overlay ? JSON.stringify(overlay) : undefined }) }
+  compareHTTPRequest(id: string, environments: string[], confirmUnsafe = false) { return request<HTTPCompareResult>(`/api/http-requests/${id}/compare`, { method: 'POST', body: JSON.stringify({ environments, confirm_unsafe: confirmUnsafe }) }) }
   importHTTPRequest(collectionID: string, curl: string) { return request<HTTPRequest>(`/api/http-collections/${collectionID}/import`, { method: 'POST', body: JSON.stringify({ curl }) }) }
   exportHTTPCollection(id: string) { return request<PostmanCollectionDocument>(`/api/http-collections/${id}/export`) }
   importHTTPCollection(document: unknown, projectID?: string) {

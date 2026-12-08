@@ -110,18 +110,7 @@ func EvaluateCheckAssertions(body string, list []CheckAssertion) []CheckAssertio
 	if len(list) == 0 {
 		return results
 	}
-	var root any
-	decoder := json.NewDecoder(strings.NewReader(body))
-	// Sayılar float'a çevrilmesin: 12.50 gibi değerler metin olarak aynen karşılaştırılır.
-	decoder.UseNumber()
-	parseErr := decoder.Decode(&root)
-	if parseErr == nil {
-		// Gövdenin sonunda artık veri varsa bu geçerli tek bir JSON değeri değildir.
-		var extra json.RawMessage
-		if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
-			parseErr = errors.New("trailing data")
-		}
-	}
+	root, parseErr := parseJSONBody(body)
 	for _, item := range list {
 		result := CheckAssertionResult{Assertion: item}
 		if parseErr != nil {
@@ -133,6 +122,23 @@ func EvaluateCheckAssertions(body string, list []CheckAssertion) []CheckAssertio
 		results = append(results, result)
 	}
 	return results
+}
+
+// parseJSONBody gövdeyi tek bir JSON değeri olarak çözer. Sayılar float'a çevrilmesin diye
+// UseNumber kullanılır: 12.50 gibi değerler metin olarak aynen karşılaştırılır.
+func parseJSONBody(body string) (any, error) {
+	var root any
+	decoder := json.NewDecoder(strings.NewReader(body))
+	decoder.UseNumber()
+	if err := decoder.Decode(&root); err != nil {
+		return nil, err
+	}
+	// Gövdenin sonunda artık veri varsa bu geçerli tek bir JSON değeri değildir.
+	var extra json.RawMessage
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+		return nil, errors.New("trailing data")
+	}
+	return root, nil
 }
 
 func evaluateAssertion(root any, item CheckAssertion) (bool, string) {

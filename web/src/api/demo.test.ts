@@ -93,6 +93,21 @@ describe('DemoApi', () => {
     expect((await api.getLogs(missing.id)).content).toContain('linked HTTP request no longer exists')
   })
 
+  it('compares one request across two profiles without touching last_result', async () => {
+    const api = new DemoApi()
+    const before = (await api.getSnapshot()).http_collections?.[0]?.requests?.[0]?.last_result
+    const result = await api.compareHTTPRequest('http-health', ['local', 'prod'])
+    expect(result.left).toMatchObject({ environment: 'local', host: '127.0.0.1:8080', status: 200 })
+    expect(result.right).toMatchObject({ environment: 'prod', host: 'api.example.com', status: 200 })
+    expect(result.diff?.entries.some(entry => entry.path === 'hotels[0].final_rate' && entry.kind === 'changed')).toBe(true)
+    expect((await api.getSnapshot()).http_collections?.[0]?.requests?.[0]?.last_result).toEqual(before)
+    await expect(api.compareHTTPRequest('http-health', ['local', 'local'])).rejects.toThrow(/two different/)
+    await expect(api.compareHTTPRequest('http-health', ['local', 'qa'])).rejects.toThrow(/two different/)
+    const post = await api.createHTTPRequest({ collection_id: 'http-hotel', name: 'Create', method: 'POST', url: '{{API_URL}}/v1/hotels' })
+    await expect(api.compareHTTPRequest(post.id, ['local', 'prod'])).rejects.toThrow(/confirm_unsafe/)
+    expect((await api.compareHTTPRequest(post.id, ['local', 'prod'], true)).method).toBe('POST')
+  })
+
   it('sends an HTTP collection request with interpolated stack environment', async () => {
     const api = new DemoApi()
     const sent = await api.sendHTTPRequest('http-health')

@@ -1183,6 +1183,68 @@ func (in ListChecksInput) validate() error {
 	return nil
 }
 
+type CompareHTTPRequestInput struct {
+	RequestID     string   `json:"request_id" jsonschema:"Saved HTTP request identifier (see list_http_collections)"`
+	Environments  []string `json:"environments" jsonschema:"Exactly two different environment profile names from the workspace library, for example local and prod"`
+	ConfirmUnsafe bool     `json:"confirm_unsafe,omitempty" jsonschema:"Must be true to send a method other than GET, HEAD or OPTIONS; it is sent to both environments, prod included"`
+}
+
+func (in CompareHTTPRequestInput) validate() error {
+	if err := identifier("request_id", in.RequestID); err != nil {
+		return err
+	}
+	if len(in.Environments) != 2 {
+		return fmt.Errorf("environments must contain exactly two profile names")
+	}
+	for _, name := range in.Environments {
+		if err := identifier("environments", name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// summarizeHTTPCompare tam yanıtı MCP istemcisi için özetler: taraf başına durum/süre/host ve alan farkı
+// sayıları; gövdeler ve başlıklar bağlamı şişirmesin diye çıkarılır.
+func summarizeHTTPCompare(result map[string]any) map[string]any {
+	const maxEntries = 50
+	out := map[string]any{"request_id": result["request_id"], "method": result["method"]}
+	for _, key := range []string{"left", "right"} {
+		side, _ := result[key].(map[string]any)
+		summary := map[string]any{}
+		for _, field := range []string{"environment", "host", "url", "status", "duration_ms", "truncated", "error"} {
+			if value, ok := side[field]; ok {
+				summary[field] = value
+			}
+		}
+		out[key] = summary
+	}
+	if note, ok := result["diff_note"]; ok {
+		out["diff_note"] = note
+	}
+	diff, ok := result["diff"].(map[string]any)
+	if !ok {
+		return out
+	}
+	entries, _ := diff["entries"].([]any)
+	counts := map[string]int{"added": 0, "removed": 0, "changed": 0}
+	for _, item := range entries {
+		entry, _ := item.(map[string]any)
+		if kind, _ := entry["kind"].(string); kind != "" {
+			counts[kind]++
+		}
+	}
+	shown := entries
+	if len(shown) > maxEntries {
+		shown = shown[:maxEntries]
+	}
+	out["diff_summary"] = map[string]any{
+		"total": len(entries), "added": counts["added"], "removed": counts["removed"], "changed": counts["changed"],
+		"entries_truncated": diff["truncated"] == true, "entries": shown, "entries_shown": len(shown),
+	}
+	return out
+}
+
 // CheckAssertion HTTP yanıt gövdesindeki bir JSON alanına konan beklentidir.
 type CheckAssertion struct {
 	Path  string `json:"path" jsonschema:"Dot and bracket path into the JSON response body, for example hotels[0].final_rate or data.slug; no wildcards"`

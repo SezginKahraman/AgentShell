@@ -32,6 +32,13 @@ func HTTPCollectionEnvironment(lib EnvironmentLibrary, collectionEnv string, sta
 
 func ResolveHTTPRequestVars(lib EnvironmentLibrary, collectionEnv string, stack *Stack) (string, map[string]string) {
 	name := HTTPCollectionEnvironment(lib, collectionEnv, stack)
+	return name, ResolveHTTPRequestVarsIn(lib, name, stack)
+}
+
+// ResolveHTTPRequestVarsIn adı verilen profil için değişkenleri çözer: kütüphane değerleri,
+// üstüne (varsa) bağlı stack'in o profildeki ek değerleri. Karşılaştırma gibi profili elle
+// seçen çağıranlar stack > koleksiyon > local sırasını atlamak için bunu kullanır.
+func ResolveHTTPRequestVarsIn(lib EnvironmentLibrary, name string, stack *Stack) map[string]string {
 	out := map[string]string{}
 	for key, value := range LayerValues(lib.Values, name) {
 		out[key] = value
@@ -41,7 +48,7 @@ func ResolveHTTPRequestVars(lib EnvironmentLibrary, collectionEnv string, stack 
 			out[key] = value
 		}
 	}
-	return name, out
+	return out
 }
 
 func Interpolate(template string, vars map[string]string) (string, error) {

@@ -195,6 +195,27 @@ export interface HTTPCollection {
 	updated_at?: string
 }
 export type HTTPCollectionInput = Omit<HTTPCollection, 'id' | 'requests' | 'created_at' | 'updated_at'>
+export interface HTTPDiffEntry { path: string; kind: 'added' | 'removed' | 'changed'; left?: string; right?: string }
+export interface HTTPCompareSide {
+	environment: string
+	host?: string
+	url?: string
+	status?: number
+	duration_ms?: number
+	headers?: Record<string, string>
+	body?: string
+	truncated?: boolean
+	error?: string
+	script_log?: string
+}
+export interface HTTPCompareResult {
+	request_id: string
+	method: string
+	left: HTTPCompareSide
+	right: HTTPCompareSide
+	diff?: { entries: HTTPDiffEntry[]; truncated?: boolean }
+	diff_note?: string
+}
 export interface HTTPFolder {
 	id: string
 	name: string

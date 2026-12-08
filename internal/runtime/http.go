@@ -17,6 +17,13 @@ import (
 // resolveHTTPRequestEnv isteğin koleksiyonuna göre ortam profilini ve {{KEY}} değişkenlerini çözer.
 // Send ve bağlı check'ler aynı kuralı kullanır.
 func (m *Manager) resolveHTTPRequestEnv(ctx context.Context, request domain.HTTPRequest) (domain.EnvironmentLibrary, string, map[string]string, error) {
+	return m.resolveHTTPRequestEnvIn(ctx, request, "")
+}
+
+// resolveHTTPRequestEnvIn resolveHTTPRequestEnv'in profil seçebilen hâlidir: envOverride doluysa
+// stack > koleksiyon > local sırası atlanır ve değişkenler adı verilen profilden çözülür
+// (ortam karşılaştırması); profil kütüphanede yoksa hata döner.
+func (m *Manager) resolveHTTPRequestEnvIn(ctx context.Context, request domain.HTTPRequest, envOverride string) (domain.EnvironmentLibrary, string, map[string]string, error) {
 	collection, err := m.store.HTTPCollection(ctx, request.CollectionID)
 	if err != nil {
 		return domain.EnvironmentLibrary{}, "", nil, err
@@ -36,6 +43,13 @@ func (m *Manager) resolveHTTPRequestEnv(ctx context.Context, request domain.HTTP
 		}
 		stack = &loaded
 	}
+	if envOverride != "" {
+		envName, normErr := domain.NormalizeStackEnvironment(envOverride, lib.Names)
+		if normErr != nil {
+			return lib, "", nil, normErr
+		}
+		return lib, envName, domain.ResolveHTTPRequestVarsIn(lib, envName, stack), nil
+	}
 	envName, vars := domain.ResolveHTTPRequestVars(lib, collection.Environment, stack)
 	if collection.Environment != "" || stack != nil {
 		if _, err = domain.NormalizeStackEnvironment(envName, lib.Names); err != nil {
@@ -50,29 +64,9 @@ func (m *Manager) SendHTTPRequest(ctx context.Context, request domain.HTTPReques
 	if err != nil {
 		return request, err
 	}
-	method, err := domain.NormalizeHTTPMethod(request.Method)
+	method, target, body, headers, err := interpolateHTTPRequest(request, vars)
 	if err != nil {
 		return request, err
-	}
-	resolvedURL, err := domain.Interpolate(request.URL, vars)
-	if err != nil {
-		return request, err
-	}
-	target, err := validateHTTPClientURL(resolvedURL)
-	if err != nil {
-		return request, err
-	}
-	body, err := domain.Interpolate(request.Body, vars)
-	if err != nil {
-		return request, err
-	}
-	headers := map[string]string{}
-	for key, value := range request.Headers {
-		interpolated, headerErr := domain.Interpolate(value, vars)
-		if headerErr != nil {
-			return request, headerErr
-		}
-		headers[key] = interpolated
 	}
 	hookReq := httpHookRequest{Method: method, URL: target.String(), Headers: headers, Body: body, Env: cloneStringMap(vars)}
 	scriptLog := ""
@@ -105,8 +99,75 @@ func (m *Manager) SendHTTPRequest(ctx context.Context, request domain.HTTPReques
 	if headers == nil {
 		headers = map[string]string{}
 	}
-	timeout := time.Duration(domain.NormalizeHTTPRequestTimeout(request.TimeoutMS)) * time.Millisecond
 	result := domain.HTTPResult{URL: target.String(), Method: method, Environment: envName, ScriptLog: scriptLog, SentAt: time.Now().UTC()}
+	sent := m.doHTTPRequest(ctx, method, target, headers, body, request.TimeoutMS)
+	result.Status, result.Headers, result.Body, result.Truncated, result.DurationMS, result.Error = sent.Status, sent.Headers, sent.Body, sent.Truncated, sent.DurationMS, sent.Error
+	if result.Error != "" {
+		return m.persistHTTPResult(ctx, request, result, vars, lib.SecretKeys)
+	}
+	if strings.TrimSpace(request.PostScript) != "" {
+		hookReq.Method = method
+		hookReq.URL = target.String()
+		hookReq.Headers = cloneStringMap(headers)
+		hookReq.Body = body
+		hookReq.Env = cloneStringMap(vars)
+		hookRes := httpHookResponse{Status: result.Status, Headers: cloneStringMap(result.Headers), Body: result.Body}
+		before := cloneStringMap(hookReq.Env)
+		log, hookErr := m.runHTTPHook(ctx, "post", request.PostScript, &hookReq, &hookRes)
+		result.ScriptLog = joinHookLog(result.ScriptLog, log)
+		if hookErr != nil {
+			result.Error = hookErr.Error()
+		} else if err = m.persistHTTPHookEnv(ctx, &lib, envName, before, hookReq.Env); err != nil {
+			result.Error = err.Error()
+		} else {
+			vars = cloneStringMap(hookReq.Env)
+			result.Status = hookRes.Status
+			result.Headers = hookRes.Headers
+			if len(hookRes.Body) > domain.MaxHTTPRequestBody {
+				hookRes.Body = hookRes.Body[:domain.MaxHTTPRequestBody]
+				result.Truncated = true
+			}
+			result.Body = hookRes.Body
+		}
+	}
+	return m.persistHTTPResult(ctx, request, result, vars, lib.SecretKeys)
+}
+
+// interpolateHTTPRequest isteğin yöntem, URL, gövde ve başlıklarındaki {{KEY}} yer tutucularını çözer.
+// Send, bağlı check'ler ve ortam karşılaştırması aynı kuralı kullanır.
+func interpolateHTTPRequest(request domain.HTTPRequest, vars map[string]string) (string, *url.URL, string, map[string]string, error) {
+	method, err := domain.NormalizeHTTPMethod(request.Method)
+	if err != nil {
+		return "", nil, "", nil, err
+	}
+	resolvedURL, err := domain.Interpolate(request.URL, vars)
+	if err != nil {
+		return "", nil, "", nil, err
+	}
+	target, err := validateHTTPClientURL(resolvedURL)
+	if err != nil {
+		return "", nil, "", nil, err
+	}
+	body, err := domain.Interpolate(request.Body, vars)
+	if err != nil {
+		return "", nil, "", nil, err
+	}
+	headers := map[string]string{}
+	for key, value := range request.Headers {
+		interpolated, headerErr := domain.Interpolate(value, vars)
+		if headerErr != nil {
+			return "", nil, "", nil, headerErr
+		}
+		headers[key] = interpolated
+	}
+	return method, target, body, headers, nil
+}
+
+// doHTTPRequest hazır bir isteği gönderir ve yanıtı HTTPResult'a doldurur (URL, yöntem ve ortam alanları
+// çağırana kalır). Gövde MaxHTTPRequestBody ile sınırlanır; aşılırsa Truncated işaretlenir.
+func (m *Manager) doHTTPRequest(ctx context.Context, method string, target *url.URL, headers map[string]string, body string, timeoutMS int) domain.HTTPResult {
+	var result domain.HTTPResult
+	timeout := time.Duration(domain.NormalizeHTTPRequestTimeout(timeoutMS)) * time.Millisecond
 	sendCtx, cancel := context.WithTimeout(m.ctx, timeout)
 	defer cancel()
 	if ctx.Err() != nil {
@@ -116,7 +177,7 @@ func (m *Manager) SendHTTPRequest(ctx context.Context, request domain.HTTPReques
 	httpRequest, err := http.NewRequestWithContext(sendCtx, method, target.String(), strings.NewReader(body))
 	if err != nil {
 		result.Error = err.Error()
-		return m.persistHTTPResult(ctx, request, result, vars, lib.SecretKeys)
+		return result
 	}
 	for key, value := range headers {
 		httpRequest.Header.Set(key, value)
@@ -144,7 +205,7 @@ func (m *Manager) SendHTTPRequest(ctx context.Context, request domain.HTTPReques
 	}
 	if err != nil {
 		result.Error = err.Error()
-		return m.persistHTTPResult(ctx, request, result, vars, lib.SecretKeys)
+		return result
 	}
 	defer response.Body.Close()
 	result.Status = response.StatusCode
@@ -157,39 +218,14 @@ func (m *Manager) SendHTTPRequest(ctx context.Context, request domain.HTTPReques
 	raw, readErr := io.ReadAll(io.LimitReader(response.Body, domain.MaxHTTPRequestBody+1))
 	if readErr != nil {
 		result.Error = readErr.Error()
-		return m.persistHTTPResult(ctx, request, result, vars, lib.SecretKeys)
+		return result
 	}
 	if len(raw) > domain.MaxHTTPRequestBody {
 		raw = raw[:domain.MaxHTTPRequestBody]
 		result.Truncated = true
 	}
 	result.Body = string(raw)
-	if strings.TrimSpace(request.PostScript) != "" {
-		hookReq.Method = method
-		hookReq.URL = target.String()
-		hookReq.Headers = cloneStringMap(headers)
-		hookReq.Body = body
-		hookReq.Env = cloneStringMap(vars)
-		hookRes := httpHookResponse{Status: result.Status, Headers: cloneStringMap(result.Headers), Body: result.Body}
-		before := cloneStringMap(hookReq.Env)
-		log, hookErr := m.runHTTPHook(ctx, "post", request.PostScript, &hookReq, &hookRes)
-		result.ScriptLog = joinHookLog(result.ScriptLog, log)
-		if hookErr != nil {
-			result.Error = hookErr.Error()
-		} else if err = m.persistHTTPHookEnv(ctx, &lib, envName, before, hookReq.Env); err != nil {
-			result.Error = err.Error()
-		} else {
-			vars = cloneStringMap(hookReq.Env)
-			result.Status = hookRes.Status
-			result.Headers = hookRes.Headers
-			if len(hookRes.Body) > domain.MaxHTTPRequestBody {
-				hookRes.Body = hookRes.Body[:domain.MaxHTTPRequestBody]
-				result.Truncated = true
-			}
-			result.Body = hookRes.Body
-		}
-	}
-	return m.persistHTTPResult(ctx, request, result, vars, lib.SecretKeys)
+	return result
 }
 
 func (m *Manager) persistHTTPResult(ctx context.Context, request domain.HTTPRequest, result domain.HTTPResult, vars map[string]string, secretKeys []string) (domain.HTTPRequest, error) {

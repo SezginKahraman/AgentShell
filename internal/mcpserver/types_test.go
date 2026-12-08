@@ -5,6 +5,47 @@ import (
 	"testing"
 )
 
+func TestCompareHTTPRequestInputAndSummary(t *testing.T) {
+	if err := (CompareHTTPRequestInput{RequestID: "req-1", Environments: []string{"local", "prod"}}).validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, in := range map[string]CompareHTTPRequestInput{
+		"no request":   {Environments: []string{"local", "prod"}},
+		"one env":      {RequestID: "req-1", Environments: []string{"local"}},
+		"three envs":   {RequestID: "req-1", Environments: []string{"a", "b", "c"}},
+		"blank env":    {RequestID: "req-1", Environments: []string{"local", " "}},
+		"missing envs": {RequestID: "req-1"},
+	} {
+		if err := in.validate(); err == nil {
+			t.Errorf("%s: expected a validation error", name)
+		}
+	}
+	full := map[string]any{
+		"request_id": "req-1", "method": "GET",
+		"left":  map[string]any{"environment": "local", "host": "a", "status": float64(200), "duration_ms": float64(12), "body": "SECRET BODY", "headers": map[string]any{"x": "y"}},
+		"right": map[string]any{"environment": "prod", "host": "b", "status": float64(500), "error": "boom", "body": "OTHER"},
+		"diff": map[string]any{"entries": []any{
+			map[string]any{"path": "a", "kind": "changed"}, map[string]any{"path": "b", "kind": "added"}, map[string]any{"path": "c", "kind": "changed"},
+		}},
+	}
+	summary := summarizeHTTPCompare(full)
+	left := summary["left"].(map[string]any)
+	if _, hasBody := left["body"]; hasBody || left["status"] != float64(200) || left["host"] != "a" {
+		t.Fatalf("left summary = %v", left)
+	}
+	if _, hasBody := summary["right"].(map[string]any)["body"]; hasBody {
+		t.Fatal("bodies must not be part of the MCP summary")
+	}
+	diff := summary["diff_summary"].(map[string]any)
+	if diff["total"] != 3 || diff["changed"] != 2 || diff["added"] != 1 || diff["removed"] != 0 {
+		t.Fatalf("diff summary = %v", diff)
+	}
+	noDiff := summarizeHTTPCompare(map[string]any{"left": map[string]any{}, "right": map[string]any{}, "diff_note": "left body is not JSON"})
+	if noDiff["diff_note"] != "left body is not JSON" || noDiff["diff_summary"] != nil {
+		t.Fatalf("non-JSON summary = %v", noDiff)
+	}
+}
+
 func TestRevision3InputValidation(t *testing.T) {
 	tests := []struct {
 		name string

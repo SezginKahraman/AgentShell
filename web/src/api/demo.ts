@@ -1,10 +1,11 @@
 import type { AgentShellApi } from './client'
-import type { CheckDefinition, CheckInput, Collection, CollectionInput, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPFolder, HTTPFolderInput, HTTPRequest, HTTPRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput } from '../types'
+import type { CheckDefinition, CheckInput, Collection, CollectionInput, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPRequest, HTTPRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput } from '../types'
 import { httpCollectionVars, interpolateTemplate } from '../httpInterpolate'
 import { exportPostmanCollectionDocument, parseHTTPCollectionDocument } from '../httpCollectionTransfer'
 import { importPostmanEnvironmentDocument, postmanEnvironmentDocument } from '../environmentTransfer'
 import { parseCurl, rewriteURLWithVars } from '../parseCurl'
 import { assertionLine, evaluateAssertions } from '../checkAssertions'
+import { diffJSONBodies } from '../compareDiff'
 
 const now = Date.now()
 // Aynı milisaniyede açılan kayıtlar çakışmasın diye kimliğe sayaç eklenir.
@@ -347,6 +348,34 @@ export class DemoApi implements AgentShellApi {
 			item.last_result = { status: 200, url, method: overlay?.method ?? item.method ?? 'GET', headers: { 'Content-Type': 'application/json' }, body: '{"status":"ok"}', environment: name, duration_ms: 12, sent_at: new Date().toISOString() }
 			this.emit()
 			return structuredClone(item)
+		}
+		throw new Error('HTTP request not found')
+	}
+  async compareHTTPRequest(id: string, environments: string[], confirmUnsafe = false): Promise<HTTPCompareResult> {
+		const names = environmentLibrary.names
+		const picked = environments.map(value => value.trim().toLowerCase())
+		if (picked.length !== 2 || new Set(picked).size !== 2 || picked.some(name => !names.includes(name))) throw new Error('exactly two different environments from the library are required')
+		for (const collection of httpCollections) {
+			const item = collection.requests?.find(value => value.id === id)
+			if (!item) continue
+			const method = item.method ?? 'GET'
+			if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && !confirmUnsafe) throw new Error(`${method} changes state; set confirm_unsafe=true to send it to both environments`)
+			const stack = stacks.find(value => value.id === collection.stack_id)
+			// Her taraf kendi adlı profilinden çözülür; demo iki ortam için bilerek farklı gövde üretir.
+			const side = (env: string, index: number) => {
+				const { vars } = httpCollectionVars(environmentLibrary, { ...collection, environment: env }, stack ? { ...stack, environment: env } : undefined)
+				const url = interpolateTemplate(item.url, vars)
+				const body = JSON.stringify(env === 'local'
+					? { status: 'ok', request_id: `req-${env}-0001`, generated_at: '2026-12-08T10:00:00Z', hotels: [{ id: 7, final_rate: 1250.5, currency: 'TRY' }], debug: true }
+					: { status: 'ok', request_id: `req-${env}-9f3a`, generated_at: '2026-12-08T10:00:04Z', hotels: [{ id: 7, final_rate: 1310, currency: 'TRY' }], cache: 'warm' })
+				let host = ''
+				try { host = new URL(url).host } catch { host = '' }
+				return { environment: env, host, url, status: 200, duration_ms: index === 0 ? 12 : 48, headers: { 'Content-Type': 'application/json' }, body }
+			}
+			const left = side(picked[0], 0)
+			const right = side(picked[1], 1)
+			const diff = diffJSONBodies(left.body, right.body)
+			return structuredClone({ request_id: id, method, left, right, ...('error' in diff ? { diff_note: diff.error } : { diff }) })
 		}
 		throw new Error('HTTP request not found')
 	}
