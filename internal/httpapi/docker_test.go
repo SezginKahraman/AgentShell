@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -261,16 +262,25 @@ func TestDockerRecreatePassesForceRecreate(t *testing.T) {
 	api.addContainer("v1", "hotel-vault-1", "hotel-docker", "vault", true)
 	_, saved := api.saveLauncher(t, "Vault", map[string]any{"compose_services": []string{"vault"}})
 	id := saved["id"].(string)
+	// Container zaten çalıştığı için kayıt Run'ı hemen bağlar; yeniden oluşturma o Run'ın yerini alır.
 	var run domain.Run
-	if status := api.call(t, http.MethodPost, "/api/commands/"+id+"/start", nil, &run); status != http.StatusCreated || run.Shell != "native/docker" {
-		t.Fatalf("start = %d %+v", status, run)
+	waitUntil(t, "adopted run", func() bool {
+		runs, err := api.st.ActiveRunsForCommand(context.Background(), id)
+		if err != nil || len(runs) != 1 {
+			return false
+		}
+		run = runs[0]
+		return true
+	})
+	if run.Shell != "native/docker" {
+		t.Fatalf("adopted run = %+v", run)
 	}
 	var recreated domain.Run
 	if status := api.call(t, http.MethodPost, "/api/commands/"+id+"/recreate", nil, &recreated); status != http.StatusCreated || recreated.ID == run.ID || !recreated.Active() {
 		t.Fatalf("recreate = %d %+v", status, recreated)
 	}
 	lines := api.argvLines()
-	if len(lines) != 2 || strings.Contains(lines[0], "--force-recreate") || !strings.Contains(lines[1], "up -d --no-deps --force-recreate vault") {
+	if len(lines) != 1 || !strings.Contains(lines[0], "up -d --no-deps --force-recreate vault") {
 		t.Fatalf("compose invocations = %q", lines)
 	}
 	var failure map[string]any
@@ -331,7 +341,7 @@ func TestDockerComposeInspect(t *testing.T) {
 
 func TestDockerLauncherViewFollowsTheRunAndReachability(t *testing.T) {
 	api := newDockerAPI(t)
-	api.addContainer("p1", "hotel-php", "", "", true)
+	api.addContainer("p1", "hotel-php", "", "", false)
 	_, saved := api.saveLauncher(t, "Web", map[string]any{"containers": []string{"hotel-php"}})
 	id := saved["id"].(string)
 	var view map[string]any
@@ -384,7 +394,7 @@ func TestDockerLauncherViewFollowsTheRunAndReachability(t *testing.T) {
 
 func TestDockerPromoteRunRejectsDockerRuns(t *testing.T) {
 	api := newDockerAPI(t)
-	api.addContainer("p1", "hotel-php", "", "", true)
+	api.addContainer("p1", "hotel-php", "", "", false)
 	_, saved := api.saveLauncher(t, "Web", map[string]any{"containers": []string{"hotel-php"}})
 	var run domain.Run
 	if status := api.call(t, http.MethodPost, "/api/commands/"+saved["id"].(string)+"/start", nil, &run); status != http.StatusCreated {
@@ -517,6 +527,24 @@ func TestDockerConvertDryRunThenApply(t *testing.T) {
 	if status := api.call(t, http.MethodPost, "/api/commands/"+commandID+"/convert-docker", map[string]any{"dry_run": true}, &again); status != http.StatusUnprocessableEntity {
 		t.Fatalf("second convert = %d %v", status, again)
 	}
+}
+
+// Dönüştürülen launcher'ın container'ları zaten çalışıyorsa Run hemen bağlanır; daemon yeniden başlamayı ya da
+// başka bir container başlangıcını beklemez.
+func TestDockerConvertAdoptsRunningContainers(t *testing.T) {
+	api := newDockerAPI(t)
+	waitUntil(t, "docker reachable", func() bool { return api.m.DockerStatus().Reachable })
+	time.Sleep(200 * time.Millisecond) // açılış resync'i bitsin: sahiplenmeyi o değil dönüştürme yapmalı
+	commandID, _ := api.externalVault(t)
+	api.addContainer("c-vault", "hotel-docker-vault-1", "hotel-docker", "vault", true)
+	var applied map[string]any
+	if status := api.call(t, http.MethodPost, "/api/commands/"+commandID+"/convert-docker", map[string]any{"dry_run": false}, &applied); status != http.StatusOK {
+		t.Fatalf("apply = %d %v", status, applied)
+	}
+	waitUntil(t, "adopted run", func() bool {
+		runs, err := api.st.ActiveRunsForCommand(context.Background(), commandID)
+		return err == nil && len(runs) == 1 && runs[0].Status == domain.RunRunning
+	})
 }
 
 func TestDockerConvertRejections(t *testing.T) {

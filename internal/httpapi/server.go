@@ -1189,6 +1189,10 @@ func (s *Server) sse(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) catalog(action string, data any) {
 	s.bus.Publish(events.Event{Type: "catalog", Data: map[string]any{"action": action, "entity": data}})
+	// Kaydedilen docker launcher'ının container'ları zaten çalışıyor olabilir: Run'ı hemen bağla.
+	if c, ok := data.(domain.CommandDefinition); (ok && c.Driver == domain.DriverDocker) || action == "catalog.applied" {
+		s.manager.AdoptDockerLaunchers()
+	}
 }
 
 type commandView struct {

@@ -243,6 +243,13 @@ func (m *Manager) markDockerUnknown(ctx context.Context, message string) {
 	}
 }
 
+// AdoptDockerLaunchers resync'i arka planda çalıştırır. Bir docker launcher'ı kaydedildiğinde ya da dönüştürüldüğünde
+// çağrılır: container'ları zaten çalışıyorsa Run hemen bağlanır, daemon açılışını ya da bir container başlangıcını
+// beklemez. Docker'a ulaşılamıyorsa bir şey yapmaz; ulaşınca izleyicinin resync'i aynı işi yapar.
+func (m *Manager) AdoptDockerLaunchers() {
+	go func() { _ = m.resyncDocker(m.ctx) }()
+}
+
 // resyncDocker Docker'ın gerçek durumunu Run kayıtlarıyla eşitler: mevcut docker Run'larını yeniden bağlar ya da
 // kapatır, Run'ı olmayan ama container'ları çalışan launcher'ları sahiplenir. Aynı anda tek resync çalışır.
 func (m *Manager) resyncDocker(ctx context.Context) error {
