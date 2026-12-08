@@ -1,0 +1,29 @@
+{
+  "name": "hotel-docker",
+  "services": {
+    "rabbitmq": {
+      "image": "rabbitmq:3.13-management",
+      "healthcheck": {
+        "test": ["CMD", "rabbitmq-diagnostics", "-q", "ping"],
+        "interval": "10s"
+      },
+      "networks": {"default": null},
+      "ports": [
+        {"mode": "ingress", "target": 5672, "published": "5672", "protocol": "tcp"},
+        {"mode": "ingress", "target": 15672, "published": 15672, "protocol": "tcp"}
+      ]
+    },
+    "vault": {
+      "image": "hashicorp/vault:1.15",
+      "networks": {"default": null},
+      "ports": [
+        {"mode": "ingress", "target": 8200, "published": "8200", "protocol": "tcp"}
+      ]
+    },
+    "redis-master": {
+      "container_name": "hotel-redis-master",
+      "image": "redis:7",
+      "networks": {"default": null}
+    }
+  }
+}
