@@ -335,6 +335,40 @@ type ApplyCatalogCommand struct {
 	StopCommand       string             `json:"stop_command,omitempty" jsonschema:"Required external stop action; keep it on the same launcher instead of creating a separate stop launcher"`
 	RestartCommand    string             `json:"restart_command,omitempty" jsonschema:"Optional external restart action; defaults to stop then start"`
 	Parameters        []CommandParameter `json:"parameters,omitempty" jsonschema:"Runtime input definitions only; never put real secret values or secret defaults here"`
+	Driver            string             `json:"driver,omitempty" jsonschema:"Set docker to let AgentShell manage containers through Docker instead of a shell process; requires the docker block"`
+	Docker            *DockerInput       `json:"docker,omitempty" jsonschema:"Required when driver=docker. Set exactly one of compose_services (compose creates and manages these services from compose_files) or containers (existing container names). compose_files and compose_profiles are optional compose arguments. stop_policy is stop (default) or keep (leave containers running when the launcher stops). compose_project is derived by AgentShell from the compose config and is not accepted as input."`
+}
+
+// DockerInput docker sürücüsünün yönettiği container'ları tanımlar. compose_project bilinçli olarak yoktur: türetilir.
+type DockerInput struct {
+	ComposeFiles    []string `json:"compose_files,omitempty" jsonschema:"Compose files relative to cwd; empty uses the default compose file"`
+	ComposeProfiles []string `json:"compose_profiles,omitempty" jsonschema:"Compose profiles to enable"`
+	ComposeServices []string `json:"compose_services,omitempty" jsonschema:"Compose services this launcher creates and manages; list them with inspect_compose"`
+	Containers      []string `json:"containers,omitempty" jsonschema:"Existing container names managed by name when compose does not create them"`
+	StopPolicy      string   `json:"stop_policy,omitempty" jsonschema:"stop (default) or keep"`
+}
+
+func (in DockerInput) validate(prefix string) error {
+	for field, values := range map[string][]string{"compose_files": in.ComposeFiles, "compose_profiles": in.ComposeProfiles, "compose_services": in.ComposeServices, "containers": in.Containers} {
+		if err := validateStrings(prefix+"."+field, values, 32, 500); err != nil {
+			return err
+		}
+	}
+	return oneOf(prefix+".stop_policy", in.StopPolicy, "", "stop", "keep")
+}
+
+// validateDriver driver alanını ve docker bloğunun yalnız driver=docker ile verilebildiğini denetler.
+func validateDriver(prefix, driver string, docker *DockerInput) error {
+	if err := oneOf(prefix+".driver", driver, "", "docker"); err != nil {
+		return err
+	}
+	if docker == nil {
+		return nil
+	}
+	if driver != "docker" {
+		return fmt.Errorf("%s.docker requires driver=docker", prefix)
+	}
+	return docker.validate(prefix + ".docker")
 }
 
 type ApplyCatalogStack struct {
@@ -567,7 +601,10 @@ func validateApplyCommand(prefix string, in ApplyCatalogCommand, collectionKeys 
 	if err := oneOf(prefix+".concurrency_policy", in.ConcurrencyPolicy, "", "forbid", "replace", "allow"); err != nil {
 		return err
 	}
-	if err := validateLifecycle(prefix, in.Kind, in.LifecycleMode, in.StopCommand, in.RestartCommand); err != nil {
+	if err := validateDriver(prefix, in.Driver, in.Docker); err != nil {
+		return err
+	}
+	if err := validateLifecycle(prefix, in.Driver, in.Kind, in.LifecycleMode, in.StopCommand, in.RestartCommand); err != nil {
 		return err
 	}
 	if err := validateParameters(in.Parameters); err != nil {
@@ -704,6 +741,8 @@ type SaveCommandInput struct {
 	RestartCommand    string             `json:"restart_command,omitempty" jsonschema:"Optional restart action for external lifecycle; omitted means stop then start"`
 	Parameters        []CommandParameter `json:"parameters,omitempty" jsonschema:"Runtime input definitions. For secrets use type=secret and binding=stdin; never include a secret value or default"`
 	VisibleIn         []string           `json:"visible_in,omitempty" jsonschema:"Extra workspace identifiers that can list this launcher; does not change ownership"`
+	Driver            string             `json:"driver,omitempty" jsonschema:"Set docker to let AgentShell manage containers through Docker instead of a shell process; requires the docker block"`
+	Docker            *DockerInput       `json:"docker,omitempty" jsonschema:"Required when driver=docker. Set exactly one of compose_services (compose creates and manages these services from compose_files) or containers (existing container names). compose_files and compose_profiles are optional compose arguments. stop_policy is stop (default) or keep (leave containers running when the launcher stops). compose_project is derived by AgentShell from the compose config and is not accepted as input."`
 }
 
 func (in SaveCommandInput) validate() error {
@@ -732,7 +771,10 @@ func (in SaveCommandInput) validate() error {
 	if err := oneOf("concurrency_policy", in.ConcurrencyPolicy, "", "forbid", "replace", "allow"); err != nil {
 		return err
 	}
-	if err := validateLifecycle("command", in.Kind, in.LifecycleMode, in.StopCommand, in.RestartCommand); err != nil {
+	if err := validateDriver("command", in.Driver, in.Docker); err != nil {
+		return err
+	}
+	if err := validateLifecycle("command", in.Driver, in.Kind, in.LifecycleMode, in.StopCommand, in.RestartCommand); err != nil {
 		return err
 	}
 	if err := validatePorts(in.ExpectedPorts); err != nil {
@@ -763,11 +805,23 @@ type UpdateCommandInput struct {
 	RestartCommand    *string             `json:"restart_command,omitempty" jsonschema:"New external restart action"`
 	Parameters        *[]CommandParameter `json:"parameters,omitempty" jsonschema:"Replacement runtime input definitions; an empty array removes prompts"`
 	VisibleIn         *[]string           `json:"visible_in,omitempty" jsonschema:"Replacement extra workspace identifiers that can list this launcher; empty clears shortcuts"`
+	Driver            *string             `json:"driver,omitempty" jsonschema:"New driver: docker to manage containers through Docker; empty returns the launcher to a shell process and drops the docker block"`
+	Docker            *DockerInput        `json:"docker,omitempty" jsonschema:"Replacement container definition, sent whole (not merged). Set exactly one of compose_services (compose creates and manages these services from compose_files) or containers (existing container names). compose_files and compose_profiles are optional compose arguments. stop_policy is stop (default) or keep (leave containers running when the launcher stops). compose_project is derived by AgentShell from the compose config and is not accepted as input."`
 }
 
 func (in UpdateCommandInput) validate() error {
 	if err := identifier("id", in.ID); err != nil {
 		return err
+	}
+	if in.Driver != nil {
+		if err := validateDriver("command", *in.Driver, in.Docker); err != nil {
+			return err
+		}
+	} else if in.Docker != nil {
+		// Sürücü değişmiyor: mevcut launcher docker ise blok geçerlidir, değilse daemon reddeder.
+		if err := in.Docker.validate("command.docker"); err != nil {
+			return err
+		}
 	}
 	if in.Name != nil {
 		if err := required("name", *in.Name); err != nil {
@@ -820,7 +874,11 @@ func (in UpdateCommandInput) validate() error {
 	return nil
 }
 
-func validateLifecycle(prefix, kind, mode, stopCommand, restartCommand string) error {
+func validateLifecycle(prefix, driver, kind, mode, stopCommand, restartCommand string) error {
+	// Docker launcher'ının yaşam döngüsünü sürücü yönetir; stop/restart kuralları daemon'da denetlenir.
+	if driver == "docker" {
+		return nil
+	}
 	if mode == "" {
 		mode = "managed"
 	}
@@ -877,6 +935,38 @@ type StopCommandInput struct {
 func (in StopCommandInput) validate() error {
 	return identifier("id", in.ID)
 }
+
+type InspectComposeInput struct {
+	CWD             string   `json:"cwd" jsonschema:"Absolute directory that holds the compose files"`
+	ComposeFiles    []string `json:"compose_files,omitempty" jsonschema:"Compose files relative to cwd; empty uses the default compose file"`
+	ComposeProfiles []string `json:"compose_profiles,omitempty" jsonschema:"Compose profiles to enable while resolving the config"`
+}
+
+func (in InspectComposeInput) validate() error {
+	if err := required("cwd", in.CWD); err != nil {
+		return err
+	}
+	if !strings.HasPrefix(in.CWD, "/") {
+		return fmt.Errorf("cwd must be an absolute path")
+	}
+	if err := validateStrings("compose_files", in.ComposeFiles, 32, 500); err != nil {
+		return err
+	}
+	return validateStrings("compose_profiles", in.ComposeProfiles, 32, 500)
+}
+
+type ConvertCommandToDockerInput struct {
+	CommandID string `json:"command_id" jsonschema:"Saved external launcher identifier"`
+	DryRun    bool   `json:"dry_run" jsonschema:"true previews the conversion and changes nothing; false applies it. Always preview first"`
+}
+
+func (in ConvertCommandToDockerInput) validate() error { return identifier("command_id", in.CommandID) }
+
+type RecreateCommandInput struct {
+	CommandID string `json:"command_id" jsonschema:"Saved docker launcher identifier that uses compose_services"`
+}
+
+func (in RecreateCommandInput) validate() error { return identifier("command_id", in.CommandID) }
 
 type RestartCommandInput struct {
 	ID            string            `json:"id" jsonschema:"Saved command identifier"`
