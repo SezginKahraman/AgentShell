@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -145,6 +146,90 @@ func TestSaveStackPersistsPrerequisites(t *testing.T) {
 	}
 	if len(got.DependsOnStacks) != 1 || got.DependsOnStacks[0].StackID != infra.ID || got.DependsOnStacks[0].WaitTimeoutMS != 90000 {
 		t.Fatalf("prereqs=%+v", got.DependsOnStacks)
+	}
+}
+
+func TestSaveCommandDockerRoundTrip(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "docker.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	now := time.Date(2026, 12, 8, 10, 0, 0, 123456000, time.UTC)
+	spec := domain.DockerSpec{
+		ComposeFiles:    []string{"compose.yaml", "compose.dev.yaml"},
+		ComposeProfiles: []string{"dev"},
+		ComposeProject:  "hotel-docker",
+		ComposeServices: []string{"redis-master", "redis-slave1"},
+		StopPolicy:      domain.DockerStopPolicyKeep,
+	}
+	command := domain.CommandDefinition{ID: "dock", Name: "Redis", Command: "docker: redis-master, redis-slave1", Cwd: t.TempDir(), Kind: "service", ConcurrencyPolicy: "forbid", Driver: domain.DriverDocker, Docker: &spec, CreatedAt: now, UpdatedAt: now}
+	if err = s.SaveCommand(ctx, &command); err != nil {
+		t.Fatal(err)
+	}
+	plain := domain.CommandDefinition{ID: "plain", Name: "Serve", Command: "sleep 1", Cwd: command.Cwd, Kind: "service", ConcurrencyPolicy: "forbid", CreatedAt: now, UpdatedAt: now}
+	if err = s.SaveCommand(ctx, &plain); err != nil {
+		t.Fatal(err)
+	}
+	gotCommand, err := s.Command(ctx, command.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotCommand.Driver != domain.DriverDocker || !reflect.DeepEqual(gotCommand.Docker, &spec) {
+		t.Fatalf("docker command = %+v, docker=%+v", gotCommand, gotCommand.Docker)
+	}
+	gotPlain, err := s.Command(ctx, plain.ID)
+	if err != nil || gotPlain.Driver != "" || gotPlain.Docker != nil {
+		t.Fatalf("a process launcher must not gain a docker block: %+v err=%v", gotPlain, err)
+	}
+	// Docker bloğunu kaldırmak (nil kaydetmek) boş değere döner.
+	spec2 := gotCommand
+	spec2.Driver, spec2.Docker = "", nil
+	if err = s.SaveCommand(ctx, &spec2); err != nil {
+		t.Fatal(err)
+	}
+	if cleared, loadErr := s.Command(ctx, command.ID); loadErr != nil || cleared.Driver != "" || cleared.Docker != nil {
+		t.Fatalf("cleared = %+v err=%v", cleared, loadErr)
+	}
+
+	died := now.Add(-5 * time.Second)
+	containers := []domain.ContainerState{
+		{ID: "c1", Name: "redis-master", Service: "redis-master", State: "running", Health: "healthy", RestartPolicy: "always", Ports: []int{6379}},
+		{ID: "c2", Name: "redis-slave1", Service: "redis-slave1", State: "exited", Health: "none", ExitCode: 1, RestartCount: 2, HealthLog: "last probe output", DiedAt: &died},
+	}
+	run := domain.Run{ID: "run-docker", Label: "Redis", Command: command.Command, Cwd: command.Cwd, Shell: "native/docker", Kind: "service", Source: "test", Status: domain.RunRunning, Readiness: domain.ReadinessWaiting, CreatedAt: now, CommandDefinitionID: command.ID, Containers: containers, DockerNote: "degraded: redis-slave1 exited (code 1)"}
+	if err = s.SaveRun(ctx, &run); err != nil {
+		t.Fatal(err)
+	}
+	gotRun, err := s.Run(ctx, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(gotRun.Containers, containers) || gotRun.DockerNote != run.DockerNote {
+		t.Fatalf("run containers = %+v note=%q", gotRun.Containers, gotRun.DockerNote)
+	}
+
+	// Gözlem güncellemesi container'ları ve notu da taşır.
+	updated := *gotRun
+	updated.Containers = []domain.ContainerState{{ID: "c1", Name: "redis-master", State: "running", Health: "healthy"}}
+	updated.DockerNote = "started outside AgentShell"
+	updated.Readiness = domain.ReadinessReady
+	if err = s.UpdateRunObservation(ctx, &updated); err != nil {
+		t.Fatal(err)
+	}
+	observed, err := s.Run(ctx, run.ID)
+	if err != nil || observed.DockerNote != "started outside AgentShell" || len(observed.Containers) != 1 || observed.Readiness != domain.ReadinessReady {
+		t.Fatalf("observed = %+v err=%v", observed, err)
+	}
+
+	// Docker olmayan bir Run boş liste ve boş not döner.
+	process := domain.Run{ID: "run-plain", Label: "Serve", Command: "sleep 1", Cwd: command.Cwd, Shell: "/bin/sh", Kind: "service", Status: domain.RunRunning, CreatedAt: now, CommandDefinitionID: plain.ID}
+	if err = s.SaveRun(ctx, &process); err != nil {
+		t.Fatal(err)
+	}
+	if gotProcess, loadErr := s.Run(ctx, process.ID); loadErr != nil || len(gotProcess.Containers) != 0 || gotProcess.DockerNote != "" {
+		t.Fatalf("process run = %+v err=%v", gotProcess, loadErr)
 	}
 }
 

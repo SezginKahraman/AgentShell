@@ -124,6 +124,8 @@ type Run struct {
 	CheckDefinitionID   string             `json:"check_definition_id,omitempty"`
 	CheckOwnerType      string             `json:"check_owner_type,omitempty"`
 	CheckOwnerID        string             `json:"check_owner_id,omitempty"`
+	Containers          []ContainerState   `json:"containers,omitempty"`
+	DockerNote          string             `json:"docker_note,omitempty"`
 }
 
 func (r Run) Active() bool {
@@ -256,6 +258,8 @@ type CommandDefinition struct {
 	StopCommand       string             `json:"stop_command,omitempty"`
 	RestartCommand    string             `json:"restart_command,omitempty"`
 	Parameters        []CommandParameter `json:"parameters,omitempty"`
+	Driver            string             `json:"driver,omitempty"`
+	Docker            *DockerSpec        `json:"docker,omitempty"`
 	CreatedAt         time.Time          `json:"created_at"`
 	UpdatedAt         time.Time          `json:"updated_at"`
 }
