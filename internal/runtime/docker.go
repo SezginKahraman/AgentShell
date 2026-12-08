@@ -41,6 +41,14 @@ type dockerDriver struct {
 	handles map[string]*dockerHandle
 	// runMu docker Run'ının oku-değiştir-kaydet dizilerini sıralar; Docker API çağrıları sırasında tutulmaz.
 	runMu sync.Mutex
+	// resyncMu aynı anda tek resync (yeniden bağlama + sahiplenme) çalışmasını sağlar.
+	resyncMu sync.Mutex
+	// status ve statusKnown erişilebilirlik durumudur (mu altında); busy kendi eylemi süren launcher kimlikleridir.
+	status      DockerStatus
+	statusKnown bool
+	busy        map[string]int
+	// watchStopped izleyici goroutine'i bitince kapanır (Manager.Close bekler); izleyici yoksa nil'dir.
+	watchStopped chan struct{}
 }
 
 // dockerHandle bir docker Run'ının log izleyicileridir; Run kapanınca ya da Manager kapanınca durdurulur.
@@ -251,6 +259,14 @@ func (m *Manager) inspectDockerStates(ctx context.Context, client *dockerapi.Cli
 func applyDockerState(run *domain.Run, state domain.DockerRunState, containers []domain.ContainerState, now time.Time) {
 	run.Containers = containers
 	run.DockerNote = state.Note
+	// Sahiplenilen Run'ın "dışarıdan başlatıldı" notu sonraki yenilemelerde de görünür kalır.
+	if run.Source == "docker" {
+		if run.DockerNote == "" {
+			run.DockerNote = dockerAdoptedNote
+		} else {
+			run.DockerNote = dockerAdoptedNote + "; " + run.DockerNote
+		}
+	}
 	if !state.Closed {
 		run.Status, run.Readiness = domain.RunRunning, state.Readiness
 		return
@@ -279,6 +295,10 @@ func (m *Manager) startDockerCommand(ctx context.Context, c domain.CommandDefini
 	client, err := m.dockerClient(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if recreate {
+		// compose eski container'ları siler: izleyici bu destroy olaylarını dış silme sanmamalı.
+		defer m.markDockerBusy(c.ID)()
 	}
 	compose := len(c.Docker.ComposeServices) > 0
 	began := time.Now()
@@ -313,7 +333,7 @@ func (m *Manager) startDockerCommand(ctx context.Context, c domain.CommandDefini
 		previous[i] = info.ToState()
 	}
 	states := m.inspectDockerStates(ctx, client, previous)
-	return m.createDockerRun(ctx, client, c, stackRunID, infos, states, began)
+	return m.createDockerRun(ctx, client, c, stackRunID, infos, states, began, RunSource(ctx, "catalog"))
 }
 
 // runComposeUp compose up görevini normal bir task Run olarak çalıştırır ve çıkmasını bekler (en çok 10 dakika).
@@ -346,9 +366,9 @@ func (m *Manager) runComposeUp(ctx context.Context, client *dockerapi.Client, c 
 }
 
 // createDockerRun uzun ömürlü servis Run'ını kaydeder ve her container için log izleyicisi başlatır.
-func (m *Manager) createDockerRun(ctx context.Context, client *dockerapi.Client, c domain.CommandDefinition, stackRunID string, infos []dockerapi.ContainerInfo, states []domain.ContainerState, since time.Time) (*domain.Run, error) {
+func (m *Manager) createDockerRun(ctx context.Context, client *dockerapi.Client, c domain.CommandDefinition, stackRunID string, infos []dockerapi.ContainerInfo, states []domain.ContainerState, since time.Time, source string) (*domain.Run, error) {
 	now := time.Now().UTC()
-	run := &domain.Run{ID: NewID("run"), Label: c.Name, Command: dockerSummary(c), Cwd: c.Cwd, Shell: dockerShell, Kind: "service", Source: RunSource(ctx, "catalog"), Status: domain.RunRunning, Readiness: domain.ReadinessUnknown, CreatedAt: now, StartedAt: &now, CommandDefinitionID: c.ID, StackRunID: stackRunID, ProjectID: c.ProjectID, LifecycleAction: "start"}
+	run := &domain.Run{ID: NewID("run"), Label: c.Name, Command: dockerSummary(c), Cwd: c.Cwd, Shell: dockerShell, Kind: "service", Source: source, Status: domain.RunRunning, Readiness: domain.ReadinessUnknown, CreatedAt: now, StartedAt: &now, CommandDefinitionID: c.ID, StackRunID: stackRunID, ProjectID: c.ProjectID, LifecycleAction: "start"}
 	runDir := filepath.Join(m.cfg.DataDir, "runs", run.ID)
 	if err := os.MkdirAll(runDir, 0o700); err != nil {
 		return nil, err
@@ -356,35 +376,25 @@ func (m *Manager) createDockerRun(ctx context.Context, client *dockerapi.Client,
 	run.StdoutPath = filepath.Join(runDir, "stdout.log")
 	run.StderrPath = filepath.Join(runDir, "stderr.log")
 	run.CombinedPath = filepath.Join(runDir, "combined.log")
-	files := make([]*os.File, 0, 3)
-	for _, path := range []string{run.StdoutPath, run.StderrPath, run.CombinedPath} {
-		file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-		if err != nil {
-			for _, opened := range files {
-				_ = opened.Close()
-			}
-			return nil, err
-		}
-		files = append(files, file)
+	out, err := openDockerRunWriter(run)
+	if err != nil {
+		return nil, err
 	}
-	_ = files[1].Close() // stderr dosyası docker Run'larında boş kalır
 	state := domain.DeriveDockerRunState(states, false, now)
 	applyDockerState(run, state, states, now)
 	m.docker.runMu.Lock()
-	err := m.store.SaveRun(ctx, run)
+	err = m.store.SaveRun(ctx, run)
 	m.docker.runMu.Unlock()
 	if err != nil {
-		_ = files[0].Close()
-		_ = files[2].Close()
+		out.close()
 		return nil, err
 	}
 	m.publish(*run)
 	if state.Closed {
-		_ = files[0].Close()
-		_ = files[2].Close()
+		out.close()
 		return run, nil
 	}
-	m.startDockerFollowers(client, run.ID, &dockerRunWriter{stdout: files[0], combined: files[2]}, infos, states, since)
+	m.startDockerFollowers(client, run.ID, out, infos, states, since)
 	return run, nil
 }
 
@@ -598,6 +608,8 @@ func (m *Manager) restartDockerCommand(ctx context.Context, c domain.CommandDefi
 	if err != nil {
 		return nil, err
 	}
+	// Restart sırasındaki die/start olayları dış değişiklik değildir.
+	defer m.markDockerBusy(c.ID)()
 	for _, container := range current.Containers {
 		if err = client.Restart(ctx, container.ID); err != nil {
 			return current, fmt.Errorf("restart container %s: %w", container.Name, err)

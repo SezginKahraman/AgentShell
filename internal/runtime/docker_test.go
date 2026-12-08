@@ -20,6 +20,7 @@ import (
 type dockerRig struct {
 	t       *testing.T
 	m       *Manager
+	bus     *events.Bus
 	st      *store.Store
 	fake    *dockertest.Server
 	dir     string
@@ -28,7 +29,21 @@ type dockerRig struct {
 }
 
 // newDockerRig sahte bir Engine API, argv'yi kaydeden sahte bir compose ikilisi ve ikisine bağlı bir Manager kurar.
-func newDockerRig(t *testing.T) *dockerRig {
+// Olay izleyicisi kapalıdır: sürücü testleri eylemlerin sonucunu izleyicinin müdahalesi olmadan görür.
+func newDockerRig(t *testing.T) *dockerRig { return newDockerRigWith(t, false) }
+
+// newWatchedDockerRig aynısını olay izleyicisi açık kurar; bekleme adımları testlerde milisaniyelerdir.
+func newWatchedDockerRig(t *testing.T) *dockerRig { return newDockerRigWith(t, true) }
+
+// testDockerConfig sahte Docker'a bağlı bir Manager yapılandırması döner.
+func (r *dockerRig) testDockerConfig(watch bool) Config {
+	return Config{
+		DataDir: r.dir, StopGrace: 50 * time.Millisecond, PollInterval: time.Hour, DockerSocket: r.fake.Socket(), DockerBinary: r.script,
+		dockerNoWatcher: !watch, dockerBackoff: []time.Duration{5 * time.Millisecond, 10 * time.Millisecond}, dockerTick: 20 * time.Millisecond,
+	}
+}
+
+func newDockerRigWith(t *testing.T, watch bool) *dockerRig {
 	t.Helper()
 	dir := t.TempDir()
 	st, err := store.Open(filepath.Join(dir, "docker.db"))
@@ -46,7 +61,8 @@ func newDockerRig(t *testing.T) *dockerRig {
 	if err = os.WriteFile(rig.script, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	rig.m = NewManager(st, events.New(), Config{DataDir: dir, StopGrace: 50 * time.Millisecond, PollInterval: time.Hour, DockerSocket: fake.Socket(), DockerBinary: rig.script})
+	rig.bus = events.New()
+	rig.m = NewManager(st, rig.bus, rig.testDockerConfig(watch))
 	t.Cleanup(rig.m.Close)
 	return rig
 }

@@ -49,6 +49,10 @@ type Config struct {
 	// DockerSocket ve DockerBinary testler içindir: doluysa Docker soketi keşfedilmez / docker ikilisi aranmaz.
 	DockerSocket string
 	DockerBinary string
+	// Aşağıdakiler yalnız testler içindir: izleyiciyi kapatır, geri çekilme adımlarını ve grace zamanlayıcısını kısaltır.
+	dockerNoWatcher bool
+	dockerBackoff   []time.Duration
+	dockerTick      time.Duration
 }
 
 type Manager struct {
@@ -80,6 +84,10 @@ func NewManager(s *store.Store, b *events.Bus, cfg Config) *Manager {
 	m := &Manager{store: s, bus: b, cfg: cfg, cmds: map[string]*exec.Cmd{}, stopping: map[string]bool{}, forceKilled: map[string]bool{}, ctx: ctx, cancel: cancel}
 	m.reconcile()
 	go m.poll()
+	if !cfg.dockerNoWatcher {
+		m.docker.watchStopped = make(chan struct{})
+		go m.watchDocker()
+	}
 	return m
 }
 func (m *Manager) Close() {
@@ -112,6 +120,12 @@ func (m *Manager) Close() {
 			time.Sleep(25 * time.Millisecond)
 		}
 		m.cancel()
+		if m.docker.watchStopped != nil {
+			select {
+			case <-m.docker.watchStopped:
+			case <-time.After(3 * time.Second):
+			}
+		}
 		m.closeAllDockerHandles()
 	})
 }
@@ -1460,7 +1474,8 @@ func (m *Manager) reconcile() {
 	}
 	for i := range runs {
 		r := &runs[i]
-		if !r.Active() {
+		// Docker Run'larını izleyicinin ilk resync'i yeniden bağlar ya da kapatır; o zamana dek kayıtlı durumları kalır.
+		if !r.Active() || r.Shell == dockerShell {
 			continue
 		}
 		end := time.Now().UTC()

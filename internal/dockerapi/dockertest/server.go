@@ -37,8 +37,9 @@ type Server struct {
 	calls      []string
 	subs       map[chan []byte]struct{}
 	hooks      map[string][]func()
+	running    bool
+	done       chan struct{}
 
-	done chan struct{}
 	once sync.Once
 }
 
@@ -58,29 +59,59 @@ func NewServer(t testing.TB) *Server {
 	s := &Server{
 		t: t, dir: dir, socket: filepath.Join(dir, "s"),
 		containers: map[string]*dockerapi.ContainerInfo{}, logs: map[string][]byte{}, subs: map[chan []byte]struct{}{},
-		hooks: map[string][]func(){}, done: make(chan struct{}),
+		hooks: map[string][]func(){},
 	}
-	listener, err := net.Listen("unix", s.socket)
-	if err != nil {
-		_ = os.RemoveAll(dir)
-		t.Fatal(err)
-	}
-	s.srv = httptest.NewUnstartedServer(http.HandlerFunc(s.handle))
-	s.srv.Listener = listener
-	s.srv.Start()
+	s.listen()
 	t.Cleanup(s.Close)
 	return s
+}
+
+func (s *Server) listen() {
+	listener, err := net.Listen("unix", s.socket)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(s.handle))
+	srv.Listener = listener
+	s.mu.Lock()
+	s.srv, s.done, s.running = srv, make(chan struct{}), true
+	s.mu.Unlock()
+	srv.Start()
 }
 
 // Socket sunucunun dinlediği unix soket yoludur.
 func (s *Server) Socket() string { return s.socket }
 
+// Stop dinlemeyi ve açık akışları keser ama container'ları, günlükleri ve çağrı kaydını korur
+// (Docker'ın kapanması gibi). Restart aynı soket yolunda yeniden açar. Birden fazla çağrılabilir.
+func (s *Server) Stop() {
+	s.mu.Lock()
+	if !s.running {
+		s.mu.Unlock()
+		return
+	}
+	s.running = false
+	srv, done := s.srv, s.done
+	s.mu.Unlock()
+	close(done)
+	srv.CloseClientConnections()
+	srv.Close()
+}
+
+// Restart Stop ile kapatılmış sunucuyu aynı soket yolunda ve aynı durumla yeniden başlatır.
+func (s *Server) Restart() {
+	s.mu.Lock()
+	running := s.running
+	s.mu.Unlock()
+	if !running {
+		s.listen()
+	}
+}
+
 // Close sunucuyu, açık akışları ve geçici dizini kapatır; birden fazla çağrılabilir.
 func (s *Server) Close() {
 	s.once.Do(func() {
-		close(s.done)
-		s.srv.CloseClientConnections()
-		s.srv.Close()
+		s.Stop()
 		_ = os.RemoveAll(s.dir)
 	})
 }
@@ -319,6 +350,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	ch := make(chan []byte, 64)
 	s.mu.Lock()
 	s.subs[ch] = struct{}{}
+	done := s.done
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
@@ -335,7 +367,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 			flusher.Flush()
 		case <-r.Context().Done():
 			return
-		case <-s.done:
+		case <-done:
 			return
 		}
 	}

@@ -167,7 +167,12 @@ func DeriveDockerRunState(containers []ContainerState, ownStop bool, now time.Ti
 			restarting = append(restarting, c.Name)
 		case c.State == "exited" || c.State == "dead":
 			if firstDown == "" {
-				firstDown = fmt.Sprintf("container %s exited (code %d)", c.Name, c.ExitCode)
+				// Temiz (0) çıkış AgentShell dışından verilen bir durdurma sayılır.
+				if c.ExitCode == 0 {
+					firstDown = "container " + c.Name + " stopped outside AgentShell"
+				} else {
+					firstDown = fmt.Sprintf("container %s exited (code %d)", c.Name, c.ExitCode)
+				}
 			}
 			degraded = append(degraded, fmt.Sprintf("%s exited (code %d)", c.Name, c.ExitCode))
 		default:

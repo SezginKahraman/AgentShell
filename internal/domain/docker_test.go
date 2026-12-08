@@ -124,7 +124,7 @@ func TestDeriveDockerRunState(t *testing.T) {
 		{"restart policy past the grace window", []ContainerState{{ID: "a", Name: "a", State: "exited", Health: "none", ExitCode: 1, RestartPolicy: "always", DiedAt: ago(31 * time.Second)}}, false,
 			DockerRunState{Status: RunFailed, Readiness: ReadinessUnknown, Closed: true, StopReason: "container a exited (code 1)"}},
 		{"on-failure does not restart a clean exit", []ContainerState{{ID: "a", Name: "a", State: "exited", Health: "none", ExitCode: 0, RestartPolicy: "on-failure", DiedAt: ago(2 * time.Second)}}, false,
-			DockerRunState{Status: RunFailed, Readiness: ReadinessUnknown, Closed: true, StopReason: "container a exited (code 0)"}},
+			DockerRunState{Status: RunFailed, Readiness: ReadinessUnknown, Closed: true, StopReason: "container a stopped outside AgentShell"}},
 		{"unless-stopped within the grace window", []ContainerState{{ID: "a", Name: "a", State: "exited", ExitCode: 3, RestartPolicy: "unless-stopped", DiedAt: ago(5 * time.Second)}}, false,
 			DockerRunState{Status: RunRunning, Readiness: ReadinessWaiting, Note: "restarting (0)"}},
 		{"docker reports the container as restarting", []ContainerState{{ID: "a", Name: "a", State: "restarting", RestartCount: 4, RestartPolicy: "always"}}, false,
