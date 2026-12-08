@@ -873,3 +873,35 @@ test('HTTP request keyboard shortcuts send and save', async ({ page }) => {
   await page.keyboard.press('ControlOrMeta+Enter')
   await expect(page.getByTestId('http-response-meta')).toContainText('200')
 })
+
+test('HTTP curl copy resolves variables to their values', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'HTTP', exact: true }).click()
+  await expect(page.getByTestId('http-request-name')).toHaveValue('Health')
+  await page.getByTestId('import-curl').click()
+  await expect(page.getByTestId('curl-preview')).toContainText('{{API_URL}}/health')
+  await page.getByTestId('copy-curl').click()
+  await expect(page.getByTestId('copy-curl')).toHaveText('Copied')
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain("'http://127.0.0.1:8080/health'")
+  expect(await page.evaluate(() => navigator.clipboard.readText())).not.toContain('{{API_URL}}')
+})
+
+test('HTTP folders start closed and open around the selected collection', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'HTTP', exact: true }).click()
+  await expect(page.getByTestId('http-collection-http-hotel')).toBeVisible()
+  await page.getByTestId('http-collections-menu').click()
+  await page.getByTestId('new-http-folder').click()
+  await page.getByTestId('http-folder-name').fill('Partners')
+  await page.getByTestId('http-folder-save').click()
+  const folder = page.locator('[data-testid^="http-folder-"]', { hasText: 'Partners' }).first()
+  await expect(folder.getByRole('button', { name: 'Expand Partners' })).toHaveAttribute('aria-expanded', 'false')
+
+  await page.getByTestId('http-collection-menu-http-hotel').click()
+  await page.getByRole('menuitem', { name: 'Move to Partners' }).click()
+  await expect(folder.getByRole('button', { name: 'Collapse Partners' })).toHaveAttribute('aria-expanded', 'true')
+  await expect(page.getByTestId('http-collection-http-hotel')).toBeVisible()
+
+  await folder.getByRole('button', { name: 'Collapse Partners' }).click()
+  await expect(page.getByTestId('http-collection-http-hotel')).toHaveCount(0)
+})

@@ -85,6 +85,22 @@ function writeCollapsedPanels(next: { collections: boolean; requests: boolean })
   try { localStorage.setItem(PANEL_STORAGE_KEY, JSON.stringify(next)) } catch { /* ignore quota / private mode */ }
 }
 
+const SELECTION_KEY = 'agentshell.http.selection'
+
+// Seçili koleksiyon ve istek sayfa yenilense de korunur; yalnız bu tarayıcıya özeldir.
+export function readHTTPSelection(): { collection: string; request: string } {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(SELECTION_KEY) ?? '{}') as { collection?: unknown; request?: unknown }
+    return { collection: typeof parsed.collection === 'string' ? parsed.collection : '', request: typeof parsed.request === 'string' ? parsed.request : '' }
+  } catch {
+    return { collection: '', request: '' }
+  }
+}
+
+export function writeHTTPSelection(next: { collection: string; request: string }) {
+  try { localStorage.setItem(SELECTION_KEY, JSON.stringify(next)) } catch { /* ignore quota / private mode */ }
+}
+
 const RAIL_WIDTH_KEY = 'agentshell.http.rail-widths'
 const MIN_RAIL = 180
 const MAX_RAIL = 480
@@ -332,10 +348,15 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
 }) {
   const collections = useMemo(() => [...(data.http_collections ?? [])].sort(bySortOrder), [data.http_collections])
   const folders = useMemo(() => [...(data.http_folders ?? [])].sort(bySortOrder), [data.http_folders])
-  const [selectedCollectionID, setSelectedCollectionID] = useState(collections[0]?.id ?? '')
-  const [selectedRequestID, setSelectedRequestID] = useState(collections[0]?.requests?.[0]?.id ?? '')
+  // Veri sayfa açıldıktan sonra gelir; ilk değer saklanan seçimden okunur, yoksa ilk koleksiyon seçilir.
+  const [selectedCollectionID, setSelectedCollectionID] = useState(() => readHTTPSelection().collection || (collections[0]?.id ?? ''))
+  const [selectedRequestID, setSelectedRequestID] = useState(() => readHTTPSelection().request || (collections[0]?.requests?.[0]?.id ?? ''))
+  useEffect(() => {
+    if (selectedCollectionID) writeHTTPSelection({ collection: selectedCollectionID, request: selectedRequestID })
+  }, [selectedCollectionID, selectedRequestID])
   const [drag, setDrag] = useState<DragGhost | null>(null)
-  const [closedFolders, setClosedFolders] = useState<Record<string, boolean>>({})
+  // Klasörler varsayılan olarak kapalı; yalnız açılanlar burada tutulur.
+  const [openFolders, setOpenFolders] = useState<Record<string, boolean>>({})
   const [folderDraft, setFolderDraft] = useState<{ id?: string; name: string; parentID?: string } | null>(null)
   const [editorTab, setEditorTab] = useState<'headers' | 'body' | 'scripts' | 'settings'>('body')
   const [scriptsOpen, setScriptsOpen] = useState({ pre: true, post: true })
@@ -345,6 +366,11 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
   const [curl, setCurl] = useState('')
   const [importOpen, setImportOpen] = useState(false)
   const [copiedCurl, setCopiedCurl] = useState(false)
+  useEffect(() => {
+    if (!copiedCurl) return
+    const timer = window.setTimeout(() => setCopiedCurl(false), 1400)
+    return () => window.clearTimeout(timer)
+  }, [copiedCurl])
   const [requestCurl, setRequestCurl] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -393,6 +419,16 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
     if (next && next.id !== selectedRequestID) setSelectedRequestID(next.id)
   }, [collections, selectedCollectionID, selectedRequestID])
   useEffect(() => { if (collection) setCollectionName(collection.name) }, [collection?.id])
+  // Seçili koleksiyon kapalı bir klasörde kalmasın: onu içeren klasör zincirini aç.
+  useEffect(() => {
+    const chain: Record<string, boolean> = {}
+    let folderID = collection?.folder_id
+    while (folderID && !chain[folderID]) {
+      chain[folderID] = true
+      folderID = folders.find(item => item.id === folderID)?.parent_id
+    }
+    if (Object.keys(chain).length) setOpenFolders(current => ({ ...current, ...chain }))
+  }, [collection?.id, collection?.folder_id, folders])
   useEffect(() => {
     if (!request) return
     const next = draftFromRequest(request)
@@ -416,6 +452,14 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
     }
     return { vars, preview, previewVars }
   }, [collection, draft.url, httpEnv, library, stack])
+
+  // Kopyalanan curl değişkenleri gerçek değerleriyle taşır; secret'lar maskelenmez.
+  const curlWithValues = () => {
+    let headers: Record<string, string> = {}
+    try { headers = JSON.parse(draft.headers || '{}') as Record<string, string> } catch { /* still copy method and URL */ }
+    const timeout = Number(draft.timeout)
+    return curlFromHTTPRequest({ method: draft.method, url: draft.url, headers, body: draft.body, timeout_ms: Number.isFinite(timeout) ? timeout : undefined }, resolved.vars)
+  }
 
   const paneCurl = useMemo(() => {
     let headers: Record<string, string> = {}
@@ -1066,7 +1110,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
     </SortableRow>
   }
   const renderFolder = (folder: HTTPFolder): ReactNode => {
-    const open = !closedFolders[folder.id]
+    const open = !!openFolders[folder.id]
     const dragging = drag?.kind === 'folder' && drag.id === folder.id
     const dropHere = !!drag && drag.id !== folder.id && drag.overKind === 'folder' && drag.overID === folder.id
     const children = folders.filter(item => item.parent_id === folder.id)
@@ -1112,7 +1156,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
         >
           <GripVertical />
         </button>
-        <button type="button" className={cn(iconBtn, 'http-folder-toggle [&_svg]:!size-3.5')} aria-expanded={open} aria-label={open ? `Collapse ${folder.name}` : `Expand ${folder.name}`} onClick={() => setClosedFolders(current => ({ ...current, [folder.id]: open }))}>
+        <button type="button" className={cn(iconBtn, 'http-folder-toggle [&_svg]:!size-3.5')} aria-expanded={open} aria-label={open ? `Collapse ${folder.name}` : `Expand ${folder.name}`} onClick={() => setOpenFolders(current => ({ ...current, [folder.id]: !open }))}>
           <ChevronDown className={cn('transition-transform duration-[120ms] ease-[ease]', !open && '-rotate-90')} />
         </button>
         <Folder className="size-3.5 shrink-0" />
@@ -1131,9 +1175,9 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
     </div>
   }
   const rootFolders = folders.filter(folder => !folder.parent_id || !folderIDs.has(folder.parent_id))
-  const allFoldersClosed = folders.length > 0 && folders.every(folder => closedFolders[folder.id])
+  const allFoldersClosed = folders.length > 0 && folders.every(folder => !openFolders[folder.id])
   const toggleAllFolders = () => {
-    setClosedFolders(allFoldersClosed ? {} : Object.fromEntries(folders.map(folder => [folder.id, true])))
+    setOpenFolders(allFoldersClosed ? Object.fromEntries(folders.map(folder => [folder.id, true])) : {})
   }
 
   const railHead = (isCollapsed: boolean) => cn('flex flex-nowrap items-center gap-2', isCollapsed ? 'justify-center px-1.5 py-2.5' : 'justify-between py-2.5 pr-2 pl-3')
@@ -1214,7 +1258,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
           </div>
           <p className="m-0 overflow-hidden font-mono text-[12px] leading-[1.4] text-ellipsis whitespace-nowrap text-muted" data-testid="http-url-preview" title={resolved.preview}>{resolved.preview}</p>
           {importOpen && <div className="grid gap-2 rounded-lg border border-line bg-inset p-2.5">
-            <label className={editorLabel}>curl for this request<TemplateField multiline minHeight={90} ariaLabel="curl for this request" testId="curl-preview" value={requestCurl} vars={resolved.vars} envName={httpEnv} onDefineVar={saveVar} onFocus={() => { curlFocusedRef.current = true }} onChange={value => {
+            <div className={editorLabel}><div className="flex items-center justify-between gap-2"><span>curl for this request</span><button type="button" className={btnSmall} data-testid="copy-curl" title="Copies the curl with every variable, secrets included, replaced by its value" onClick={() => { void navigator.clipboard?.writeText(curlWithValues()).then(() => setCopiedCurl(true)) }}><Copy /> {copiedCurl ? 'Copied' : 'Copy'}</button></div><TemplateField multiline minHeight={90} ariaLabel="curl for this request" testId="curl-preview" value={requestCurl} vars={resolved.vars} envName={httpEnv} onDefineVar={saveVar} onFocus={() => { curlFocusedRef.current = true }} onChange={value => {
               setRequestCurl(value)
               const next = applyCurlToDraft(value, draftRef.current)
               if (next) { setDraft(next); setError('') }
@@ -1225,8 +1269,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
                 setDraft(next)
                 setRequestCurl(curlFromDraft(next))
               } else if (requestCurl.trim()) setError('curl is invalid')
-            }} /></label>
-            <button type="button" className={btnSmall} data-testid="copy-curl" onClick={() => { void navigator.clipboard?.writeText(requestCurl).then(() => setCopiedCurl(true)) }}>{copiedCurl ? 'Copied' : 'Copy'}</button>
+            }} /></div>
             <label className={editorLabel}>Import another request<TemplateField multiline minHeight={90} ariaLabel="curl command" testId="curl-input" value={curl} vars={resolved.vars} envName={httpEnv} onDefineVar={saveVar} placeholder="Paste a curl command to add a new request" onChange={setCurl} /></label>
             <button type="button" className={btnSmallPrimary} data-testid="import-curl-submit" onClick={importCurl} disabled={!curl.trim()}>Import</button>
           </div>}
