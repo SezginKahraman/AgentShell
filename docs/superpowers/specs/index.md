@@ -15,4 +15,5 @@ timestamp: 2026-08-17T14:15:00Z
 - [UI workspace context](2026-08-21-ui-workspace-context-design.md) — Project as Slack-style dashboard context, independent of MCP root.
 - [Ownership versus visibility](2026-09-16-workspace-visibility-design.md) — `project_id` owner vs `visible_in` shortcuts; focus workspaces cannot own launchers.
 - [Environment secret keys](2026-08-31-environment-secret-keys-design.md) — Mark library keys secret so MCP and last_result show `***`.
+- [HTTP response history](2026-12-08-http-history-design.md): last N responses per request, any two compared in the compare view.
 - [Docker driver](2026-12-08-docker-driver-design.md): compose creates containers, AgentShell reads state, health and events from the Docker Engine API.
