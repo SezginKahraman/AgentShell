@@ -47,13 +47,14 @@ import { curlCanCollapse, curlFromHTTPRequest, curlPreviewLine } from './httpCur
 import { collectionDeletePrompt, confirmedHTTPCollectionDelete, requestDeleteWarning } from './httpDeleteConfirm'
 import { addBodyTemplate, applyCurlToDraft, curlFromDraft, draftFromRequest, isDraftDirty, MAX_BODY_TEMPLATES, newBodyTemplateID, removeBodyTemplate, renameBodyTemplate, switchBodyTemplate, type HTTPRequestDraft } from './httpDraft'
 import { HTTPCompareView } from './httpCompare'
+import { HistoryViewing, HTTPHistoryControl, historyResult } from './httpHistory'
 import { SaveAsTestDialog } from './saveAsTest'
 import { HeaderEditor } from './httpHeaderEditor'
 import { httpCollectionVars, interpolateTemplate, maskSecretVars } from './httpInterpolate'
 import { downloadHTTPCollection } from './httpCollectionTransfer'
 import { bySortOrder, reorderByID, sortOrderPatches } from './httpSortOrder'
 import { TemplateField } from './httpTemplate'
-import type { EnvironmentLibrary, HTTPCollection, HTTPFolder, HTTPRequest, HTTPResult, Project, Snapshot, Stack } from './types'
+import type { EnvironmentLibrary, HTTPCollection, HTTPFolder, HTTPHistoryEntry, HTTPRequest, HTTPResult, Project, Snapshot, Stack } from './types'
 
 type DragKind = 'collection' | 'request' | 'folder'
 type DragGhost = { id: string; kind: DragKind; title: string; x: number; y: number; overID: string; overKind: string; overFolder: string }
@@ -424,6 +425,10 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
   listedRequestsRef.current = listedRequests
   const request = listedRequests.find(item => item.id === selectedRequestID) ?? listedRequests[0]
   const stack = data.stacks.find(item => item.id === collection?.stack_id)
+  // Geçmişten seçilen giriş bölmede gösterilir; istek değişince ya da yeni bir gönderim gelince son yanıta dönülür.
+  const [viewEntry, setViewEntry] = useState<HTTPHistoryEntry | null>(null)
+  const [historyCompare, setHistoryCompare] = useState<{ leftID: string; rightID: string } | null>(null)
+  useEffect(() => { setViewEntry(null) }, [request?.id, request?.last_result?.sent_at])
 
   useEffect(() => { api.getEnvironments().then(setLibrary).catch(() => undefined) }, [api])
   useEffect(() => {
@@ -1368,12 +1373,13 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
             }))} /></label>
           </div>}
           </div>
-          <HTTPResponsePane fill testId="http-response" headerTestId="http-response-headers" result={request.last_result} sending={sending} pendingLabel={`${draft.method} ${resolved.preview || draft.url}`.trim()} empty={`Press Send (${modKey}Enter) to see the response here.`} curl={paneCurl} />
+          <HTTPResponsePane fill testId="http-response" headerTestId="http-response-headers" result={viewEntry ? historyResult(viewEntry) : request.last_result} actions={<>{viewEntry && <HistoryViewing entry={viewEntry} onBack={() => setViewEntry(null)} />}<HTTPHistoryControl requestID={request.id} api={api} refreshKey={request.last_result?.sent_at} onView={setViewEntry} onCompare={(leftID, rightID) => setHistoryCompare({ leftID, rightID })} /></>} sending={sending} pendingLabel={`${draft.method} ${resolved.preview || draft.url}`.trim()} empty={`Press Send (${modKey}Enter) to see the response here.`} curl={paneCurl} />
         </div> : <div className="grid place-content-center gap-2 p-4 text-center text-[13px] leading-[1.5] text-muted"><strong>No requests</strong><span>Add a request or import curl.</span></div>}
       </div>
     </div>}
     {drag && <div className="pointer-events-none fixed top-0 left-0 z-40 max-w-[240px] translate-x-[14px] translate-y-4 overflow-hidden rounded-lg border border-line-strong bg-surface px-3 py-2 text-[13px] text-ellipsis whitespace-nowrap shadow-[0_10px_28px_rgba(0,0,0,.18)]" style={{ left: drag.x, top: drag.y }}>{drag.title}</div>}
     {compareOpen && request && <HTTPCompareView request={request} collection={collection} stack={stack} library={library} dirty={dirty} api={api} close={() => setCompareOpen(false)} />}
+    {historyCompare && request && <HTTPCompareView request={request} collection={collection} stack={stack} library={library} dirty={dirty} api={api} history={historyCompare} close={() => setHistoryCompare(null)} />}
     {testDialogOpen && request && <SaveAsTestDialog request={request} collection={collection} stacks={data.stacks} dirty={dirty} api={api} refresh={refresh} close={() => setTestDialogOpen(false)} openTests={openTests} />}
     {folderDraft && <>
       <button type="button" className="modal-scrim fixed inset-0 z-[49] border-0 bg-overlay-strong" aria-label="Cancel folder" onClick={() => setFolderDraft(null)} />

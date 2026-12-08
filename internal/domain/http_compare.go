@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -43,6 +44,8 @@ type HTTPCompareSide struct {
 	Truncated   bool              `json:"truncated,omitempty"`
 	Error       string            `json:"error,omitempty"`
 	ScriptLog   string            `json:"script_log,omitempty"`
+	// SentAt yalnız geçmiş karşılaştırmasında dolar: saklanan girişin zamanı.
+	SentAt *time.Time `json:"sent_at,omitempty"`
 }
 
 // HTTPCompareResult kayıtlı bir isteğin iki ortamdaki yanıtını ve alan farkını taşır.

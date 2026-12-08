@@ -135,6 +135,38 @@ func TestDockerToolsForwardPayloads(t *testing.T) {
 	}
 }
 
+func TestListHTTPHistoryReadsSummariesOfOneRequest(t *testing.T) {
+	session, requests := dockerSession(t)
+	result := callTool(t, session, "list_http_history", map[string]any{"request_id": "req-1"})
+	if result.IsError {
+		t.Fatalf("list_http_history failed: %#v", result.Content)
+	}
+	got := *requests
+	if len(got) != 1 || got[0].Method != http.MethodGet || got[0].Path != "/api/http-requests/req-1/history" {
+		t.Fatalf("requests = %#v", got)
+	}
+	if bad := callTool(t, session, "list_http_history", map[string]any{"request_id": ""}); !bad.IsError {
+		t.Error("an empty request_id must be rejected before the daemon")
+	}
+	for tool, description := range toolDescriptions(t, session) {
+		if tool == "list_http_history" && (!strings.Contains(description, "summaries") || !strings.Contains(description, "run_http_request")) {
+			t.Errorf("list_http_history description = %q", description)
+		}
+	}
+}
+
+func toolDescriptions(t *testing.T, session *mcp.ClientSession) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	for tool, err := range session.Tools(context.Background(), nil) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[tool.Name] = tool.Description
+	}
+	return out
+}
+
 func TestDockerInputIsValidatedBeforeTheDaemon(t *testing.T) {
 	session, requests := dockerSession(t)
 	base := func(extra map[string]any) map[string]any {

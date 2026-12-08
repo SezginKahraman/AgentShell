@@ -1,0 +1,86 @@
+package httpapi
+
+import (
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/agentshell/agentshell/internal/domain"
+)
+
+type httpHistoryCompareInput struct {
+	Left  string `json:"left"`
+	Right string `json:"right"`
+}
+
+// httpHistoryAPI /api/http-requests/{id}/history yollarını sunar: özet liste, tek giriş ve iki girişin karşılaştırması.
+// Karşılaştırma hiçbir istek göndermez; girişler yalnız bu isteğe aitse bulunur.
+func (s *Server) httpHistoryAPI(w http.ResponseWriter, r *http.Request, request domain.HTTPRequest, rest []string) {
+	ctx := r.Context()
+	switch {
+	case len(rest) == 0:
+		if r.Method != http.MethodGet {
+			method(w)
+			return
+		}
+		entries, err := s.store.HTTPHistory(ctx, request.ID)
+		respond(w, entries, err)
+	case len(rest) == 1 && rest[0] == "compare":
+		if r.Method != http.MethodPost {
+			method(w)
+			return
+		}
+		var input httpHistoryCompareInput
+		if !decode(w, r, &input) {
+			return
+		}
+		if strings.TrimSpace(input.Left) == "" || strings.TrimSpace(input.Right) == "" {
+			writeError(w, http.StatusBadRequest, "left and right history entry ids are required")
+			return
+		}
+		result, err := s.manager.CompareHTTPHistory(ctx, request.ID, input.Left, input.Right)
+		respond(w, result, err)
+	case len(rest) == 1:
+		if r.Method != http.MethodGet {
+			method(w)
+			return
+		}
+		entry, err := s.store.HTTPHistoryEntry(ctx, request.ID, rest[0])
+		respond(w, entry, err)
+	default:
+		writeError(w, http.StatusNotFound, "not found")
+	}
+}
+
+type settingsPatch struct {
+	HTTPHistoryLimit *int `json:"http_history_limit"`
+}
+
+// settingsAPI GET/PUT /api/settings: çalışma alanı ayarlarını okur ve (verilen alanları) yazar.
+func (s *Server) settingsAPI(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	switch r.Method {
+	case http.MethodGet:
+	case http.MethodPut:
+		var patch settingsPatch
+		if !decode(w, r, &patch) {
+			return
+		}
+		if patch.HTTPHistoryLimit != nil {
+			if err := s.store.SetHTTPHistoryLimit(ctx, *patch.HTTPHistoryLimit); err != nil {
+				if errors.Is(err, domain.ErrHTTPHistoryLimit) {
+					writeError(w, http.StatusBadRequest, err.Error())
+					return
+				}
+				fail(w, err)
+				return
+			}
+			s.catalog("settings.updated", map[string]int{"http_history_limit": *patch.HTTPHistoryLimit})
+		}
+	default:
+		method(w)
+		return
+	}
+	settings, err := s.store.Settings(ctx)
+	respond(w, settings, err)
+}

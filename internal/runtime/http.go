@@ -240,6 +240,7 @@ func (m *Manager) persistHTTPResult(ctx context.Context, request domain.HTTPRequ
 	if err := m.store.SaveHTTPRequest(ctx, &stored); err != nil {
 		return stored, err
 	}
+	m.recordHTTPHistory(ctx, stored.ID, result)
 	return stored, nil
 }
 

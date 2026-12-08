@@ -633,6 +633,11 @@ func registerCatalogTools(server *mcp.Server, client *daemonClient) {
 			return summarizeHTTPCompare(result), nil
 		})
 
+	addTool(server, "list_http_history", "List HTTP response history", toolIntent+"List the stored responses of one saved HTTP request, newest first: time, environment, method, url, status, duration and any error. Every send (dashboard Send and run_http_request) is recorded; the workspace keeps the last N per request (5 by default, 1 to 50 in Settings). Returns summaries only, never bodies or headers; to see a body, send the request again with run_http_request. Secret values are already redacted.", readOnly("List HTTP response history"), HTTPHistoryInput.validate,
+		func(ctx context.Context, input HTTPHistoryInput) (map[string]any, error) {
+			return client.do(ctx, http.MethodGet, httpRequestPath(input.RequestID)+"/history", nil, nil)
+		})
+
 	addTool(server, "import_http_request", "Import curl as HTTP request", toolIntent+"Parse a curl command into a saved HTTP collection request. Origin matching the bound stack environment is rewritten to {{KEY}}. This does not send the request. Prefer this over save_http_request when the user pasted curl. Never import curl -u credentials.", mutating("Import curl as HTTP request", false, false), ImportHTTPRequestInput.validate,
 		func(ctx context.Context, input ImportHTTPRequestInput) (map[string]any, error) {
 			payload, err := objectPayload(input, "collection_id")

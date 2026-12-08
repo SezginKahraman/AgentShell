@@ -1,4 +1,4 @@
-import type { CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, CommandSource, ComposeInspectInput, ComposeProject, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPFolder, HTTPCompareResult, HTTPFolderInput, HTTPRequest, HTTPRequestInput, LogResponse, NeededStack, Project, ProjectInput, PromoteRunInput, PromoteRunResult, Run, RuntimeInfo, SavedCommand, ShutdownResult, Snapshot, Stack, StackInput, Summary, Listener } from '../types'
+import type { CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, CommandSource, ComposeInspectInput, ComposeProject, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPFolder, HTTPCompareResult, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, LogResponse, NeededStack, Project, ProjectInput, PromoteRunInput, PromoteRunResult, Run, RuntimeInfo, SavedCommand, ShutdownResult, Snapshot, Stack, StackInput, Summary, Listener, WorkspaceSettings } from '../types'
 import type { PostmanCollectionDocument } from '../httpCollectionTransfer'
 import type { PostmanEnvironmentDocument } from '../environmentTransfer'
 
@@ -50,6 +50,11 @@ export interface AgentShellApi {
   deleteHTTPRequest(id: string): Promise<void>
   sendHTTPRequest(id: string, overlay?: Partial<Pick<HTTPRequestInput, 'method' | 'url' | 'headers' | 'body' | 'pre_script' | 'post_script' | 'timeout_ms'>>): Promise<HTTPRequest>
   compareHTTPRequest(id: string, environments: string[], confirmUnsafe?: boolean): Promise<HTTPCompareResult>
+  listHTTPHistory(requestID: string): Promise<HTTPHistoryEntry[]>
+  getHTTPHistoryEntry(requestID: string, entryID: string): Promise<HTTPHistoryEntry>
+  compareHTTPHistory(requestID: string, leftID: string, rightID: string): Promise<HTTPCompareResult>
+  getSettings(): Promise<WorkspaceSettings>
+  updateSettings(input: Partial<WorkspaceSettings>): Promise<WorkspaceSettings>
   importHTTPRequest(collectionID: string, curl: string): Promise<HTTPRequest>
   exportHTTPCollection(id: string): Promise<PostmanCollectionDocument>
   importHTTPCollection(document: unknown, projectID?: string): Promise<HTTPCollection & { warnings?: string[] }>
@@ -147,6 +152,11 @@ export class HttpApi implements AgentShellApi {
   async deleteHTTPRequest(id: string) { await request(`/api/http-requests/${id}`, { method: 'DELETE' }) }
   sendHTTPRequest(id: string, overlay?: Partial<Pick<HTTPRequestInput, 'method' | 'url' | 'headers' | 'body' | 'pre_script' | 'post_script' | 'timeout_ms'>>) { return request<HTTPRequest>(`/api/http-requests/${id}/send`, { method: 'POST', body: overlay ? JSON.stringify(overlay) : undefined }) }
   compareHTTPRequest(id: string, environments: string[], confirmUnsafe = false) { return request<HTTPCompareResult>(`/api/http-requests/${id}/compare`, { method: 'POST', body: JSON.stringify({ environments, confirm_unsafe: confirmUnsafe }) }) }
+  async listHTTPHistory(requestID: string) { return array(await request<HTTPHistoryEntry[] | null>(`/api/http-requests/${requestID}/history`)) }
+  getHTTPHistoryEntry(requestID: string, entryID: string) { return request<HTTPHistoryEntry>(`/api/http-requests/${requestID}/history/${entryID}`) }
+  compareHTTPHistory(requestID: string, leftID: string, rightID: string) { return request<HTTPCompareResult>(`/api/http-requests/${requestID}/history/compare`, { method: 'POST', body: JSON.stringify({ left: leftID, right: rightID }) }) }
+  getSettings() { return request<WorkspaceSettings>('/api/settings') }
+  updateSettings(input: Partial<WorkspaceSettings>) { return request<WorkspaceSettings>('/api/settings', { method: 'PUT', body: JSON.stringify(input) }) }
   importHTTPRequest(collectionID: string, curl: string) { return request<HTTPRequest>(`/api/http-collections/${collectionID}/import`, { method: 'POST', body: JSON.stringify({ curl }) }) }
   exportHTTPCollection(id: string) { return request<PostmanCollectionDocument>(`/api/http-collections/${id}/export`) }
   importHTTPCollection(document: unknown, projectID?: string) {

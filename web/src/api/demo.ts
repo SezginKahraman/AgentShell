@@ -1,5 +1,5 @@
 import type { AgentShellApi } from './client'
-import type { CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, ComposeInspectInput, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPRequest, HTTPRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput } from '../types'
+import type { CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, ComposeInspectInput, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, WorkspaceSettings } from '../types'
 import { httpCollectionVars, interpolateTemplate } from '../httpInterpolate'
 import { exportPostmanCollectionDocument, parseHTTPCollectionDocument } from '../httpCollectionTransfer'
 import { importPostmanEnvironmentDocument, postmanEnvironmentDocument } from '../environmentTransfer'
@@ -97,6 +97,18 @@ const httpCollections: HTTPCollection[] = [
 		{ id: 'http-health', collection_id: 'http-hotel', name: 'Health', method: 'GET', url: '{{API_URL}}/health', timeout_ms: 5000, sort_order: 0 },
 	] },
 ]
+
+// İstek başına yanıt geçmişi (eskiden yeniye) ve çalışma alanı sınırı; sunucudaki http_request_history ile aynı kurallar.
+let httpHistoryLimit = 5
+const httpHistory = new Map<string, HTTPHistoryEntry[]>()
+const httpSendCounts = new Map<string, number>()
+const demoError = (message: string, status: number) => Object.assign(new Error(message), { status })
+const findHTTPRequest = (id: string) => httpCollections.flatMap(collection => collection.requests ?? []).find(value => value.id === id)
+const historySide = (entry: HTTPHistoryEntry) => {
+	let host = ''
+	try { host = new URL(entry.url ?? '').host } catch { host = '' }
+	return { environment: entry.environment ?? '', host, url: entry.url, status: entry.status, duration_ms: entry.duration_ms, headers: entry.headers, body: entry.body, truncated: entry.truncated, error: entry.error, sent_at: entry.created_at }
+}
 
 // Bağlı/beklentili check Run'larının log metni; diğer Run'lar sabit demo logunu kullanır.
 const checkRunLogs = new Map<string, string>()
@@ -374,6 +386,7 @@ export class DemoApi implements AgentShellApi {
   async deleteHTTPCollection(id: string) {
 		const index = httpCollections.findIndex(value => value.id === id)
 		if (index < 0) throw new Error('HTTP collection not found')
+		httpCollections[index].requests?.forEach(value => httpHistory.delete(value.id))
 		httpCollections.splice(index, 1)
 		this.emit()
 	}
@@ -421,6 +434,7 @@ export class DemoApi implements AgentShellApi {
 			const index = collection.requests?.findIndex(value => value.id === id) ?? -1
 			if (index < 0) continue
 			collection.requests?.splice(index, 1)
+			httpHistory.delete(id)
 			this.emit()
 			return
 		}
@@ -433,7 +447,12 @@ export class DemoApi implements AgentShellApi {
 			const stack = stacks.find(value => value.id === collection.stack_id)
 			const { name, vars } = httpCollectionVars(environmentLibrary, collection, stack)
 			const url = interpolateTemplate(overlay?.url ?? item.url, vars)
-			item.last_result = { status: 200, url, method: overlay?.method ?? item.method ?? 'GET', headers: { 'Content-Type': 'application/json' }, body: '{"status":"ok"}', environment: name, duration_ms: 12, sent_at: new Date().toISOString() }
+			// Her gönderim farklı bir gövde döner ki geçmiş karşılaştırması anlamlı bir fark göstersin.
+			const sequence = (httpSendCounts.get(id) ?? 0) + 1
+			httpSendCounts.set(id, sequence)
+			item.last_result = { status: 200, url, method: overlay?.method ?? item.method ?? 'GET', headers: { 'Content-Type': 'application/json' }, body: `{"status":"ok","sequence":${sequence}}`, environment: name, duration_ms: 12 + sequence, sent_at: new Date().toISOString() }
+			const entry: HTTPHistoryEntry = { id: demoID('http-hist'), request_id: id, created_at: item.last_result.sent_at ?? new Date().toISOString(), environment: name, method: item.last_result.method, url, status: 200, duration_ms: item.last_result.duration_ms, headers: structuredClone(item.last_result.headers), body: item.last_result.body }
+			httpHistory.set(id, [...(httpHistory.get(id) ?? []), entry].slice(-httpHistoryLimit))
 			this.emit()
 			return structuredClone(item)
 		}
@@ -466,6 +485,30 @@ export class DemoApi implements AgentShellApi {
 			return structuredClone({ request_id: id, method, left, right, ...('error' in diff ? { diff_note: diff.error } : { diff }) })
 		}
 		throw new Error('HTTP request not found')
+	}
+	async listHTTPHistory(requestID: string): Promise<HTTPHistoryEntry[]> {
+		if (!findHTTPRequest(requestID)) throw demoError('not found', 404)
+		return [...(httpHistory.get(requestID) ?? [])].reverse().map(({ headers: _headers, body: _body, ...summary }) => structuredClone(summary))
+	}
+	async getHTTPHistoryEntry(requestID: string, entryID: string): Promise<HTTPHistoryEntry> {
+		if (!findHTTPRequest(requestID)) throw demoError('not found', 404)
+		const entry = httpHistory.get(requestID)?.find(item => item.id === entryID)
+		if (!entry) throw demoError('not found', 404)
+		return structuredClone(entry)
+	}
+	async compareHTTPHistory(requestID: string, leftID: string, rightID: string): Promise<HTTPCompareResult> {
+		const left = await this.getHTTPHistoryEntry(requestID, leftID)
+		const right = await this.getHTTPHistoryEntry(requestID, rightID)
+		const diff = diffJSONBodies(left.body ?? '', right.body ?? '')
+		return structuredClone({ request_id: requestID, method: left.method ?? 'GET', left: historySide(left), right: historySide(right), ...('error' in diff ? { diff_note: diff.error } : { diff }) })
+	}
+	async getSettings(): Promise<WorkspaceSettings> { return { http_history_limit: httpHistoryLimit } }
+	async updateSettings(input: Partial<WorkspaceSettings>): Promise<WorkspaceSettings> {
+		if (input.http_history_limit !== undefined) {
+			if (!Number.isInteger(input.http_history_limit) || input.http_history_limit < 1 || input.http_history_limit > 50) throw demoError('http_history_limit must be between 1 and 50', 400)
+			httpHistoryLimit = input.http_history_limit
+		}
+		return { http_history_limit: httpHistoryLimit }
 	}
   async importHTTPRequest(collectionID: string, curl: string) {
 		const collection = httpCollections.find(value => value.id === collectionID)

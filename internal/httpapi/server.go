@@ -144,6 +144,13 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 	case "docker":
 		s.dockerAPI(w, r, parts[2:])
 		return
+	case "settings":
+		if len(parts) != 2 {
+			writeError(w, 404, "not found")
+			return
+		}
+		s.settingsAPI(w, r)
+		return
 	case "http-collections":
 		s.httpCollectionsAPI(w, r, parts[2:])
 		return

@@ -1273,6 +1273,12 @@ func (in ListChecksInput) validate() error {
 	return nil
 }
 
+type HTTPHistoryInput struct {
+	RequestID string `json:"request_id" jsonschema:"Saved HTTP request identifier (see list_http_collections)"`
+}
+
+func (in HTTPHistoryInput) validate() error { return identifier("request_id", in.RequestID) }
+
 type CompareHTTPRequestInput struct {
 	RequestID     string   `json:"request_id" jsonschema:"Saved HTTP request identifier (see list_http_collections)"`
 	Environments  []string `json:"environments" jsonschema:"Exactly two different environment profile names from the workspace library, for example local and prod"`

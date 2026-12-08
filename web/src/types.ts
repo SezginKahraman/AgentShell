@@ -247,7 +247,24 @@ export interface HTTPCompareSide {
 	truncated?: boolean
 	error?: string
 	script_log?: string
+	// Yalnız geçmiş karşılaştırmasında dolar: saklanan girişin zamanı.
+	sent_at?: string
 }
+export interface HTTPHistoryEntry {
+	id: string
+	request_id: string
+	created_at: string
+	environment?: string
+	method?: string
+	url?: string
+	status?: number
+	duration_ms?: number
+	headers?: Record<string, string>
+	body?: string
+	truncated?: boolean
+	error?: string
+}
+export interface WorkspaceSettings { http_history_limit: number }
 export interface HTTPCompareResult {
 	request_id: string
 	method: string

@@ -113,7 +113,14 @@ CREATE TABLE IF NOT EXISTS http_requests (
  id TEXT PRIMARY KEY, collection_id TEXT NOT NULL, name TEXT NOT NULL, method TEXT NOT NULL DEFAULT 'GET',
  url TEXT NOT NULL, headers TEXT NOT NULL DEFAULT '{}', body TEXT NOT NULL DEFAULT '', timeout_ms INTEGER NOT NULL DEFAULT 10000,
  sort_order INTEGER NOT NULL DEFAULT 0, last_result TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
-);`)
+);
+CREATE TABLE IF NOT EXISTS http_request_history (
+ id TEXT PRIMARY KEY, request_id TEXT NOT NULL REFERENCES http_requests(id) ON DELETE CASCADE, created_at TEXT NOT NULL,
+ environment TEXT NOT NULL DEFAULT '', method TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '',
+ status INTEGER NOT NULL DEFAULT 0, duration_ms INTEGER NOT NULL DEFAULT 0, headers TEXT NOT NULL DEFAULT '{}',
+ body TEXT NOT NULL DEFAULT '', truncated INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);`)
 	if err != nil {
 		return err
 	}
@@ -146,6 +153,7 @@ CREATE INDEX IF NOT EXISTS checks_command_idx ON checks(command_id);
 CREATE INDEX IF NOT EXISTS runs_check_idx ON runs(check_definition_id,created_at);
 CREATE INDEX IF NOT EXISTS http_collections_sort_idx ON http_collections(sort_order,name);
 CREATE INDEX IF NOT EXISTS http_requests_collection_idx ON http_requests(collection_id,sort_order,name);
+CREATE INDEX IF NOT EXISTS http_request_history_request_idx ON http_request_history(request_id,created_at);
 INSERT OR IGNORE INTO environment_library(id, names, keys, value_json) VALUES('workspace', '["local","prod","stage","test"]', '[]', '{}');`)
 	if err != nil {
 		return err

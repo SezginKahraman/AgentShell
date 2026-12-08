@@ -157,6 +157,37 @@ describe('DemoApi', () => {
     expect(imported.requests?.[0]?.url).toBe('{{API_URL}}/login')
   })
 
+  it('records every HTTP send in a history capped by the workspace limit and compares two entries', async () => {
+    const api = new DemoApi()
+    expect((await api.getSettings()).http_history_limit).toBe(5)
+    await expect(api.updateSettings({ http_history_limit: 0 })).rejects.toThrow(/between 1 and 50/)
+    await expect(api.updateSettings({ http_history_limit: 51 })).rejects.toThrow(/between 1 and 50/)
+    expect((await api.updateSettings({ http_history_limit: 2 })).http_history_limit).toBe(2)
+
+    for (let i = 0; i < 3; i += 1) await api.sendHTTPRequest('http-health')
+    const list = await api.listHTTPHistory('http-health')
+    expect(list).toHaveLength(2)
+    expect(new Date(list[0].created_at).getTime()).toBeGreaterThanOrEqual(new Date(list[1].created_at).getTime())
+    expect(list[0]).toMatchObject({ status: 200, method: 'GET', environment: 'local' })
+    expect(list[0].body).toBeUndefined()
+
+    const entry = await api.getHTTPHistoryEntry('http-health', list[0].id)
+    expect(entry.body).toContain('"sequence"')
+    const result = await api.compareHTTPHistory('http-health', list[1].id, list[0].id)
+    expect(result.diff?.entries.some(item => item.path === 'sequence' && item.kind === 'changed')).toBe(true)
+    expect(result.left.sent_at).toBe(list[1].created_at)
+    expect(result.right.sent_at).toBe(list[0].created_at)
+    await expect(api.getHTTPHistoryEntry('http-health', 'nope')).rejects.toMatchObject({ status: 404 })
+    await expect(api.compareHTTPHistory('http-health', list[0].id, 'nope')).rejects.toMatchObject({ status: 404 })
+
+    const created = await api.createHTTPRequest({ collection_id: 'http-hotel', name: 'Temp', method: 'GET', url: '{{API_URL}}/temp' })
+    await api.sendHTTPRequest(created.id)
+    expect(await api.listHTTPHistory(created.id)).toHaveLength(1)
+    await api.deleteHTTPRequest(created.id)
+    await expect(api.listHTTPHistory(created.id)).rejects.toMatchObject({ status: 404 })
+    await api.updateSettings({ http_history_limit: 5 })
+  })
+
   it('ships three docker launchers with container state inside one stack', async () => {
     const snapshot = await new DemoApi().getSnapshot()
     const docker = snapshot.commands.filter(command => command.driver === 'docker')

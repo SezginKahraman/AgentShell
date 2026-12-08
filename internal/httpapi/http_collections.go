@@ -137,6 +137,10 @@ func (s *Server) httpRequestsAPI(w http.ResponseWriter, r *http.Request, parts [
 		respond(w, nil, err)
 		return
 	}
+	if len(parts) >= 2 && parts[1] == "history" {
+		s.httpHistoryAPI(w, r, request, parts[2:])
+		return
+	}
 	if len(parts) == 2 && parts[1] == "send" {
 		if r.Method != http.MethodPost {
 			method(w)

@@ -19,6 +19,7 @@ import { addWorkspaceRef, foreignMemberCount, productWorkspaces, removeWorkspace
 import type { CheckKindFilter, CheckOwnerFilter } from './checkCatalog'
 import { EnvBadge, EnvPicker, EnvironmentsPanel, emptyEnvironmentLibrary, envTone } from './environments'
 import { DiskBanner } from './diskBanner'
+import { HTTPHistorySetting } from './httpHistory'
 import { ModalClose } from './modalClose'
 import { ComposeImportDialog, ConvertDockerButton, DockerBanner, DockerContainerRows, DockerHealthBadge, DockerContainersSection, DockerNote, dockerDisplayState, dockerOverviewRows } from './dockerLauncher'
 import { HTTPCollectionsPage, methodTone, StackHTTPPanel } from './httpCollections'
@@ -1427,6 +1428,7 @@ function SettingsPage({ runtime, mode, api, onShutdown }: { runtime?: RuntimeInf
       <div className="px-[15px] pb-[15px]">{!runtime ? <Empty title="MCP status loading" detail="Waiting for a verified Runtime status." /> : runtime.mcp.clients.length ? runtime.mcp.clients.map(client => <article className="flex min-h-[66px] items-center gap-[11px] border-t border-line" key={client.id}><span className="flex size-[34px] items-center justify-center rounded-md border border-green-border bg-green-soft text-green [&_svg]:size-4"><Terminal /></span><div className="flex flex-1 flex-col gap-[5px]"><strong className="text-[12px]">{client.name}</strong><small className="text-[12px] text-muted">Bridge PID {client.pid ?? 'unknown'} · connected {duration(client.connected_at)}</small></div><Status value="connected" /></article>) : <Empty title="No MCP clients connected" detail="The runtime is available, but no initialized MCP client currently holds a live lease." />}</div>
     </Panel>
     <EnvironmentsPanel api={api} />
+    <Panel title="HTTP requests"><HTTPHistorySetting api={api} /></Panel>
   </div>
 }
 
