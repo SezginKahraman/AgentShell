@@ -21,8 +21,8 @@ export const hasAllTags = (tags: string[] | undefined, selected: string[]) => {
 
 export const toggleTag = (selected: string[], tag: string) => selected.includes(tag) ? selected.filter(item => item !== tag) : [...selected, tag]
 
-const tagButton = 'cursor-pointer whitespace-nowrap rounded-2xl border border-line bg-subtle px-2.5 py-1.5 text-[12px] text-muted'
-const tagButtonOn = 'border-green-border! bg-green-soft! text-green-strong!'
+const tagButton = 'cursor-pointer whitespace-nowrap rounded-full border border-line bg-subtle px-2.5 py-1 text-[12px] leading-[1.35] text-muted hover:border-line-strong'
+const tagButtonOn = 'border-green-border bg-green-soft font-medium text-green-strong hover:border-green-border'
 
 export function TagFilter({ tags, selected, onChange, testId = 'tag-filter' }: { tags: string[]; selected: string[]; onChange: (next: string[]) => void; testId?: string }) {
   if (!tags.length) return null

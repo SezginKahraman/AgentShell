@@ -135,7 +135,7 @@
   --surface-glass: rgba(17, 18, 17, .9);
   --surface-subtle: #101110;
   --surface-raised: #191b19;
-  --surface-inset: #0d0e0d;
+  --surface-inset: #171917;
   --surface-hover: #161816;
   --surface-selected: #102b18;
   --active-nav: #171a17;
@@ -206,6 +206,7 @@
   button, a { -webkit-tap-highlight-color: transparent; }
   button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
   button:disabled { cursor: not-allowed; opacity: .5; }
+  input[type="checkbox"], input[type="radio"] { accent-color: var(--green-strong); }
   .lucide { stroke-width: 1.75; }
   .lucide-play { fill: currentColor; }
 }

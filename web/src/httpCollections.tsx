@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
-import { Boxes, Briefcase, ChevronDown, ChevronsDownUp, ChevronsUpDown, Copy, CopyPlus, Download, Folder, FolderInput, FolderPlus, Globe2, Pencil, Upload, GripVertical, Loader2, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Play, Plus, Save, SquareTerminal, Trash2 } from 'lucide-react'
+import { Boxes, Briefcase, X, ChevronDown, ChevronsDownUp, ChevronsUpDown, Copy, CopyPlus, Download, Folder, FolderInput, FolderPlus, Globe2, Pencil, Upload, GripVertical, Loader2, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Play, Plus, Save, SquareTerminal, Trash2 } from 'lucide-react'
 import type { AgentShellApi } from './api/client'
 import { EnvPicker, setLibraryValue } from './environments'
 import { button, buttonPrimary, buttonSmall, cn, iconButton, iconButtonGhost } from './ui'
@@ -18,7 +18,7 @@ const modKey = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(naviga
 // Başlık çubuğu tek satıra sığsın diye alan adı yazı yerine ikonla gösterilir; ad ekran okuyucuya ve tooltip'e kalır.
 const collectionField = 'flex min-w-0 items-center gap-1.5 text-muted [&_svg]:size-3.5 [&_svg]:shrink-0'
 const collectionSelect = 'h-8 w-[120px] max-w-full min-w-0 rounded-md border border-line bg-surface px-2 !text-[13px] text-strong'
-const methodTone: Record<string, string> = {
+export const methodTone: Record<string, string> = {
   GET: 'text-green-strong',
   POST: 'text-amber-text',
   PUT: 'text-blue-text',
@@ -1357,7 +1357,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
     {folderDraft && <>
       <button type="button" className="modal-scrim fixed inset-0 z-[49] border-0 bg-overlay-strong" aria-label="Cancel folder" onClick={() => setFolderDraft(null)} />
       <form className="fixed top-1/2 left-1/2 z-50 max-h-[86vh] w-[min(540px,calc(100vw-28px))] -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-[10px] border border-line-strong bg-raised p-[25px] shadow-[0_24px_80px_var(--shadow-color-strong)]" role="dialog" aria-modal="true" aria-labelledby="http-folder-title" data-testid="http-folder-dialog" onSubmit={event => { event.preventDefault(); void saveFolderDraft() }}>
-        <span className="flex size-[42px] items-center justify-center rounded-lg border border-green-border bg-green-soft text-green [&_svg]:h-5"><Folder /></span>
+        <button type="button" className={cn(iconButtonGhost, 'absolute top-3 right-3')} aria-label="Close dialog" title="Close (Esc)" onClick={() => setFolderDraft(null)}><X /></button>        <span className="flex size-[42px] items-center justify-center rounded-lg border border-green-border bg-green-soft text-green [&_svg]:h-5"><Folder /></span>
         <h2 id="http-folder-title" className="mt-[18px] mb-2 text-[18px]">{folderDraft.id ? 'Rename folder' : 'New folder'}</h2>
         <p className="m-0 text-[11px] leading-[1.6] text-muted">{folderDraft.parentID ? `Creates a folder inside ${folders.find(folder => folder.id === folderDraft.parentID)?.name ?? 'this folder'}.` : 'Groups collections on this page. Requests stay inside their collection.'}</p>
         <label className="mt-3 flex flex-col gap-1.5 text-[12px] text-muted">Name<input className="h-9 rounded-md border border-line-strong bg-subtle px-2.5 text-strong focus:border-blue" autoFocus data-testid="http-folder-name" value={folderDraft.name} placeholder="Availability" onChange={event => setFolderDraft(current => current ? { ...current, name: event.target.value } : current)} required /></label>
