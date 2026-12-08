@@ -76,6 +76,23 @@ describe('DemoApi', () => {
     expect((await api.getSnapshot()).checks.some(item => item.id === created.id)).toBe(false)
   })
 
+  it('runs a linked check against the request response and evaluates field assertions', async () => {
+    const api = new DemoApi()
+    await api.sendHTTPRequest('http-health')
+    const passing = await api.createCheck({ owner_type: 'stack', owner_id: 'stack-internal', name: 'Linked health', kind: 'http', http_request_id: 'http-health', expected_status: [200], assertions: [{ path: 'status', op: 'not_empty' }], trigger: 'manual' })
+    const ok = await api.runCheck(passing.id)
+    expect(ok.status).toBe('completed')
+    expect((await api.getLogs(ok.id)).content).toContain('✓ status not_empty')
+    const failing = await api.createCheck({ owner_type: 'stack', owner_id: 'stack-internal', name: 'Broken linked', kind: 'http', http_request_id: 'http-health', assertions: [{ path: 'hotels[0].final_rate', op: 'not_empty' }], trigger: 'manual' })
+    const bad = await api.runCheck(failing.id)
+    expect(bad.status).toBe('failed')
+    expect((await api.getLogs(bad.id)).content).toContain('✗ hotels[0].final_rate not_empty: path not found')
+    const orphan = await api.createCheck({ owner_type: 'stack', owner_id: 'stack-internal', name: 'Orphan', kind: 'http', http_request_id: 'gone', trigger: 'manual' })
+    const missing = await api.runCheck(orphan.id)
+    expect(missing.status).toBe('failed')
+    expect((await api.getLogs(missing.id)).content).toContain('linked HTTP request no longer exists')
+  })
+
   it('sends an HTTP collection request with interpolated stack environment', async () => {
     const api = new DemoApi()
     const sent = await api.sendHTTPRequest('http-health')

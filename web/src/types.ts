@@ -86,6 +86,9 @@ export interface Stack { id: string; name: string; description?: string; members
 export interface StackInput { name: string; description?: string; project_id?: string; visible_in?: string[]; collection_id?: string; members: StackMember[]; depends_on_stacks?: StackPrerequisite[]; favorite?: boolean; start_strategy?: 'parallel' | 'sequential'; failure_policy?: 'continue' | 'stop'; environment?: string; env?: Record<string, Record<string, string>> }
 export interface LogResponse { run_id: string; stream: string; content: string }
 
+export type CheckAssertionOp = 'exists' | 'not_empty' | 'equals' | 'contains'
+export interface CheckAssertion { path: string; op: CheckAssertionOp; value?: string }
+
 export interface CheckDefinition {
 	id: string
 	owner_type: 'stack' | 'command' | 'run'
@@ -101,6 +104,8 @@ export interface CheckDefinition {
 	http_body?: string
 	expected_status?: number[]
 	body_contains?: string
+	http_request_id?: string
+	assertions?: CheckAssertion[]
 	timeout_ms?: number
 	trigger?: 'manual' | 'after_ready'
 	tags?: string[]

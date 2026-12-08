@@ -4,6 +4,7 @@ import { httpCollectionVars, interpolateTemplate } from '../httpInterpolate'
 import { exportPostmanCollectionDocument, parseHTTPCollectionDocument } from '../httpCollectionTransfer'
 import { importPostmanEnvironmentDocument, postmanEnvironmentDocument } from '../environmentTransfer'
 import { parseCurl, rewriteURLWithVars } from '../parseCurl'
+import { assertionLine, evaluateAssertions } from '../checkAssertions'
 
 const now = Date.now()
 // Aynı milisaniyede açılan kayıtlar çakışmasın diye kimliğe sayaç eklenir.
@@ -61,6 +62,9 @@ const httpCollections: HTTPCollection[] = [
 	] },
 ]
 
+// Bağlı/beklentili check Run'larının log metni; diğer Run'lar sabit demo logunu kullanır.
+const checkRunLogs = new Map<string, string>()
+
 const checks: CheckDefinition[] = [
 	{ id: 'check-health', owner_type: 'stack', owner_id: 'stack-internal', name: 'API health', description: 'Verify the stack API is accepting requests.', kind: 'http', http_method: 'GET', http_url: 'http://127.0.0.1:8080/health', expected_status: [200], timeout_ms: 5000, trigger: 'after_ready', tags: ['smoke', 'api'] },
 	{ id: 'check-staging-health', owner_type: 'stack', owner_id: 'stack-internal', name: 'Staging health', description: 'Verify the deployed test environment.', kind: 'http', http_method: 'GET', http_url: 'https://staging.example.com/health', http_scope: 'remote', expected_status: [200], timeout_ms: 10000, trigger: 'manual', tags: ['remote'] },
@@ -87,6 +91,8 @@ export class DemoApi implements AgentShellApi {
   async getRun(id: string) { const run = runs.find(r => r.id === id) ?? history.find(r => r.id === id); if (!run) throw new Error('Run not found'); return structuredClone(run) }
   async getLogs(id: string, stream: 'combined' | 'stdout' | 'stderr' = 'combined', tail = 300) {
     const run = runs.find(item => item.id === id) ?? history.find(item => item.id === id)
+    const checkLog = checkRunLogs.get(id)
+    if (checkLog !== undefined) return { run_id: id, stream, content: stream === 'stderr' ? checkLog.split('\n').filter(line => line.startsWith('ERROR:')).join('\n') : checkLog }
     const stdout = `[19:42:11] starting ${run?.command ?? 'command'}\n[19:42:12] connected to database\n[19:42:12] server listening and ready\n{"level":"warn","msg":"slow query"}\n[19:42:13] GET /health 200 1.8ms\n`
     const stderr = id === 'hist-build' ? '[19:42:14] ERROR build failed: module not found\n' : ''
     const content = stream === 'stderr' ? stderr : stream === 'stdout' ? stdout : stdout + stderr
@@ -103,11 +109,22 @@ export class DemoApi implements AgentShellApi {
 		const check = { ...saved, ...structuredClone(draft ?? {}), id: saved.id }
 		const referenced = commands.find(command => command.id === check.command_id)
 		const started = new Date().toISOString()
-		const run: Run = { id: `check-run-${Date.now()}`, label: check.name, command: check.kind === 'http' ? `HTTP ${check.http_method ?? 'GET'} ${check.http_url}` : referenced?.command ?? 'check task', cwd: referenced?.cwd ?? '~/projects/butcembu-api', kind: 'task', source: 'check', status: 'completed', exit_code: 0, started_at: started, ended_at: new Date().toISOString(), command_definition_id: referenced?.id, check_definition_id: check.id, check_owner_type: check.owner_type, check_owner_id: check.owner_id }
+		// Bağlı check kayıtlı isteği çalışma anında okur; yanıt olarak isteğin son sonucu, yoksa demo gövdesi kullanılır.
+		const linked = check.http_request_id ? httpCollections.flatMap(collection => collection.requests ?? []).find(item => item.id === check.http_request_id) : undefined
+		const runID = demoID('check-run')
+		let failure = check.http_request_id && !linked ? 'linked HTTP request no longer exists' : ''
+		if (check.kind === 'http' && !failure) {
+			const results = evaluateAssertions(linked?.last_result?.body ?? '{"status":"ok"}', check.assertions ?? [])
+			if (results.length) checkRunLogs.set(runID, `> ${linked?.method ?? check.http_method ?? 'GET'} ${linked?.url ?? check.http_url}\n< 200 OK\nassertions:\n${results.map(assertionLine).join('\n')}\n`)
+			const failed = results.find(item => !item.passed)
+			if (failed) failure = `assertion failed: ${assertionLine(failed).slice(2)}`
+		}
+		if (failure && !checkRunLogs.has(runID)) checkRunLogs.set(runID, `ERROR: ${failure}\n`)
+		const run: Run = { id: runID, label: check.name, command: check.kind === 'http' ? `HTTP ${linked?.method ?? check.http_method ?? 'GET'} ${linked?.url ?? check.http_url}` : referenced?.command ?? 'check task', cwd: referenced?.cwd ?? '~/projects/butcembu-api', kind: 'task', source: 'check', status: failure ? 'failed' : 'completed', exit_code: failure ? 1 : 0, started_at: started, ended_at: new Date().toISOString(), command_definition_id: referenced?.id, check_definition_id: check.id, check_owner_type: check.owner_type, check_owner_id: check.owner_id }
 		history.unshift(run); saved.last_run = run; saved.run_count = (saved.run_count ?? 0) + 1; this.emit(); return structuredClone(run)
 	}
 	async createCheck(input: CheckInput) {
-		const check: CheckDefinition = { ...structuredClone(input), id: `check-${Date.now()}`, run_count: 0 }
+		const check: CheckDefinition = { ...structuredClone(input), id: demoID('check'), run_count: 0 }
 		checks.push(check); this.emit(); return structuredClone(check)
 	}
 	async updateCheck(id: string, input: Partial<CheckInput>) {

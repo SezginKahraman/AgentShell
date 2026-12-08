@@ -122,7 +122,7 @@ CREATE TABLE IF NOT EXISTS http_requests (
 		"projects":            {"kind TEXT NOT NULL DEFAULT 'product'", "archive_at TEXT NOT NULL DEFAULT ''"},
 		"commands":            {"collection_id TEXT NOT NULL DEFAULT ''", "description TEXT NOT NULL DEFAULT ''", "created_by TEXT NOT NULL DEFAULT ''", "created_from_run_id TEXT NOT NULL DEFAULT ''", "discovery_source TEXT NOT NULL DEFAULT ''", "fingerprint TEXT NOT NULL DEFAULT ''", "stable_key TEXT NOT NULL DEFAULT ''", "lifecycle_mode TEXT NOT NULL DEFAULT 'managed'", "stop_command TEXT NOT NULL DEFAULT ''", "restart_command TEXT NOT NULL DEFAULT ''", "parameters TEXT NOT NULL DEFAULT '[]'", "visible_in TEXT NOT NULL DEFAULT '[]'"},
 		"stacks":              {"project_id TEXT NOT NULL DEFAULT ''", "collection_id TEXT NOT NULL DEFAULT ''", "stable_key TEXT NOT NULL DEFAULT ''", "depends_on_stacks TEXT NOT NULL DEFAULT '[]'", "environment TEXT NOT NULL DEFAULT 'local'", "env TEXT NOT NULL DEFAULT '{}'", "visible_in TEXT NOT NULL DEFAULT '[]'"},
-		"checks":              {"http_scope TEXT NOT NULL DEFAULT 'local'", "visible_in TEXT NOT NULL DEFAULT '[]'"},
+		"checks":              {"http_scope TEXT NOT NULL DEFAULT 'local'", "visible_in TEXT NOT NULL DEFAULT '[]'", "http_request_id TEXT NOT NULL DEFAULT ''", "assertions TEXT NOT NULL DEFAULT '[]'"},
 		"http_requests":       {"body_templates TEXT NOT NULL DEFAULT '[]'", "active_body_id TEXT NOT NULL DEFAULT ''", "pre_script TEXT NOT NULL DEFAULT ''", "post_script TEXT NOT NULL DEFAULT ''"},
 		"http_collections":    {"project_id TEXT NOT NULL DEFAULT ''", "folder_id TEXT NOT NULL DEFAULT ''"},
 		"http_folders":        {"parent_id TEXT NOT NULL DEFAULT ''"},
@@ -857,26 +857,26 @@ func (s *Store) DeleteStack(ctx context.Context, id string) error {
 	return affected(r, e)
 }
 
-const checkCols = `id,owner_type,owner_id,name,description,kind,command_id,http_method,http_url,http_scope,http_headers,http_body,expected_status,body_contains,timeout_ms,trigger,tags,created_by,visible_in,created_at,updated_at`
+const checkCols = `id,owner_type,owner_id,name,description,kind,command_id,http_method,http_url,http_scope,http_headers,http_body,expected_status,body_contains,http_request_id,assertions,timeout_ms,trigger,tags,created_by,visible_in,created_at,updated_at`
 
 func (s *Store) SaveCheck(ctx context.Context, v *domain.CheckDefinition) error {
 	v.VisibleIn = domain.NormalizeVisibleIn("", v.VisibleIn)
-	_, err := s.db.ExecContext(ctx, `INSERT INTO checks(`+checkCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO checks(`+checkCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(id) DO UPDATE SET owner_type=excluded.owner_type,owner_id=excluded.owner_id,name=excluded.name,
 description=excluded.description,kind=excluded.kind,command_id=excluded.command_id,http_method=excluded.http_method,
 http_url=excluded.http_url,http_scope=excluded.http_scope,http_headers=excluded.http_headers,http_body=excluded.http_body,expected_status=excluded.expected_status,
-body_contains=excluded.body_contains,timeout_ms=excluded.timeout_ms,trigger=excluded.trigger,tags=excluded.tags,
+body_contains=excluded.body_contains,http_request_id=excluded.http_request_id,assertions=excluded.assertions,timeout_ms=excluded.timeout_ms,trigger=excluded.trigger,tags=excluded.tags,
 created_by=excluded.created_by,visible_in=excluded.visible_in,updated_at=excluded.updated_at`, v.ID, v.OwnerType, v.OwnerID, v.Name, v.Description,
-		v.Kind, v.CommandID, v.HTTPMethod, v.HTTPURL, v.HTTPScope, js(v.HTTPHeaders), v.HTTPBody, js(v.ExpectedStatus), v.BodyContains,
+		v.Kind, v.CommandID, v.HTTPMethod, v.HTTPURL, v.HTTPScope, js(v.HTTPHeaders), v.HTTPBody, js(v.ExpectedStatus), v.BodyContains, v.HTTPRequestID, js(v.Assertions),
 		v.TimeoutMS, v.Trigger, js(v.Tags), v.CreatedBy, js(v.VisibleIn), ts(v.CreatedAt), ts(v.UpdatedAt))
 	return err
 }
 
 func scanCheck(row scanner) (domain.CheckDefinition, error) {
 	var v domain.CheckDefinition
-	var headers, statuses, tags, visible, created, updated string
+	var headers, statuses, assertions, tags, visible, created, updated string
 	err := row.Scan(&v.ID, &v.OwnerType, &v.OwnerID, &v.Name, &v.Description, &v.Kind, &v.CommandID,
-		&v.HTTPMethod, &v.HTTPURL, &v.HTTPScope, &headers, &v.HTTPBody, &statuses, &v.BodyContains, &v.TimeoutMS,
+		&v.HTTPMethod, &v.HTTPURL, &v.HTTPScope, &headers, &v.HTTPBody, &statuses, &v.BodyContains, &v.HTTPRequestID, &assertions, &v.TimeoutMS,
 		&v.Trigger, &tags, &v.CreatedBy, &visible, &created, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return v, ErrNotFound
@@ -888,6 +888,7 @@ func scanCheck(row scanner) (domain.CheckDefinition, error) {
 	v.UpdatedAt = parseTime(updated)
 	_ = json.Unmarshal([]byte(headers), &v.HTTPHeaders)
 	_ = json.Unmarshal([]byte(statuses), &v.ExpectedStatus)
+	_ = json.Unmarshal([]byte(assertions), &v.Assertions)
 	_ = json.Unmarshal([]byte(tags), &v.Tags)
 	v.VisibleIn = domain.NormalizeVisibleIn("", decodeStringSlice(visible))
 	return v, nil

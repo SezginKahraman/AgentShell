@@ -14,31 +14,41 @@ import (
 	"github.com/agentshell/agentshell/internal/store"
 )
 
-func (m *Manager) SendHTTPRequest(ctx context.Context, request domain.HTTPRequest) (domain.HTTPRequest, error) {
+// resolveHTTPRequestEnv isteğin koleksiyonuna göre ortam profilini ve {{KEY}} değişkenlerini çözer.
+// Send ve bağlı check'ler aynı kuralı kullanır.
+func (m *Manager) resolveHTTPRequestEnv(ctx context.Context, request domain.HTTPRequest) (domain.EnvironmentLibrary, string, map[string]string, error) {
 	collection, err := m.store.HTTPCollection(ctx, request.CollectionID)
 	if err != nil {
-		return request, err
+		return domain.EnvironmentLibrary{}, "", nil, err
 	}
 	lib, err := m.store.EnvironmentLibrary(ctx)
 	if err != nil {
-		return request, err
+		return lib, "", nil, err
 	}
 	var stack *domain.Stack
 	if collection.StackID != "" {
 		loaded, stackErr := m.store.Stack(ctx, collection.StackID)
 		if stackErr != nil {
 			if errors.Is(stackErr, store.ErrNotFound) {
-				return request, fmt.Errorf("%w: unknown stack_id %q", domain.ErrHTTPRequest, collection.StackID)
+				return lib, "", nil, fmt.Errorf("%w: unknown stack_id %q", domain.ErrHTTPRequest, collection.StackID)
 			}
-			return request, stackErr
+			return lib, "", nil, stackErr
 		}
 		stack = &loaded
 	}
 	envName, vars := domain.ResolveHTTPRequestVars(lib, collection.Environment, stack)
 	if collection.Environment != "" || stack != nil {
 		if _, err = domain.NormalizeStackEnvironment(envName, lib.Names); err != nil {
-			return request, err
+			return lib, envName, vars, err
 		}
+	}
+	return lib, envName, vars, nil
+}
+
+func (m *Manager) SendHTTPRequest(ctx context.Context, request domain.HTTPRequest) (domain.HTTPRequest, error) {
+	lib, envName, vars, err := m.resolveHTTPRequestEnv(ctx, request)
+	if err != nil {
+		return request, err
 	}
 	method, err := domain.NormalizeHTTPMethod(request.Method)
 	if err != nil {

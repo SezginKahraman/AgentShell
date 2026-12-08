@@ -436,6 +436,9 @@ type HTTPResult struct {
 // command, or an individual historical Run. Native HTTP checks declare an
 // explicit local or remote network scope. Command checks reference an existing
 // task launcher so shell scripts keep the normal process and log lifecycle.
+// HTTPRequestID bir HTTP check'i kayıtlı bir HTTPRequest'e bağlar: istek her
+// çalıştırmada o isteğin güncel hâlinden kurulur, http_url/http_method boş kalabilir.
+// Assertions yanıt gövdesindeki JSON alanlarına beklenti koyar.
 type CheckDefinition struct {
 	ID             string            `json:"id"`
 	OwnerType      string            `json:"owner_type"`
@@ -452,6 +455,8 @@ type CheckDefinition struct {
 	HTTPBody       string            `json:"http_body,omitempty"`
 	ExpectedStatus []int             `json:"expected_status,omitempty"`
 	BodyContains   string            `json:"body_contains,omitempty"`
+	HTTPRequestID  string            `json:"http_request_id,omitempty"`
+	Assertions     []CheckAssertion  `json:"assertions,omitempty"`
 	TimeoutMS      int               `json:"timeout_ms,omitempty"`
 	Trigger        string            `json:"trigger"`
 	Tags           []string          `json:"tags,omitempty"`

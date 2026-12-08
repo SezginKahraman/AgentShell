@@ -261,3 +261,87 @@ func TestStackAfterReadyCheckRunsAfterSuccessfulOrchestration(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+func TestLinkedCheckWithAssertionsRoundTripsAndRuns(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"hotels":[{"final_rate":99}],"state":"ok"}`))
+	}))
+	defer upstream.Close()
+	srv, _ := testServer(t)
+	client := srv.Client()
+	if status := request(t, client, http.MethodPut, srv.URL+"/api/environments", map[string]any{
+		"names": []string{"local"}, "keys": []string{"API_URL"},
+		"values": map[string]map[string]string{"API_URL": {"local": upstream.URL}},
+	}, nil); status != http.StatusOK {
+		t.Fatalf("env status=%d", status)
+	}
+	var command map[string]any
+	if status := request(t, client, http.MethodPost, srv.URL+"/api/commands", map[string]any{"name": "API", "command": "true", "cwd": t.TempDir(), "kind": "task", "concurrency_policy": "allow"}, &command); status != http.StatusCreated {
+		t.Fatalf("command status=%d", status)
+	}
+	var stack map[string]any
+	if status := request(t, client, http.MethodPost, srv.URL+"/api/stacks", map[string]any{"name": "API stack", "environment": "local", "members": []map[string]any{{"command_id": command["id"]}}}, &stack); status != http.StatusCreated {
+		t.Fatalf("stack status=%d", status)
+	}
+	var collection map[string]any
+	if status := request(t, client, http.MethodPost, srv.URL+"/api/http-collections", map[string]any{"name": "Search", "stack_id": stack["id"]}, &collection); status != http.StatusCreated {
+		t.Fatalf("collection status=%d", status)
+	}
+	var saved map[string]any
+	if status := request(t, client, http.MethodPost, srv.URL+"/api/http-requests", map[string]any{"collection_id": collection["id"], "name": "Search", "method": "GET", "url": "{{API_URL}}/search"}, &saved); status != http.StatusCreated {
+		t.Fatalf("request status=%d", status)
+	}
+	base := map[string]any{"owner_type": "stack", "owner_id": stack["id"], "name": "Search works", "kind": "http", "trigger": "after_ready"}
+	with := func(extra map[string]any) map[string]any {
+		out := map[string]any{}
+		for key, value := range base {
+			out[key] = value
+		}
+		for key, value := range extra {
+			out[key] = value
+		}
+		return out
+	}
+	var failure map[string]any
+	for name, body := range map[string]map[string]any{
+		"unknown request": with(map[string]any{"http_request_id": "missing"}),
+		"bad op":          with(map[string]any{"http_request_id": saved["id"], "assertions": []map[string]any{{"path": "a", "op": "matches"}}}),
+		"bad path":        with(map[string]any{"http_request_id": saved["id"], "assertions": []map[string]any{{"path": "a[", "op": "exists"}}}),
+		"no url, no link": with(map[string]any{}),
+	} {
+		if status := request(t, client, http.MethodPost, srv.URL+"/api/checks", body, &failure); status != http.StatusBadRequest {
+			t.Fatalf("%s: status=%d body=%v", name, status, failure)
+		}
+	}
+	var check domain.CheckDefinition
+	if status := request(t, client, http.MethodPost, srv.URL+"/api/checks", with(map[string]any{
+		"http_request_id": saved["id"], "expected_status": []int{200},
+		"assertions": []map[string]any{{"path": "hotels[0].final_rate", "op": "not_empty"}, {"path": "state", "op": "equals", "value": "ok"}},
+	}), &check); status != http.StatusCreated {
+		t.Fatalf("create linked check status=%d body=%+v", status, check)
+	}
+	if check.HTTPRequestID != saved["id"] || len(check.Assertions) != 2 || check.HTTPURL != "" || check.HTTPMethod != "" {
+		t.Fatalf("linked check definition=%+v", check)
+	}
+	var views []checkView
+	if status := request(t, client, http.MethodGet, srv.URL+"/api/checks", nil, &views); status != http.StatusOK || len(views) != 1 || views[0].HTTPRequestID != saved["id"] || len(views[0].Assertions) != 2 {
+		t.Fatalf("list status=%d views=%+v", status, views)
+	}
+	var run domain.Run
+	if status := request(t, client, http.MethodPost, srv.URL+"/api/checks/"+check.ID+"/run", map[string]any{}, &run); status != http.StatusCreated {
+		t.Fatalf("run status=%d body=%+v", status, run)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for run.Active() && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+		request(t, client, http.MethodGet, srv.URL+"/api/runs/"+run.ID, nil, &run)
+	}
+	if run.Status != domain.RunCompleted {
+		t.Fatalf("linked check Run=%+v", run)
+	}
+	var updated domain.CheckDefinition
+	if status := request(t, client, http.MethodPut, srv.URL+"/api/checks/"+check.ID, map[string]any{"assertions": []map[string]any{}}, &updated); status != http.StatusOK || len(updated.Assertions) != 0 || updated.HTTPRequestID != saved["id"] {
+		t.Fatalf("clear assertions status=%d check=%+v", status, updated)
+	}
+}

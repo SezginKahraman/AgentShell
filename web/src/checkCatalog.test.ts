@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
-import { checkOwnerLabel, checkTargetText, filterChecks } from './checkCatalog'
-import type { CheckDefinition, Run, SavedCommand, Stack } from './types'
+import { checkMethod, checkOwnerLabel, checkTargetText, filterChecks, flattenHTTPRequests } from './checkCatalog'
+import type { CheckDefinition, HTTPRequest, Run, SavedCommand, Stack } from './types'
 
 const checks: CheckDefinition[] = [
   { id: 'check-health', owner_type: 'stack', owner_id: 'stack-internal', name: 'API health', description: 'Verify the stack API', kind: 'http', http_method: 'GET', http_url: 'http://127.0.0.1:8080/health', http_scope: 'local', tags: ['smoke'] },
@@ -43,5 +43,17 @@ describe('check catalog labels', () => {
     expect(checkTargetText(checks[0], commands)).toBe('GET http://127.0.0.1:8080/health')
     expect(checkTargetText(checks[2], commands)).toBe('Backend Tests · go test ./...')
     expect(checkTargetText({ ...checks[2], command_id: 'gone' }, commands)).toBe('Missing task launcher')
+  })
+
+  test('shows the linked request name and URL template for a linked check', () => {
+    const linked: CheckDefinition = { id: 'check-linked', owner_type: 'stack', owner_id: 'stack-internal', name: 'Search works', kind: 'http', http_request_id: 'req-1' }
+    const requests: HTTPRequest[] = [{ id: 'req-1', collection_id: 'col', name: 'Trivago search', method: 'POST', url: '{{API_URL}}/trivago/search' }]
+    expect(checkTargetText(linked, commands, requests)).toBe('POST Trivago search · {{API_URL}}/trivago/search')
+    expect(checkTargetText(linked, commands, [])).toBe('Missing HTTP request')
+    expect(checkTargetText(linked, commands)).toBe('Linked HTTP request')
+    expect(checkMethod(linked, requests)).toBe('POST')
+    expect(checkMethod(linked)).toBe('GET')
+    expect(filterChecks([linked], { query: 'trivago' }, { stacks, commands, runs, httpRequests: requests }).map(check => check.id)).toEqual(['check-linked'])
+    expect(flattenHTTPRequests([{ id: 'col', name: 'API', requests }])).toEqual(requests)
   })
 })

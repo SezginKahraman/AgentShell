@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Boxes, Briefcase, Maximize2, Minimize2, X, ChevronDown, ChevronsDownUp, ChevronsUpDown, Copy, CopyPlus, Download, Folder, FolderInput, FolderPlus, Globe2, Pencil, Upload, GripVertical, Loader2, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Play, Plus, Save, SquareTerminal, Trash2 } from 'lucide-react'
+import { Boxes, Briefcase, Maximize2, Minimize2, X, ChevronDown, ChevronsDownUp, ChevronsUpDown, Copy, CopyPlus, Download, Folder, FolderInput, FolderPlus, Globe2, Pencil, Upload, GripVertical, Loader2, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Play, Plus, Save, SquareTerminal, TestTube2, Trash2 } from 'lucide-react'
 import type { AgentShellApi } from './api/client'
 import { EnvPicker, setLibraryValue } from './environments'
 import { button, buttonPrimary, buttonSmall, cn, iconButton, iconButtonGhost } from './ui'
@@ -46,6 +46,7 @@ import { beautifyHTTPBody, formatHTTPBody } from './httpBeautify'
 import { curlCanCollapse, curlFromHTTPRequest, curlPreviewLine } from './httpCurl'
 import { collectionDeletePrompt, confirmedHTTPCollectionDelete, requestDeleteWarning } from './httpDeleteConfirm'
 import { addBodyTemplate, applyCurlToDraft, curlFromDraft, draftFromRequest, isDraftDirty, MAX_BODY_TEMPLATES, newBodyTemplateID, removeBodyTemplate, renameBodyTemplate, switchBodyTemplate, type HTTPRequestDraft } from './httpDraft'
+import { SaveAsTestDialog } from './saveAsTest'
 import { HeaderEditor } from './httpHeaderEditor'
 import { httpCollectionVars, interpolateTemplate, maskSecretVars } from './httpInterpolate'
 import { downloadHTTPCollection } from './httpCollectionTransfer'
@@ -355,13 +356,14 @@ export function HTTPResponsePane({ result, sending, pendingLabel, testId, empty,
   </>, document.body)
 }
 
-export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openStack, projects, workspaceID }: {
+export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openStack, openTests, projects, workspaceID }: {
   data: Snapshot
   api: AgentShellApi
   busy: string
   accepting: boolean
   refresh: () => Promise<void>
   openStack: (stack: Stack) => void
+  openTests: () => void
   projects?: Project[]
   workspaceID?: string
 }) {
@@ -377,6 +379,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
   // Klasörler varsayılan olarak kapalı; yalnız açılanlar burada tutulur.
   const [openFolders, setOpenFolders] = useState<Record<string, boolean>>({})
   const [folderDraft, setFolderDraft] = useState<{ id?: string; name: string; parentID?: string } | null>(null)
+  const [testDialogOpen, setTestDialogOpen] = useState(false)
   const [editorTab, setEditorTab] = useState<'headers' | 'body' | 'scripts' | 'settings'>('body')
   const [scriptsOpen, setScriptsOpen] = useState({ pre: true, post: true })
   const [library, setLibrary] = useState<EnvironmentLibrary>({ names: ['local', 'prod', 'stage', 'test'], keys: [], values: {} })
@@ -1269,6 +1272,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
             <input className="m-0 min-w-0 flex-1 truncate rounded-md border border-transparent bg-transparent px-1.5 py-1 !text-[15px] !leading-[1.3] font-semibold text-strong ![outline:0] hover:border-line-strong focus:border-line-strong" aria-label="Request name" data-testid="http-request-name" value={draft.name} onChange={event => setDraft(current => ({ ...current, name: event.target.value }))} onBlur={() => { void saveRequestName() }} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur() } }} />
             <div className="flex shrink-0 items-center gap-1.5">
               <span className={cn('mr-1.5 inline-flex items-center gap-1.5 text-[12px] whitespace-nowrap', saving ? 'text-muted' : dirty ? 'text-amber-text' : 'text-faint')}><i className={cn('size-[7px] rounded-full', saving ? 'bg-muted' : dirty ? 'bg-amber' : 'bg-green')} aria-hidden="true" /><span data-testid="http-save-state">{saveLabel}</span></span>
+              <button type="button" className={btnSmall} data-testid="save-as-test" title="Turn this request into a saved test" onClick={() => setTestDialogOpen(true)}><TestTube2 /> Save as test</button>
               <button type="button" className={cn(btnSmall, importOpen && buttonPrimary)} data-testid="import-curl" aria-pressed={importOpen} title={importOpen ? 'Hide curl' : 'Edit as curl or import a curl command'} onClick={() => setImportOpen(open => !open)}><SquareTerminal /> curl</button>
               <button type="button" className={cn(iconButtonGhost, 'hover:bg-red-soft hover:text-red-text')} data-testid="delete-http-request" aria-label="Delete request" title="Delete request" onClick={removeRequest}><Trash2 /></button>
             </div>
@@ -1366,6 +1370,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
       </div>
     </div>}
     {drag && <div className="pointer-events-none fixed top-0 left-0 z-40 max-w-[240px] translate-x-[14px] translate-y-4 overflow-hidden rounded-lg border border-line-strong bg-surface px-3 py-2 text-[13px] text-ellipsis whitespace-nowrap shadow-[0_10px_28px_rgba(0,0,0,.18)]" style={{ left: drag.x, top: drag.y }}>{drag.title}</div>}
+    {testDialogOpen && request && <SaveAsTestDialog request={request} collection={collection} stacks={data.stacks} dirty={dirty} api={api} refresh={refresh} close={() => setTestDialogOpen(false)} openTests={openTests} />}
     {folderDraft && <>
       <button type="button" className="modal-scrim fixed inset-0 z-[49] border-0 bg-overlay-strong" aria-label="Cancel folder" onClick={() => setFolderDraft(null)} />
       <form className="fixed top-1/2 left-1/2 z-50 max-h-[86vh] w-[min(540px,calc(100vw-28px))] -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-[10px] border border-line-strong bg-raised p-[25px] shadow-[0_24px_80px_var(--shadow-color-strong)]" role="dialog" aria-modal="true" aria-labelledby="http-folder-title" data-testid="http-folder-dialog" onSubmit={event => { event.preventDefault(); void saveFolderDraft() }}>

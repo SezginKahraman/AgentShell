@@ -250,6 +250,8 @@ func defaultCheck(check *domain.CheckDefinition) {
 	check.HTTPMethod = strings.ToUpper(strings.TrimSpace(check.HTTPMethod))
 	check.HTTPURL = strings.TrimSpace(check.HTTPURL)
 	check.HTTPScope = strings.ToLower(strings.TrimSpace(check.HTTPScope))
+	check.HTTPRequestID = strings.TrimSpace(check.HTTPRequestID)
+	check.Assertions = domain.NormalizeCheckAssertions(check.Assertions)
 	check.Trigger = strings.ToLower(strings.TrimSpace(check.Trigger))
 	if check.Trigger == "" {
 		check.Trigger = "manual"
@@ -328,16 +330,30 @@ func (s *Server) validateCheck(ctx context.Context, check *domain.CheckDefinitio
 		check.HTTPMethod, check.HTTPURL, check.HTTPScope, check.HTTPBody, check.BodyContains = "", "", "", "", ""
 		check.HTTPHeaders = nil
 		check.ExpectedStatus = nil
+		check.HTTPRequestID, check.Assertions = "", nil
 	case "http":
 		if check.TimeoutMS > 120000 {
 			return errors.New("HTTP check timeout_ms must not exceed 120000")
 		}
 		check.CommandID = ""
-		if !slices.Contains([]string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions}, check.HTTPMethod) {
-			return errors.New("invalid http_method")
-		}
-		if err := validateHTTPURLScope(check.HTTPURL, check.HTTPScope); err != nil {
+		if err := domain.ValidateCheckAssertions(check.Assertions); err != nil {
 			return err
+		}
+		if check.HTTPRequestID != "" {
+			// Bağlı check isteği çalışma anında kayıtlı HTTP isteğinden kurar;
+			// tanımda tutulan URL/yöntem/başlık/gövde belirsizlik yaratmasın diye temizlenir.
+			if _, err := s.store.HTTPRequest(ctx, check.HTTPRequestID); err != nil {
+				return fmt.Errorf("http_request_id: %w", err)
+			}
+			check.HTTPMethod, check.HTTPURL, check.HTTPScope, check.HTTPBody = "", "", "", ""
+			check.HTTPHeaders = nil
+		} else {
+			if !slices.Contains([]string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions}, check.HTTPMethod) {
+				return errors.New("invalid http_method")
+			}
+			if err := validateHTTPURLScope(check.HTTPURL, check.HTTPScope); err != nil {
+				return err
+			}
 		}
 		for _, status := range check.ExpectedStatus {
 			if status < 100 || status > 599 {
@@ -391,23 +407,25 @@ func validateHTTPURLScope(raw, scope string) error {
 func stringPointer(value string) *string { return &value }
 
 type checkPatch struct {
-	OwnerType      *string            `json:"owner_type"`
-	OwnerID        *string            `json:"owner_id"`
-	Name           *string            `json:"name"`
-	Description    *string            `json:"description"`
-	Kind           *string            `json:"kind"`
-	CommandID      *string            `json:"command_id"`
-	HTTPMethod     *string            `json:"http_method"`
-	HTTPURL        *string            `json:"http_url"`
-	HTTPScope      *string            `json:"http_scope"`
-	HTTPHeaders    *map[string]string `json:"http_headers"`
-	HTTPBody       *string            `json:"http_body"`
-	ExpectedStatus *[]int             `json:"expected_status"`
-	BodyContains   *string            `json:"body_contains"`
-	TimeoutMS      *int               `json:"timeout_ms"`
-	Trigger        *string            `json:"trigger"`
-	Tags           *[]string          `json:"tags"`
-	VisibleIn      *[]string          `json:"visible_in,omitempty"`
+	OwnerType      *string                  `json:"owner_type"`
+	OwnerID        *string                  `json:"owner_id"`
+	Name           *string                  `json:"name"`
+	Description    *string                  `json:"description"`
+	Kind           *string                  `json:"kind"`
+	CommandID      *string                  `json:"command_id"`
+	HTTPMethod     *string                  `json:"http_method"`
+	HTTPURL        *string                  `json:"http_url"`
+	HTTPScope      *string                  `json:"http_scope"`
+	HTTPHeaders    *map[string]string       `json:"http_headers"`
+	HTTPBody       *string                  `json:"http_body"`
+	ExpectedStatus *[]int                   `json:"expected_status"`
+	BodyContains   *string                  `json:"body_contains"`
+	HTTPRequestID  *string                  `json:"http_request_id"`
+	Assertions     *[]domain.CheckAssertion `json:"assertions"`
+	TimeoutMS      *int                     `json:"timeout_ms"`
+	Trigger        *string                  `json:"trigger"`
+	Tags           *[]string                `json:"tags"`
+	VisibleIn      *[]string                `json:"visible_in,omitempty"`
 }
 
 func (patch checkPatch) apply(check *domain.CheckDefinition) {
@@ -449,6 +467,12 @@ func (patch checkPatch) apply(check *domain.CheckDefinition) {
 	}
 	if patch.BodyContains != nil {
 		check.BodyContains = *patch.BodyContains
+	}
+	if patch.HTTPRequestID != nil {
+		check.HTTPRequestID = *patch.HTTPRequestID
+	}
+	if patch.Assertions != nil {
+		check.Assertions = *patch.Assertions
 	}
 	if patch.TimeoutMS != nil {
 		check.TimeoutMS = *patch.TimeoutMS

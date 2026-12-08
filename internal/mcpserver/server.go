@@ -499,7 +499,7 @@ func registerCatalogTools(server *mcp.Server, client *daemonClient) {
 			return client.do(ctx, http.MethodGet, "/api/checks", query, nil)
 		})
 
-	addTool(server, "save_check", "Save check or test", toolIntent+"Attach a verification to a stack, saved command, or Run without executing it. Native HTTP defaults to http_scope=local; set http_scope=remote explicitly for a remote test environment. For bash or .sh tests, first save a managed kind=task launcher and reference its ID with kind=command. Never put secrets in an HTTP URL, headers, body, assertions, or metadata.", mutating("Save check or test", false, false), SaveCheckInput.validate,
+	addTool(server, "save_check", "Save check or test", toolIntent+"Attach a verification to a stack, saved command, or Run without executing it. Native HTTP defaults to http_scope=local; set http_scope=remote explicitly for a remote test environment. For bash or .sh tests, first save a managed kind=task launcher and reference its ID with kind=command. To turn a saved HTTP collection request into a test, pass http_request_id (the request is sent as it is at run time, {{KEY}} resolved, no pre/post scripts) and optionally assertions on JSON response fields such as hotels[0].final_rate not_empty. Never put secrets in an HTTP URL, headers, body, assertions, or metadata.", mutating("Save check or test", false, false), SaveCheckInput.validate,
 		func(ctx context.Context, input SaveCheckInput) (map[string]any, error) {
 			payload, err := objectPayload(input)
 			if err != nil {

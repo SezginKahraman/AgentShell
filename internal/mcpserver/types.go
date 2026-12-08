@@ -1183,6 +1183,21 @@ func (in ListChecksInput) validate() error {
 	return nil
 }
 
+// CheckAssertion HTTP yanıt gövdesindeki bir JSON alanına konan beklentidir.
+type CheckAssertion struct {
+	Path  string `json:"path" jsonschema:"Dot and bracket path into the JSON response body, for example hotels[0].final_rate or data.slug; no wildcards"`
+	Op    string `json:"op" jsonschema:"exists (path present, null counts), not_empty (not null, empty string, empty array or empty object), equals (value text equals Value) or contains (value text contains Value)"`
+	Value string `json:"value,omitempty" jsonschema:"Expected text for equals and contains; strings compare raw, other JSON values by their canonical text"`
+}
+
+func checkAssertionList(in []CheckAssertion) []domain.CheckAssertion {
+	out := make([]domain.CheckAssertion, len(in))
+	for i, item := range in {
+		out[i] = domain.CheckAssertion{Path: item.Path, Op: item.Op, Value: item.Value}
+	}
+	return domain.NormalizeCheckAssertions(out)
+}
+
 type SaveCheckInput struct {
 	OwnerType      string            `json:"owner_type" jsonschema:"Owner type: stack, command, or run"`
 	OwnerID        string            `json:"owner_id" jsonschema:"Identifier of the owning stack, saved command, or Run"`
@@ -1197,6 +1212,8 @@ type SaveCheckInput struct {
 	HTTPBody       string            `json:"http_body,omitempty" jsonschema:"Optional non-sensitive request body"`
 	ExpectedStatus []int             `json:"expected_status,omitempty" jsonschema:"Accepted HTTP status codes; omitted means any 2xx"`
 	BodyContains   string            `json:"body_contains,omitempty" jsonschema:"Optional literal response substring assertion"`
+	HTTPRequestID  string            `json:"http_request_id,omitempty" jsonschema:"Optional saved HTTP request identifier (see list_http_collections). The check then sends that request as it is at run time, with {{KEY}} resolved like run_http_request but without its pre/post scripts and without touching its last_result; http_url, http_method, http_scope, http_headers and http_body are ignored. Scope is derived from the resolved host (loopback is local, otherwise remote)"`
+	Assertions     []CheckAssertion  `json:"assertions,omitempty" jsonschema:"Optional JSON field assertions on the response body (at most 20), evaluated after the status and body_contains checks; each result is logged line by line in the Run"`
 	TimeoutMS      int               `json:"timeout_ms,omitempty" jsonschema:"Execution timeout; HTTP allows 100..120000 ms (default 10000), command allows up to 1800000 ms (default 300000)"`
 	Trigger        string            `json:"trigger,omitempty" jsonschema:"manual or stack-only after_ready; defaults to manual"`
 	Tags           []string          `json:"tags,omitempty" jsonschema:"Searchable check labels"`
@@ -1243,8 +1260,11 @@ func (in SaveCheckInput) validate() error {
 		if in.TimeoutMS > 120000 {
 			return fmt.Errorf("HTTP timeout_ms must not exceed 120000")
 		}
-		if strings.TrimSpace(in.HTTPURL) == "" {
-			return fmt.Errorf("http_url is required for HTTP checks")
+		if strings.TrimSpace(in.HTTPURL) == "" && strings.TrimSpace(in.HTTPRequestID) == "" {
+			return fmt.Errorf("http_url is required for HTTP checks unless http_request_id links a saved request")
+		}
+		if err := domain.ValidateCheckAssertions(checkAssertionList(in.Assertions)); err != nil {
+			return err
 		}
 		if in.CommandID != "" {
 			return fmt.Errorf("HTTP checks cannot define command_id")
@@ -1279,6 +1299,8 @@ type UpdateCheckInput struct {
 	HTTPBody       *string            `json:"http_body,omitempty" jsonschema:"Non-sensitive request body"`
 	ExpectedStatus *[]int             `json:"expected_status,omitempty" jsonschema:"Accepted status codes; empty means any 2xx"`
 	BodyContains   *string            `json:"body_contains,omitempty" jsonschema:"Literal response substring assertion"`
+	HTTPRequestID  *string            `json:"http_request_id,omitempty" jsonschema:"Saved HTTP request identifier to run as it is at run time; empty string unlinks"`
+	Assertions     *[]CheckAssertion  `json:"assertions,omitempty" jsonschema:"Replacement JSON field assertions (at most 20); empty list clears them"`
 	TimeoutMS      *int               `json:"timeout_ms,omitempty" jsonschema:"Timeout from 100 through 1800000 milliseconds; HTTP is limited to 120000"`
 	Trigger        *string            `json:"trigger,omitempty" jsonschema:"manual or stack-only after_ready"`
 	Tags           *[]string          `json:"tags,omitempty" jsonschema:"Replacement tags"`
@@ -1316,6 +1338,11 @@ func (in UpdateCheckInput) validate() error {
 	}
 	if in.HTTPScope != nil {
 		if err := oneOf("http_scope", *in.HTTPScope, "local", "remote"); err != nil {
+			return err
+		}
+	}
+	if in.Assertions != nil {
+		if err := domain.ValidateCheckAssertions(checkAssertionList(*in.Assertions)); err != nil {
 			return err
 		}
 	}
