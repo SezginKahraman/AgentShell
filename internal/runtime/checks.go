@@ -18,7 +18,10 @@ import (
 	"github.com/agentshell/agentshell/internal/store"
 )
 
-const maxHTTPCheckBody = 256 << 10
+const (
+	maxHTTPCheckBody          = 256 << 10
+	maxHTTPCheckAssertionBody = 2 << 20
+)
 
 // RunCheck executes a durable check. Command-backed checks reuse a saved task
 // launcher, including its transient parameter schema. Native HTTP checks use
@@ -293,19 +296,29 @@ func (m *Manager) executeHTTPCheck(run domain.Run, check domain.CheckDefinition,
 		response, err = client.Do(request)
 		if err == nil {
 			defer response.Body.Close()
-			body, readErr := io.ReadAll(io.LimitReader(response.Body, maxHTTPCheckBody+1))
+			// Beklentisi olan check büyük JSON yanıtlarda da çalışsın diye 2 MiB'a kadar okur;
+			// beklentisizler eski 256 KiB sınırını korur. Log'a her durumda en çok 256 KiB yazılır.
+			limit := maxHTTPCheckBody
+			if len(check.Assertions) > 0 {
+				limit = maxHTTPCheckAssertionBody
+			}
+			body, readErr := io.ReadAll(io.LimitReader(response.Body, int64(limit)+1))
 			if readErr != nil {
 				err = readErr
 			} else {
-				truncated := len(body) > maxHTTPCheckBody
+				truncated := len(body) > limit
 				if truncated {
-					body = body[:maxHTTPCheckBody]
+					body = body[:limit]
+				}
+				logged := body
+				if len(logged) > maxHTTPCheckBody {
+					logged = logged[:maxHTTPCheckBody]
 				}
 				stdout += fmt.Sprintf("< %s (%s)\n", response.Status, time.Since(start).Round(time.Millisecond))
-				if len(body) > 0 {
-					stdout += string(body) + "\n"
+				if len(logged) > 0 {
+					stdout += string(logged) + "\n"
 				}
-				if truncated {
+				if truncated || len(logged) < len(body) {
 					stdout += "[response body truncated]\n"
 				}
 				if !expectedHTTPStatus(check.ExpectedStatus, response.StatusCode) {

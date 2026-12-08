@@ -212,6 +212,34 @@ func TestHTTPCheckAssertionsWorkWithoutLink(t *testing.T) {
 	}
 }
 
+func TestHTTPCheckAssertionsReadBodiesLargerThan256KiB(t *testing.T) {
+	// 300 KiB'lık dolgudan sonra gelen alan, eski 256 KiB sınırında kesilirdi.
+	large := `{"pad":"` + strings.Repeat("a", 300<<10) + `","state":"ok"}`
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, large)
+	}))
+	defer upstream.Close()
+	f := newLinkedCheckFixture(t, upstream.URL, nil)
+	f.check.HTTPRequestID = ""
+	f.check.HTTPMethod, f.check.HTTPURL, f.check.HTTPScope = "GET", upstream.URL+"/big", "local"
+	f.check.Assertions = []domain.CheckAssertion{{Path: "state", Op: "equals", Value: "ok"}}
+	run, logs := f.run(t)
+	if run.Status != domain.RunCompleted || !strings.Contains(logs, "✓ state equals ok") {
+		t.Fatalf("assertions must see the whole body: status=%s reason=%q", run.Status, run.StopReason)
+	}
+	if !strings.Contains(logs, "[response body truncated]") || len(logs) > maxHTTPCheckBody+4096 {
+		t.Fatalf("the log must stay capped at 256 KiB, got %d bytes", len(logs))
+	}
+
+	// Beklentisiz check eski sınırı korur: sondaki metin okunmaz.
+	f.check.Assertions = nil
+	f.check.BodyContains = `"state":"ok"`
+	run, _ = f.run(t)
+	if run.Status != domain.RunFailed || !strings.Contains(run.StopReason, "did not contain") {
+		t.Fatalf("a check without assertions keeps the 256 KiB limit: status=%s reason=%q", run.Status, run.StopReason)
+	}
+}
+
 func TestScopeForHost(t *testing.T) {
 	for host, want := range map[string]string{"localhost": "local", "LOCALHOST.": "local", "127.0.0.1": "local", "::1": "local", "10.0.0.5": "remote", "api.example.com": "remote"} {
 		if got := scopeForHost(host); got != want {
