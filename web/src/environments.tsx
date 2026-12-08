@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Braces, Check, ChevronDown, Download, Eye, EyeOff, Plus, Trash2, Upload } from 'lucide-react'
 import type { AgentShellApi } from './api/client'
-import { downloadEnvironmentLibrary, environmentLibraryJSON, parseEnvironmentLibraryImport } from './environmentTransfer'
+import { downloadEnvironmentLibrary, downloadPostmanEnvironment, environmentLibraryJSON, isPostmanEnvironment, parseEnvironmentLibraryImport } from './environmentTransfer'
 import type { EnvironmentLibrary, Stack } from './types'
 import { button, buttonPrimary, buttonSmall, cn, iconButton, iconButtonDangerSubtle } from './ui'
 
@@ -261,11 +261,31 @@ export function EnvironmentsPanel({ api }: { api: AgentShellApi }) {
     setExportOpen(false)
   }
 
+  // Postman'e tek profil gider: seçili kolon, secret'lar "secret" tipinde.
+  const exportPostman = async (revealSecrets: boolean) => {
+    setError('')
+    try {
+      downloadPostmanEnvironment(await api.exportPostmanEnvironment(selectedName, revealSecrets))
+      setExportOpen(false)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to export Postman environment')
+    }
+  }
+
   const importLibrary = async (file?: File) => {
     if (!file) return
     setError('')
     try {
-      const next = parseEnvironmentLibraryImport(JSON.parse(await file.text()) as unknown)
+      const raw = JSON.parse(await file.text()) as unknown
+      if (isPostmanEnvironment(raw)) {
+        // Postman environment'ı kütüphanenin üstüne yazmaz; adındaki kolona birleşir.
+        const next = await api.importPostmanEnvironment(raw)
+        setLibrary(next)
+        setSelectedName(String((raw as { name: string }).name).trim().toLowerCase())
+        if (next.warnings?.length) setError(next.warnings.join(' '))
+        return
+      }
+      const next = parseEnvironmentLibraryImport(raw)
       if (!window.confirm('Replace the environment library with this file? Cells written as *** keep their current secret values.')) return
       await persist(next)
     } catch (err) {
@@ -301,7 +321,7 @@ export function EnvironmentsPanel({ api }: { api: AgentShellApi }) {
       </div>
     </header>
     {error && <p className="px-4 pb-2.5 text-[11px] text-red">{error}</p>}
-    {exportOpen && <><button type="button" className="fixed inset-0 z-[49] border-0 bg-overlay-strong" aria-label="Cancel export" onClick={() => setExportOpen(false)} /><section className="fixed top-1/2 left-1/2 z-50 max-h-[86vh] w-[min(470px,calc(100vw-28px))] max-w-[440px] -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-[10px] border border-line-strong bg-raised p-[25px] shadow-float" role="dialog" aria-modal="true" aria-labelledby="env-export-title" data-testid="env-export-dialog"><h2 id="env-export-title" className="mt-[18px] mb-2 text-[18px]">Export environments</h2><p className="m-0 text-[13px] leading-normal text-muted">The file contains every profile. Hide secrets writes <code>***</code> for secret cells. Show secrets writes the stored values.</p><footer className="mt-[22px] flex flex-wrap justify-end gap-2"><button type="button" className={button} onClick={() => setExportOpen(false)}>Cancel</button><button type="button" className={button} data-testid="env-export-hide" onClick={() => exportLibrary(false)}>Hide secrets</button><button type="button" className={primaryButton} data-testid="env-export-show" onClick={() => exportLibrary(true)}>Show secrets</button></footer></section></>}
+    {exportOpen && <><button type="button" className="fixed inset-0 z-[49] border-0 bg-overlay-strong" aria-label="Cancel export" onClick={() => setExportOpen(false)} /><section className="fixed top-1/2 left-1/2 z-50 max-h-[86vh] w-[min(470px,calc(100vw-28px))] max-w-[440px] -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-[10px] border border-line-strong bg-raised p-[25px] shadow-float" role="dialog" aria-modal="true" aria-labelledby="env-export-title" data-testid="env-export-dialog"><h2 id="env-export-title" className="mt-[18px] mb-2 text-[18px]">Export environments</h2><p className="m-0 text-[13px] leading-normal text-muted">The file contains every profile. Hide secrets writes <code>***</code> for secret cells. Show secrets writes the stored values.</p><footer className="mt-[22px] flex flex-wrap justify-end gap-2"><button type="button" className={button} onClick={() => setExportOpen(false)}>Cancel</button><button type="button" className={button} data-testid="env-export-hide" onClick={() => exportLibrary(false)}>Hide secrets</button><button type="button" className={primaryButton} data-testid="env-export-show" onClick={() => exportLibrary(true)}>Show secrets</button></footer><h3 className="mt-6 mb-2 text-[15px]">Postman environment · {selectedName}</h3><p className="m-0 text-[13px] leading-normal text-muted">Only the <strong>{selectedName}</strong> profile, as a file Postman imports. Secret keys are typed <code>secret</code>; Hide secrets leaves their values empty.</p><footer className="mt-4 flex flex-wrap justify-end gap-2"><button type="button" className={button} data-testid="env-export-postman-hide" onClick={() => { void exportPostman(false) }}>Postman · hide secrets</button><button type="button" className={primaryButton} data-testid="env-export-postman-show" onClick={() => { void exportPostman(true) }}>Postman · show secrets</button></footer></section></>}
     <div className="grid gap-0 px-4 pb-4" data-testid="environments-table">
       {jsonView ? <textarea className="min-h-[280px] w-full resize-y rounded-[10px] border border-line bg-inset p-3 font-mono text-[12px] leading-[1.45] text-strong" data-testid="env-json-view" aria-label="Environment library JSON" readOnly spellCheck={false} value={environmentLibraryJSON(library)} /> : null}
       {!jsonView && <>

@@ -131,6 +131,10 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 			s.importEnvironment(w, r)
 			return
 		}
+		if len(parts) == 3 && parts[2] == "postman" {
+			s.exportPostmanEnvironment(w, r)
+			return
+		}
 		if len(parts) != 2 {
 			writeError(w, 404, "not found")
 			return

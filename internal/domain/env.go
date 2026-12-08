@@ -556,6 +556,7 @@ func ImportPostmanEnvironment(lib EnvironmentLibrary, raw []byte, column string)
 			Type    string `json:"type"`
 			Enabled *bool  `json:"enabled"`
 		} `json:"values"`
+		ExportedUsing string `json:"_postman_exported_using"`
 	}
 	if err := json.Unmarshal(bytes.TrimSpace(raw), &src); err != nil {
 		return EnvironmentLibrary{}, nil, fmt.Errorf("%w: %v", ErrInvalidEnvironment, err)
@@ -592,7 +593,8 @@ func ImportPostmanEnvironment(lib EnvironmentLibrary, raw []byte, column string)
 		if !stringListHas(keys, key) {
 			keys = append(keys, key)
 		}
-		if postmanValueIsSecret(item.Type, key) && !stringListHas(secretKeys, key) {
+		trustType := src.ExportedUsing == postmanExportedByAgentShell
+		if postmanValueIsSecret(item.Type, key, trustType) && !stringListHas(secretKeys, key) {
 			secretKeys = append(secretKeys, key)
 		}
 		row := values[key]
@@ -612,9 +614,13 @@ func ImportPostmanEnvironment(lib EnvironmentLibrary, raw []byte, column string)
 	return next, warnings, nil
 }
 
-func postmanValueIsSecret(kind, key string) bool {
+func postmanValueIsSecret(kind, key string, trustType bool) bool {
 	if strings.EqualFold(strings.TrimSpace(kind), "secret") {
 		return true
+	}
+	if trustType {
+		// AgentShell'in kendi dosyası: secret olmayanı adından tahmin etme.
+		return false
 	}
 	name := strings.ToLower(key)
 	return strings.Contains(name, "token") || strings.Contains(name, "key") || strings.Contains(name, "secret") || strings.Contains(name, "password")

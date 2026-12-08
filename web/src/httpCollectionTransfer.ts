@@ -46,6 +46,66 @@ export function exportHTTPCollectionDocument(collection: HTTPCollection): HTTPCo
   }
 }
 
+export const POSTMAN_COLLECTION_SCHEMA_V21 = 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json'
+
+type PostmanExportRequest = { method: string; header: { key: string; value: string }[]; body?: { mode: 'raw'; raw: string; options?: { raw: { language: string } } }; url: { raw: string } }
+
+// AgentShell'e özgü alanlar; Postman yok sayar, AgentShell geri alırken koleksiyonu birebir kurar.
+type AgentShellRequestExt = Pick<HTTPRequestDocument, 'timeout_ms' | 'pre_script' | 'post_script' | 'active_body_id' | 'body_templates'>
+
+export interface PostmanCollectionDocument {
+  info: { name: string; description?: string; schema: string }
+  item: { name: string; request: PostmanExportRequest; response: { name: string; originalRequest: PostmanExportRequest }[]; 'x-agentshell'?: AgentShellRequestExt }[]
+  'x-agentshell'?: { environment?: string }
+}
+
+function postmanRawLanguage(headers: Record<string, string> | undefined, body: string): string {
+  const contentType = Object.entries(headers ?? {}).find(([key]) => key.toLowerCase() === 'content-type')?.[1]
+  if (contentType !== undefined) {
+    const low = contentType.toLowerCase()
+    return low.includes('json') ? 'json' : low.includes('xml') ? 'xml' : 'text'
+  }
+  try { JSON.parse(body); return 'json' } catch { return '' }
+}
+
+function postmanExportRequest(request: HTTPRequestDocument, body: string): PostmanExportRequest {
+  const out: PostmanExportRequest = {
+    method: request.method ?? 'GET',
+    header: Object.keys(request.headers ?? {}).sort().map(key => ({ key, value: request.headers?.[key] ?? '' })),
+    url: { raw: request.url },
+  }
+  if (body) {
+    const language = postmanRawLanguage(request.headers, body)
+    out.body = { mode: 'raw', raw: body, ...(language ? { options: { raw: { language } } } : {}) }
+  }
+  return out
+}
+
+// exportPostmanCollectionDocument koleksiyonu Postman v2.1 olarak yazar; body template'ler example olur.
+export function exportPostmanCollectionDocument(collection: HTTPCollection): PostmanCollectionDocument {
+  const doc = exportHTTPCollectionDocument(collection)
+  return {
+    info: { name: doc.name, ...(doc.description ? { description: doc.description } : {}), schema: POSTMAN_COLLECTION_SCHEMA_V21 },
+    item: doc.requests.map(request => ({
+      name: request.name,
+      request: postmanExportRequest(request, request.body ?? ''),
+      response: (request.body_templates ?? []).map(template => ({ name: template.name, originalRequest: postmanExportRequest(request, template.body) })),
+      'x-agentshell': {
+        timeout_ms: request.timeout_ms,
+        pre_script: request.pre_script,
+        post_script: request.post_script,
+        active_body_id: request.active_body_id,
+        body_templates: request.body_templates,
+      },
+    })),
+    'x-agentshell': { environment: doc.environment },
+  }
+}
+
+export function postmanCollectionFileName(name: string): string {
+  return exportHTTPCollectionFileName(name).replace(/\.json$/, '.postman_collection.json')
+}
+
 export function exportHTTPCollectionFileName(name: string): string {
   const cleaned = name.trim().replace(/[/\\:]/g, '-').replace(/[\r\n]/g, ' ').trim()
   return cleaned ? `${cleaned}.json` : 'collection.json'
@@ -83,12 +143,12 @@ export function parseHTTPCollectionDocument(raw: unknown): HTTPCollectionDocumen
   throw new Error(`invalid http collection import: expected an AgentShell or Postman collection (got ${keys})`)
 }
 
-export function downloadHTTPCollection(doc: HTTPCollectionDocument) {
+export function downloadHTTPCollection(doc: PostmanCollectionDocument) {
   const blob = new Blob([JSON.stringify(doc, null, 2)], { type: 'application/json' })
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
-  link.download = exportHTTPCollectionFileName(doc.name)
+  link.download = postmanCollectionFileName(doc.info.name)
   link.click()
   URL.revokeObjectURL(url)
 }
@@ -103,13 +163,14 @@ function parsePostmanCollection(raw: Record<string, unknown>, name: string, desc
   if (!name) throw new Error('invalid http collection import: Postman collection name is required')
   const requests: HTTPRequestDocument[] = []
   walkPostmanItems(Array.isArray(raw.item) ? raw.item : [], [], raw.auth, requests)
-  return { name, description, requests }
+  const ext = raw['x-agentshell'] as { environment?: string } | undefined
+  return { name, description, ...(ext?.environment ? { environment: ext.environment } : {}), requests }
 }
 
 function walkPostmanItems(items: unknown[], path: string[], collectionAuth: unknown, out: HTTPRequestDocument[]) {
   for (const item of items) {
     if (!item || typeof item !== 'object') continue
-    const row = item as { name?: string; disabled?: boolean; request?: unknown; item?: unknown[] }
+    const row = item as { name?: string; disabled?: boolean; request?: unknown; item?: unknown[]; 'x-agentshell'?: AgentShellRequestExt }
     if (row.disabled) continue
     const name = row.name?.trim() ?? ''
     const next = name ? [...path, name] : path
@@ -118,6 +179,7 @@ function walkPostmanItems(items: unknown[], path: string[], collectionAuth: unkn
       continue
     }
     const request = postmanRequest(row.request, next.join(' / '), collectionAuth)
+    if (request && row['x-agentshell']) Object.assign(request, row['x-agentshell'])
     if (request) out.push(request)
   }
 }

@@ -1,5 +1,6 @@
 import type { CheckDefinition, CheckInput, Collection, CollectionInput, CommandSource, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPFolder, HTTPFolderInput, HTTPRequest, HTTPRequestInput, LogResponse, NeededStack, Project, ProjectInput, PromoteRunInput, PromoteRunResult, Run, RuntimeInfo, SavedCommand, ShutdownResult, Snapshot, Stack, StackInput, Summary, Listener } from '../types'
-import type { HTTPCollectionDocument } from '../httpCollectionTransfer'
+import type { PostmanCollectionDocument } from '../httpCollectionTransfer'
+import type { PostmanEnvironmentDocument } from '../environmentTransfer'
 
 export interface AgentShellApi {
   mode: 'live' | 'demo'
@@ -31,6 +32,8 @@ export interface AgentShellApi {
   deleteCollection(id: string): Promise<void>
   getEnvironments(): Promise<EnvironmentLibrary>
   updateEnvironments(library: EnvironmentLibrary): Promise<EnvironmentLibrary>
+  exportPostmanEnvironment(column: string, revealSecrets: boolean): Promise<PostmanEnvironmentDocument>
+  importPostmanEnvironment(document: unknown): Promise<EnvironmentLibrary & { warnings?: string[] }>
   createHTTPCollection(input: HTTPCollectionInput): Promise<HTTPCollection>
   updateHTTPCollection(id: string, input: Partial<HTTPCollectionInput>): Promise<HTTPCollection>
   deleteHTTPCollection(id: string): Promise<void>
@@ -42,7 +45,7 @@ export interface AgentShellApi {
   deleteHTTPRequest(id: string): Promise<void>
   sendHTTPRequest(id: string, overlay?: Partial<Pick<HTTPRequestInput, 'method' | 'url' | 'headers' | 'body' | 'pre_script' | 'post_script' | 'timeout_ms'>>): Promise<HTTPRequest>
   importHTTPRequest(collectionID: string, curl: string): Promise<HTTPRequest>
-  exportHTTPCollection(id: string): Promise<HTTPCollectionDocument>
+  exportHTTPCollection(id: string): Promise<PostmanCollectionDocument>
   importHTTPCollection(document: unknown, projectID?: string): Promise<HTTPCollection & { warnings?: string[] }>
   subscribe(onChange: (event?: string) => void): () => void
 }
@@ -120,6 +123,8 @@ export class HttpApi implements AgentShellApi {
   async deleteCollection(id: string) { await request(`/api/collections/${id}`, { method: 'DELETE' }) }
   getEnvironments() { return request<EnvironmentLibrary>('/api/environments') }
   updateEnvironments(library: EnvironmentLibrary) { return request<EnvironmentLibrary>('/api/environments', { method: 'PUT', body: JSON.stringify(library) }) }
+  exportPostmanEnvironment(column: string, revealSecrets: boolean) { return request<PostmanEnvironmentDocument>(`/api/environments/postman?column=${encodeURIComponent(column)}${revealSecrets ? '&reveal_secrets=1' : ''}`) }
+  importPostmanEnvironment(document: unknown) { return request<EnvironmentLibrary & { warnings?: string[] }>('/api/environments/import', { method: 'POST', body: JSON.stringify(document) }) }
   createHTTPCollection(input: HTTPCollectionInput) { return request<HTTPCollection>('/api/http-collections', { method: 'POST', body: JSON.stringify(input) }) }
   updateHTTPCollection(id: string, input: Partial<HTTPCollectionInput>) { return request<HTTPCollection>(`/api/http-collections/${id}`, { method: 'PUT', body: JSON.stringify(input) }) }
   async deleteHTTPCollection(id: string) { await request(`/api/http-collections/${id}`, { method: 'DELETE' }) }
@@ -131,7 +136,7 @@ export class HttpApi implements AgentShellApi {
   async deleteHTTPRequest(id: string) { await request(`/api/http-requests/${id}`, { method: 'DELETE' }) }
   sendHTTPRequest(id: string, overlay?: Partial<Pick<HTTPRequestInput, 'method' | 'url' | 'headers' | 'body' | 'pre_script' | 'post_script' | 'timeout_ms'>>) { return request<HTTPRequest>(`/api/http-requests/${id}/send`, { method: 'POST', body: overlay ? JSON.stringify(overlay) : undefined }) }
   importHTTPRequest(collectionID: string, curl: string) { return request<HTTPRequest>(`/api/http-collections/${collectionID}/import`, { method: 'POST', body: JSON.stringify({ curl }) }) }
-  exportHTTPCollection(id: string) { return request<HTTPCollectionDocument>(`/api/http-collections/${id}/export`) }
+  exportHTTPCollection(id: string) { return request<PostmanCollectionDocument>(`/api/http-collections/${id}/export`) }
   importHTTPCollection(document: unknown, projectID?: string) {
 		const params = new URLSearchParams()
 		if (projectID) params.set('project_id', projectID)

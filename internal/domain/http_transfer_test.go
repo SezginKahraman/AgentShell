@@ -484,3 +484,156 @@ func TestParseHTTPCollectionDocumentRejectsUnknown(t *testing.T) {
 		t.Fatalf("err=%v", err)
 	}
 }
+
+func TestExportPostmanCollectionShape(t *testing.T) {
+	raw, err := json.Marshal(ExportPostmanCollection(sampleCollection()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Info struct {
+			Name   string `json:"name"`
+			Schema string `json:"schema"`
+		} `json:"info"`
+		Item []struct {
+			Name    string `json:"name"`
+			Request struct {
+				Method string                        `json:"method"`
+				Header []struct{ Key, Value string } `json:"header"`
+				URL    struct{ Raw string }          `json:"url"`
+				Body   struct {
+					Mode    string `json:"mode"`
+					Raw     string `json:"raw"`
+					Options struct {
+						Raw struct{ Language string } `json:"raw"`
+					} `json:"options"`
+				} `json:"body"`
+			} `json:"request"`
+			Response []struct {
+				Name            string `json:"name"`
+				OriginalRequest struct {
+					Body struct{ Raw string } `json:"body"`
+				} `json:"originalRequest"`
+			} `json:"response"`
+		} `json:"item"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.Info.Name != "Hotel Meta API" || doc.Info.Schema != PostmanCollectionSchemaV21 {
+		t.Fatalf("info=%+v", doc.Info)
+	}
+	if len(doc.Item) != 1 {
+		t.Fatalf("items=%d", len(doc.Item))
+	}
+	item := doc.Item[0]
+	if item.Request.Method != "POST" || item.Request.URL.Raw != "{{API_URL}}/v1/hotels" || item.Request.Body.Mode != "raw" || item.Request.Body.Options.Raw.Language != "json" {
+		t.Fatalf("request=%+v", item.Request)
+	}
+	if len(item.Request.Header) != 1 || item.Request.Header[0].Key != "Accept" {
+		t.Fatalf("headers=%+v", item.Request.Header)
+	}
+	if len(item.Response) != 2 || item.Response[1].Name != "Promo" || item.Response[1].OriginalRequest.Body.Raw != `{"city":"ANK"}` {
+		t.Fatalf("examples=%+v", item.Response)
+	}
+	if strings.Contains(string(raw), "tok-live") || strings.Contains(string(raw), "stack_1") {
+		t.Fatalf("export leaked local state: %s", raw)
+	}
+}
+
+// AgentShell → Postman → AgentShell turu kayıpsız olmalı: scriptler, timeout, template id'leri ve
+// birebir aynı iki istek korunur.
+func TestPostmanExportRoundTripIsLossless(t *testing.T) {
+	collection := sampleCollection()
+	collection.Requests[0].PreScript = "package hook\n\nfunc Pre(req *Request) error { return nil }"
+	collection.Requests[0].Body = `{"city":"ANK"}` // gövde her zaman aktif template'tir (Promo)
+	collection.Requests = append(collection.Requests,
+		HTTPRequest{Name: "Health", Method: "GET", URL: "{{API_URL}}/health", TimeoutMS: 2000},
+		HTTPRequest{Name: "Health", Method: "GET", URL: "{{API_URL}}/health", TimeoutMS: 2000},
+	)
+	raw, err := json.Marshal(ExportPostmanCollection(collection))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := ImportHTTPCollectionDocument(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := ExportHTTPCollection(collection)
+	want.Kind = ""
+	gotJSON, _ := json.Marshal(got.Document)
+	wantJSON, _ := json.Marshal(want)
+	if string(gotJSON) != string(wantJSON) {
+		t.Fatalf("round trip changed the collection\n got=%s\nwant=%s", gotJSON, wantJSON)
+	}
+	if len(got.Warnings) != 0 {
+		t.Fatalf("warnings=%v", got.Warnings)
+	}
+}
+
+func TestExportPostmanCollectionFileName(t *testing.T) {
+	if got := ExportPostmanCollectionFileName("Trivago / Meta"); got != "Trivago - Meta.postman_collection.json" {
+		t.Fatalf("got=%q", got)
+	}
+}
+
+func TestPostmanEnvironmentExportShapeAndRedaction(t *testing.T) {
+	lib := EnvironmentLibrary{
+		Names:      []string{"local", "prod"},
+		Keys:       []string{"API_URL", "API_KEY"},
+		SecretKeys: []string{"API_KEY"},
+		Values: map[string]map[string]string{
+			"API_URL": {"local": "http://127.0.0.1:8091", "prod": "https://prod.example"},
+			"API_KEY": {"local": "local-key", "prod": "prod-key"},
+		},
+	}
+	doc, err := ExportPostmanEnvironment(lib, "prod", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if doc.Name != "prod" || doc.Scope != "environment" || len(doc.Values) != 2 {
+		t.Fatalf("doc=%+v", doc)
+	}
+	if doc.Values[0].Key != "API_URL" || doc.Values[0].Value != "https://prod.example" || doc.Values[0].Type != "default" || !doc.Values[0].Enabled {
+		t.Fatalf("url=%+v", doc.Values[0])
+	}
+	if doc.Values[1].Type != "secret" || doc.Values[1].Value != "" {
+		t.Fatalf("secret must be typed and redacted: %+v", doc.Values[1])
+	}
+	revealed, _ := ExportPostmanEnvironment(lib, "prod", true)
+	if revealed.Values[1].Value != "prod-key" {
+		t.Fatalf("revealed=%+v", revealed.Values[1])
+	}
+	if _, err := ExportPostmanEnvironment(lib, "stage", false); err == nil {
+		t.Fatal("unknown column must fail")
+	}
+}
+
+// AgentShell'in yazdığı environment geri gelince secret listesi aynı kalmalı: adında TOKEN geçen ama
+// secret olmayan bir değişken secret'a dönüşmez.
+func TestPostmanEnvironmentRoundTripKeepsSecretFlags(t *testing.T) {
+	lib := EnvironmentLibrary{
+		Names:      []string{"local"},
+		Keys:       []string{"APP_ACCESS_TOKEN", "WEBHOOK_SECRET"},
+		SecretKeys: []string{"WEBHOOK_SECRET"},
+		Values: map[string]map[string]string{
+			"APP_ACCESS_TOKEN": {"local": "public-test-token"},
+			"WEBHOOK_SECRET":   {"local": "s3cret"},
+		},
+	}
+	doc, err := ExportPostmanEnvironment(lib, "local", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(doc)
+	got, _, err := ImportPostmanEnvironment(EnvironmentLibrary{Names: []string{"local"}}, raw, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(got.SecretKeys, ",") != "WEBHOOK_SECRET" {
+		t.Fatalf("secret_keys=%v", got.SecretKeys)
+	}
+	if got.Values["WEBHOOK_SECRET"]["local"] != "s3cret" || got.Values["APP_ACCESS_TOKEN"]["local"] != "public-test-token" {
+		t.Fatalf("values=%v", got.Values)
+	}
+}

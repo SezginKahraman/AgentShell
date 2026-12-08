@@ -205,8 +205,8 @@ func (s *Server) exportHTTPCollection(w http.ResponseWriter, r *http.Request, id
 		respond(w, nil, err)
 		return
 	}
-	doc := domain.ExportHTTPCollection(collection)
-	w.Header().Set("Content-Disposition", `attachment; filename="`+domain.ExportHTTPCollectionFileName(doc.Name)+`"`)
+	doc := domain.ExportPostmanCollection(collection)
+	w.Header().Set("Content-Disposition", `attachment; filename="`+domain.ExportPostmanCollectionFileName(doc.Info.Name)+`"`)
 	respond(w, doc, nil)
 }
 

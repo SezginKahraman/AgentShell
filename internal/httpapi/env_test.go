@@ -157,3 +157,38 @@ func TestImportPostmanEnvironmentHTTP(t *testing.T) {
 		t.Fatalf("expected a rename warning: %v", imported)
 	}
 }
+
+func TestEnvironmentPostmanExportHTTP(t *testing.T) {
+	srv, _ := testServer(t)
+	client := srv.Client()
+	var lib map[string]any
+	if status := request(t, client, http.MethodPut, srv.URL+"/api/environments", map[string]any{
+		"names":       []string{"local", "prod"},
+		"keys":        []string{"API_URL", "GOOGLE_TOKEN"},
+		"secret_keys": []string{"GOOGLE_TOKEN"},
+		"values":      map[string]map[string]string{"API_URL": {"prod": "https://api"}, "GOOGLE_TOKEN": {"prod": "tok-live"}},
+	}, &lib); status != http.StatusOK {
+		t.Fatalf("put status=%d body=%v", status, lib)
+	}
+	var doc map[string]any
+	if status := request(t, client, http.MethodGet, srv.URL+"/api/environments/postman?column=prod", nil, &doc); status != http.StatusOK {
+		t.Fatalf("export status=%d body=%v", status, doc)
+	}
+	values, _ := doc["values"].([]any)
+	if doc["name"] != "prod" || len(values) != 2 {
+		t.Fatalf("doc=%v", doc)
+	}
+	secret, _ := values[1].(map[string]any)
+	if secret["type"] != "secret" || secret["value"] != "" {
+		t.Fatalf("secret must be redacted by default: %v", secret)
+	}
+	if status := request(t, client, http.MethodGet, srv.URL+"/api/environments/postman?column=prod&reveal_secrets=1", nil, &doc); status != http.StatusOK {
+		t.Fatalf("reveal status=%d body=%v", status, doc)
+	}
+	if doc["values"].([]any)[1].(map[string]any)["value"] != "tok-live" {
+		t.Fatalf("revealed=%v", doc)
+	}
+	if status := request(t, client, http.MethodGet, srv.URL+"/api/environments/postman?column=nope", nil, &doc); status != http.StatusBadRequest {
+		t.Fatalf("unknown column status=%d", status)
+	}
+}

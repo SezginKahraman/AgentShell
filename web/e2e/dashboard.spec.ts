@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { readFileSync } from 'node:fs'
 
 test('dashboard navigation, details and launcher controls work', async ({ page }) => {
   await page.goto('/')
@@ -857,7 +858,10 @@ test('HTTP collection export and Postman import', async ({ page }) => {
   const downloadPromise = page.waitForEvent('download')
   await page.getByTestId('export-http-collection').click()
   const download = await downloadPromise
-  expect(download.suggestedFilename()).toBe('Hotel Ads.json')
+  expect(download.suggestedFilename()).toBe('Hotel Ads.postman_collection.json')
+  const exported = JSON.parse(readFileSync(await download.path(), 'utf8'))
+  expect(exported.info.schema).toBe('https://schema.getpostman.com/json/collection/v2.1.0/collection.json')
+  expect(exported.item[0].request.url.raw).toBe('{{API_URL}}/login')
 })
 
 test('HTTP request keyboard shortcuts send and save', async ({ page }) => {
@@ -904,4 +908,38 @@ test('HTTP folders start closed and open around the selected collection', async 
 
   await folder.getByRole('button', { name: 'Collapse Partners' }).click()
   await expect(page.getByTestId('http-collection-http-hotel')).toHaveCount(0)
+})
+
+test('Postman environment export keeps secrets typed and imports back', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Open settings' }).click()
+  await expect(page.getByTestId('environments-panel')).toBeVisible()
+  await page.getByTestId('env-add-key').fill('GOOGLE_TOKEN')
+  await page.getByTestId('env-add-key-save').click()
+  await page.getByTestId('env-secret-GOOGLE_TOKEN').click()
+  await page.getByLabel('GOOGLE_TOKEN local').fill('tok-e2e')
+  await page.getByLabel('GOOGLE_TOKEN local').blur()
+
+  await page.getByTestId('env-export').click()
+  const hiddenPromise = page.waitForEvent('download')
+  await page.getByTestId('env-export-postman-hide').click()
+  const hidden = await hiddenPromise
+  expect(hidden.suggestedFilename()).toBe('local.postman_environment.json')
+  const hiddenDoc = JSON.parse(readFileSync(await hidden.path(), 'utf8'))
+  expect(hiddenDoc.values.find((item: { key: string }) => item.key === 'GOOGLE_TOKEN')).toEqual({ key: 'GOOGLE_TOKEN', value: '', type: 'secret', enabled: true })
+
+  await page.getByTestId('env-export').click()
+  const shownPromise = page.waitForEvent('download')
+  await page.getByTestId('env-export-postman-show').click()
+  const shownPath = await (await shownPromise).path()
+  const shownDoc = JSON.parse(readFileSync(shownPath, 'utf8'))
+  expect(shownDoc.values.find((item: { key: string }) => item.key === 'GOOGLE_TOKEN').value).toBe('tok-e2e')
+  expect(shownDoc.values.find((item: { key: string }) => item.key === 'API_URL')).toEqual({ key: 'API_URL', value: 'http://127.0.0.1:8080', type: 'default', enabled: true })
+
+  // Aynı dosya "stage" profiline geri yüklenir.
+  shownDoc.name = 'stage'
+  await page.getByTestId('env-import-file').setInputFiles({ name: 'stage.postman_environment.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(shownDoc)) })
+  await expect(page.getByTestId('environments-profile')).toHaveValue('stage')
+  await expect(page.getByLabel('API_URL stage')).toHaveValue('http://127.0.0.1:8080')
+  await expect(page.getByLabel('GOOGLE_TOKEN stage')).toHaveAttribute('type', 'password')
 })

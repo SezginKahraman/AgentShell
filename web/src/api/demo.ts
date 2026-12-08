@@ -1,10 +1,14 @@
 import type { AgentShellApi } from './client'
 import type { CheckDefinition, CheckInput, Collection, CollectionInput, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPFolder, HTTPFolderInput, HTTPRequest, HTTPRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput } from '../types'
 import { httpCollectionVars, interpolateTemplate } from '../httpInterpolate'
-import { exportHTTPCollectionDocument, parseHTTPCollectionDocument } from '../httpCollectionTransfer'
+import { exportPostmanCollectionDocument, parseHTTPCollectionDocument } from '../httpCollectionTransfer'
+import { importPostmanEnvironmentDocument, postmanEnvironmentDocument } from '../environmentTransfer'
 import { parseCurl, rewriteURLWithVars } from '../parseCurl'
 
 const now = Date.now()
+// Aynı milisaniyede açılan kayıtlar çakışmasın diye kimliğe sayaç eklenir.
+let demoSeq = 0
+const demoID = (prefix: string) => `${prefix}-${Date.now()}-${++demoSeq}`
 const iso = (minutes: number) => new Date(now - minutes * 60_000).toISOString()
 
 const runs: Run[] = [
@@ -241,8 +245,15 @@ export class DemoApi implements AgentShellApi {
 		this.emit()
 		return structuredClone(environmentLibrary)
 	}
+  async exportPostmanEnvironment(column: string, revealSecrets: boolean) { return postmanEnvironmentDocument(environmentLibrary, column, revealSecrets) }
+  async importPostmanEnvironment(document: unknown) {
+		const { library, warnings } = importPostmanEnvironmentDocument(environmentLibrary, document)
+		environmentLibrary = structuredClone(library)
+		this.emit()
+		return { ...structuredClone(environmentLibrary), warnings }
+	}
   async createHTTPCollection(input: HTTPCollectionInput) {
-		const item: HTTPCollection = { ...structuredClone(input), id: `http-col-${Date.now()}`, requests: [] }
+		const item: HTTPCollection = { ...structuredClone(input), id: demoID('http-col'), requests: [] }
 		httpCollections.push(item)
 		this.emit()
 		return structuredClone(item)
@@ -284,7 +295,7 @@ export class DemoApi implements AgentShellApi {
   async createHTTPRequest(input: HTTPRequestInput) {
 		const collection = httpCollections.find(value => value.id === input.collection_id)
 		if (!collection) throw new Error('HTTP collection not found')
-		const item: HTTPRequest = { ...structuredClone(input), id: `http-req-${Date.now()}` }
+		const item: HTTPRequest = { ...structuredClone(input), id: demoID('http-req') }
 		collection.requests = [...(collection.requests ?? []), item]
 		this.emit()
 		return structuredClone(item)
@@ -342,7 +353,7 @@ export class DemoApi implements AgentShellApi {
   async exportHTTPCollection(id: string) {
 		const collection = httpCollections.find(value => value.id === id)
 		if (!collection) throw new Error('HTTP collection not found')
-		return exportHTTPCollectionDocument(collection)
+		return exportPostmanCollectionDocument(collection)
 	}
   async importHTTPCollection(document: unknown, _projectID?: string) {
 		const parsed = parseHTTPCollectionDocument(document)
@@ -362,6 +373,8 @@ export class DemoApi implements AgentShellApi {
 				body: item.body,
 				body_templates: item.body_templates,
 				active_body_id: item.active_body_id,
+				pre_script: item.pre_script,
+				post_script: item.post_script,
 				timeout_ms: item.timeout_ms,
 				sort_order: index,
 			})

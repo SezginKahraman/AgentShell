@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/agentshell/agentshell/internal/domain"
 )
 
 func TestHTTPCollectionCRUDAndSend(t *testing.T) {
@@ -137,16 +139,17 @@ func TestHTTPCollectionExportAndImport(t *testing.T) {
 	if status := request(t, client, http.MethodGet, srv.URL+"/api/http-collections/"+collection["id"].(string)+"/export", nil, &exported); status != http.StatusOK {
 		t.Fatalf("export status=%d body=%v", status, exported)
 	}
-	if exported["kind"] != "agentshell.http_collection" || exported["name"] != "Hotel Meta API" || exported["stack_id"] != nil || exported["id"] != nil {
+	info, _ := exported["info"].(map[string]any)
+	if info["name"] != "Hotel Meta API" || info["schema"] != domain.PostmanCollectionSchemaV21 || exported["stack_id"] != nil || exported["id"] != nil {
 		t.Fatalf("export=%v", exported)
 	}
-	reqs, _ := exported["requests"].([]any)
-	if len(reqs) != 1 {
-		t.Fatalf("export requests=%v", exported["requests"])
+	items, _ := exported["item"].([]any)
+	if len(items) != 1 {
+		t.Fatalf("export items=%v", exported["item"])
 	}
-	first, _ := reqs[0].(map[string]any)
+	first, _ := items[0].(map[string]any)
 	if first["name"] != "List hotels" || first["id"] != nil || first["last_result"] != nil {
-		t.Fatalf("export request=%v", first)
+		t.Fatalf("export item=%v", first)
 	}
 
 	var restored map[string]any

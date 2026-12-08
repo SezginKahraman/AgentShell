@@ -84,6 +84,27 @@ func (s *Server) importEnvironment(w http.ResponseWriter, r *http.Request) {
 	respond(w, environmentImportResponse{EnvironmentLibrary: maybeRedactEnvironmentLibrary(r, next), Warnings: warnings}, nil)
 }
 
+// exportPostmanEnvironment kütüphanenin bir kolonunu Postman environment dosyası olarak verir.
+// Secret değerler yalnız reveal_secrets=1 ile yazılır.
+func (s *Server) exportPostmanEnvironment(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		method(w)
+		return
+	}
+	lib, err := s.store.EnvironmentLibrary(r.Context())
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	doc, err := domain.ExportPostmanEnvironment(lib, r.URL.Query().Get("column"), r.URL.Query().Get("reveal_secrets") == "1")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	w.Header().Set("Content-Disposition", `attachment; filename="`+doc.Name+`.postman_environment.json"`)
+	respond(w, doc, nil)
+}
+
 type environmentImportResponse struct {
 	domain.EnvironmentLibrary
 	Warnings []string `json:"warnings,omitempty"`

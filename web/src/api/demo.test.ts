@@ -99,9 +99,12 @@ describe('DemoApi', () => {
   it('exports an HTTP collection and imports a Postman collection', async () => {
     const api = new DemoApi()
     const exported = await api.exportHTTPCollection('http-hotel')
-    expect(exported.kind).toBe('agentshell.http_collection')
-    expect(exported.requests.some(item => item.name === 'Health')).toBe(true)
+    expect(exported.info.schema).toBe('https://schema.getpostman.com/json/collection/v2.1.0/collection.json')
+    expect(exported.item.some(item => item.name === 'Health')).toBe(true)
     expect(JSON.stringify(exported)).not.toContain('http-hotel')
+
+    const roundTrip = await api.importHTTPCollection(exported)
+    expect(roundTrip.requests?.find(item => item.name === 'Health')?.timeout_ms).toBe(5000)
 
     const imported = await api.importHTTPCollection({
       info: {

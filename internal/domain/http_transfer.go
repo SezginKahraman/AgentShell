@@ -159,6 +159,8 @@ type postmanCollection struct {
 	Item     []postmanItem     `json:"item"`
 	Variable []postmanVariable `json:"variable"`
 	Event    []postmanEvent    `json:"event"`
+	// AgentShell'in kendi dışa aktarmasında bulunur; varsa koleksiyon birebir geri kurulur.
+	AgentShell *AgentShellCollectionExt `json:"x-agentshell"`
 }
 
 type postmanInfo struct {
@@ -168,15 +170,16 @@ type postmanInfo struct {
 }
 
 type postmanItem struct {
-	Name        string            `json:"name"`
-	Description json.RawMessage   `json:"description"`
-	Disabled    bool              `json:"disabled"`
-	Request     json.RawMessage   `json:"request"`
-	Response    []postmanExample  `json:"response"`
-	Event       []postmanEvent    `json:"event"`
-	Auth        *postmanAuth      `json:"auth"`
-	Variable    []postmanVariable `json:"variable"`
-	Item        []postmanItem     `json:"item"`
+	Name        string                `json:"name"`
+	Description json.RawMessage       `json:"description"`
+	Disabled    bool                  `json:"disabled"`
+	Request     json.RawMessage       `json:"request"`
+	Response    []postmanExample      `json:"response"`
+	Event       []postmanEvent        `json:"event"`
+	Auth        *postmanAuth          `json:"auth"`
+	Variable    []postmanVariable     `json:"variable"`
+	Item        []postmanItem         `json:"item"`
+	AgentShell  *AgentShellRequestExt `json:"x-agentshell"`
 }
 
 type postmanRequest struct {
@@ -270,6 +273,11 @@ func parsePostmanCollection(raw []byte) (HTTPCollectionImport, error) {
 		Name:        name,
 		Description: postmanDescription(src.Info.Description),
 		Requests:    walk.requests,
+	}
+	if src.AgentShell != nil {
+		// AgentShell'in kendi dosyası: istekler zaten ayrık, birleştirme yapılmaz.
+		doc.Environment = strings.TrimSpace(src.AgentShell.Environment)
+		return finalizeHTTPImportWithoutMerge(doc, walk.warnings()), nil
 	}
 	return finalizeHTTPImport(doc, walk.warnings()), nil
 }

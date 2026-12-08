@@ -62,3 +62,70 @@ export function downloadEnvironmentLibrary(library: EnvironmentLibrary, revealSe
   link.click()
   URL.revokeObjectURL(url)
 }
+
+// Postman environment dosyası: kütüphanenin tek bir kolonu (local, prod...).
+export interface PostmanEnvironmentDocument {
+  name: string
+  values: { key: string; value: string; type: 'default' | 'secret'; enabled: boolean }[]
+  _postman_variable_scope: 'environment'
+  _postman_exported_using: string
+}
+
+const exportedByAgentShell = 'AgentShell'
+
+export function postmanEnvironmentDocument(library: EnvironmentLibrary, column: string, revealSecrets: boolean): PostmanEnvironmentDocument {
+  if (!library.names.includes(column)) throw new Error(`unknown environment "${column}"`)
+  const secrets = new Set(library.secret_keys ?? [])
+  return {
+    name: column,
+    values: library.keys.map(key => {
+      const secret = secrets.has(key)
+      const value = library.values?.[key]?.[column] ?? ''
+      return { key, value: secret && !revealSecrets ? '' : value, type: secret ? 'secret' : 'default', enabled: true }
+    }),
+    _postman_variable_scope: 'environment',
+    _postman_exported_using: exportedByAgentShell,
+  }
+}
+
+export function isPostmanEnvironment(raw: unknown): boolean {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false
+  const doc = raw as { name?: unknown; values?: unknown }
+  return typeof doc.name === 'string' && Array.isArray(doc.values)
+}
+
+export function postmanEnvironmentFileName(column: string): string {
+  return `${column}.postman_environment.json`
+}
+
+export function downloadPostmanEnvironment(doc: PostmanEnvironmentDocument) {
+  const blob = new Blob([JSON.stringify(doc, null, 2)], { type: 'application/json' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = postmanEnvironmentFileName(doc.name)
+  link.click()
+  URL.revokeObjectURL(url)
+}
+
+// Demo adaptörü için sunucudaki ImportPostmanEnvironment'ın sade karşılığı.
+export function importPostmanEnvironmentDocument(library: EnvironmentLibrary, raw: unknown): { library: EnvironmentLibrary; warnings: string[] } {
+  if (!isPostmanEnvironment(raw)) throw new Error('expected a Postman environment file')
+  const doc = raw as { name: string; values: { key?: string; value?: string; type?: string; enabled?: boolean }[]; _postman_exported_using?: string }
+  const column = doc.name.trim().toLowerCase()
+  const trustType = doc._postman_exported_using === exportedByAgentShell
+  const names = library.names.includes(column) ? [...library.names] : [...library.names, column]
+  const keys = [...library.keys]
+  const secretKeys = [...(library.secret_keys ?? [])]
+  const values = structuredClone(library.values ?? {})
+  const warnings: string[] = []
+  for (const item of doc.values) {
+    const key = item.key?.trim() ?? ''
+    if (!key || item.enabled === false) continue
+    if (!keys.includes(key)) keys.push(key)
+    const named = /token|key|secret|password/i.test(key)
+    if ((item.type === 'secret' || (!trustType && named)) && !secretKeys.includes(key)) secretKeys.push(key)
+    values[key] = { ...(values[key] ?? {}), [column]: item.value ?? '' }
+  }
+  return { library: { names, keys, secret_keys: secretKeys, values }, warnings }
+}

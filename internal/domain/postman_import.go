@@ -139,7 +139,9 @@ func (w *postmanWalk) request(item postmanItem, name string, inherited *postmanA
 	if graphql {
 		w.graphql++
 	}
-	setHeaderIfAbsent(headers, "Content-Type", contentType)
+	if item.AgentShell == nil {
+		setHeaderIfAbsent(headers, "Content-Type", contentType)
+	}
 	auth := inherited
 	if src.Auth != nil && strings.TrimSpace(src.Auth.Type) != "" {
 		if strings.EqualFold(strings.TrimSpace(src.Auth.Type), "noauth") {
@@ -155,6 +157,15 @@ func (w *postmanWalk) request(item postmanItem, name string, inherited *postmanA
 		URL:     rawURL,
 		Headers: emptyToNil(headers),
 		Body:    body,
+	}
+	if ext := item.AgentShell; ext != nil {
+		// Example'lar Postman kullanıcısı için yazıldı; template'ler, scriptler ve timeout buradan gelir.
+		req.TimeoutMS = ext.TimeoutMS
+		req.PreScript = ext.PreScript
+		req.PostScript = ext.PostScript
+		req.ActiveBodyID = ext.ActiveBodyID
+		req.BodyTemplates = cloneHTTPBodyTemplates(ext.BodyTemplates)
+		return req, true
 	}
 	w.attachExamples(&req, item.Response)
 	return req, true
@@ -395,14 +406,19 @@ func addBodyTemplate(req *HTTPRequestDocument, name, body string) bool {
 }
 
 func finalizeHTTPImport(doc HTTPCollectionDocument, warnings []string) HTTPCollectionImport {
+	out := finalizeHTTPImportWithoutMerge(doc, warnings)
+	requests, notes := mergeBodyVariants(out.Document.Requests)
+	out.Document.Requests = requests
+	out.Warnings = append(out.Warnings, notes...)
+	return out
+}
+
+func finalizeHTTPImportWithoutMerge(doc HTTPCollectionDocument, warnings []string) HTTPCollectionImport {
 	var secrets []HTTPImportSecret
 	for i := range doc.Requests {
 		liftRequestSecrets(&doc.Requests[i], &secrets)
 	}
-	requests, notes := mergeBodyVariants(doc.Requests)
-	doc.Requests = requests
-	warnings = append(append([]string{}, warnings...), notes...)
-	return HTTPCollectionImport{Document: doc, Warnings: warnings, Secrets: secrets}
+	return HTTPCollectionImport{Document: doc, Warnings: append([]string{}, warnings...), Secrets: secrets}
 }
 
 func liftRequestSecrets(req *HTTPRequestDocument, secrets *[]HTTPImportSecret) {
