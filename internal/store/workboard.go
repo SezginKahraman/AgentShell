@@ -1,0 +1,183 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"strings"
+	"time"
+
+	"github.com/agentshell/agentshell/internal/domain"
+)
+
+// WorkBoardSnapshot tahtayı kurmak için gereken her şeyi sabit sayıda sorguyla (madde sayısından bağımsız) toplar.
+// Oturumlar ve bağlar yalnız takipteki konuşmalardır; son milestone ve sonuçlar kayıtlı bütün olaylardan gelir (takip bayrağı kaydı kapatır, geçmişi gizlemez).
+type WorkBoardSnapshot struct {
+	Items  []domain.WorkItem
+	Active map[string]bool
+	// Sessions takipteki, bitmemiş ya da açık bağı olan oturumlardır; Repos dolu, Subagents boştur.
+	Sessions []domain.AgentSession
+	// OpenLinks takipteki oturumların açık bağlarıdır (oturum başına en çok bir).
+	OpenLinks []domain.WorkItemLink
+	// LastMilestones madde anahtarına göre en son milestone olayını (kind activity dışı) tutar.
+	LastMilestones map[string]domain.AgentEvent
+	// LastResults madde anahtarı -> kind (deploy, test_run) -> o türün en son olayı.
+	LastResults map[string]map[string]domain.AgentEvent
+	// URLTemplate work_item_url_template ayarıdır (boş olabilir).
+	URLTemplate string
+}
+
+// WorkBoardSnapshot tahta verisini sekiz sorguyla okur: maddeler, aktif anahtarlar, oturumlar, oturum repoları, açık bağlar,
+// son milestone'lar, son deploy/test sonuçları ve bağlantı şablonu. Madde ya da oturum başına sorgu yoktur.
+func (s *Store) WorkBoardSnapshot(ctx context.Context, now time.Time) (WorkBoardSnapshot, error) {
+	var snap WorkBoardSnapshot
+	var err error
+	if snap.Items, err = s.WorkItems(ctx, WorkItemFilter{}); err != nil {
+		return snap, err
+	}
+	if snap.Active, err = s.ActiveLinkedWorkItemKeys(ctx, now); err != nil {
+		return snap, err
+	}
+	if snap.Sessions, err = s.boardSessions(ctx); err != nil {
+		return snap, err
+	}
+	if snap.OpenLinks, err = s.openTrackedLinks(ctx); err != nil {
+		return snap, err
+	}
+	if snap.LastMilestones, err = s.lastMilestones(ctx); err != nil {
+		return snap, err
+	}
+	if snap.LastResults, err = s.WorkItemLastResults(ctx, nil); err != nil {
+		return snap, err
+	}
+	snap.URLTemplate = s.WorkItemURLTemplate(ctx)
+	return snap, nil
+}
+
+// boardSessions takipteki oturumları (bitmemişler ve açık bağı olanlar) repolarıyla birlikte iki sorguda okur.
+func (s *Store) boardSessions(ctx context.Context) ([]domain.AgentSession, error) {
+	const scope = ` FROM agent_sessions WHERE tracked=1 AND (state<>'` + domain.AgentEnded + `' OR id IN (SELECT session_id FROM work_item_links WHERE to_at IS NULL))`
+	rows, err := s.db.QueryContext(ctx, `SELECT `+agentSessionCols+scope+` ORDER BY last_event_at DESC, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []domain.AgentSession{}
+	byID := map[string]int{}
+	for rows.Next() {
+		v, scanErr := scanAgentSession(rows)
+		if scanErr != nil {
+			return nil, scanErr
+		}
+		byID[v.ID] = len(out)
+		out = append(out, v)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	repoRows, err := s.db.QueryContext(ctx, `SELECT session_id,repo_root,branch,worktree,last_seen_at,wrote_at FROM agent_session_repos WHERE session_id IN (SELECT id`+scope+`) ORDER BY last_seen_at DESC, repo_root`)
+	if err != nil {
+		return nil, err
+	}
+	defer repoRows.Close()
+	for repoRows.Next() {
+		var sessionID, seen string
+		var r domain.AgentSessionRepo
+		var worktree int
+		var wrote sql.NullString
+		if err = repoRows.Scan(&sessionID, &r.RepoRoot, &r.Branch, &worktree, &seen, &wrote); err != nil {
+			return nil, err
+		}
+		r.Worktree, r.LastSeenAt, r.WroteAt = worktree != 0, parseTime(seen), parseTimePtr(wrote)
+		if i, ok := byID[sessionID]; ok {
+			out[i].Repos = append(out[i].Repos, r)
+		}
+	}
+	return out, repoRows.Err()
+}
+
+func (s *Store) openTrackedLinks(ctx context.Context) ([]domain.WorkItemLink, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT l.id,l.session_id,l.key,l.source,l.from_at,l.to_at FROM work_item_links l JOIN agent_sessions s ON s.id=l.session_id
+WHERE l.to_at IS NULL AND s.tracked=1 ORDER BY l.from_at, l.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []domain.WorkItemLink{}
+	for rows.Next() {
+		l, scanErr := scanWorkItemLink(rows)
+		if scanErr != nil {
+			return nil, scanErr
+		}
+		out = append(out, l)
+	}
+	return out, rows.Err()
+}
+
+// lastMilestones her maddenin en son milestone olayını (activity dışı) tek pencere sorgusuyla okur.
+func (s *Store) lastMilestones(ctx context.Context) (map[string]domain.AgentEvent, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+agentEventCols+` FROM (SELECT `+agentEventCols+`, ROW_NUMBER() OVER (PARTITION BY work_item ORDER BY at DESC, id DESC) AS rn
+FROM agent_events WHERE kind<>'`+domain.EventKindActivity+`' AND work_item<>'') WHERE rn=1`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]domain.AgentEvent{}
+	for rows.Next() {
+		e, scanErr := scanAgentEvent(rows)
+		if scanErr != nil {
+			return nil, scanErr
+		}
+		out[e.WorkItem] = e
+	}
+	return out, rows.Err()
+}
+
+// WorkItemLastResults madde anahtarı -> kind (deploy, test_run) -> o türün en son olayını tek pencere sorgusuyla okur; keys boşsa bütün maddeler gelir.
+func (s *Store) WorkItemLastResults(ctx context.Context, keys []string) (map[string]map[string]domain.AgentEvent, error) {
+	scope := ""
+	var args []any
+	if len(keys) > 0 {
+		scope = ` AND work_item IN (?` + strings.Repeat(`,?`, len(keys)-1) + `)`
+		for _, k := range keys {
+			args = append(args, k)
+		}
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT `+agentEventCols+` FROM (SELECT `+agentEventCols+`, ROW_NUMBER() OVER (PARTITION BY work_item, kind ORDER BY at DESC, id DESC) AS rn
+FROM agent_events WHERE kind IN ('`+domain.EventKindDeploy+`','`+domain.EventKindTestRun+`') AND work_item<>''`+scope+`) WHERE rn=1`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]map[string]domain.AgentEvent{}
+	for rows.Next() {
+		e, scanErr := scanAgentEvent(rows)
+		if scanErr != nil {
+			return nil, scanErr
+		}
+		if out[e.WorkItem] == nil {
+			out[e.WorkItem] = map[string]domain.AgentEvent{}
+		}
+		out[e.WorkItem][e.Kind] = e
+	}
+	return out, rows.Err()
+}
+
+const workItemURLTemplateKey = "work_item_url_template"
+
+// WorkItemURLTemplate work_item_url_template ayarını döner (ör. https://jira.example.com/browse/{key}); yazılmamışsa boştur.
+func (s *Store) WorkItemURLTemplate(ctx context.Context) string {
+	var raw string
+	if err := s.db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key=?`, workItemURLTemplateKey).Scan(&raw); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(raw)
+}
+
+// SetWorkItemURLTemplate work_item_url_template ayarını yazar; boş değer şablonu kaldırır.
+func (s *Store) SetWorkItemURLTemplate(ctx context.Context, template string) error {
+	if err := domain.ValidateWorkItemURLTemplate(template); err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, workItemURLTemplateKey, strings.TrimSpace(template))
+	return err
+}

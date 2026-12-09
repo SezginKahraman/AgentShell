@@ -19,6 +19,9 @@ import (
 
 const toolIntent = "Use this AgentShell tool instead of a native terminal or shell so the command, process tree, ports, logs, status, and resource usage remain observable. "
 
+// linkWorkItemReply link_work_item'ın sabit yanıtıdır: köprü konuşmayı tanımaz, bağı daemon aynı çağrının PostToolUse olayından kurar.
+const linkWorkItemReply = "Bağlantı isteği alındı; bu sohbet AgentShell'de takipteyse maddeye bağlanır."
+
 var falseHint = false
 
 // RunStdio serves AgentShell MCP over the process stdin/stdout until the
@@ -250,6 +253,30 @@ func registerRuntimeTools(server *mcp.Server, client *daemonClient) {
 				query.Set("limit", strconv.Itoa(*input.Limit))
 			}
 			return client.do(ctx, http.MethodGet, "/api/agents", query, nil)
+		})
+
+	addTool(server, "list_work_items", "List work items", toolIntent+"Read the AgentShell work board: tracked Jira work items grouped by phase (blocked, development and code review, testing, UAT, to do, completed), each with its status, last milestone, the conversations working on it, and waiting_reason (why it needs the user: a conversation awaiting approval, a failed latest test or deploy, a blocked item, two quiet days). unlinked lists tracked conversations that belong to no item. Only tracked conversations take part.", readOnly("List work items"), nil,
+		func(ctx context.Context, _ EmptyInput) (map[string]any, error) {
+			return client.do(ctx, http.MethodGet, "/api/work-items", nil, nil)
+		})
+
+	addTool(server, "get_work_item", "Get work item", toolIntent+"Read one work item by Jira key: status and phase, children, every conversation linked to it (with subagents and branch), and how long it spent in each phase. Conversations that are not tracked are not included.", readOnly("Get work item"), WorkItemKeyInput.validate,
+		func(ctx context.Context, input WorkItemKeyInput) (map[string]any, error) {
+			return client.do(ctx, http.MethodGet, "/api/work-items/"+url.PathEscape(input.Key), nil, nil)
+		})
+
+	addTool(server, "get_work_item_timeline", "Get work item timeline", toolIntent+"Read the story of a work item, newest first: milestones (commits, pushes, merge requests, test runs, deploys and so on) and status transitions of the item and its children. Plain activity events are left out. Returns at most limit entries (default 50, at most 200).", readOnly("Get work item timeline"), WorkItemTimelineInput.validate,
+		func(ctx context.Context, input WorkItemTimelineInput) (map[string]any, error) {
+			query := url.Values{"milestones": {"1"}}
+			if input.Limit != nil {
+				query.Set("limit", strconv.Itoa(*input.Limit))
+			}
+			return client.do(ctx, http.MethodGet, "/api/work-items/"+url.PathEscape(input.Key)+"/timeline", query, nil)
+		})
+
+	addTool(server, "link_work_item", "Link conversation to work item", toolIntent+"Link this conversation to a Jira work item (explicit link, stays until changed); an empty key clears the explicit link. The bridge does not know which conversation is calling, so this call only acknowledges the request: AgentShell links the conversation from the same call's PostToolUse hook event, and only when the conversation is tracked (/agentshell:track).", mutating("Link conversation to work item", false, true), LinkWorkItemInput.validate,
+		func(_ context.Context, _ LinkWorkItemInput) (map[string]any, error) {
+			return map[string]any{"message": linkWorkItemReply}, nil
 		})
 
 	addTool(server, "inspect_run", "Inspect run", toolIntent+"Inspect one Run including processes, ports, timings, exit state, and resource usage. Runs of docker launchers have no processes; they return containers with their state and health, and docker_note.", readOnly("Inspect run"), RunIDInput.validate,

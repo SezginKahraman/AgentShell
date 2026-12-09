@@ -79,10 +79,10 @@ func TestMCPServerPublishesAllToolsAndForwardsRun(t *testing.T) {
 			t.Errorf("tool %s should tell agents to add a named body template instead of save_http_request a duplicate", tool.Name)
 		}
 	}
-	if len(names) != 60 {
+	if len(names) != 64 {
 		t.Fatalf("published %d tools: %v", len(names), names)
 	}
-	for _, name := range []string{"get_runtime", "list_ports", "shutdown_runtime", "run", "list_runs", "inspect_run", "get_logs", "stop_run", "restart_run", "get_workspace_context", "inspect_project", "list_projects", "save_project", "update_project", "delete_project", "list_collections", "save_collection", "update_collection", "delete_collection", "promote_run", "apply_catalog", "save_command", "start_command", "save_stack", "restart_stack", "list_environments", "update_environments", "list_checks", "save_check", "update_check", "delete_check", "run_check", "run_checks", "list_http_collections", "save_http_collection", "update_http_collection", "delete_http_collection", "save_http_request", "update_http_request", "delete_http_request", "run_http_request", "compare_http_request", "import_http_request", "import_http_collection", "import_postman_environment", "inspect_compose", "convert_command_to_docker", "recreate_command", "list_http_history", "list_agents"} {
+	for _, name := range []string{"get_runtime", "list_ports", "shutdown_runtime", "run", "list_runs", "inspect_run", "get_logs", "stop_run", "restart_run", "get_workspace_context", "inspect_project", "list_projects", "save_project", "update_project", "delete_project", "list_collections", "save_collection", "update_collection", "delete_collection", "promote_run", "apply_catalog", "save_command", "start_command", "save_stack", "restart_stack", "list_environments", "update_environments", "list_checks", "save_check", "update_check", "delete_check", "run_check", "run_checks", "list_http_collections", "save_http_collection", "update_http_collection", "delete_http_collection", "save_http_request", "update_http_request", "delete_http_request", "run_http_request", "compare_http_request", "import_http_request", "import_http_collection", "import_postman_environment", "inspect_compose", "convert_command_to_docker", "recreate_command", "list_http_history", "list_agents", "list_work_items", "get_work_item", "get_work_item_timeline", "link_work_item"} {
 		if !names[name] {
 			t.Errorf("missing tool %q", name)
 		}
@@ -472,5 +472,98 @@ func TestListAgentsTool(t *testing.T) {
 	desc := toolDescriptions(t, session)["list_agents"]
 	if !strings.Contains(desc, "who works on what") || !strings.Contains(desc, "state") {
 		t.Errorf("description = %q", desc)
+	}
+}
+
+func workItemToolSession(t *testing.T, requests *[]string, reply string) *mcp.ClientSession {
+	t.Helper()
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		*requests = append(*requests, r.Method+" "+r.URL.Path+"?"+r.URL.RawQuery)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, reply)
+	}))
+	t.Cleanup(daemon.Close)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	server, err := NewServer(Config{BaseURL: daemon.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	go func() { _ = server.Run(ctx, serverTransport) }()
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "test"}, nil).Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+	return session
+}
+
+func TestWorkItemReadTools(t *testing.T) {
+	var requests []string
+	session := workItemToolSession(t, &requests, `{"groups":[],"unlinked":[],"entries":[],"item":{"key":"HOT-1"}}`)
+
+	if result := callTool(t, session, "list_work_items", map[string]any{}); result.IsError {
+		t.Fatalf("list_work_items: %#v", result.Content)
+	}
+	if result := callTool(t, session, "get_work_item", map[string]any{"key": "HOT-41156"}); result.IsError {
+		t.Fatalf("get_work_item: %#v", result.Content)
+	}
+	if result := callTool(t, session, "get_work_item_timeline", map[string]any{"key": "HOT-41156", "limit": 20}); result.IsError {
+		t.Fatalf("get_work_item_timeline: %#v", result.Content)
+	}
+	callTool(t, session, "get_work_item_timeline", map[string]any{"key": "HOT-2"})
+	want := []string{
+		"GET /api/work-items?",
+		"GET /api/work-items/HOT-41156?",
+		"GET /api/work-items/HOT-41156/timeline?limit=20&milestones=1",
+		"GET /api/work-items/HOT-2/timeline?milestones=1",
+	}
+	if strings.Join(requests, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("daemon requests = %q", requests)
+	}
+
+	// Geçersiz anahtar ve sınır dışı limit daemon'a gitmeden reddedilir.
+	requests = nil
+	for _, args := range []map[string]any{{"key": "hot-1"}, {"key": "HOT-1/../x"}, {"key": ""}, {"key": "HOT-1", "limit": 0}, {"key": "HOT-1", "limit": 201}} {
+		if bad := callTool(t, session, "get_work_item_timeline", args); !bad.IsError {
+			t.Errorf("%v reddedilmeli", args)
+		}
+	}
+	if bad := callTool(t, session, "get_work_item", map[string]any{"key": "../etc"}); !bad.IsError || len(requests) != 0 {
+		t.Errorf("geçersiz anahtar daemon'a gitti: %v", requests)
+	}
+	descriptions := toolDescriptions(t, session)
+	if !strings.Contains(descriptions["get_work_item_timeline"], "Plain activity events are left out") {
+		t.Errorf("timeline açıklaması: %q", descriptions["get_work_item_timeline"])
+	}
+}
+
+func TestLinkWorkItemOnlyAcknowledges(t *testing.T) {
+	var requests []string
+	session := workItemToolSession(t, &requests, `{}`)
+	for tool := range session.Tools(context.Background(), nil) {
+		if tool.Name == "link_work_item" && (tool.Annotations == nil || tool.Annotations.ReadOnlyHint) {
+			t.Errorf("link_work_item salt okunur işaretlenmemeli: %+v", tool.Annotations)
+		}
+		if tool.Name == "list_work_items" && (tool.Annotations == nil || !tool.Annotations.ReadOnlyHint) {
+			t.Errorf("list_work_items salt okunur olmalı")
+		}
+	}
+	for _, key := range []string{"HOT-41156", ""} {
+		result := callTool(t, session, "link_work_item", map[string]any{"key": key})
+		if result.IsError {
+			t.Fatalf("link_work_item(%q): %#v", key, result.Content)
+		}
+		structured, _ := json.Marshal(result.StructuredContent)
+		if !strings.Contains(string(structured), "Bağlantı isteği alındı; bu sohbet AgentShell'de takipteyse maddeye bağlanır.") {
+			t.Fatalf("yanıt: %s", structured)
+		}
+	}
+	if bad := callTool(t, session, "link_work_item", map[string]any{"key": "not-a-key"}); !bad.IsError {
+		t.Error("geçersiz anahtar reddedilmeli")
+	}
+	if len(requests) != 0 {
+		t.Fatalf("link_work_item hiçbir daemon ucunu çağırmamalı: %v", requests)
 	}
 }

@@ -1779,3 +1779,64 @@ func TestNoPersonalFieldsStored(t *testing.T) {
 		t.Fatal("izin verilen alanlar yazılmalıydı (test geçersiz)")
 	}
 }
+
+func linkHook(session, tool, key string) agents.HookInput {
+	return toolHook(session, tool, map[string]any{"key": key}, map[string]any{"message": "Bağlantı isteği alındı"})
+}
+
+func TestLinkWorkItemFromPostToolUse(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{})
+	ctx := context.Background()
+	// Takipteki konuşmanın çağrısı, aynı çağrının PostToolUse olayından açık bağ kurar; olayın kendisi yeni maddeye yazılır.
+	_, _ = m.IngestAgentEvent("claude", linkHook("s1", "mcp__agentshell__link_work_item", "HOT-77"))
+	eventually(t, "açık bağ", func() bool { link, ok := currentLink(t, s, "s1"); return ok && link.Key == "HOT-77" })
+	if link, _ := currentLink(t, s, "s1"); link.Source != domain.LinkSourceExplicit || sessionWorkItem(s, "s1") != "HOT-77" {
+		t.Fatalf("link = %+v", link)
+	}
+	if item, err := s.WorkItem(ctx, "HOT-77"); err != nil || item.Key != "HOT-77" {
+		t.Fatalf("madde satırı oluşmalı: %+v %v", item, err)
+	}
+	eventually(t, "olay yazıldı", func() bool { return len(sessionEvents(t, s, "s1")) == 1 })
+	if got := sessionEvents(t, s, "s1")[0].WorkItem; got != "HOT-77" {
+		t.Errorf("çağrının kendi olayı yeni maddeye yazılmalı: %q", got)
+	}
+
+	// Eklenti öneki olan AgentShell sunucu adı da kabul edilir; başka sunucunun aynı adlı aracı, geçersiz anahtar ve başarısız çağrı bağı değiştirmez.
+	_, _ = m.IngestAgentEvent("claude", linkHook("s1", "mcp__plugin_agentshell_agentshell__link_work_item", "HOT-88"))
+	eventually(t, "HOT-88", func() bool { link, _ := currentLink(t, s, "s1"); return link.Key == "HOT-88" })
+	_, _ = m.IngestAgentEvent("claude", linkHook("s1", "mcp__other__link_work_item", "HOT-99"))
+	_, _ = m.IngestAgentEvent("claude", linkHook("s1", "mcp__agentshell__link_work_item", "bozuk anahtar"))
+	_, _ = m.IngestAgentEvent("claude", linkHook("s1", "mcp__agentshell__list_work_items", "HOT-99"))
+	failed := linkHook("s1", "mcp__agentshell__link_work_item", "HOT-99")
+	failed.HookEventName = "PostToolUseFailure"
+	_, _ = m.IngestAgentEvent("claude", failed)
+	eventually(t, "dört olay daha", func() bool { return len(sessionEvents(t, s, "s1")) >= 6 })
+	if link, _ := currentLink(t, s, "s1"); link.Key != "HOT-88" || link.Source != domain.LinkSourceExplicit {
+		t.Fatalf("bağ değişmemeli: %+v", link)
+	}
+	if _, err := s.WorkItem(ctx, "HOT-99"); err == nil {
+		t.Error("reddedilen çağrılar madde oluşturmamalı")
+	}
+
+	// Boş anahtar açık bağı temizler (çözücüde başka kaynak yoksa bağ kapanır).
+	_, _ = m.IngestAgentEvent("claude", linkHook("s1", "mcp__agentshell__link_work_item", ""))
+	eventually(t, "bağ temizlendi", func() bool { _, ok := currentLink(t, s, "s1"); return !ok })
+	if sessionWorkItem(s, "s1") != "" {
+		t.Errorf("session.work_item boşalmalı: %q", sessionWorkItem(s, "s1"))
+	}
+}
+
+func TestLinkWorkItemFromPostToolUseIgnoresUntrackedConversations(t *testing.T) {
+	m, s, _ := agentGateManager(t, Config{})
+	_, _ = m.IngestAgentEvent("claude", linkHook("s9", "mcp__agentshell__link_work_item", "HOT-77"))
+	time.Sleep(200 * time.Millisecond)
+	if _, ok := currentLink(t, s, "s9"); ok {
+		t.Error("takipsiz konuşma bağlanmamalı")
+	}
+	if _, err := s.WorkItem(context.Background(), "HOT-77"); err == nil {
+		t.Error("takipsiz konuşma madde oluşturmamalı")
+	}
+	if _, err := s.AgentSession(context.Background(), "s9"); err == nil {
+		t.Error("takipsiz konuşma satır oluşturmamalı")
+	}
+}

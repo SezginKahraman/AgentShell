@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/agentshell/agentshell/internal/domain"
@@ -131,6 +132,42 @@ type ListAgentsInput struct {
 }
 
 func (in ListAgentsInput) validate() error { return bounded("limit", in.Limit, 1, 500) }
+
+var workItemKeyPattern = regexp.MustCompile(`^[A-Z][A-Z0-9]+-\d+$`)
+
+func workItemKey(field, value string, allowEmpty bool) error {
+	if value == "" && allowEmpty {
+		return nil
+	}
+	if !workItemKeyPattern.MatchString(value) {
+		return fmt.Errorf("%s must be a Jira key such as HOT-123", field)
+	}
+	return nil
+}
+
+type WorkItemKeyInput struct {
+	Key string `json:"key" jsonschema:"Jira issue key of the work item, such as HOT-123"`
+}
+
+func (in WorkItemKeyInput) validate() error { return workItemKey("key", in.Key, false) }
+
+type WorkItemTimelineInput struct {
+	Key   string `json:"key" jsonschema:"Jira issue key of the work item, such as HOT-123"`
+	Limit *int   `json:"limit,omitempty" jsonschema:"Maximum number of timeline entries to return, from 1 through 200; defaults to 50"`
+}
+
+func (in WorkItemTimelineInput) validate() error {
+	if err := workItemKey("key", in.Key, false); err != nil {
+		return err
+	}
+	return bounded("limit", in.Limit, 1, 200)
+}
+
+type LinkWorkItemInput struct {
+	Key string `json:"key,omitempty" jsonschema:"Jira issue key to link this conversation to, such as HOT-123; empty clears the explicit link"`
+}
+
+func (in LinkWorkItemInput) validate() error { return workItemKey("key", in.Key, true) }
 
 type RunIDInput struct {
 	RunID string `json:"run_id" jsonschema:"AgentShell run identifier"`

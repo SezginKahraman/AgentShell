@@ -4,8 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -306,4 +309,245 @@ func (s *Store) WorkNotesDir(ctx context.Context) string {
 func (s *Store) SetWorkNotesDir(ctx context.Context, dir string) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, workNotesDirKey, strings.TrimSpace(dir))
 	return err
+}
+
+// ErrInvalidCursor zaman çizelgesi imleci çözülemediğinde döner.
+var ErrInvalidCursor = errors.New("invalid cursor")
+
+// ErrInvalidWorkItemPatch boş başlık gibi geçersiz bir madde güncellemesinde döner.
+var ErrInvalidWorkItemPatch = errors.New("invalid work item patch")
+
+// WorkItemChildKeys üst anahtarı key olan maddelerin anahtarlarını sıralı döner.
+func (s *Store) WorkItemChildKeys(ctx context.Context, key string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT key FROM work_items WHERE parent_key=? ORDER BY key`, key)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var child string
+		if err = rows.Scan(&child); err != nil {
+			return nil, err
+		}
+		out = append(out, child)
+	}
+	return out, rows.Err()
+}
+
+// WorkItemsLinks verilen anahtarların bütün bağlarını (kapalılar dahil) başlangıç zamanına göre döner.
+func (s *Store) WorkItemsLinks(ctx context.Context, keys []string) ([]domain.WorkItemLink, error) {
+	if len(keys) == 0 {
+		return []domain.WorkItemLink{}, nil
+	}
+	args := make([]any, len(keys))
+	for i, k := range keys {
+		args[i] = k
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT `+workItemLinkCols+` FROM work_item_links WHERE key IN (?`+strings.Repeat(`,?`, len(keys)-1)+`) ORDER BY from_at, id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []domain.WorkItemLink{}
+	for rows.Next() {
+		l, scanErr := scanWorkItemLink(rows)
+		if scanErr != nil {
+			return nil, scanErr
+		}
+		out = append(out, l)
+	}
+	return out, rows.Err()
+}
+
+// WorkItemPatch panelden gelen elle düzenlemelerdir; nil alanlara dokunulmaz.
+type WorkItemPatch struct {
+	Blocked       *bool
+	BlockedReason *string
+	Hidden        *bool
+	Title         *string
+}
+
+// PatchWorkItem maddeyi elle düzenler: başlık verilirse title_source manual olur (not ve Jira başlığı artık onu ezmez); blocked kapatılırsa
+// (ve neden verilmediyse) neden temizlenir. Madde yoksa ErrNotFound, boş başlık ErrInvalidWorkItemPatch döner. Tek UPDATE'tir: aynı anda
+// çalışan gözlem yazımlarıyla okuyup-yazma yarışı olmaz.
+func (s *Store) PatchWorkItem(ctx context.Context, key string, p WorkItemPatch) error {
+	sets := []string{"updated_at=?"}
+	args := []any{agentTS(time.Now())}
+	if p.Title != nil {
+		title := strings.TrimSpace(*p.Title)
+		if title == "" {
+			return ErrInvalidWorkItemPatch
+		}
+		sets = append(sets, "title=?", "title_source=?")
+		args = append(args, title, domain.WorkItemTitleManual)
+	}
+	if p.Blocked != nil {
+		sets = append(sets, "blocked=?")
+		args = append(args, boolInt(*p.Blocked))
+		if !*p.Blocked && p.BlockedReason == nil {
+			sets = append(sets, "blocked_reason=''")
+		}
+	}
+	if p.BlockedReason != nil {
+		sets = append(sets, "blocked_reason=?")
+		args = append(args, strings.TrimSpace(*p.BlockedReason))
+	}
+	if p.Hidden != nil {
+		sets = append(sets, "hidden=?")
+		args = append(args, boolInt(*p.Hidden))
+	}
+	return affected(s.db.ExecContext(ctx, `UPDATE work_items SET `+strings.Join(sets, ",")+` WHERE key=?`, append(args, key)...))
+}
+
+// Zaman çizelgesi satır türleri.
+const (
+	TimelineEvent      = "event"
+	TimelineTransition = "transition"
+)
+
+// TimelineEntry zaman çizelgesinin bir satırıdır: ya bir olay ya da bir durum geçişi.
+type TimelineEntry struct {
+	Type       string                     `json:"type"`
+	ID         string                     `json:"id"`
+	At         time.Time                  `json:"at"`
+	Event      *domain.AgentEvent         `json:"event,omitempty"`
+	Transition *domain.WorkItemTransition `json:"transition,omitempty"`
+}
+
+// TimelineQuery zaman çizelgesi sorgusudur. Keys madde ve çocuklarının anahtarlarıdır; SessionID doluysa yalnız o konuşmanın olayları
+// ve onun yaptığı geçişler (actor = kısa kimlik) gelir; MilestonesOnly activity olaylarını eler. Cursor önceki sayfanın next değeridir.
+type TimelineQuery struct {
+	Keys           []string
+	SessionID      string
+	MilestonesOnly bool
+	Cursor         string
+	Limit          int
+}
+
+func transitionSortID(id int64) string { return "t:" + fmt.Sprintf("%020d", id) }
+
+// WorkItemTimeline maddenin zaman çizelgesini yeniden eskiye döner: anahtarların olayları (takip bayrağı yalnız kaydı kapatır, geçmişi gizlemez: takipten çıkmış konuşmanın kayıtlı olayları da gelir; başarılı jira_transition
+// olayları geçiş satırıyla tekrarlanmasın diye çıkarılır) ile geçişleri zamana göre birleştirir. İmleç (zaman, satır kimliği) çiftidir; her anahtar için
+// ayrı ve sınırlı bir sorgu çalışır, sorgu sayısı olay sayısından bağımsızdır. Dönen ikinci değer sonraki sayfanın imleci, yoksa boştur.
+func (s *Store) WorkItemTimeline(ctx context.Context, q TimelineQuery) ([]TimelineEntry, string, error) {
+	limit := q.Limit
+	if limit <= 0 {
+		limit = 50
+	}
+	var cursorAt, cursorID string
+	if q.Cursor != "" {
+		var ok bool
+		if cursorAt, cursorID, ok = strings.Cut(q.Cursor, "|"); !ok || cursorAt == "" || (!strings.HasPrefix(cursorID, "e:") && !strings.HasPrefix(cursorID, "t:")) {
+			return nil, "", ErrInvalidCursor
+		}
+	}
+	var all []TimelineEntry
+	for _, key := range q.Keys {
+		events, err := s.timelineEvents(ctx, key, q, cursorAt, cursorID, limit+1)
+		if err != nil {
+			return nil, "", err
+		}
+		all = append(all, events...)
+		transitions, err := s.timelineTransitions(ctx, key, q, cursorAt, cursorID, limit+1)
+		if err != nil {
+			return nil, "", err
+		}
+		all = append(all, transitions...)
+	}
+	sort.Slice(all, func(i, j int) bool {
+		if !all[i].At.Equal(all[j].At) {
+			return all[i].At.After(all[j].At)
+		}
+		return all[i].ID > all[j].ID
+	})
+	next := ""
+	if len(all) > limit {
+		all = all[:limit]
+		last := all[limit-1]
+		next = agentTS(last.At) + "|" + last.ID
+	}
+	if all == nil {
+		all = []TimelineEntry{}
+	}
+	return all, next, nil
+}
+
+func (s *Store) timelineEvents(ctx context.Context, key string, q TimelineQuery, cursorAt, cursorID string, limit int) ([]TimelineEntry, error) {
+	query := `SELECT ` + agentEventCols + ` FROM agent_events WHERE work_item=? AND NOT (kind='` + domain.EventKindJiraTransition + `' AND ok=1)`
+	args := []any{key}
+	if q.SessionID != "" {
+		query += ` AND session_id=?`
+		args = append(args, q.SessionID)
+	}
+	if q.MilestonesOnly {
+		query += ` AND kind<>'` + domain.EventKindActivity + `'`
+	}
+	switch {
+	case cursorAt == "":
+	case strings.HasPrefix(cursorID, "e:"):
+		query += ` AND (at<? OR (at=? AND id<?))`
+		args = append(args, cursorAt, cursorAt, strings.TrimPrefix(cursorID, "e:"))
+	default:
+		// Aynı anda bir geçiş imleçse ("t:" > "e:") aynı zamanlı bütün olaylar imleçten sonradır.
+		query += ` AND at<=?`
+		args = append(args, cursorAt)
+	}
+	rows, err := s.db.QueryContext(ctx, query+` ORDER BY at DESC, id DESC LIMIT ?`, append(args, limit)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []TimelineEntry
+	for rows.Next() {
+		e, scanErr := scanAgentEvent(rows)
+		if scanErr != nil {
+			return nil, scanErr
+		}
+		out = append(out, TimelineEntry{Type: TimelineEvent, ID: "e:" + e.ID, At: e.At, Event: &e})
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) timelineTransitions(ctx context.Context, key string, q TimelineQuery, cursorAt, cursorID string, limit int) ([]TimelineEntry, error) {
+	query := `SELECT id,key,at,from_status,to_status,actor,source FROM work_item_transitions WHERE key=?`
+	args := []any{key}
+	if q.SessionID != "" {
+		actor := q.SessionID
+		if len(actor) > 8 {
+			actor = actor[:8]
+		}
+		query += ` AND actor=?`
+		args = append(args, actor)
+	}
+	switch {
+	case cursorAt == "":
+	case strings.HasPrefix(cursorID, "t:"):
+		id, err := strconv.ParseInt(strings.TrimPrefix(cursorID, "t:"), 10, 64)
+		if err != nil {
+			return nil, ErrInvalidCursor
+		}
+		query += ` AND (at<? OR (at=? AND id<?))`
+		args = append(args, cursorAt, cursorAt, id)
+	default:
+		// İmleç bir olaysa ("e:" < "t:") aynı zamanlı geçişler imleçten öncedir.
+		query += ` AND at<?`
+		args = append(args, cursorAt)
+	}
+	rows, err := s.db.QueryContext(ctx, query+` ORDER BY at DESC, id DESC LIMIT ?`, append(args, limit)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []TimelineEntry
+	for rows.Next() {
+		var t domain.WorkItemTransition
+		var at string
+		if err = rows.Scan(&t.ID, &t.Key, &at, &t.FromStatus, &t.ToStatus, &t.Actor, &t.Source); err != nil {
+			return nil, err
+		}
+		t.At = parseTime(at)
+		out = append(out, TimelineEntry{Type: TimelineTransition, ID: transitionSortID(t.ID), At: t.At, Transition: &t})
+	}
+	return out, rows.Err()
 }

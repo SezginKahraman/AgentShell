@@ -527,6 +527,7 @@ func (a *agentIngest) process(it agentItem) {
 	a.trackSubagent(session, h, at)
 	if isToolEvent(h) {
 		a.observeJira(ctx, session.ID, h, &cls, at)
+		a.linkFromTool(ctx, &session, h)
 	}
 	if cls.Kind == domain.EventKindCommit {
 		a.rememberCommit(session.ID, cls)

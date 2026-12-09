@@ -176,6 +176,45 @@ func (a *agentIngest) recomputeTracked() {
 	}
 }
 
+// linkToolName MCP araç adından (mcp__<sunucu>__<araç>) AgentShell sunucusunun araç kısmını döner; başka sunucuların araçları boş döner.
+func linkToolName(toolName string) string {
+	rest, ok := strings.CutPrefix(toolName, "mcp__")
+	if !ok {
+		return ""
+	}
+	i := strings.LastIndex(rest, "__")
+	if i < 0 || !strings.Contains(strings.ToLower(rest[:i]), "agentshell") {
+		return ""
+	}
+	return rest[i+2:]
+}
+
+// linkFromTool takipteki bir konuşmanın başarılı link_work_item çağrısını açık bağa çevirir. MCP köprüsü konuşmanın kimliğini
+// bilmez; bağ, aynı çağrının PostToolUse olayından (session_id ve tool_input.key) kurulur. Boş key açık bağı temizler; geçersiz anahtar
+// hiçbir şey yapmaz. Olayın kendisi yeni maddeye yazılsın diye session.WorkItem tazelenir.
+func (a *agentIngest) linkFromTool(ctx context.Context, session *domain.AgentSession, h agents.HookInput) {
+	if h.HookEventName != "PostToolUse" || linkToolName(h.ToolName) != "link_work_item" || !a.isTracked(session.ID) {
+		return
+	}
+	var input struct {
+		Key string `json:"key"`
+	}
+	if json.Unmarshal(h.ToolInput, &input) != nil {
+		return
+	}
+	key := strings.TrimSpace(input.Key)
+	if key != "" && !explicitKeyPattern.MatchString(key) {
+		return
+	}
+	if a.m.SetExplicitWorkItem(ctx, session.ID, key) != nil {
+		return
+	}
+	if full, err := a.m.store.AgentSession(ctx, session.ID); err == nil {
+		session.WorkItem = full.WorkItem
+	}
+	a.touched[session.ID] = true
+}
+
 // SetExplicitWorkItem konuşmayı bir iş maddesine açıkça bağlar: açık bir bağ açılır ve oturumun iş maddesi boş olan olayları o maddeye
 // taşınır (başka maddeli olaylar kalır). key boşsa açık bağ temizlenir ve çözücüye (başlık, repo, commit, mention) geri dönülür.
 // Geçersiz anahtar ErrInvalidWorkItemKey, bilinmeyen oturum store.ErrNotFound döner.

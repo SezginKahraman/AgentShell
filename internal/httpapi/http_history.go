@@ -53,7 +53,8 @@ func (s *Server) httpHistoryAPI(w http.ResponseWriter, r *http.Request, request 
 }
 
 type settingsPatch struct {
-	HTTPHistoryLimit *int `json:"http_history_limit"`
+	HTTPHistoryLimit    *int    `json:"http_history_limit"`
+	WorkItemURLTemplate *string `json:"work_item_url_template"`
 }
 
 // settingsAPI GET/PUT /api/settings: çalışma alanı ayarlarını okur ve (verilen alanları) yazar.
@@ -76,6 +77,17 @@ func (s *Server) settingsAPI(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			s.catalog("settings.updated", map[string]int{"http_history_limit": *patch.HTTPHistoryLimit})
+		}
+		if patch.WorkItemURLTemplate != nil {
+			if err := s.store.SetWorkItemURLTemplate(ctx, *patch.WorkItemURLTemplate); err != nil {
+				if errors.Is(err, domain.ErrWorkItemURLTemplate) {
+					writeError(w, http.StatusBadRequest, err.Error())
+					return
+				}
+				fail(w, err)
+				return
+			}
+			s.catalog("settings.updated", map[string]string{"work_item_url_template": *patch.WorkItemURLTemplate})
 		}
 	default:
 		method(w)

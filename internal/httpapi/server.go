@@ -180,6 +180,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 	case "agents":
 		s.agentsAPI(w, r, parts[2:])
 		return
+	case "work-items":
+		s.workItemsAPI(w, r, parts[2:])
+		return
 	case "integrations":
 		s.integrationsAPI(w, r, parts[2:])
 		return

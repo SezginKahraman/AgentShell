@@ -1,0 +1,471 @@
+package httpapi
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/agentshell/agentshell/internal/domain"
+	"github.com/agentshell/agentshell/internal/events"
+	runtimepkg "github.com/agentshell/agentshell/internal/runtime"
+	"github.com/agentshell/agentshell/internal/store"
+	"github.com/agentshell/agentshell/internal/workitems"
+)
+
+const (
+	timelineDefault = 50
+	timelineMax     = 200
+)
+
+// workItemAgentView bir konuşmayı kısa kimliğiyle birlikte sunar (panel kısa kimliği satırda gösterir).
+type workItemAgentView struct {
+	agentView
+	ShortID string `json:"short_id"`
+}
+
+func newWorkItemAgentView(session domain.AgentSession, now time.Time) workItemAgentView {
+	return workItemAgentView{agentView: newAgentView(session, now), ShortID: shortID(session.ID)}
+}
+
+func shortID(id string) string {
+	if len(id) > 8 {
+		return id[:8]
+	}
+	return id
+}
+
+// boardConversation tahta satırındaki bir konuşma noktasıdır. ChildKey konuşma üst maddenin altına toplanmış bir çocuk maddeye bağlıysa o anahtardır.
+type boardConversation struct {
+	ID       string `json:"id"`
+	Title    string `json:"title"`
+	ShortID  string `json:"short_id"`
+	State    string `json:"state"`
+	Color    int    `json:"color"`
+	ChildKey string `json:"child_key,omitempty"`
+}
+
+type boardMilestone struct {
+	At      time.Time `json:"at"`
+	Summary string    `json:"summary"`
+	Kind    string    `json:"kind"`
+	OK      bool      `json:"ok"`
+}
+
+type boardItem struct {
+	Key           string              `json:"key"`
+	Title         string              `json:"title"`
+	Status        string              `json:"status"`
+	Phase         string              `json:"phase"`
+	IssueType     string              `json:"issue_type,omitempty"`
+	ParentKey     string              `json:"parent_key,omitempty"`
+	Children      []string            `json:"children"`
+	Blocked       bool                `json:"blocked"`
+	BlockedReason string              `json:"blocked_reason,omitempty"`
+	URL           string              `json:"url,omitempty"`
+	LastMilestone *boardMilestone     `json:"last_milestone"`
+	Conversations []boardConversation `json:"conversations"`
+	WaitingReason string              `json:"waiting_reason,omitempty"`
+	QuietSince    *time.Time          `json:"quiet_since,omitempty"`
+}
+
+type boardGroup struct {
+	ID    string      `json:"id"`
+	Label string      `json:"label"`
+	Items []boardItem `json:"items"`
+}
+
+type boardResponse struct {
+	Groups   []boardGroup        `json:"groups"`
+	Unlinked []workItemAgentView `json:"unlinked"`
+	// WaitingCount kenar çubuğu rozetidir: bekleme nedeni olan kart sayısı.
+	WaitingCount int `json:"waiting_count"`
+}
+
+// workItemURL şablondaki {key}'i değiştirir; şablon boşsa boş döner.
+func workItemURL(template, key string) string {
+	if template == "" {
+		return ""
+	}
+	return strings.ReplaceAll(template, "{key}", key)
+}
+
+// projectRoot project_id süzgecinin kökünü döner; "" kök tanımsız demektir (hiçbir konuşma eşleşmez, agentList ile aynı).
+func (s *Server) projectRoot(ctx context.Context, projectID string) (string, error) {
+	project, err := s.store.Project(ctx, projectID)
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(project.RootPath) == "" {
+		return "", nil
+	}
+	return filepath.Clean(project.RootPath), nil
+}
+
+// workItemsAPI /api/work-items yollarını sunar: pano, tek madde, zaman çizelgesi ve elle düzenleme.
+func (s *Server) workItemsAPI(w http.ResponseWriter, r *http.Request, rest []string) {
+	switch {
+	case len(rest) == 0:
+		if r.Method != http.MethodGet {
+			method(w)
+			return
+		}
+		s.workItemBoard(w, r)
+	case len(rest) == 1 && r.Method == http.MethodPut:
+		s.workItemPatch(w, r, rest[0])
+	case len(rest) == 1:
+		if r.Method != http.MethodGet {
+			method(w)
+			return
+		}
+		s.workItemDetail(w, r, rest[0])
+	case len(rest) == 2 && rest[1] == "timeline":
+		if r.Method != http.MethodGet {
+			method(w)
+			return
+		}
+		s.workItemTimeline(w, r, rest[0])
+	default:
+		writeError(w, http.StatusNotFound, "not found")
+	}
+}
+
+// workItemBoard GET /api/work-items: tahta üyeliğini workitems.Board ile hesaplar, çocukları üst kartın altına toplar ve kartların
+// konuşmalarını, son milestone'unu ve bekleme nedenini ekler. Madde ya da konuşma başına sorgu yoktur (bkz. store.WorkBoardSnapshot).
+func (s *Server) workItemBoard(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	now := time.Now()
+	root, filtered := "", r.URL.Query().Has("project_id")
+	if filtered {
+		var err error
+		if root, err = s.projectRoot(ctx, r.URL.Query().Get("project_id")); err != nil {
+			fail(w, err)
+			return
+		}
+	}
+	snap, err := s.store.WorkBoardSnapshot(ctx, now)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	template := snap.URLTemplate
+
+	sessions := make(map[string]domain.AgentSession, len(snap.Sessions))
+	for _, session := range snap.Sessions {
+		sessions[session.ID] = session
+	}
+	linked := map[string]bool{}
+	sessionsByKey := map[string][]domain.AgentSession{}
+	for _, link := range snap.OpenLinks {
+		session, ok := sessions[link.SessionID]
+		if !ok {
+			continue
+		}
+		linked[session.ID] = true
+		sessionsByKey[link.Key] = append(sessionsByKey[link.Key], session)
+	}
+
+	entries := workitems.Board(now, snap.Items, snap.Active)
+	top, childKeys, _ := workitems.RollUp(entries)
+	groups := make([]boardGroup, len(workitems.Groups))
+	groupIndex := map[string]int{}
+	for i, g := range workitems.Groups {
+		groups[i] = boardGroup{ID: g.ID, Label: g.Label, Items: []boardItem{}}
+		groupIndex[g.ID] = i
+	}
+	waitingCount := 0
+	for _, entry := range top {
+		keys := append([]string{entry.Item.Key}, childKeys[entry.Item.Key]...)
+		item := boardItem{
+			Key: entry.Item.Key, Title: entry.Item.Title, Status: entry.Item.Status, Phase: string(entry.Phase), IssueType: entry.Item.IssueType,
+			ParentKey: entry.Item.ParentKey, Children: append([]string{}, childKeys[entry.Item.Key]...), Blocked: entry.Blocked,
+			BlockedReason: entry.Item.BlockedReason, URL: workItemURL(template, entry.Item.Key), Conversations: []boardConversation{},
+		}
+		var facts []workitems.ConversationFact
+		inProject := false
+		seen := map[string]bool{}
+		for _, key := range keys {
+			for _, session := range sessionsByKey[key] {
+				if seen[session.ID] {
+					continue
+				}
+				seen[session.ID] = true
+				facts = append(facts, workitems.ConversationFact{State: domain.EffectiveAgentState(session, now), LastEventAt: session.LastEventAt})
+				inProject = inProject || agentInProject(session, root)
+				if session.State == domain.AgentEnded {
+					continue
+				}
+				view := boardConversation{ID: session.ID, Title: session.Title, ShortID: shortID(session.ID), State: domain.EffectiveAgentState(session, now), Color: agentColor(session.ID)}
+				if key != entry.Item.Key {
+					view.ChildKey = key
+				}
+				item.Conversations = append(item.Conversations, view)
+			}
+		}
+		if filtered && !inProject {
+			continue
+		}
+		var lastDeploy, lastTest *bool
+		var latestDeploy, latestTest time.Time
+		for _, key := range keys {
+			if e, ok := snap.LastMilestones[key]; ok && (item.LastMilestone == nil || e.At.After(item.LastMilestone.At)) {
+				item.LastMilestone = &boardMilestone{At: e.At, Summary: e.Summary, Kind: e.Kind, OK: e.OK}
+			}
+			if e, ok := snap.LastResults[key][domain.EventKindDeploy]; ok && e.At.After(latestDeploy) {
+				latestDeploy, lastDeploy = e.At, boolRef(e.OK)
+			}
+			if e, ok := snap.LastResults[key][domain.EventKindTestRun]; ok && e.At.After(latestTest) {
+				latestTest, lastTest = e.At, boolRef(e.OK)
+			}
+		}
+		sort.SliceStable(item.Conversations, func(i, j int) bool {
+			return sessions[item.Conversations[i].ID].LastEventAt.After(sessions[item.Conversations[j].ID].LastEventAt)
+		})
+		wait := workitems.WaitingFor(workitems.WaitInput{
+			Now: now, Completed: entry.Completed, Blocked: entry.Blocked, BlockedReason: entry.Item.BlockedReason,
+			Conversations: facts, LastDeployOK: lastDeploy, LastTestOK: lastTest,
+		})
+		if wait.Reason != "" {
+			item.WaitingReason = wait.Reason
+			waitingCount++
+		}
+		if !wait.QuietSince.IsZero() {
+			quiet := wait.QuietSince
+			item.QuietSince = &quiet
+		}
+		group := groupIndex[workitems.GroupOf(entry)]
+		groups[group].Items = append(groups[group].Items, item)
+	}
+
+	unlinked := []workItemAgentView{}
+	for _, session := range snap.Sessions {
+		if linked[session.ID] || session.State == domain.AgentEnded || (filtered && !agentInProject(session, root)) {
+			continue
+		}
+		unlinked = append(unlinked, newWorkItemAgentView(session, now))
+	}
+	writeJSON(w, http.StatusOK, boardResponse{Groups: groups, Unlinked: unlinked, WaitingCount: waitingCount})
+}
+
+func boolRef(v bool) *bool { return &v }
+
+type workItemView struct {
+	domain.WorkItem
+	Phase      string `json:"phase"`
+	PhaseLabel string `json:"phase_label"`
+	URL        string `json:"url,omitempty"`
+}
+
+type phaseDurationView struct {
+	Phase   string `json:"phase"`
+	Label   string `json:"label"`
+	Seconds int64  `json:"seconds"`
+	Current bool   `json:"current"`
+}
+
+// itemConversationView maddeye (ya da toplanan çocuklarına) hiç bağlanmış bir konuşmadır; Links o konuşmanın bu anahtarlardaki bütün bağ aralıklarıdır.
+// Konuşmanın takip durumu Agent.tracked, durumu Agent.effective_state alanındadır.
+type itemConversationView struct {
+	Links []domain.WorkItemLink `json:"links"`
+	Agent workItemAgentView     `json:"agent"`
+}
+
+// workItemDetail GET /api/work-items/{key}: madde, çocukları, maddeye hiç bağlanmış her konuşma (alt ajanlar ve dalla; bitmiş ve takipsizler dahil) ve faz süreleri.
+func (s *Server) workItemDetail(w http.ResponseWriter, r *http.Request, key string) {
+	ctx := r.Context()
+	now := time.Now()
+	item, err := s.store.WorkItem(ctx, key)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	children, err := s.store.WorkItemChildKeys(ctx, key)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	keys := append([]string{key}, children...)
+	links, err := s.store.WorkItemsLinks(ctx, keys)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	transitions, err := s.store.WorkItemTransitions(ctx, key)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	results, err := s.store.WorkItemLastResults(ctx, keys)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+
+	// Takip bayrağı yalnız kaydı kapatır, geçmişi gizlemez: maddeye hiç bağlanmış her konuşma (bitmiş ve takipsiz olanlar dahil) listelenir.
+	// Bekleme hesabına yalnız takipteki ve bağı hâlâ açık konuşmalar girer (tahtayla aynı).
+	byID := map[string]*itemConversationView{}
+	var order []string
+	var facts []workitems.ConversationFact
+	factSeen := map[string]bool{}
+	for _, link := range links {
+		view, ok := byID[link.SessionID]
+		if !ok {
+			session, loadErr := s.store.AgentSession(ctx, link.SessionID)
+			if loadErr != nil {
+				continue // oturum satırı silinmiş
+			}
+			view = &itemConversationView{Agent: newWorkItemAgentView(session, now)}
+			byID[link.SessionID] = view
+			order = append(order, link.SessionID)
+		}
+		view.Links = append(view.Links, link)
+		if link.To == nil && view.Agent.Tracked && !factSeen[link.SessionID] {
+			factSeen[link.SessionID] = true
+			facts = append(facts, workitems.ConversationFact{State: view.Agent.EffectiveState, LastEventAt: view.Agent.LastEventAt})
+		}
+	}
+	conversations := make([]itemConversationView, 0, len(order))
+	for _, id := range order {
+		conversations = append(conversations, *byID[id])
+	}
+	// Etkin olanlar (bitmemiş) önce, sonra son olay zamanına göre yeniden eskiye.
+	sort.SliceStable(conversations, func(i, j int) bool {
+		a, b := conversations[i].Agent, conversations[j].Agent
+		if endedA, endedB := a.EffectiveState == domain.AgentEnded, b.EffectiveState == domain.AgentEnded; endedA != endedB {
+			return !endedA
+		}
+		return a.LastEventAt.After(b.LastEventAt)
+	})
+
+	phase := workitems.PhaseOf(item.Status, item.StatusCategory)
+	durations := []phaseDurationView{}
+	for _, span := range workitems.PhaseDurations(item.Status, item.StatusCategory, transitions, now) {
+		durations = append(durations, phaseDurationView{Phase: string(span.Phase), Label: span.Phase.Label(), Seconds: span.Seconds, Current: span.Current})
+	}
+	var lastDeploy, lastTest *bool
+	var latestDeploy, latestTest time.Time
+	for _, k := range keys {
+		if e, ok := results[k][domain.EventKindDeploy]; ok && e.At.After(latestDeploy) {
+			latestDeploy, lastDeploy = e.At, boolRef(e.OK)
+		}
+		if e, ok := results[k][domain.EventKindTestRun]; ok && e.At.After(latestTest) {
+			latestTest, lastTest = e.At, boolRef(e.OK)
+		}
+	}
+	wait := workitems.WaitingFor(workitems.WaitInput{
+		Now: now, Completed: phase == workitems.PhaseLive, Blocked: item.Blocked, BlockedReason: item.BlockedReason,
+		Conversations: facts, LastDeployOK: lastDeploy, LastTestOK: lastTest,
+	})
+	response := map[string]any{
+		"item":     workItemView{WorkItem: item, Phase: string(phase), PhaseLabel: phase.Label(), URL: workItemURL(s.store.WorkItemURLTemplate(ctx), key)},
+		"children": children, "conversations": conversations, "phase_durations": durations, "waiting_reason": wait.Reason,
+	}
+	if !wait.QuietSince.IsZero() {
+		response["quiet_since"] = wait.QuietSince
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
+// workItemTimeline GET /api/work-items/{key}/timeline: maddenin ve çocuklarının olayları ile geçişleri, yeniden eskiye, imleçli sayfalar.
+// session bir konuşmaya, milestones=1 yalnız milestone olaylarına ve geçişlere daraltır.
+func (s *Server) workItemTimeline(w http.ResponseWriter, r *http.Request, key string) {
+	ctx := r.Context()
+	if _, err := s.store.WorkItem(ctx, key); err != nil {
+		fail(w, err)
+		return
+	}
+	children, err := s.store.WorkItemChildKeys(ctx, key)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	query := r.URL.Query()
+	limit, _ := strconv.Atoi(query.Get("limit"))
+	if limit <= 0 {
+		limit = timelineDefault
+	}
+	if limit > timelineMax {
+		limit = timelineMax
+	}
+	milestones := query.Get("milestones")
+	entries, next, err := s.store.WorkItemTimeline(ctx, store.TimelineQuery{
+		Keys: append([]string{key}, children...), SessionID: query.Get("session"), MilestonesOnly: milestones == "1" || milestones == "true",
+		Cursor: query.Get("cursor"), Limit: limit,
+	})
+	if errors.Is(err, store.ErrInvalidCursor) {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"entries": entries, "next_cursor": next})
+}
+
+// workItemPatch PUT /api/work-items/{key}: blocked, blocked_reason, hidden ve title'ı elle günceller (title, title_source'u manual yapar).
+func (s *Server) workItemPatch(w http.ResponseWriter, r *http.Request, key string) {
+	var input struct {
+		Blocked       *bool   `json:"blocked"`
+		BlockedReason *string `json:"blocked_reason"`
+		Hidden        *bool   `json:"hidden"`
+		Title         *string `json:"title"`
+	}
+	if !decode(w, r, &input) {
+		return
+	}
+	err := s.store.PatchWorkItem(r.Context(), key, store.WorkItemPatch{Blocked: input.Blocked, BlockedReason: input.BlockedReason, Hidden: input.Hidden, Title: input.Title})
+	if errors.Is(err, store.ErrInvalidWorkItemPatch) {
+		writeError(w, http.StatusBadRequest, "başlık boş olamaz")
+		return
+	}
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	s.bus.Publish(events.Event{Type: "agent", Data: map[string]any{"session_ids": []string{}, "work_items": []string{key}}})
+	s.workItemDetail(w, r, key)
+}
+
+// agentWorkItem PUT /api/agents/{id}/work-item: konuşmayı bir maddeye açıkça bağlar; key boşsa açık bağı temizler.
+// Takipte olmayan konuşma 409 alır (Phase 2: yalnız takipteki konuşmalar katılır).
+func (s *Server) agentWorkItem(w http.ResponseWriter, r *http.Request, id string) {
+	if r.Method != http.MethodPut {
+		method(w)
+		return
+	}
+	var input struct {
+		Key string `json:"key"`
+	}
+	if !decode(w, r, &input) {
+		return
+	}
+	session, err := s.store.AgentSession(r.Context(), id)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	if !session.Tracked {
+		writeError(w, http.StatusConflict, "konuşma takipte değil")
+		return
+	}
+	err = s.manager.SetExplicitWorkItem(r.Context(), id, strings.TrimSpace(input.Key))
+	if errors.Is(err, runtimepkg.ErrInvalidWorkItemKey) {
+		writeError(w, http.StatusBadRequest, "madde anahtarı HOT-123 biçiminde olmalı")
+		return
+	}
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	session, err = s.store.AgentSession(r.Context(), id)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, newWorkItemAgentView(session, time.Now()))
+}

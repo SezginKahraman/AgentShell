@@ -114,6 +114,10 @@ func (s *Server) agentsAPI(w http.ResponseWriter, r *http.Request, rest []string
 		s.agentTracking(w, r, rest[0], rest[1] == "track")
 		return
 	}
+	if len(rest) == 2 && rest[1] == "work-item" {
+		s.agentWorkItem(w, r, rest[0])
+		return
+	}
 	if r.Method != http.MethodGet {
 		method(w)
 		return

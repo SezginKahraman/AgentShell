@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -42,4 +43,23 @@ type HTTPHistoryEntry struct {
 // Settings çalışma alanı ayarlarıdır; ayar tablosunun anahtarlarını tipli alanlara çevirir.
 type Settings struct {
 	HTTPHistoryLimit int `json:"http_history_limit"`
+	// WorkItemURLTemplate iş maddesi bağlantı şablonudur (ör. https://jira.example.com/browse/{key}); boşsa maddeler bağlantısızdır.
+	WorkItemURLTemplate string `json:"work_item_url_template"`
+}
+
+// ErrWorkItemURLTemplate work_item_url_template ayarı http(s) ile başlamıyor ya da {key} içermiyorsa döner.
+var ErrWorkItemURLTemplate = errors.New("work_item_url_template must start with http:// or https:// and contain {key}")
+
+// ValidateWorkItemURLTemplate boş şablonu (kapalı) ya da {key} içeren bir http(s) adresini kabul eder; panoda bağlantı olarak
+// gösterileceği için başka şemalar (ör. javascript:) reddedilir.
+func ValidateWorkItemURLTemplate(template string) error {
+	template = strings.TrimSpace(template)
+	if template == "" {
+		return nil
+	}
+	lower := strings.ToLower(template)
+	if !(strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")) || !strings.Contains(template, "{key}") {
+		return ErrWorkItemURLTemplate
+	}
+	return nil
 }

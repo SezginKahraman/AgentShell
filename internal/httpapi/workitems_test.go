@@ -1,0 +1,747 @@
+package httpapi
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/agentshell/agentshell/internal/domain"
+	runtimepkg "github.com/agentshell/agentshell/internal/runtime"
+)
+
+// seededNotes her manager için not üyesi yapılan maddelerdir: SetWorkItemNotes listede olmayanların üyeliğini kapattığı için birikimli yazılır.
+var seededNotes = map[*runtimepkg.Manager]map[string]string{}
+
+func seedItem(t *testing.T, m *runtimepkg.Manager, item domain.WorkItem) {
+	t.Helper()
+	if item.Title == "" {
+		item.Title = item.Key + " başlığı"
+	}
+	if err := m.Store().UpsertWorkItem(context.Background(), &item); err != nil {
+		t.Fatal(err)
+	}
+	if item.InNotes {
+		// UpsertWorkItem not üyeliğini yazmaz; notlar tarayıcısının yaptığı gibi SetWorkItemNotes ile açılır.
+		if seededNotes[m] == nil {
+			seededNotes[m] = map[string]string{}
+		}
+		seededNotes[m][item.Key] = item.Key + " notu"
+		if err := m.Store().SetWorkItemNotes(context.Background(), seededNotes[m]); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// seedLinked bir konuşmayı yazıp (takipte) key'e açık bağla bağlar.
+func seedLinked(t *testing.T, m *runtimepkg.Manager, id, state, key string, lastEvent time.Time, repos ...string) {
+	t.Helper()
+	seedAgent(t, m, domain.AgentSession{ID: id, Client: "claude-code", Title: "Konuşma " + id, State: state, LastEventAt: lastEvent, StartedAt: lastEvent.Add(-time.Hour), WorkItem: key}, repos...)
+	if key == "" {
+		return
+	}
+	if _, err := m.Store().OpenWorkItemLink(context.Background(), id, key, domain.LinkSourceBranch, lastEvent.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func seedEvent(t *testing.T, m *runtimepkg.Manager, e domain.AgentEvent) {
+	t.Helper()
+	if err := m.Store().InsertAgentEvents(context.Background(), []domain.AgentEvent{e}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type boardView struct {
+	Groups []struct {
+		ID    string `json:"id"`
+		Label string `json:"label"`
+		Items []struct {
+			Key           string   `json:"key"`
+			Title         string   `json:"title"`
+			Phase         string   `json:"phase"`
+			Children      []string `json:"children"`
+			URL           string   `json:"url"`
+			Blocked       bool     `json:"blocked"`
+			WaitingReason string   `json:"waiting_reason"`
+			QuietSince    *string  `json:"quiet_since"`
+			LastMilestone *struct {
+				At      time.Time `json:"at"`
+				Summary string    `json:"summary"`
+				Kind    string    `json:"kind"`
+				OK      bool      `json:"ok"`
+			} `json:"last_milestone"`
+			Conversations []struct {
+				ID       string `json:"id"`
+				Title    string `json:"title"`
+				ShortID  string `json:"short_id"`
+				State    string `json:"state"`
+				Color    int    `json:"color"`
+				ChildKey string `json:"child_key"`
+			} `json:"conversations"`
+		} `json:"items"`
+	} `json:"groups"`
+	Unlinked []struct {
+		ID      string `json:"id"`
+		ShortID string `json:"short_id"`
+		Repos   []struct {
+			RepoRoot string `json:"repo_root"`
+		} `json:"repos"`
+	} `json:"unlinked"`
+	WaitingCount int `json:"waiting_count"`
+}
+
+func (b boardView) keys(group string) []string {
+	for _, g := range b.Groups {
+		if g.ID == group {
+			var keys []string
+			for _, item := range g.Items {
+				keys = append(keys, item.Key)
+			}
+			return keys
+		}
+	}
+	return nil
+}
+
+func TestBoardGroupsAndRollUp(t *testing.T) {
+	srv, m := testServer(t)
+	now := time.Now().UTC()
+	seedItem(t, m, domain.WorkItem{Key: "HOT-1", Title: "Epik", Status: "In Development", StatusCategory: "in_progress", InNotes: true})
+	seedItem(t, m, domain.WorkItem{Key: "HOT-2", Title: "Alt iş", Status: "Testing", ParentKey: "HOT-1"}) // notlarda değil: üstün altına girer
+	seedItem(t, m, domain.WorkItem{Key: "HOT-3", Title: "Test", Status: "Testing", InNotes: true})
+	seedItem(t, m, domain.WorkItem{Key: "HOT-4", Title: "UAT", Status: "UAT", InNotes: true})
+	seedItem(t, m, domain.WorkItem{Key: "HOT-5", Title: "Yapılacak", Status: "To Do", StatusCategory: "todo", InNotes: true})
+	seedItem(t, m, domain.WorkItem{Key: "HOT-6", Title: "Bitti", Status: "Done", StatusCategory: "done", InNotes: true, StatusChangedAt: now.Add(-24 * time.Hour)})
+	seedItem(t, m, domain.WorkItem{Key: "HOT-7", Title: "Bloklu", Status: "Testing", Blocked: true, BlockedReason: "SQL Request bekliyor", InNotes: true})
+	seedItem(t, m, domain.WorkItem{Key: "HOT-8", Title: "Gizli", Status: "Testing", Hidden: true, InNotes: true})
+	seedItem(t, m, domain.WorkItem{Key: "HOT-9", Title: "Eski", Status: "Done", StatusCategory: "done", InNotes: true, StatusChangedAt: now.Add(-40 * 24 * time.Hour)})
+	seedItem(t, m, domain.WorkItem{Key: "HOT-10", Title: "Konuşmasız ama aktif bağlı", Status: "In Progress", StatusCategory: "in_progress"})
+	// HOT-4 (UAT) notlardan, HOT-10 yalnız aktif bağdan tahtaya girer.
+	seedLinked(t, m, "s1-aaaaaaaa", domain.AgentWorking, "HOT-1", now.Add(-10*time.Minute), "/work/a")
+	seedLinked(t, m, "s2-bbbbbbbb", domain.AgentNeedsApproval, "HOT-2", now.Add(-5*time.Minute), "/work/b")
+	seedLinked(t, m, "s4-dddddddd", domain.AgentEnded, "HOT-3", now.Add(-2*time.Hour), "/work/c")
+	seedLinked(t, m, "s5-eeeeeeee", domain.AgentYourTurn, "HOT-10", now.Add(-time.Minute), "/work/e")
+	seedLinked(t, m, "s3-cccccccc", domain.AgentWorking, "", now.Add(-time.Minute), "/work/d") // maddesiz
+	seedEvent(t, m, domain.AgentEvent{ID: "e1", SessionID: "s1-aaaaaaaa", At: now.Add(-30 * time.Minute), Kind: domain.EventKindCommit, OK: true, Summary: "commit HOT-1", WorkItem: "HOT-1"})
+	seedEvent(t, m, domain.AgentEvent{ID: "e2", SessionID: "s2-bbbbbbbb", At: now.Add(-20 * time.Minute), Kind: domain.EventKindPush, OK: true, Summary: "push alt iş", WorkItem: "HOT-2"})
+	seedEvent(t, m, domain.AgentEvent{ID: "e3", SessionID: "s2-bbbbbbbb", At: now.Add(-3 * time.Minute), Kind: domain.EventKindActivity, OK: true, Summary: "okuma", WorkItem: "HOT-2"})
+	if err := m.Store().SetWorkItemURLTemplate(context.Background(), "https://jira.example.com/browse/{key}"); err != nil {
+		t.Fatal(err)
+	}
+
+	var board boardView
+	if status := request(t, srv.Client(), "GET", srv.URL+"/api/work-items", nil, &board); status != http.StatusOK {
+		t.Fatalf("status %d", status)
+	}
+	var order []string
+	for _, g := range board.Groups {
+		order = append(order, g.ID)
+	}
+	if strings.Join(order, ",") != "blocked,development,testing,uat,todo,done" || board.Groups[1].Label != "Geliştirme · Code Review" || board.Groups[5].Label != "Tamamlananlar" {
+		t.Fatalf("gruplar: %v", order)
+	}
+	for group, want := range map[string]string{
+		"blocked": "HOT-7", "development": "HOT-1,HOT-10", "testing": "HOT-3", "uat": "HOT-4", "todo": "HOT-5", "done": "HOT-6",
+	} {
+		if got := strings.Join(board.keys(group), ","); got != want {
+			t.Errorf("%s = %q, want %q", group, got, want)
+		}
+	}
+
+	var epic = board.Groups[1].Items[0]
+	if epic.Key != "HOT-1" || len(epic.Children) != 1 || epic.Children[0] != "HOT-2" || epic.URL != "https://jira.example.com/browse/HOT-1" {
+		t.Fatalf("epic = %+v", epic)
+	}
+	// Çocuğun konuşması üstün altında, child_key ile; üstün kendi konuşmasında child_key yok. En yeni etkinlik önce.
+	if len(epic.Conversations) != 2 || epic.Conversations[0].ID != "s2-bbbbbbbb" || epic.Conversations[0].ChildKey != "HOT-2" ||
+		epic.Conversations[1].ID != "s1-aaaaaaaa" || epic.Conversations[1].ChildKey != "" || epic.Conversations[1].ShortID != "s1-aaaaa" {
+		t.Fatalf("conversations = %+v", epic.Conversations)
+	}
+	// Son milestone çocuğun push'u (activity sayılmaz); onay bekleyen çocuk konuşma üste yansır.
+	if epic.LastMilestone == nil || epic.LastMilestone.Kind != domain.EventKindPush || epic.LastMilestone.Summary != "push alt iş" {
+		t.Fatalf("last_milestone = %+v", epic.LastMilestone)
+	}
+	if epic.WaitingReason != "Onay bekleyen chat" {
+		t.Errorf("waiting_reason = %q", epic.WaitingReason)
+	}
+	// Bitmiş konuşma noktası listelenmez; maddesiz ve gizli/eski maddeler yok.
+	if testing := board.Groups[2].Items[0]; len(testing.Conversations) != 0 {
+		t.Errorf("bitmiş konuşma listelenmemeli: %+v", testing.Conversations)
+	}
+	for _, g := range board.Groups {
+		for _, item := range g.Items {
+			if item.Key == "HOT-2" || item.Key == "HOT-8" || item.Key == "HOT-9" {
+				t.Errorf("%s tahtada kendi kartıyla olmamalı", item.Key)
+			}
+		}
+	}
+	blocked := board.Groups[0].Items[0]
+	if !blocked.Blocked || blocked.WaitingReason != "SQL Request bekliyor" {
+		t.Errorf("blocked = %+v", blocked)
+	}
+	if board.WaitingCount != 2 {
+		t.Errorf("waiting_count = %d (onay + bloklu)", board.WaitingCount)
+	}
+	if len(board.Unlinked) != 1 || board.Unlinked[0].ID != "s3-cccccccc" || board.Unlinked[0].ShortID != "s3-ccccc" || len(board.Unlinked[0].Repos) != 1 {
+		t.Fatalf("unlinked = %+v", board.Unlinked)
+	}
+}
+
+func TestBoardWorkspaceFilter(t *testing.T) {
+	srv, m := testServer(t)
+	now := time.Now().UTC()
+	if err := m.Store().SaveProject(context.Background(), &domain.Project{ID: "p1", Name: "Proje", RootPath: "/work/proj", Kind: "product", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	seedItem(t, m, domain.WorkItem{Key: "HOT-1", Status: "Testing", InNotes: true})
+	seedItem(t, m, domain.WorkItem{Key: "HOT-2", Status: "Testing", InNotes: true})
+	seedItem(t, m, domain.WorkItem{Key: "HOT-3", Status: "Testing", InNotes: true}) // konuşmasız: yalnız Tüm Çalışma Alanları'nda
+	seedLinked(t, m, "in-proj", domain.AgentWorking, "HOT-1", now, "/work/proj/service")
+	seedLinked(t, m, "elsewhere", domain.AgentWorking, "HOT-2", now, "/other/repo")
+	seedLinked(t, m, "loose-in", domain.AgentWorking, "", now, "/work/proj")
+	seedLinked(t, m, "loose-out", domain.AgentWorking, "", now, "/other/repo")
+
+	var all, filtered boardView
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-items", nil, &all)
+	if got := strings.Join(all.keys("testing"), ","); got != "HOT-1,HOT-2,HOT-3" || len(all.Unlinked) != 2 {
+		t.Fatalf("süzgeçsiz: %s unlinked=%d", got, len(all.Unlinked))
+	}
+	if status := request(t, srv.Client(), "GET", srv.URL+"/api/work-items?project_id=p1", nil, &filtered); status != http.StatusOK {
+		t.Fatalf("status %d", status)
+	}
+	if got := strings.Join(filtered.keys("testing"), ","); got != "HOT-1" {
+		t.Errorf("süzgeçli kartlar: %q", got)
+	}
+	if len(filtered.Unlinked) != 1 || filtered.Unlinked[0].ID != "loose-in" {
+		t.Errorf("süzgeçli maddesizler: %+v", filtered.Unlinked)
+	}
+	if status := request(t, srv.Client(), "GET", srv.URL+"/api/work-items?project_id=missing", nil, nil); status != http.StatusNotFound {
+		t.Errorf("bilinmeyen proje: %d", status)
+	}
+}
+
+func TestBoardQueryCount(t *testing.T) {
+	// Sorgu sayısını store testi sayar (TestWorkBoardSnapshotQueryCountDoesNotGrowWithItems); burada 100 maddelik tahta uçtan uca doğru ve hızlı kurulur.
+	srv, m := testServer(t)
+	now := time.Now().UTC()
+	for i := 0; i < 100; i++ {
+		key := fmt.Sprintf("HOT-%d", 100+i)
+		seedItem(t, m, domain.WorkItem{Key: key, Status: "Testing", InNotes: true})
+		seedLinked(t, m, fmt.Sprintf("session-%03d", i), domain.AgentWorking, key, now.Add(-time.Duration(i)*time.Second), "/work/a")
+		seedEvent(t, m, domain.AgentEvent{ID: fmt.Sprintf("ev-%03d", i), SessionID: fmt.Sprintf("session-%03d", i), At: now.Add(-time.Minute), Kind: domain.EventKindTestRun, OK: i%2 == 0, WorkItem: key})
+	}
+	started := time.Now()
+	var board boardView
+	if status := request(t, srv.Client(), "GET", srv.URL+"/api/work-items", nil, &board); status != http.StatusOK {
+		t.Fatalf("status %d", status)
+	}
+	if len(board.keys("testing")) != 100 || board.WaitingCount != 50 {
+		t.Fatalf("100 madde: %d kart, %d bekleyen", len(board.keys("testing")), board.WaitingCount)
+	}
+	for _, item := range board.Groups[2].Items {
+		if len(item.Conversations) != 1 || item.LastMilestone == nil {
+			t.Fatalf("kart eksik: %+v", item)
+		}
+	}
+	if elapsed := time.Since(started); elapsed > 3*time.Second {
+		t.Errorf("tahta çok yavaş: %v", elapsed)
+	}
+}
+
+func TestWaitingReasons(t *testing.T) {
+	srv, m := testServer(t)
+	now := time.Now().UTC()
+	seedItem(t, m, domain.WorkItem{Key: "HOT-1", Status: "Testing", InNotes: true})                                                            // son test düştü
+	seedItem(t, m, domain.WorkItem{Key: "HOT-2", Status: "Testing", InNotes: true})                                                            // son deploy düştü
+	seedItem(t, m, domain.WorkItem{Key: "HOT-3", Status: "Testing", InNotes: true})                                                            // eski test düştü ama son test geçti
+	seedItem(t, m, domain.WorkItem{Key: "HOT-4", Status: "Testing", InNotes: true})                                                            // 2 gündür sessiz
+	seedItem(t, m, domain.WorkItem{Key: "HOT-5", Status: "Testing", InNotes: true})                                                            // çalışıyor: bekleme yok
+	seedItem(t, m, domain.WorkItem{Key: "HOT-6", Status: "Done", StatusCategory: "done", InNotes: true, StatusChangedAt: now.Add(-time.Hour)}) // biten hiç beklemez
+	old := now.Add(-72 * time.Hour)
+	seedLinked(t, m, "c1", domain.AgentWorking, "HOT-1", now, "/w/a")
+	seedLinked(t, m, "c2", domain.AgentWorking, "HOT-2", now, "/w/a")
+	seedLinked(t, m, "c3", domain.AgentWorking, "HOT-3", now, "/w/a")
+	seedLinked(t, m, "c4", domain.AgentWorking, "HOT-4", old, "/w/a")
+	seedLinked(t, m, "c5", domain.AgentWorking, "HOT-5", now, "/w/a")
+	seedLinked(t, m, "c6", domain.AgentNeedsApproval, "HOT-6", old, "/w/a")
+	seedEvent(t, m, domain.AgentEvent{ID: "r1", SessionID: "c1", At: now.Add(-time.Minute), Kind: domain.EventKindTestRun, OK: false, WorkItem: "HOT-1"})
+	seedEvent(t, m, domain.AgentEvent{ID: "r2", SessionID: "c2", At: now.Add(-time.Minute), Kind: domain.EventKindDeploy, OK: false, WorkItem: "HOT-2"})
+	seedEvent(t, m, domain.AgentEvent{ID: "r3", SessionID: "c3", At: now.Add(-2 * time.Hour), Kind: domain.EventKindTestRun, OK: false, WorkItem: "HOT-3"})
+	seedEvent(t, m, domain.AgentEvent{ID: "r4", SessionID: "c3", At: now.Add(-time.Hour), Kind: domain.EventKindTestRun, OK: true, WorkItem: "HOT-3"})
+
+	var board boardView
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-items", nil, &board)
+	reasons := map[string]string{}
+	var quiet *string
+	for _, g := range board.Groups {
+		for _, item := range g.Items {
+			reasons[item.Key] = item.WaitingReason
+			if item.Key == "HOT-4" {
+				quiet = item.QuietSince
+			}
+		}
+	}
+	want := map[string]string{"HOT-1": "Son test düştü", "HOT-2": "Son deploy düştü", "HOT-3": "", "HOT-4": "2 gündür sessiz", "HOT-5": "", "HOT-6": ""}
+	for key, reason := range want {
+		if reasons[key] != reason {
+			t.Errorf("%s: %q, want %q", key, reasons[key], reason)
+		}
+	}
+	if quiet == nil {
+		t.Error("sessiz maddede quiet_since dolu olmalı")
+	}
+	if board.WaitingCount != 3 {
+		t.Errorf("waiting_count = %d", board.WaitingCount)
+	}
+}
+
+func TestWorkItemDetailShowsConversationsAndPhaseDurations(t *testing.T) {
+	srv, m := testServer(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	seedItem(t, m, domain.WorkItem{Key: "HOT-1", Title: "Epik", Status: "Testing", InNotes: true})
+	seedItem(t, m, domain.WorkItem{Key: "HOT-2", Title: "Alt", Status: "Testing", ParentKey: "HOT-1"})
+	seedLinked(t, m, "own-chat", domain.AgentWorking, "HOT-1", now, "/w/a")
+	seedLinked(t, m, "child-chat", domain.AgentWorking, "HOT-2", now, "/w/a")
+	seedLinked(t, m, "past-chat", domain.AgentEnded, "", now.Add(-24*time.Hour), "/w/a")
+	// past-chat HOT-1'e bağlıydı, sonra bağ kapandı: kapalı bağlar da görünür.
+	if _, err := m.Store().OpenWorkItemLink(ctx, "past-chat", "HOT-1", domain.LinkSourceTitle, now.Add(-48*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Store().CloseWorkItemLink(ctx, "past-chat", now.Add(-30*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	// Takipsiz konuşma da listelenir (takip kaydı kapatır, geçmişi gizlemez) ve tracked:false işaretlenir.
+	seedLinked(t, m, "untracked-chat", domain.AgentWorking, "HOT-1", now.Add(-time.Minute), "/w/a")
+	if err := m.Store().SetAgentTracking(ctx, "untracked-chat", false, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Store().UpsertAgentSubagent(ctx, "own-chat", domain.AgentSubagent{AgentID: "sub-1", AgentType: "Explore", StartedAt: now.Add(-time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tr := range []domain.WorkItemTransition{
+		{Key: "HOT-1", At: now.Add(-10 * time.Hour), FromStatus: "Open", ToStatus: "In Development"},
+		{Key: "HOT-1", At: now.Add(-4 * time.Hour), FromStatus: "In Development", ToStatus: "Testing"},
+	} {
+		tr := tr
+		if err := m.Store().InsertWorkItemTransition(ctx, &tr); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var detail struct {
+		Item struct {
+			Key        string `json:"key"`
+			Title      string `json:"title"`
+			Phase      string `json:"phase"`
+			PhaseLabel string `json:"phase_label"`
+			URL        string `json:"url"`
+		} `json:"item"`
+		Children      []string `json:"children"`
+		Conversations []struct {
+			Links []struct {
+				Key string  `json:"key"`
+				To  *string `json:"to"`
+			} `json:"links"`
+			Agent struct {
+				ID             string `json:"id"`
+				ShortID        string `json:"short_id"`
+				Tracked        bool   `json:"tracked"`
+				EffectiveState string `json:"effective_state"`
+				Subagents      []struct {
+					AgentID string `json:"agent_id"`
+				} `json:"subagents"`
+				Repos []struct {
+					Branch string `json:"branch"`
+				} `json:"repos"`
+			} `json:"agent"`
+		} `json:"conversations"`
+		PhaseDurations []struct {
+			Phase   string `json:"phase"`
+			Label   string `json:"label"`
+			Seconds int64  `json:"seconds"`
+			Current bool   `json:"current"`
+		} `json:"phase_durations"`
+	}
+	if status := request(t, srv.Client(), "GET", srv.URL+"/api/work-items/HOT-1", nil, &detail); status != http.StatusOK {
+		t.Fatalf("status %d", status)
+	}
+	if detail.Item.Key != "HOT-1" || detail.Item.Phase != "testing" || detail.Item.PhaseLabel != "Testing" || detail.Item.URL != "" || len(detail.Children) != 1 {
+		t.Fatalf("item = %+v children=%v", detail.Item, detail.Children)
+	}
+	ids := map[string]bool{}
+	for _, c := range detail.Conversations {
+		ids[c.Agent.ID] = true
+		if c.Agent.ID == "own-chat" && (len(c.Agent.Subagents) != 1 || len(c.Agent.Repos) != 1 || c.Agent.Repos[0].Branch != "master" || c.Agent.ShortID != "own-chat") {
+			t.Errorf("alt ajan ve dal gelmeli: %+v", c.Agent)
+		}
+		if c.Agent.ID == "past-chat" && (len(c.Links) != 1 || c.Links[0].To == nil || c.Agent.EffectiveState != domain.AgentEnded || !c.Agent.Tracked) {
+			t.Errorf("bitmiş konuşma ended görünmeli, kapalı bağı olmalı: %+v", c)
+		}
+		if c.Agent.ID == "untracked-chat" && (c.Agent.Tracked || len(c.Links) != 1 || c.Links[0].To != nil) {
+			t.Errorf("takipsiz konuşma tracked:false ile listelenmeli: %+v", c)
+		}
+	}
+	if !ids["own-chat"] || !ids["child-chat"] || !ids["past-chat"] || !ids["untracked-chat"] || len(detail.Conversations) != 4 {
+		t.Errorf("konuşmalar: %v", ids)
+	}
+	// Etkin olanlar önce (son olaya göre), bitmiş en sonda.
+	var order []string
+	for _, c := range detail.Conversations {
+		order = append(order, c.Agent.ID)
+	}
+	if order[3] != "past-chat" || order[2] != "untracked-chat" {
+		t.Errorf("sıra: %v", order)
+	}
+	// Bir konuşma aynı maddeye iki kez bağlandıysa tek satırda iki aralık görünür.
+	if _, err := m.Store().OpenWorkItemLink(ctx, "past-chat", "HOT-1", domain.LinkSourceBranch, now.Add(-20*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	var again struct {
+		Conversations []struct {
+			Links []struct{} `json:"links"`
+			Agent struct {
+				ID string `json:"id"`
+			} `json:"agent"`
+		} `json:"conversations"`
+	}
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-items/HOT-1", nil, &again)
+	if len(again.Conversations) != 4 {
+		t.Errorf("konuşma tekrarlanmamalı: %d", len(again.Conversations))
+	}
+	for _, c := range again.Conversations {
+		if c.Agent.ID == "past-chat" && len(c.Links) != 2 {
+			t.Errorf("past-chat iki aralıkla gelmeli: %d", len(c.Links))
+		}
+	}
+	if len(detail.PhaseDurations) != 2 || detail.PhaseDurations[0].Phase != "development" || detail.PhaseDurations[0].Seconds != 6*3600 ||
+		detail.PhaseDurations[1].Phase != "testing" || !detail.PhaseDurations[1].Current || detail.PhaseDurations[1].Label != "Testing" {
+		t.Errorf("phase_durations = %+v", detail.PhaseDurations)
+	}
+	if status := request(t, srv.Client(), "GET", srv.URL+"/api/work-items/NOPE-1", nil, nil); status != http.StatusNotFound {
+		t.Errorf("olmayan madde: %d", status)
+	}
+}
+
+type timelineView struct {
+	Entries []struct {
+		Type  string `json:"type"`
+		ID    string `json:"id"`
+		Event *struct {
+			ID   string `json:"id"`
+			Kind string `json:"kind"`
+		} `json:"event"`
+		Transition *struct {
+			ID       int64  `json:"id"`
+			ToStatus string `json:"to_status"`
+		} `json:"transition"`
+	} `json:"entries"`
+	NextCursor string `json:"next_cursor"`
+}
+
+func TestTimelineMergesTransitionsAndPages(t *testing.T) {
+	srv, m := testServer(t)
+	ctx := context.Background()
+	base := time.Now().UTC().Add(-3 * time.Hour)
+	seedItem(t, m, domain.WorkItem{Key: "HOT-1", Status: "Testing", InNotes: true})
+	seedItem(t, m, domain.WorkItem{Key: "HOT-2", Status: "Testing", ParentKey: "HOT-1"})
+	seedItem(t, m, domain.WorkItem{Key: "HOT-3", Status: "Testing", InNotes: true})
+	seedLinked(t, m, "chat-a", domain.AgentWorking, "HOT-1", base, "/w/a")
+	// 120 olay (uzun ömürlü madde): her 4.'sü çocuğa, her 3.'sü activity; 5 geçiş araya serpilir.
+	for i := 0; i < 120; i++ {
+		key, kind := "HOT-1", domain.EventKindCommit
+		if i%4 == 0 {
+			key = "HOT-2"
+		}
+		if i%3 == 0 {
+			kind = domain.EventKindActivity
+		}
+		seedEvent(t, m, domain.AgentEvent{ID: fmt.Sprintf("ev-%03d", i), SessionID: "chat-a", At: base.Add(time.Duration(i) * time.Minute), Kind: kind, OK: true, WorkItem: key})
+	}
+	seedEvent(t, m, domain.AgentEvent{ID: "other", SessionID: "chat-a", At: base, Kind: domain.EventKindCommit, OK: true, WorkItem: "HOT-3"})
+	for i := 0; i < 5; i++ {
+		tr := domain.WorkItemTransition{Key: "HOT-1", At: base.Add(time.Duration(i*20+5) * time.Minute), ToStatus: fmt.Sprintf("S%d", i), Actor: "chat-a"}
+		if err := m.Store().InsertWorkItemTransition(ctx, &tr); err != nil {
+			t.Fatal(err)
+		}
+	}
+	childTransition := domain.WorkItemTransition{Key: "HOT-2", At: base.Add(30 * time.Minute), ToStatus: "ÇocukDurum"}
+	if err := m.Store().InsertWorkItemTransition(ctx, &childTransition); err != nil {
+		t.Fatal(err)
+	}
+
+	var ids []string
+	cursor, pages := "", 0
+	for {
+		var page timelineView
+		path := "/api/work-items/HOT-1/timeline?limit=25"
+		if cursor != "" {
+			path += "&cursor=" + url.QueryEscape(cursor)
+		}
+		if status := request(t, srv.Client(), "GET", srv.URL+path, nil, &page); status != http.StatusOK {
+			t.Fatalf("status %d", status)
+		}
+		if len(page.Entries) > 25 {
+			t.Fatalf("sayfa sınırı aşıldı: %d", len(page.Entries))
+		}
+		for _, e := range page.Entries {
+			ids = append(ids, e.ID)
+		}
+		pages++
+		if page.NextCursor == "" {
+			break
+		}
+		cursor = page.NextCursor
+		if pages > 20 {
+			t.Fatal("imleç ilerlemiyor")
+		}
+	}
+	// 120 olay + 5 geçiş + çocuğun geçişi; başka maddenin olayı yok; tekrar yok.
+	if len(ids) != 126 || pages != 6 {
+		t.Fatalf("%d satır, %d sayfa", len(ids), pages)
+	}
+	seen := map[string]bool{}
+	transitions := 0
+	for _, id := range ids {
+		if seen[id] {
+			t.Fatalf("tekrar: %s", id)
+		}
+		seen[id] = true
+		if strings.HasPrefix(id, "t:") {
+			transitions++
+		}
+	}
+	if transitions != 6 || seen["e:other"] {
+		t.Errorf("geçişler=%d other=%v", transitions, seen["e:other"])
+	}
+
+	// En yeni önce ve geçişler olaylarla zaman sırasında karışık: ilk sayfa en yeni olayla başlar.
+	var first timelineView
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-items/HOT-1/timeline?limit=1", nil, &first)
+	if len(first.Entries) != 1 || first.Entries[0].ID != "e:ev-119" || first.NextCursor == "" {
+		t.Fatalf("first = %+v", first)
+	}
+	// Yalnız milestone'lar: activity olayları çıkar, geçişler kalır.
+	var milestones timelineView
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-items/HOT-1/timeline?milestones=1&limit=200", nil, &milestones)
+	for _, e := range milestones.Entries {
+		if e.Event != nil && e.Event.Kind == domain.EventKindActivity {
+			t.Fatalf("activity çıkmalı: %+v", e.Event)
+		}
+	}
+	if len(milestones.Entries) != 126-40 { // 120 olayın 40'ı (i%3==0) activity
+		t.Errorf("milestone sayısı %d", len(milestones.Entries))
+	}
+	if status := request(t, srv.Client(), "GET", srv.URL+"/api/work-items/HOT-1/timeline?cursor=bozuk", nil, nil); status != http.StatusBadRequest {
+		t.Errorf("bozuk imleç: %d", status)
+	}
+	if status := request(t, srv.Client(), "GET", srv.URL+"/api/work-items/NOPE-1/timeline", nil, nil); status != http.StatusNotFound {
+		t.Errorf("olmayan madde: %d", status)
+	}
+	var capped timelineView
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-items/HOT-1/timeline?limit=100000", nil, &capped)
+	if len(capped.Entries) != 126 && len(capped.Entries) != 200 {
+		t.Errorf("limit 200'e kırpılır: %d", len(capped.Entries))
+	}
+	if len(capped.Entries) > 200 {
+		t.Errorf("limit aşıldı: %d", len(capped.Entries))
+	}
+}
+
+func TestTimelineSessionFilter(t *testing.T) {
+	srv, m := testServer(t)
+	ctx := context.Background()
+	base := time.Now().UTC().Add(-time.Hour)
+	seedItem(t, m, domain.WorkItem{Key: "HOT-1", Status: "Testing", InNotes: true})
+	seedLinked(t, m, "chat-aaaaaaaa", domain.AgentWorking, "HOT-1", base, "/w/a")
+	seedLinked(t, m, "chat-bbbbbbbb", domain.AgentWorking, "", base, "/w/a")
+	seedEvent(t, m, domain.AgentEvent{ID: "a1", SessionID: "chat-aaaaaaaa", At: base.Add(time.Minute), Kind: domain.EventKindCommit, OK: true, WorkItem: "HOT-1"})
+	seedEvent(t, m, domain.AgentEvent{ID: "b1", SessionID: "chat-bbbbbbbb", At: base.Add(2 * time.Minute), Kind: domain.EventKindPush, OK: true, WorkItem: "HOT-1"})
+	for _, tr := range []domain.WorkItemTransition{
+		{Key: "HOT-1", At: base.Add(3 * time.Minute), ToStatus: "A'nın geçişi", Actor: "chat-aaa"},
+		{Key: "HOT-1", At: base.Add(4 * time.Minute), ToStatus: "B'nin geçişi", Actor: "chat-bbb"},
+		{Key: "HOT-1", At: base.Add(5 * time.Minute), ToStatus: "Gözlenen geçiş"},
+	} {
+		tr := tr
+		if err := m.Store().InsertWorkItemTransition(ctx, &tr); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var all, onlyA timelineView
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-items/HOT-1/timeline", nil, &all)
+	if len(all.Entries) != 5 {
+		t.Fatalf("hepsi: %d", len(all.Entries))
+	}
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-items/HOT-1/timeline?session=chat-aaaaaaaa", nil, &onlyA)
+	var got []string
+	for _, e := range onlyA.Entries {
+		got = append(got, e.ID)
+	}
+	if len(onlyA.Entries) != 2 || onlyA.Entries[0].Transition == nil || onlyA.Entries[0].Transition.ToStatus != "A'nın geçişi" || onlyA.Entries[1].ID != "e:a1" {
+		t.Fatalf("yalnız A: %v", got)
+	}
+}
+
+func TestExplicitLinkEndpoint(t *testing.T) {
+	srv, m := testServer(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	seedAgent(t, m, domain.AgentSession{ID: "chat-aaaaaaaa", Client: "claude-code", Title: "Bir konuşma", LastEventAt: now})
+	seedAgent(t, m, domain.AgentSession{ID: "untracked", Client: "claude-code", Title: "Takipsiz", LastEventAt: now})
+	if err := m.Store().SetAgentTracking(ctx, "untracked", false, now); err != nil {
+		t.Fatal(err)
+	}
+	seedEvent(t, m, domain.AgentEvent{ID: "pre", SessionID: "chat-aaaaaaaa", At: now.Add(-time.Minute), Kind: domain.EventKindActivity, OK: true})
+
+	var view struct {
+		ID       string `json:"id"`
+		WorkItem string `json:"work_item"`
+		ShortID  string `json:"short_id"`
+	}
+	if status := request(t, srv.Client(), "PUT", srv.URL+"/api/agents/chat-aaaaaaaa/work-item", map[string]string{"key": "HOT-77"}, &view); status != http.StatusOK || view.WorkItem != "HOT-77" || view.ShortID != "chat-aaa" {
+		t.Fatalf("bağlama: %d %+v", status, view)
+	}
+	link, err := m.Store().CurrentWorkItemLink(ctx, "chat-aaaaaaaa")
+	if err != nil || link.Key != "HOT-77" || link.Source != domain.LinkSourceExplicit {
+		t.Fatalf("link = %+v %v", link, err)
+	}
+	if item, err := m.Store().WorkItem(ctx, "HOT-77"); err != nil || item.Key != "HOT-77" {
+		t.Errorf("madde satırı oluşmalı: %+v %v", item, err)
+	}
+	// Mevcut maddesiz olay maddeye taşınır.
+	if events, _, _ := m.Store().AgentEvents(ctx, "chat-aaaaaaaa", "", 10); len(events) != 1 || events[0].WorkItem != "HOT-77" {
+		t.Errorf("olay maddeye taşınmalı: %+v", events)
+	}
+	// Başka maddeye açık bağ eskisini kapatır.
+	request(t, srv.Client(), "PUT", srv.URL+"/api/agents/chat-aaaaaaaa/work-item", map[string]string{"key": "HOT-78"}, &view)
+	if view.WorkItem != "HOT-78" {
+		t.Errorf("view = %+v", view)
+	}
+	// Boş anahtar açık bağı temizler (omitempty alanlar eski değeri ezmesin diye görünüm sıfırlanır).
+	view.WorkItem = ""
+	view.ID = ""
+	if status := request(t, srv.Client(), "PUT", srv.URL+"/api/agents/chat-aaaaaaaa/work-item", map[string]string{"key": ""}, &view); status != http.StatusOK || view.WorkItem != "" {
+		t.Fatalf("temizleme: %d %+v", status, view)
+	}
+	if _, err := m.Store().CurrentWorkItemLink(ctx, "chat-aaaaaaaa"); err == nil {
+		t.Error("açık bağ kapanmalı")
+	}
+	// Hatalar: geçersiz anahtar 400, bilinmeyen konuşma 404, takipsiz konuşma 409, yanlış yöntem 405, bilinmeyen alan 400.
+	for _, c := range []struct {
+		method, path string
+		body         any
+		want         int
+	}{
+		{"PUT", "/api/agents/chat-aaaaaaaa/work-item", map[string]string{"key": "bozuk anahtar"}, http.StatusBadRequest},
+		{"PUT", "/api/agents/chat-aaaaaaaa/work-item", map[string]string{"key": "hot-1"}, http.StatusBadRequest},
+		{"PUT", "/api/agents/ghost/work-item", map[string]string{"key": "HOT-1"}, http.StatusNotFound},
+		{"PUT", "/api/agents/untracked/work-item", map[string]string{"key": "HOT-1"}, http.StatusConflict},
+		{"PUT", "/api/agents/chat-aaaaaaaa/work-item", map[string]string{"anahtar": "HOT-1"}, http.StatusBadRequest},
+		{"GET", "/api/agents/chat-aaaaaaaa/work-item", nil, http.StatusMethodNotAllowed},
+	} {
+		if status := request(t, srv.Client(), c.method, srv.URL+c.path, c.body, nil); status != c.want {
+			t.Errorf("%s %s %v: %d, want %d", c.method, c.path, c.body, status, c.want)
+		}
+	}
+	if _, err := m.Store().CurrentWorkItemLink(ctx, "untracked"); err == nil {
+		t.Error("takipsiz konuşma bağlanmamalı")
+	}
+}
+
+func TestWorkItemPatchEndpoint(t *testing.T) {
+	srv, m := testServer(t)
+	ctx := context.Background()
+	seedItem(t, m, domain.WorkItem{Key: "HOT-1", Title: "Jira başlığı", TitleSource: domain.WorkItemTitleObserved, Status: "Testing", InNotes: true})
+	var detail struct {
+		Item struct {
+			Title         string `json:"title"`
+			TitleSource   string `json:"title_source"`
+			Blocked       bool   `json:"blocked"`
+			BlockedReason string `json:"blocked_reason"`
+			Hidden        bool   `json:"hidden"`
+		} `json:"item"`
+		WaitingReason string `json:"waiting_reason"`
+	}
+	status := request(t, srv.Client(), "PUT", srv.URL+"/api/work-items/HOT-1", map[string]any{"title": "Benim başlığım", "blocked": true, "blocked_reason": "SQL Request bekliyor"}, &detail)
+	if status != http.StatusOK || detail.Item.Title != "Benim başlığım" || detail.Item.TitleSource != domain.WorkItemTitleManual || !detail.Item.Blocked || detail.WaitingReason != "SQL Request bekliyor" {
+		t.Fatalf("patch: %d %+v", status, detail)
+	}
+	// Elle başlık, sonradan gelen gözlemle ezilmez (başlık önceliği: manuel > not > gözlem).
+	got, _ := m.Store().WorkItem(ctx, "HOT-1")
+	if got.TitleSource != domain.WorkItemTitleManual {
+		t.Fatalf("title_source = %q", got.TitleSource)
+	}
+	detail.Item.BlockedReason, detail.WaitingReason = "", ""
+	request(t, srv.Client(), "PUT", srv.URL+"/api/work-items/HOT-1", map[string]any{"blocked": false}, &detail)
+	if detail.Item.Blocked || detail.Item.BlockedReason != "" || detail.WaitingReason != "" {
+		t.Errorf("blok kalktı: %+v", detail)
+	}
+	request(t, srv.Client(), "PUT", srv.URL+"/api/work-items/HOT-1", map[string]any{"hidden": true}, &detail)
+	var board boardView
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-items", nil, &board)
+	if len(board.keys("testing")) != 0 {
+		t.Errorf("gizlenen madde tahtadan çıkmalı: %v", board.keys("testing"))
+	}
+	for _, c := range []struct {
+		path string
+		body any
+		want int
+	}{
+		{"/api/work-items/HOT-1", map[string]any{"title": "  "}, http.StatusBadRequest},
+		{"/api/work-items/HOT-1", map[string]any{"bilinmeyen": 1}, http.StatusBadRequest},
+		{"/api/work-items/NOPE-1", map[string]any{"hidden": true}, http.StatusNotFound},
+	} {
+		if status := request(t, srv.Client(), "PUT", srv.URL+c.path, c.body, nil); status != c.want {
+			t.Errorf("%s %v: %d, want %d", c.path, c.body, status, c.want)
+		}
+	}
+	if status := request(t, srv.Client(), "DELETE", srv.URL+"/api/work-items/HOT-1", nil, nil); status != http.StatusMethodNotAllowed {
+		t.Errorf("DELETE: %d", status)
+	}
+}
+
+func TestWorkItemURLTemplateSetting(t *testing.T) {
+	srv, m := testServer(t)
+	seedItem(t, m, domain.WorkItem{Key: "HOT-1", Status: "Testing", InNotes: true})
+	var settings map[string]any
+	if status := request(t, srv.Client(), "PUT", srv.URL+"/api/settings", map[string]any{"work_item_url_template": "https://jira.example.com/browse/{key}"}, &settings); status != http.StatusOK || settings["work_item_url_template"] != "https://jira.example.com/browse/{key}" {
+		t.Fatalf("ayar: %d %v", status, settings)
+	}
+	var board boardView
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-items", nil, &board)
+	if board.Groups[2].Items[0].URL != "https://jira.example.com/browse/HOT-1" {
+		t.Errorf("url = %q", board.Groups[2].Items[0].URL)
+	}
+	for _, bad := range []string{"javascript:alert(1)//{key}", "https://jira.example.com/browse/"} {
+		if status := request(t, srv.Client(), "PUT", srv.URL+"/api/settings", map[string]any{"work_item_url_template": bad}, nil); status != http.StatusBadRequest {
+			t.Errorf("%q: %d", bad, status)
+		}
+	}
+	request(t, srv.Client(), "PUT", srv.URL+"/api/settings", map[string]any{"work_item_url_template": ""}, &settings)
+	board = boardView{}
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-items", nil, &board)
+	if board.Groups[2].Items[0].URL != "" {
+		t.Errorf("şablon kalkınca url boş olmalı: %q", board.Groups[2].Items[0].URL)
+	}
+}
+
+func TestTimelineKeepsPastEventsOfUntrackedConversations(t *testing.T) {
+	srv, m := testServer(t)
+	ctx := context.Background()
+	base := time.Now().UTC().Add(-time.Hour)
+	seedItem(t, m, domain.WorkItem{Key: "HOT-1", Status: "Testing", InNotes: true})
+	seedLinked(t, m, "old-chat", domain.AgentEnded, "HOT-1", base, "/w/a")
+	seedEvent(t, m, domain.AgentEvent{ID: "past", SessionID: "old-chat", At: base.Add(time.Minute), Kind: domain.EventKindCommit, OK: true, WorkItem: "HOT-1"})
+	if err := m.Store().SetAgentTracking(ctx, "old-chat", false, base.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	var page timelineView
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-items/HOT-1/timeline", nil, &page)
+	if len(page.Entries) != 1 || page.Entries[0].ID != "e:past" {
+		t.Fatalf("takipsiz konuşmanın geçmiş olayı çizelgede kalmalı: %+v", page.Entries)
+	}
+}
