@@ -573,6 +573,65 @@ Spec section "Item record (Phase 2b)". Global Constraints above apply. Additiona
 - [ ] **Step 4:** The user asks that conversation to write the item's current state: fields, refs and an attributed update row appear; the board card shows the Durum line.
 - [ ] **Step 5:** The user edits a field on the item page: "Sen" row on the timeline.
 
+# Phase 2c: Conversations on the web
+
+Spec section "Conversations on the web (Phase 2c)". Global Constraints apply. Additional constraints:
+
+- No message text is stored in AgentShell's database or logs; stdout lines are parsed in memory and forwarded to the page.
+- Chat endpoints are dashboard-only (Origin, Host, no `X-AgentShell-MCP-Client`); no MCP tool starts, continues, stops, approves or reads a conversation.
+- The runner never passes the user's prompt on the command line (it goes over stdin), never adds `--dangerously-skip-permissions` or `bypassPermissions`, and never writes settings files.
+- Tolerate unknown and missing fields in stream-json and transcript lines; skip, do not fail.
+- Tests never spawn the real `claude`: the runner takes the binary path from config, tests use a fake script that speaks the protocol from recorded lines.
+- Review Focus additions: (11) AgentShell restarts with a pending approval: the page shows the turn as lost, nothing hangs; (12) a 200 MB transcript: the reader reads only the requested page; (13) the user sends while a turn is running: the message is queued to stdin, not dropped; (14) a cross-origin page posts to /api/chats: 403; (15) two "Yeni sohbet" clicks in quick succession create two conversations, not one process with two ids.
+
+### Task 27: Transcript reader and messages endpoint
+
+**Files:** `internal/agents/transcript.go` (+ tests, synthetic fixtures in `testdata/transcripts/`), `internal/httpapi/agents.go` (+ tests)
+
+**Interfaces:**
+- `agents.ReadTranscriptPage(path string, before string, limit int) (TranscriptPage, error)`: `before` is an opaque cursor (byte offset); reads backwards at most 512 KiB; returns `Messages []TranscriptMessage{UUID, ParentUUID, At, Role ("user", "assistant", "tool", "divider"), Text, Tool *ToolCall{ID, Name, InputSummary, Input json.RawMessage (cut to 8 KiB)}, Result *ToolResult{ToolUseID, Preview (first 20 lines, 4 KiB), IsError}, Sidechain bool}` oldest first within the page, and `Next` cursor or empty.
+- Tool use and its result are paired by id within the page; a result whose call is on an earlier page still renders alone.
+- `GET /api/agents/{id}/messages?before=&limit=` (limit default 50, max 200), dashboard-only guard (shared helper used by Task 28), 404 when the session is not tracked and not web-run, 409 when the transcript is missing.
+
+- [ ] **Step 1: Failing tests:** `TestTranscriptPairsToolCalls`, `TestTranscriptSkipsUnknownLines`, `TestTranscriptPagesBackwards`, `TestTranscriptHugeFileReadsOnePage`, `TestTranscriptSidechainFolded`, `TestTranscriptCompactDivider`, `TestMessagesEndpointGuards` (cross-origin 403, MCP header 403, untracked 404).
+- [ ] **Step 2: Run.** Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** Go verification. Expected: PASS.
+
+### Task 28: Chat runner
+
+**Files:** `internal/chat/runner.go`, `internal/chat/protocol.go` (+ tests with `testdata/fake-claude.sh` replaying recorded lines), `internal/runtime` wiring (Run kind `chat`, tracked row, explicit link), `internal/httpapi/chats.go` (+ tests), `cmd/agentshell/main.go`, setting `claude_cli_path`
+
+**Interfaces:**
+- `chat.Runner` with `Start(ctx, StartSpec{Cwd, Prompt, Model, PermissionMode, Title, WorkItem}) (sessionID string, error)`, `Send(sessionID, text) error`, `Interrupt(sessionID) error`, `Decide(sessionID, requestID string, d Decision{Behavior, Message, Answers}) error`, `Subscribe(sessionID) (<-chan Event, func())`, `State(sessionID) State{Running, PendingApprovals, LastError, CostUSD}`.
+- Process: flags per spec; prompt over stdin; one process per session; idle close after 30 minutes; `Send` to a closed session respawns with `--resume`; a send during a running turn is written to stdin at once.
+- Events forwarded: assistant text and tool_use blocks, tool results (preview), `can_use_tool` (as `approval` with request id, tool, input summary via the classifier's redaction, full input cut to 8 KiB), `result` (cost, is_error, terminal_reason), process state changes, stderr tail on exit.
+- Start writes the agent session row as tracked (title, cwd, client `claude-code`) before spawning, and the explicit link when `WorkItem` is set.
+- HTTP per spec, all dashboard-only; `GET /api/chats/{id}/events` is SSE using the existing SSE helper.
+- Pending approvals count as "waiting for you" (board and badge).
+
+- [ ] **Step 1: Failing tests:** `TestStartSpawnsWithSessionIDAndStdinPrompt`, `TestSendWhileRunningQueues`, `TestResumeAfterIdleClose`, `TestInterruptSendsControlRequest`, `TestApprovalRoundTrip`, `TestAskUserQuestionAnswers`, `TestProcessExitReportsStderr`, `TestStartMarksTrackedAndLinks`, `TestChatEndpointsGuards`, `TestTwoStartsTwoSessions`, `TestNoBypassFlags`.
+- [ ] **Step 2: Run.** Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** Go verification with -race on `internal/chat` and `internal/runtime`. Expected: PASS.
+
+### Task 29: Chat page and "Yeni sohbet"
+
+**Files:** `web/src/chat.tsx` (new), `web/src/workitems.tsx`, `web/src/agents.tsx`, `web/src/api/*`, `web/src/App.tsx` (route `/agents/{id}`), Settings › Claude Code (CLI path and version), `web/e2e/chat.spec.ts`, demo data, `web/dist`
+
+**Behavior:** per spec "Surfaces": header, message list (Markdown, tool calls as collapsed rows, subagent lines folded, dividers), older pages on scroll-up, live events appended, pending approvals inline with "İzin ver" / "Reddet" and AskUserQuestion options, composer with the one-writer rule ("Bu sohbet VS Code'da açık görünüyor", "Yine de buradan yaz"), Durdur during a turn, cost so far. "Yeni sohbet" dialog on the board header (main action) and item page; "Madde ekle" stays as a small link. Agents rows and item conversation rows open the chat page.
+
+- [ ] **Step 1: Failing tests** (vitest: message rendering, approval buttons send the decision, composer disabled for an active VS Code conversation; Playwright demo: start a chat, approve, see the result row).
+- [ ] **Step 2: Implement.**
+- [ ] **Step 3: Run** web verification and Playwright. Expected: PASS except the two known failures.
+
+### Task 30: Live verification (Phase 2c)
+
+- [ ] **Step 1:** Rebuild and restart when no other session's Run is active. Settings shows the CLI version; recommend updating `claude` if it is older than VS Code's.
+- [ ] **Step 2:** The user opens a tracked VS Code conversation's chat page: messages match the conversation; composer disabled while it is open.
+- [ ] **Step 3:** The user starts "Yeni sohbet" from the board with a Jira key: the conversation appears tracked, approvals show as buttons, Durdur works, the conversation writes the item with `update_work_item` and the item lands on the board.
+- [ ] **Step 4:** Idle close and resume: send a message after the process closed.
+
 # Phase 3: Connectors (task level)
 
 1. **Jira connector.** Settings: base URL, token as a secret; every 5 minutes status, assignee, due, epic, parent, flag, "is blocked by" links and changelog for board items; JQL `work_item_jql` default "assigned to me and not Done".

@@ -37,7 +37,7 @@ MARKETPLACE   Apps · MCP servers
 - Writing back to the markdown notes. Since Phase 2b AgentShell is the place for each item's state (user decision, 2026-12-09); conversations bring items over from the notes one at a time when the user asks.
 - The Home page redesign, the Runs page merge and the sidebar regrouping. They are a separate, small UI change after this one.
 - Marketplace (Apps, MCP servers).
-- Reading conversation content. From the transcript tail only the title lines and the `model` field of assistant lines are read; message text is discarded unread.
+- Storing conversation content. Since Phase 2c the chat page reads a transcript on demand and shows it; AgentShell's database still keeps no message text.
 
 ## Anti-goals
 
@@ -211,9 +211,7 @@ A conversation with no key is listed under "Maddesiz chat'ler" on the board.
 
 **Phase 2b: Item record.** Each item carries its own state (durum, sıradaki, blokaj, links, açık konular, details), written by conversations through MCP and by the user on the item page. Every change is a row on the item's timeline. The board no longer reads the notes; conversations bring items in one at a time. A conversation tracked again links to its title key at once.
 
-**Phase 2c: Reading conversations on the web.** The item page and the Agents page show a tracked conversation's messages, read from its transcript.
-
-**Phase 2d: Conversations run from the web.** AgentShell starts and continues Claude Code conversations itself (Remote Control is disabled by company policy), with approvals as buttons. Designed separately.
+**Phase 2c: Conversations on the web.** One chat page: read a tracked conversation's messages, start a new conversation from the board or an item ("Yeni sohbet"), continue it, approve its tool calls and stop it. AgentShell runs Claude Code itself (Remote Control is disabled by company policy). See "Conversations on the web". (The former 2c and 2d were merged on 2026-12-09: reading and sending share one page.)
 
 **Phase 3: Connectors.** Read-only Jira and GitLab connectors in Settings (base URL, token as a secret, never shown again). For every item on the board they fetch status, assignee, due, epic and the changelog every 5 minutes, and MR state and pipelines for MRs seen in events. Transitions by people and automation appear on the timeline.
 
@@ -292,6 +290,40 @@ The user wants AgentShell to replace the Takip Panosu notes, not mirror them (us
 **Tracking fix.** `/agentshell:track` on a conversation that already has a row recomputes its link at once (title key first), without waiting for a tool call.
 
 **Not in 2b.** Editing items over MCP from untracked conversations is allowed but not attributed on the timeline beyond "Bir sohbet". Comments, assignees and due dates wait for Phase 3.
+
+## Conversations on the web (Phase 2c)
+
+The user wants to manage conversations from AgentShell like from Claude Code: open a new one from the board with a Jira link, follow it, answer it, approve its steps, and see the item it writes (user request, 2026-12-09). "Yeni sohbet" replaces "+ Madde" as the board's main action; a small "Madde ekle" link stays.
+
+**Facts (probed on Claude Code 2.1.227, 2026-12-09; docs at code.claude.com/docs/en/headless, agent-sdk/user-input, sessions).**
+
+- `claude -p --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool stdio` stays alive across turns until stdin closes. Input line: `{"type":"user","message":{"role":"user","content":"<text>"}}`. Output lines: `system` (`init` each turn, hook lines), `assistant` (one content block per line: text, thinking, `tool_use`), `user` (tool results), `stream_event` (with `--include-partial-messages`), `result` (`total_cost_usd`, `is_error`, `terminal_reason`). Every line carries `session_id`.
+- Interrupt: `{"type":"control_request","request_id":"<id>","request":{"subtype":"interrupt"}}`; the turn ends with `terminal_reason: aborted_streaming`, the process stays usable.
+- Permission: the CLI writes `control_request` with `subtype: can_use_tool` (`tool_name`, `input`, `description`, `tool_use_id`, `permission_suggestions`); AgentShell answers `control_response` `{"behavior":"allow","updatedInput":...}` or `{"behavior":"deny","message":...}`. It may wait indefinitely. `AskUserQuestion` arrives the same way.
+- `--session-id <uuid>` starts a conversation with that id; `-p --resume <id>` appends to the same transcript. Two writers on one conversation can lose messages; VS Code warns when a conversation is open elsewhere.
+- Without `--bare`, `-p` loads the user's plugins (the agentshell hooks), MCP servers, skills, commands and CLAUDE.md. A first turn carries about 190k tokens of tool context in this setup (about $1.90); later turns are cached.
+- The transcript format is internal and can change on any release. Stable enough: `type`, `uuid`, `parentUuid`, `isSidechain`, `timestamp`, `message.role`, `message.content` blocks. Everything else is best-effort.
+- The `claude` on PATH is 2.1.227; VS Code's bundled CLI is newer (2.1.32x). Whether a headless conversation shows up in the VS Code extension's history is not verified.
+
+**Runner.** A conversation started or continued from the web runs as one `claude` process per conversation, spawned by AgentShell in the chosen folder with the flags above plus `--session-id` (new) or `--resume` (existing), `--model` and `--permission-mode` (`default`, `acceptEdits`, `plan`) when chosen, and `-n <title>`. The process is recorded as a Run (kind `chat`) so it is visible like any other. It stays alive between turns and is closed after 30 minutes without a turn; the next message respawns it with `--resume`. AgentShell keeps no message text: the live view comes from stdout, history from the transcript. The `claude` binary path is a setting (`claude_cli_path`, default from PATH); Settings shows its version.
+
+**Tracking and linking.** A conversation started from the web is tracked from the start (AgentShell writes the tracked row before the first hook arrives). Started from an item page, it is explicitly linked to that item. Its title is the first line of the first message, cut to 80 characters, unless the user typed one.
+
+**Approvals.** A `can_use_tool` request becomes a pending approval on the chat page (tool name, the redacted input summary the classifier would write, the full input behind "ayrıntı"), with "İzin ver" and "Reddet" (optional reason). It counts as "waiting for you" on the board and the sidebar badge. `AskUserQuestion` shows its options and sends the chosen answers. "Always allow" suggestions are not offered in this phase. Pending approvals live in memory; if AgentShell restarts, the process is gone and the turn is lost (shown as "AgentShell yeniden başladı, tur yarım kaldı").
+
+**Reading a conversation.** `GET /api/agents/{id}/messages?before=&limit=` reads the conversation's transcript (the path recorded from hooks), newest page first, at most 512 KiB per page: user and assistant text, `tool_use` as one line (name and a short input), tool results collapsed with their first lines, sidechain (subagent) lines folded under their tool call, compaction shown as a divider. Unknown line types are skipped. Text is rendered as Markdown with the existing safe renderer. Only tracked conversations and conversations run from the web can be read.
+
+**One writer.** The composer is enabled when AgentShell runs the conversation, or when the conversation is `ended` or `dormant`. For a conversation active elsewhere (VS Code), the page shows "Bu sohbet VS Code'da açık görünüyor" and the composer stays disabled until the user clicks "Yine de buradan yaz".
+
+**Who can drive.** Starting, continuing, stopping and approving are dashboard-only: the endpoints require an `Origin` header of the dashboard (`http://127.0.0.1:<port>` or `http://localhost:<port>`), a matching `Host`, and refuse requests carrying `X-AgentShell-MCP-Client`. There are no MCP tools for them; an agent cannot start a conversation or approve another conversation's steps. Reading messages is also dashboard-only.
+
+**Surfaces.**
+
+- `GET /api/agents/{id}/messages`, `POST /api/chats` (`{cwd, prompt, model?, permission_mode?, title?, work_item?}`), `POST /api/chats/{id}/messages` (`{text}`), `POST /api/chats/{id}/interrupt`, `POST /api/chats/{id}/approvals/{request_id}` (`{behavior, message?, answers?}`), `GET /api/chats/{id}/events` (server-sent events: assistant blocks, tool results, approvals, result with cost, process state).
+- Chat page `/agents/{id}`: header (title, folder, branch, model, state, cost so far, Durdur), messages, pending approvals inline, composer. Agents rows and item page conversation rows open it.
+- "Yeni sohbet" dialog: folder (recent repos of tracked conversations, `~/projects` subfolders, free path), model, permission mode, first message; from an item page the key is prefilled into the message and linked.
+
+**Errors.** CLI missing or not executable: the dialog says so and links Settings. The process exits with an error: the chat shows the last stderr lines and "Tekrar dene" (resume). `result.is_error`: shown as a red row with `terminal_reason`.
 
 ## Tracking a conversation
 
