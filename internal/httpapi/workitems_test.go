@@ -120,6 +120,8 @@ func TestBoardGroupsAndRollUp(t *testing.T) {
 	seedItem(t, m, domain.WorkItem{Key: "HOT-8", Title: "Gizli", Status: "Testing", Hidden: true, InNotes: true})
 	seedItem(t, m, domain.WorkItem{Key: "HOT-9", Title: "Eski", Status: "Done", StatusCategory: "done", InNotes: true, StatusChangedAt: now.Add(-40 * 24 * time.Hour)})
 	seedItem(t, m, domain.WorkItem{Key: "HOT-10", Title: "Konuşmasız ama aktif bağlı", Status: "In Progress", StatusCategory: "in_progress"})
+	// Durumu hiç öğrenilmemiş madde (Jira okunmadı) "Yapılacak"a değil "Durum bilinmiyor"a düşer.
+	seedItem(t, m, domain.WorkItem{Key: "HOT-11", Title: "Durumu bilinmeyen", InNotes: true})
 	// HOT-4 (UAT) notlardan, HOT-10 yalnız aktif bağdan tahtaya girer.
 	seedLinked(t, m, "s1-aaaaaaaa", domain.AgentWorking, "HOT-1", now.Add(-10*time.Minute), "/work/a")
 	seedLinked(t, m, "s2-bbbbbbbb", domain.AgentNeedsApproval, "HOT-2", now.Add(-5*time.Minute), "/work/b")
@@ -141,11 +143,11 @@ func TestBoardGroupsAndRollUp(t *testing.T) {
 	for _, g := range board.Groups {
 		order = append(order, g.ID)
 	}
-	if strings.Join(order, ",") != "blocked,development,testing,uat,todo,done" || board.Groups[1].Label != "Geliştirme · Code Review" || board.Groups[5].Label != "Tamamlananlar" {
+	if strings.Join(order, ",") != "blocked,development,testing,uat,unknown,todo,done" || board.Groups[1].Label != "Geliştirme · Code Review" || board.Groups[4].Label != "Durum bilinmiyor" || board.Groups[6].Label != "Tamamlananlar" {
 		t.Fatalf("gruplar: %v", order)
 	}
 	for group, want := range map[string]string{
-		"blocked": "HOT-7", "development": "HOT-1,HOT-10", "testing": "HOT-3", "uat": "HOT-4", "todo": "HOT-5", "done": "HOT-6",
+		"blocked": "HOT-7", "development": "HOT-1,HOT-10", "testing": "HOT-3", "uat": "HOT-4", "unknown": "HOT-11", "todo": "HOT-5", "done": "HOT-6",
 	} {
 		if got := strings.Join(board.keys(group), ","); got != want {
 			t.Errorf("%s = %q, want %q", group, got, want)
@@ -185,6 +187,17 @@ func TestBoardGroupsAndRollUp(t *testing.T) {
 	}
 	if board.WaitingCount != 2 {
 		t.Errorf("waiting_count = %d (onay + bloklu)", board.WaitingCount)
+	}
+	var phases []string
+	for _, g := range board.Groups {
+		for _, item := range g.Items {
+			if item.Key == "HOT-11" {
+				phases = append(phases, item.Phase)
+			}
+		}
+	}
+	if len(phases) != 1 || phases[0] != "unknown" {
+		t.Errorf("HOT-11 fazı: %v", phases)
 	}
 	if len(board.Unlinked) != 1 || board.Unlinked[0].ID != "s3-cccccccc" || board.Unlinked[0].ShortID != "s3-ccccc" || len(board.Unlinked[0].Repos) != 1 {
 		t.Fatalf("unlinked = %+v", board.Unlinked)
@@ -743,5 +756,29 @@ func TestTimelineKeepsPastEventsOfUntrackedConversations(t *testing.T) {
 	request(t, srv.Client(), "GET", srv.URL+"/api/work-items/HOT-1/timeline", nil, &page)
 	if len(page.Entries) != 1 || page.Entries[0].ID != "e:past" {
 		t.Fatalf("takipsiz konuşmanın geçmiş olayı çizelgede kalmalı: %+v", page.Entries)
+	}
+}
+
+func TestWorkItemWithoutStatusIsUnknownNotTodo(t *testing.T) {
+	srv, m := testServer(t)
+	seedItem(t, m, domain.WorkItem{Key: "HOT-1", Title: "Durumsuz", InNotes: true})
+	seedItem(t, m, domain.WorkItem{Key: "HOT-2", Title: "Gerçekten yapılacak", Status: "To Do", StatusCategory: "todo", InNotes: true})
+	var detail struct {
+		Item struct {
+			Phase      string `json:"phase"`
+			PhaseLabel string `json:"phase_label"`
+		} `json:"item"`
+	}
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-items/HOT-1", nil, &detail)
+	if detail.Item.Phase != "unknown" || detail.Item.PhaseLabel != "Durum bilinmiyor" {
+		t.Errorf("detail = %+v", detail.Item)
+	}
+	var board boardView
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-items", nil, &board)
+	if got := strings.Join(board.keys("unknown"), ","); got != "HOT-1" {
+		t.Errorf("unknown = %q", got)
+	}
+	if got := strings.Join(board.keys("todo"), ","); got != "HOT-2" {
+		t.Errorf("todo = %q", got)
 	}
 }

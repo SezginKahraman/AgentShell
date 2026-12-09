@@ -29,7 +29,7 @@ const WORK_PHASES: [WorkPhase, string][] = [['development', 'Geliştirme'], ['re
 export interface PhaseSegment { phase: WorkPhase; label: string; state: 'done' | 'current' | 'todo'; seconds?: number }
 
 // phaseBar beş aşamalı faz çubuğunu kurar: şu anki aşamadan öncekiler tamam, şu anki turuncu, sonrakiler boş. Canlıdaki madde tamamen tamamdır;
-// Yapılacak aşamasındaki madde tamamen boştur. Süreler API'nin faz sürelerinden gelir.
+// Yapılacak ve Durum bilinmiyor aşamasındaki madde tamamen boştur (nötr). Süreler API'nin faz sürelerinden gelir.
 export function phaseBar(phase: WorkPhase, durations: PhaseDuration[] = []): PhaseSegment[] {
   const current = WORK_PHASES.findIndex(([id]) => id === phase)
   return WORK_PHASES.map(([id, label], index) => {
@@ -106,6 +106,7 @@ export function WorkBoardPage({ board, onOpen, onLink, now = new Date() }: { boa
     {empty && <div className="flex min-h-40 flex-col items-center justify-center gap-1.5 text-faint [&_svg]:size-5" data-testid="work-empty"><ClipboardList /><strong className="text-[12px] text-ink">Henüz madde yok.</strong></div>}
     {active.map(group => <div key={group.id} data-testid={`work-group-${group.id}`}>
       <div className={secHead}>{group.label} <span className="font-normal" data-testid={`work-count-${group.id}`}>{group.items.length}</span></div>
+      {group.id === 'unknown' && <p className="m-0 mb-1 text-[11px] normal-case text-faint" data-testid="work-unknown-hint">Bir chat bu maddeyi Jira'da okuyunca durumu dolar.</p>}
       {group.items.map(item => <BoardRow key={item.key} item={item} onOpen={onOpen} now={now} />)}
     </div>)}
     {board.unlinked.length > 0 && <div data-testid="work-group-unlinked">
@@ -299,7 +300,7 @@ export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, now = new
           {item.url && <a className="inline-flex items-center gap-1 text-blue-text underline [&_svg]:size-3" href={item.url} target="_blank" rel="noreferrer" data-testid="work-item-jira">Jira'da aç <ExternalLink /></a>}
         </div>
       </div>
-      <span className="shrink-0 rounded-[5px] bg-amber-soft px-2 py-0.5 text-[12px] font-semibold text-amber-text" data-testid="work-item-status">{item.status || item.phase_label}</span>
+      <span className={cn('shrink-0 rounded-[5px] px-2 py-0.5 text-[12px] font-semibold', item.status ? 'bg-amber-soft text-amber-text' : 'bg-inset text-muted')} data-testid="work-item-status">{item.status || 'Durum bilinmiyor'}</span>
     </div>
     <div className="mt-3.5"><PhaseBar phase={item.phase} durations={detail.phase_durations} labels /></div>
     <div className="mt-4 mb-1.5 border-t border-line" data-testid="work-conversations">

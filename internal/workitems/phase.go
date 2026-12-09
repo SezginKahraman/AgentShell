@@ -7,6 +7,8 @@ import "strings"
 type Phase string
 
 const (
+	// PhaseUnknown durumu hiç öğrenilmemiş maddedir (ne durum adı ne kategori var); "Yapılacak" ile karıştırılmaz.
+	PhaseUnknown     Phase = "unknown"
 	PhaseTodo        Phase = "todo"
 	PhaseDevelopment Phase = "development"
 	PhaseReview      Phase = "review"
@@ -19,7 +21,7 @@ const (
 var Phases = []Phase{PhaseTodo, PhaseDevelopment, PhaseReview, PhaseTesting, PhaseUAT, PhaseLive}
 
 var phaseLabels = map[Phase]string{
-	PhaseTodo: "Yapılacak", PhaseDevelopment: "Geliştirme", PhaseReview: "Code Review", PhaseTesting: "Testing", PhaseUAT: "UAT", PhaseLive: "Canlı",
+	PhaseUnknown: "Durum bilinmiyor", PhaseTodo: "Yapılacak", PhaseDevelopment: "Geliştirme", PhaseReview: "Code Review", PhaseTesting: "Testing", PhaseUAT: "UAT", PhaseLive: "Canlı",
 }
 
 // Label fazın panoda gösterilen Türkçe adıdır.
@@ -36,16 +38,19 @@ var defaultPhaseMap = map[string]Phase{
 }
 
 // PhaseOf durum adını (büyük küçük harf ve kenar boşlukları önemsiz) varsayılan haritayla faza çevirir. Tanınmayan ad
-// kategoriye düşer: todo -> todo, in_progress -> development, done -> live; kategori de yoksa todo.
+// kategoriye düşer: todo (ya da new) -> todo, in_progress -> development, done -> live. Kategori de bilinmiyorsa (boş ya da tanınmayan) faz
+// unknown'dır: durumu hiç öğrenilmemiş madde "Yapılacak" gibi görünmez.
 func PhaseOf(status, category string) Phase {
 	if phase, ok := defaultPhaseMap[strings.ToLower(strings.TrimSpace(status))]; ok {
 		return phase
 	}
 	switch category {
+	case "todo", "new":
+		return PhaseTodo
 	case "in_progress":
 		return PhaseDevelopment
 	case "done":
 		return PhaseLive
 	}
-	return PhaseTodo
+	return PhaseUnknown
 }

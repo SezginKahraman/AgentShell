@@ -369,8 +369,8 @@ export interface ClaudeCodeActions { confirm_required?: boolean; ok?: boolean; a
 export interface ClaudeCodeChange { before?: string; after?: string; after_sha256?: string; backup?: string }
 
 // İş maddeleri: tahta, madde sayfası ve zaman çizelgesi (bkz. /api/work-items).
-export type WorkPhase = 'todo' | 'development' | 'review' | 'testing' | 'uat' | 'live'
-export type WorkGroupID = 'blocked' | 'development' | 'testing' | 'uat' | 'todo' | 'done'
+export type WorkPhase = 'unknown' | 'todo' | 'development' | 'review' | 'testing' | 'uat' | 'live'
+export type WorkGroupID = 'blocked' | 'development' | 'testing' | 'uat' | 'unknown' | 'todo' | 'done'
 export interface WorkMilestone { at: string; summary: string; kind: AgentEventKind; ok: boolean }
 export interface BoardConversation { id: string; title: string; short_id: string; state: AgentState; color: number; child_key?: string }
 export interface BoardItem {

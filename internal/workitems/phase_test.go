@@ -25,10 +25,14 @@ func TestPhaseOfDefaultMap(t *testing.T) {
 		{"Beklemede", "todo", PhaseTodo},
 		{"Analiz", "in_progress", PhaseDevelopment},
 		{"Bitti", "done", PhaseLive},
-		{"Bilinmeyen", "", PhaseTodo},
-		{"", "", PhaseTodo},
+		{"Beklemede", "new", PhaseTodo},
+		{"", "todo", PhaseTodo},
 		{"", "in_progress", PhaseDevelopment},
-		{"Garip", "garip", PhaseTodo},
+		// Durum da kategori de bilinmiyorsa faz unknown'dır; todo yalnız kategori gerçekten todo/new ise.
+		{"", "", PhaseUnknown},
+		{"  ", "", PhaseUnknown},
+		{"Bilinmeyen", "", PhaseUnknown},
+		{"Garip", "garip", PhaseUnknown},
 	}
 	for _, c := range cases {
 		if got := PhaseOf(c.status, c.category); got != c.want {
@@ -46,6 +50,9 @@ func TestPhaseOrderAndLabels(t *testing.T) {
 		if Phases[i] != p || p.Label() == "" {
 			t.Errorf("sıra %d: %q etiket %q", i, Phases[i], p.Label())
 		}
+	}
+	if PhaseUnknown.Label() != "Durum bilinmiyor" || PhaseTodo.Label() != "Yapılacak" {
+		t.Errorf("etiketler: %q %q", PhaseUnknown.Label(), PhaseTodo.Label())
 	}
 	if PhaseLive.Label() != "Canlı" || PhaseDevelopment.Label() != "Geliştirme" || PhaseReview.Label() != "Code Review" {
 		t.Errorf("etiketler: %q %q %q", PhaseLive.Label(), PhaseDevelopment.Label(), PhaseReview.Label())

@@ -48,6 +48,23 @@ describe('work board', () => {
     expect(screen.getByTestId('work-row-HOT-9')).toBeInTheDocument()
   })
 
+  it('puts items with an unknown status in their own group between UAT and Yapılacak, with a hint, instead of under Yapılacak', () => {
+    const withUnknown = board({ groups: [
+      group('uat', 'UAT · Canlıda', [card('HOT-4', { phase: 'uat' })]),
+      group('unknown', 'Durum bilinmiyor', [card('HOT-7', { phase: 'unknown', status: '' })]),
+      group('todo', 'Yapılacak', [card('HOT-8', { phase: 'todo' })]),
+    ] })
+    render(<WorkBoardPage board={withUnknown} onOpen={() => undefined} onLink={() => undefined} now={now} />)
+    const order = Array.from(document.querySelectorAll('[data-testid^="work-group-"]')).map(node => node.getAttribute('data-testid'))
+    expect(order).toEqual(['work-group-uat', 'work-group-unknown', 'work-group-todo'])
+    const unknown = screen.getByTestId('work-group-unknown')
+    expect(unknown).toHaveTextContent('Durum bilinmiyor')
+    expect(within(unknown).getByTestId('work-unknown-hint')).toHaveTextContent("Bir chat bu maddeyi Jira'da okuyunca durumu dolar.")
+    expect(within(unknown).getByTestId('work-row-HOT-7')).toBeInTheDocument()
+    const bar = within(screen.getByTestId('work-row-HOT-7')).getByTestId('phase-bar')
+    for (const phase of ['development', 'review', 'testing', 'uat', 'live']) expect(within(bar).getByTestId(`phase-${phase}`)).toHaveAttribute('data-state', 'todo')
+  })
+
   it('shows the last milestone with its age, the blocked reason, the dots and the waiting text', () => {
     render(<WorkBoardPage board={board()} onOpen={() => undefined} onLink={() => undefined} now={now} />)
     expect(screen.getByTestId('work-row-HOT-2')).toHaveTextContent('son: MR !7861 açıldı · 1 sa önce')
@@ -101,6 +118,7 @@ describe('phase bar', () => {
     expect(segments.map(segment => segment.state)).toEqual(['done', 'done', 'current', 'todo', 'todo'])
     expect(segments.map(segment => segment.seconds)).toEqual([172800, 18000, 10800, undefined, undefined])
     expect(phaseBar('todo').every(segment => segment.state === 'todo')).toBe(true)
+    expect(phaseBar('unknown').every(segment => segment.state === 'todo' && segment.seconds === undefined)).toBe(true)
     expect(phaseBar('live').every(segment => segment.state === 'done')).toBe(true)
   })
 })
@@ -222,6 +240,13 @@ describe('item page', () => {
     render(<WorkItemPage api={noUrl.api} itemKey="HOT-1" onBack={() => undefined} now={now} />)
     await screen.findByTestId('work-item-title')
     expect(screen.queryByTestId('work-item-jira')).not.toBeInTheDocument()
+  })
+
+  it('says "Durum bilinmiyor" in the header when the item has no status yet', async () => {
+    const base = detail()
+    const { api } = fakeApi({ ...base, item: { ...base.item, status: undefined, phase: 'unknown', phase_label: 'Durum bilinmiyor' } })
+    render(<WorkItemPage api={api} itemKey="HOT-1" onBack={() => undefined} now={now} />)
+    expect(await screen.findByTestId('work-item-status')).toHaveTextContent('Durum bilinmiyor')
   })
 
   it('labels ended conversations with their date and untracked ones with a small tag', async () => {

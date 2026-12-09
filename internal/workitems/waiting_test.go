@@ -54,6 +54,8 @@ func TestGroupOf(t *testing.T) {
 		{BoardEntry{Phase: PhaseTesting}, "testing"},
 		{BoardEntry{Phase: PhaseUAT}, "uat"},
 		{BoardEntry{Phase: PhaseTodo}, "todo"},
+		{BoardEntry{Phase: PhaseUnknown}, "unknown"},
+		{BoardEntry{Phase: PhaseUnknown, Blocked: true}, "blocked"},
 		{BoardEntry{Phase: PhaseTesting, Blocked: true}, "blocked"},
 		{BoardEntry{Phase: PhaseLive, Completed: true}, "done"},
 		{BoardEntry{Phase: PhaseLive, Completed: true, Blocked: true}, "done"},
@@ -63,7 +65,7 @@ func TestGroupOf(t *testing.T) {
 			t.Errorf("%+v -> %s, want %s", c.entry, got, c.group)
 		}
 	}
-	wantOrder := []string{"blocked", "development", "testing", "uat", "todo", "done"}
+	wantOrder := []string{"blocked", "development", "testing", "uat", "unknown", "todo", "done"}
 	if len(Groups) != len(wantOrder) {
 		t.Fatalf("groups: %+v", Groups)
 	}
@@ -72,7 +74,7 @@ func TestGroupOf(t *testing.T) {
 			t.Errorf("group %d = %s, want %s", i, Groups[i].ID, id)
 		}
 	}
-	if Groups[1].Label != "Geliştirme · Code Review" || Groups[5].Label != "Tamamlananlar" {
+	if Groups[1].Label != "Geliştirme · Code Review" || Groups[4].Label != "Durum bilinmiyor" || Groups[6].Label != "Tamamlananlar" {
 		t.Errorf("labels: %+v", Groups)
 	}
 }
@@ -133,6 +135,11 @@ func TestPhaseDurations(t *testing.T) {
 	}
 	if by[PhaseDevelopment].Current || len(got) != 3 {
 		t.Fatalf("durations = %+v", got)
+	}
+	// Hedefi tanınmayan geçiş yeni faz başlatmaz; önceki faz sürer.
+	unrecognized := PhaseDurations("", "", []domain.WorkItemTransition{{At: at(5), ToStatus: "In Development"}, {At: at(2), ToStatus: "Garip"}}, now)
+	if len(unrecognized) != 1 || unrecognized[0].Phase != PhaseDevelopment || unrecognized[0].Seconds != 5*3600 {
+		t.Errorf("unrecognized = %+v", unrecognized)
 	}
 	// Faz sırası sabittir (faz çubuğu soldan sağa okur).
 	if got[0].Phase != PhaseDevelopment || got[1].Phase != PhaseReview || got[2].Phase != PhaseTesting {

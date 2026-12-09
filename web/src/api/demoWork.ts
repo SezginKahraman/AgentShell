@@ -22,6 +22,7 @@ export const demoWorkItems: DemoWorkItem[] = [
   { key: 'HOT-40093', title: 'Alt bölge vitrin sıralaması', status: 'In Development', phase: 'development', milestone: { minutes: 20, kind: 'browser_test', summary: 'Playwright 5/5 ✓' } },
   { key: 'HOT-38017', title: 'Yatak tipi ve adedi', status: 'Testing', phase: 'testing', milestone: { minutes: 180, kind: 'deploy', summary: "stage'e deploy · v16.3.42-stage" } },
   { key: 'HOT-40499', title: 'Misafir badge', status: 'UAT', phase: 'uat', milestone: { minutes: 1500, kind: 'deploy', summary: 'canlıda · v14.112.0' } },
+  { key: 'HOT-39880', title: 'Kampanya e-posta şablonu', status: '', phase: 'unknown' },
   { key: 'HOT-39200', title: 'Dil seçici düzeltmesi', status: 'Done', phase: 'live', milestone: { minutes: 3 * 24 * 60, kind: 'deploy', summary: 'canlıda · v14.109.2' } },
 ]
 
@@ -55,11 +56,12 @@ const groupOf = (item: DemoWorkItem): WorkGroupID => {
     case 'development': case 'review': return 'development'
     case 'testing': return 'testing'
     case 'uat': return 'uat'
+    case 'unknown': return 'unknown'
     default: return 'todo'
   }
 }
 
-const groupLabels: [WorkGroupID, string][] = [['blocked', 'Bloklu'], ['development', 'Geliştirme · Code Review'], ['testing', 'Testing'], ['uat', 'UAT · Canlıda'], ['todo', 'Yapılacak'], ['done', 'Tamamlananlar']]
+const groupLabels: [WorkGroupID, string][] = [['blocked', 'Bloklu'], ['development', 'Geliştirme · Code Review'], ['testing', 'Testing'], ['uat', 'UAT · Canlıda'], ['unknown', 'Durum bilinmiyor'], ['todo', 'Yapılacak'], ['done', 'Tamamlananlar']]
 
 const withEffective = (item: DemoSession, now: Date): AgentSession => ({ ...item, effective_state: effectiveAgentState(item, now) })
 const workAgent = (item: DemoSession, now: Date): WorkAgent => ({ ...withEffective(item, now), short_id: shortId(item.id) })
@@ -104,8 +106,8 @@ const demoDurations = (item: DemoWorkItem): PhaseDuration[] => {
       { phase: 'testing', label: 'Testing', seconds: 3 * 3600, current: true },
     ]
   }
-  const labels: Record<WorkPhase, string> = { todo: 'Yapılacak', development: 'Geliştirme', review: 'Code Review', testing: 'Testing', uat: 'UAT', live: 'Canlı' }
-  return item.phase === 'todo' ? [] : [{ phase: item.phase, label: labels[item.phase], seconds: 6 * 3600, current: true }]
+  const labels: Record<WorkPhase, string> = { unknown: 'Durum bilinmiyor', todo: 'Yapılacak', development: 'Geliştirme', review: 'Code Review', testing: 'Testing', uat: 'UAT', live: 'Canlı' }
+  return item.phase === 'todo' || item.phase === 'unknown' ? [] : [{ phase: item.phase, label: labels[item.phase], seconds: 6 * 3600, current: true }]
 }
 
 export function demoDetail(item: DemoWorkItem, sessions: DemoSession[], links: Map<string, string>, board: WorkBoard, now: Date): WorkItemDetail {
@@ -117,7 +119,7 @@ export function demoDetail(item: DemoWorkItem, sessions: DemoSession[], links: M
   // Etkin olanlar önce, sonra son olaya göre yeniden eskiye.
   mine.sort((a, b) => Number(a.agent.effective_state === 'ended') - Number(b.agent.effective_state === 'ended') || b.agent.last_event_at.localeCompare(a.agent.last_event_at))
   const phase = item.phase
-  const phaseLabel = { todo: 'Yapılacak', development: 'Geliştirme', review: 'Code Review', testing: 'Testing', uat: 'UAT', live: 'Canlı' }[phase]
+  const phaseLabel = { unknown: 'Durum bilinmiyor', todo: 'Yapılacak', development: 'Geliştirme', review: 'Code Review', testing: 'Testing', uat: 'UAT', live: 'Canlı' }[phase]
   const work: WorkItem = {
     key: item.key, title: item.title, status: item.status, blocked: !!item.blocked, blocked_reason: item.blocked_reason, hidden: false, in_notes: true, source: 'note',
     updated_at: now.toISOString(), phase, phase_label: phaseLabel, url: `https://jira.example.com/browse/${item.key}`,

@@ -20,6 +20,12 @@ test('the board shows the groups, and a row opens the item page with phases, con
   await expect(board).toContainText('UAT · Canlıda')
   await expect(board).toContainText("Maddesiz chat'ler")
   await expect(board).toContainText('DevOps SQL Request bekliyor')
+  // Durumu bilinmeyen madde "Yapılacak"ta değil, UAT'den sonra kendi grubunda görünür.
+  const unknown = page.getByTestId('work-group-unknown')
+  await expect(unknown).toContainText('Durum bilinmiyor')
+  await expect(unknown).toContainText("Bir chat bu maddeyi Jira'da okuyunca durumu dolar.")
+  await expect(unknown.getByTestId('work-row-HOT-39880')).toBeVisible()
+  await expect(page.getByTestId('work-group-todo')).toHaveCount(0)
   await expect(page.getByTestId('work-row-HOT-38017')).toContainText('Onay bekleyen chat')
   await expect(page.getByTestId('work-row-HOT-40480')).toContainText('2 chat çalışıyor')
   await expect(page.getByTestId('work-group-done')).toBeVisible()

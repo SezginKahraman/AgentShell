@@ -95,6 +95,7 @@ var Groups = []Group{
 	{"development", "Geliştirme · Code Review"},
 	{"testing", "Testing"},
 	{"uat", "UAT · Canlıda"},
+	{"unknown", "Durum bilinmiyor"},
 	{"todo", "Yapılacak"},
 	{"done", "Tamamlananlar"},
 }
@@ -114,6 +115,8 @@ func GroupOf(e BoardEntry) string {
 		return "testing"
 	case PhaseUAT:
 		return "uat"
+	case PhaseUnknown:
+		return "unknown"
 	case PhaseLive:
 		return "done"
 	}
@@ -192,7 +195,7 @@ func PhaseDurations(status, category string, transitions []domain.WorkItemTransi
 			hint = category
 		}
 		next := PhaseOf(t.ToStatus, hint)
-		if next == current {
+		if next == PhaseUnknown || next == current { // tanınmayan hedef yeni faz başlatmaz
 			continue
 		}
 		flush(t.At)
