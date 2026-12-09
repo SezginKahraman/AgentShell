@@ -1,0 +1,19 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000001",
+  "cwd": "/Users/user/projects",
+  "transcript_path": "/Users/user/.claude/projects/x/00000000-0000-4000-8000-000000000001.jsonl",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "mcp__weg-jira__jira_transition_issue",
+  "tool_input": {
+    "issue_key": "HOT-40968",
+    "transition_id": "241",
+    "comment": ""
+  },
+  "tool_response": [
+    {
+      "type": "text",
+      "text": "{\"ok\": true}"
+    }
+  ],
+  "tool_use_id": "toolu_fixture3"
+}

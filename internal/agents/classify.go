@@ -815,19 +815,49 @@ func buildDeploy(c *toolCall) Classification {
 
 // ---- jira_transition ----
 
+// responseFailed aracın yanıtı bir hata olduğunu söyler: "error" anahtarlı nesne, isError işaretli sarmalayıcı ya da "error" ile
+// başlayan düz metin. Gövdesi bilinmeyen araçlarda (jira_transition_issue'nun gerçek gövdesi yakalanmadı) hata olmayan her yanıt başarılıdır.
+func responseFailed(c *toolCall) bool {
+	if failed, _ := c.response["isError"].(bool); failed {
+		return true
+	}
+	// {"content": [...], "isError": true} sarmalayıcısında blokların metni JSON olmayabilir: işaret ham yanıtın üst düzeyinden okunur.
+	var top map[string]any
+	if json.Unmarshal(c.h.ToolResponse, &top) == nil {
+		if failed, _ := top["isError"].(bool); failed {
+			return true
+		}
+	}
+	if _, has := c.response["error"]; has {
+		return true
+	}
+	text := strings.TrimSpace(c.output)
+	if strings.HasPrefix(text, "{") {
+		var obj map[string]any
+		if json.Unmarshal([]byte(text), &obj) == nil {
+			_, has := obj["error"]
+			return has
+		}
+	}
+	return strings.HasPrefix(strings.ToLower(text), "error")
+}
+
+// buildJiraTransition geçiş özetini kurar. Hedef durumu araç girdisi taşımaz (yalnız issue_key ve transition_id); girdide ya da yanıtta
+// varsa "Jira: KEY → hedef", yoksa "Jira geçişi yapıldı". Çalışma zamanı, aynı konuşmanın hatırladığı geçiş eşlemesinden hedefi ve
+// maddenin önceki durumunu bulursa özeti "Jira: önceki → hedef" olarak değiştirir. Yorum metni asla saklanmaz.
 func buildJiraTransition(c *toolCall) Classification {
 	key := firstNonEmpty(str(c.input, "issue_key", "issueKey", "key", "issueIdOrKey"), str(c.response, "key"))
 	to := firstNonEmpty(str(c.input, "to", "status", "transition_name"), str(c.response, "to", "status"))
 	refs := map[string]any{"key": key}
-	summary := "Jira: " + key
+	if id := str(c.input, "transition_id"); id != "" {
+		refs["transition_id"] = id
+	}
+	summary := "Jira geçişi yapıldı"
 	if to != "" {
 		refs["to"] = to
-		summary += " → " + to
-	} else if id := str(c.input, "transition_id"); id != "" {
-		refs["transition_id"] = id
-		summary += " → geçiş " + id
+		summary = "Jira: " + key + " → " + to
 	}
-	return Classification{Kind: "jira_transition", Summary: summary, Refs: refs, OK: true}
+	return Classification{Kind: "jira_transition", Summary: summary, Refs: refs, OK: !responseFailed(c)}
 }
 
 // gitWritePattern depoyu değiştiren git alt komutlarını bir komut bölümünün başında arar (ortam atamaları ve -C/-c seçenekleri atlanır).

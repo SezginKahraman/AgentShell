@@ -1513,3 +1513,269 @@ func TestSameKeyDifferentSourceUpdatesTheOpenLinkInPlace(t *testing.T) {
 		t.Fatalf("tek aralık, kaynağı branch olmalı: %+v", links)
 	}
 }
+
+// Gözlenen Jira verisi
+
+func jiraFixture(t *testing.T, name string) agents.HookInput {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "agents", "testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var h agents.HookInput
+	if err = json.Unmarshal(raw, &h); err != nil {
+		t.Fatal(err)
+	}
+	h.SessionID = "s1" // testlerin takibe aldığı oturum
+	return h
+}
+
+func withResponse(h agents.HookInput, response string) agents.HookInput {
+	h.ToolResponse = json.RawMessage(response)
+	return h
+}
+
+// jiraBlocks bir JSON metnini içerik blokları biçimine sarar.
+func jiraBlocks(text string) string {
+	b, _ := json.Marshal([]map[string]string{{"type": "text", "text": text}})
+	return string(b)
+}
+
+func workItems(t *testing.T, s *store.Store) map[string]domain.WorkItem {
+	t.Helper()
+	list, err := s.WorkItems(context.Background(), store.WorkItemFilter{IncludeHidden: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]domain.WorkItem{}
+	for _, it := range list {
+		out[it.Key] = it
+	}
+	return out
+}
+
+func TestJiraGetIssueUpsertsTheItemAndItsParentAndFeedsTheMentionSeam(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{})
+	ctx := context.Background()
+	_, _ = m.IngestAgentEvent("claude", jiraFixture(t, "post_tool_use_jira_get_issue.json"))
+	eventually(t, "madde oluştu", func() bool { _, err := s.WorkItem(ctx, "HOT-40968"); return err == nil })
+	issue, _ := s.WorkItem(ctx, "HOT-40968")
+	if issue.Title != "BE · Yatak tipi ve adedi · Wegsuite yatak verisinin modele alınması ve rezervasyona iletilmesi" || issue.TitleSource != "observed" || issue.Source != "observed" ||
+		issue.Status != "Done" || issue.IssueType != "BE Technical Task" || issue.ParentKey != "HOT-38017" || issue.StatusChangedAt.IsZero() {
+		t.Fatalf("issue = %+v", issue)
+	}
+	parent, err := s.WorkItem(ctx, "HOT-38017")
+	if err != nil || parent.Title != "Otelde Yatak Tipi ve Adedi Seçimi- wegsuite" || parent.Status != "UAT" || parent.StatusCategory != "in_progress" || parent.IssueType != "Epic" || parent.Source != "observed" {
+		t.Fatalf("parent = %+v err=%v", parent, err)
+	}
+	// İlk gözlemde geçiş yazılmaz (önceki durum bilinmiyor).
+	if tr, _ := s.WorkItemTransitions(ctx, "HOT-40968"); len(tr) != 0 {
+		t.Fatalf("ilk gözlemde geçiş olmamalı: %+v", tr)
+	}
+	// Okuma, mention tohumunu besler: başka kaynak yokken konuşma bu maddeye "tahmini" bağlanır.
+	eventually(t, "mention bağı", func() bool {
+		l, ok := currentLink(t, s, "s1")
+		return ok && l.Key == "HOT-40968" && l.Source == "mention"
+	})
+
+	// Durum değişmiş yeni bir okuma: gözlenen geçiş yazılır (actor boş), madde güncellenir.
+	changed := strings.Replace(`{"key": "HOT-40968", "id": "1", "fields": {"summary": "BE · Yatak tipi", "status": "Testing", "issuetype": "BE Technical Task"}}`, "BE · Yatak tipi", "Yeni özet", 1)
+	again := withResponse(jiraFixture(t, "post_tool_use_jira_get_issue.json"), jiraBlocks(changed))
+	again.ToolUseID = "toolu_second_read" // aynı kimlik yinelenen olay sayılırdı
+	_, _ = m.IngestAgentEvent("claude", again)
+	eventually(t, "geçiş yazıldı", func() bool { tr, _ := s.WorkItemTransitions(ctx, "HOT-40968"); return len(tr) == 1 })
+	tr, _ := s.WorkItemTransitions(ctx, "HOT-40968")
+	if tr[0].FromStatus != "Done" || tr[0].ToStatus != "Testing" || tr[0].Actor != "" || tr[0].Source != "observed" {
+		t.Fatalf("transition = %+v", tr[0])
+	}
+	if issue, _ = s.WorkItem(ctx, "HOT-40968"); issue.Status != "Testing" || issue.Title != "Yeni özet" || issue.ParentKey != "HOT-38017" {
+		t.Fatalf("issue = %+v (üst madde bu yanıtta yok: eski değer korunmalı)", issue)
+	}
+}
+
+func TestObservedTitlesFillOnlyEmptyOrObservedTitles(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{})
+	ctx := context.Background()
+	for key, src := range map[string]string{"HOT-40968": "note", "HOT-38017": "manual"} {
+		it := domain.WorkItem{Key: key, Title: "Başlık " + src, TitleSource: src, Source: src}
+		if err := s.UpsertWorkItem(ctx, &it); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, _ = m.IngestAgentEvent("claude", jiraFixture(t, "post_tool_use_jira_get_issue.json"))
+	eventually(t, "durum yazıldı", func() bool { it, _ := s.WorkItem(ctx, "HOT-40968"); return it.Status == "Done" })
+	note, _ := s.WorkItem(ctx, "HOT-40968")
+	manual, _ := s.WorkItem(ctx, "HOT-38017")
+	if note.Title != "Başlık note" || note.TitleSource != "note" || note.Source != "note" || manual.Title != "Başlık manual" || manual.TitleSource != "manual" || manual.Source != "manual" {
+		t.Fatalf("not ve elle başlıklar korunmalı: %+v %+v", note, manual)
+	}
+	if manual.Status != "UAT" || manual.IssueType != "Epic" {
+		t.Fatalf("durum ve tür yine de işlenmeli: %+v", manual)
+	}
+}
+
+func TestTransitionUsesRememberedMap(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{})
+	ctx := context.Background()
+	if err := s.UpsertWorkItem(ctx, &domain.WorkItem{Key: "HOT-40968", Title: "Madde", Status: "Testing", StatusCategory: "in_progress", Source: "observed"}); err != nil {
+		t.Fatal(err)
+	}
+	// Üç yanıt biçiminde de çalışır: blok dizisi (fixture), JSON metni ve nesne.
+	transitions := jiraFixture(t, "post_tool_use_jira_get_transitions.json")
+	_, _ = m.IngestAgentEvent("claude", transitions)
+	_, _ = m.IngestAgentEvent("claude", jiraFixture(t, "post_tool_use_jira_transition_issue.json"))
+	eventually(t, "geçiş yazıldı", func() bool { tr, _ := s.WorkItemTransitions(ctx, "HOT-40968"); return len(tr) == 1 })
+	tr, _ := s.WorkItemTransitions(ctx, "HOT-40968")
+	if tr[0].FromStatus != "Testing" || tr[0].ToStatus != "Done" || tr[0].Actor != "s1" || tr[0].Source != "observed" {
+		t.Fatalf("transition = %+v", tr[0])
+	}
+	item, _ := s.WorkItem(ctx, "HOT-40968")
+	if item.Status != "Done" || item.StatusCategory != "done" || item.StatusChangedAt.IsZero() {
+		t.Fatalf("durum güncellenmeli: %+v", item)
+	}
+	eventually(t, "olaylar yazıldı", func() bool { return len(sessionEvents(t, s, "s1")) == 2 })
+	var transitionEvent domain.AgentEvent
+	for _, e := range sessionEvents(t, s, "s1") {
+		if e.Kind == domain.EventKindJiraTransition {
+			transitionEvent = e
+		}
+	}
+	if transitionEvent.Summary != "Jira: Testing → Done" || !transitionEvent.OK || transitionEvent.Refs["to"] != "Done" || transitionEvent.Refs["key"] != "HOT-40968" {
+		t.Fatalf("event = %+v", transitionEvent)
+	}
+}
+
+func TestTransitionMapWorksInEveryResponseShape(t *testing.T) {
+	text := `{"transitions": [{"id": "241", "name": "Resolve", "to": {"name": "Done", "statusCategory": {"key": "done"}}}]}`
+	asString, _ := json.Marshal(text)
+	for name, resp := range map[string]string{"blocks": jiraBlocks(text), "string": string(asString), "object": text} {
+		m, s, _ := agentTestManager(t, Config{})
+		ctx := context.Background()
+		_, _ = m.IngestAgentEvent("claude", withResponse(jiraFixture(t, "post_tool_use_jira_get_transitions.json"), resp))
+		_, _ = m.IngestAgentEvent("claude", jiraFixture(t, "post_tool_use_jira_transition_issue.json"))
+		eventually(t, name+": geçiş", func() bool { tr, _ := s.WorkItemTransitions(ctx, "HOT-40968"); return len(tr) == 1 })
+		if tr, _ := s.WorkItemTransitions(ctx, "HOT-40968"); tr[0].ToStatus != "Done" {
+			t.Errorf("%s: %+v", name, tr[0])
+		}
+	}
+}
+
+func TestTransitionWithoutMapIsUnknown(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{})
+	ctx := context.Background()
+	if err := s.UpsertWorkItem(ctx, &domain.WorkItem{Key: "HOT-40968", Title: "Madde", Status: "Testing", StatusCategory: "in_progress", Source: "observed"}); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = m.IngestAgentEvent("claude", jiraFixture(t, "post_tool_use_jira_transition_issue.json"))
+	eventually(t, "geçiş yazıldı", func() bool { tr, _ := s.WorkItemTransitions(ctx, "HOT-40968"); return len(tr) == 1 })
+	tr, _ := s.WorkItemTransitions(ctx, "HOT-40968")
+	if tr[0].ToStatus != "" || tr[0].Actor != "s1" || tr[0].FromStatus != "Testing" {
+		t.Fatalf("bilinmeyen hedefle kaydedilmeli: %+v", tr[0])
+	}
+	if item, _ := s.WorkItem(ctx, "HOT-40968"); item.Status != "Testing" {
+		t.Fatalf("hedef bilinmeden durum değişmemeli: %+v", item)
+	}
+	eventually(t, "olay yazıldı", func() bool { return len(sessionEvents(t, s, "s1")) == 1 })
+	if e := sessionEvents(t, s, "s1")[0]; e.Kind != domain.EventKindJiraTransition || e.Summary != "Jira geçişi yapıldı" {
+		t.Fatalf("event = %+v", e)
+	}
+	// Başka bir madde için hatırlanan eşleme kullanılmaz; bir saatten eski eşleme de kullanılmaz.
+	_, _ = m.IngestAgentEvent("claude", withResponse(jiraFixture(t, "post_tool_use_jira_get_transitions.json"), jiraBlocks(`{"transitions":[{"id":"241","to":{"name":"Done"}}]}`)))
+	if _, ok := m.agent.lookupTransition("s1", "HOT-1", "241", time.Now()); ok {
+		t.Error("başka maddenin eşlemesi kullanılmamalı")
+	}
+	eventually(t, "eşleme hatırlandı", func() bool { _, ok := m.agent.lookupTransition("s1", "HOT-40968", "241", time.Now()); return ok })
+	if _, ok := m.agent.lookupTransition("s1", "HOT-40968", "241", time.Now().Add(61*time.Minute)); ok {
+		t.Error("bir saatten eski eşleme kullanılmamalı")
+	}
+	if _, ok := m.agent.lookupTransition("s1", "HOT-40968", "241", time.Now().Add(59*time.Minute)); !ok {
+		t.Error("bir saatten genç eşleme kullanılmalı")
+	}
+}
+
+func TestFailedTransitionStoresNothing(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{})
+	ctx := context.Background()
+	_, _ = m.IngestAgentEvent("claude", jiraFixture(t, "post_tool_use_jira_get_transitions.json"))
+	failed := jiraFixture(t, "post_tool_use_jira_transition_issue.json")
+	for i, resp := range []string{`{"error": "transition not allowed"}`, jiraBlocks(`{"error": "nope"}`), jiraBlocks("Error: 400 bad request")} {
+		h := withResponse(failed, resp)
+		h.ToolUseID = fmt.Sprintf("toolu_failed_%d", i)
+		_, _ = m.IngestAgentEvent("claude", h)
+	}
+	failure := failed
+	failure.HookEventName, failure.ToolResponse, failure.Error = "PostToolUseFailure", nil, "Jira API 500"
+	failure.ToolUseID = "toolu_failure"
+	_, _ = m.IngestAgentEvent("claude", failure)
+	eventually(t, "olaylar yazıldı", func() bool { return len(sessionEvents(t, s, "s1")) == 5 })
+	if tr, _ := s.WorkItemTransitions(ctx, "HOT-40968"); len(tr) != 0 {
+		t.Fatalf("başarısız geçiş saklanmamalı: %+v", tr)
+	}
+	for _, e := range sessionEvents(t, s, "s1") {
+		if e.Kind == domain.EventKindJiraTransition && e.OK {
+			t.Errorf("başarısız olay OK olmamalı: %+v", e)
+		}
+	}
+}
+
+func TestJiraGarbageStoresNothing(t *testing.T) {
+	garbage := []string{
+		`"düz metin yanıt"`, `"{kesik json"`, `{"error": "issue not found"}`, jiraBlocks(`{"key": "HOT-1", "fields": {"summ`), jiraBlocks("Error: 404"),
+		`[]`, `null`, `[{"type":"text"}]`, `{"key": 5}`, `12`,
+	}
+	m, s, _ := agentTestManager(t, Config{})
+	n := 0
+	for i, resp := range garbage {
+		for _, fixture := range []string{"post_tool_use_jira_get_issue.json", "post_tool_use_jira_get_transitions.json"} {
+			h := withResponse(jiraFixture(t, fixture), resp)
+			h.ToolUseID = fmt.Sprintf("toolu_%d_%s", i, fixture)
+			_, _ = m.IngestAgentEvent("claude", h)
+			n++
+		}
+	}
+	eventually(t, "olaylar işlendi", func() bool { return len(sessionEvents(t, s, "s1")) == n })
+	if items := workItems(t, s); len(items) != 0 {
+		t.Fatalf("çöp yanıttan madde oluşmamalı: %+v", items)
+	}
+	if _, ok := currentLink(t, s, "s1"); ok {
+		t.Fatal("çöp yanıt mention bağı kurmamalı")
+	}
+	if _, ok := m.agent.lookupTransition("s1", "HOT-40968", "241", time.Now()); ok {
+		t.Fatal("çöp yanıttan geçiş eşlemesi hatırlanmamalı")
+	}
+}
+
+func TestNoPersonalFieldsStored(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	m := NewManager(st, events.New(), Config{DataDir: dir, StopGrace: time.Second, PollInterval: time.Hour, AgentGit: fakeAgentGit})
+	defer m.Close()
+	m.agent.markTracked("s1")
+	// Gerçek yanıt biçiminde ama kişisel alanlarla: bunların hiçbiri veritabanına girmemeli.
+	personal := `{"key": "HOT-40968", "id": "559717", "fields": {"summary": "Özet", "status": "Testing", "issuetype": "BE Technical Task",
+"assignee": "Ayşe Yılmazoğlu", "reporter": "Kerem Demirtaş", "creator": "Selin Karaca", "watchers": ["Mert Arslan"], "labels": ["gizli-etiket"],
+"comments": [{"author": "Burak Şahin", "body": "müşteri 05551234567 aradı"}], "description": "açıklama-metni-xyz",
+"parent": {"key": "HOT-38017", "fields": {"summary": "Epik", "status": {"name": "UAT", "statusCategory": {"key": "indeterminate"}}, "issuetype": {"name": "Epic"}, "assignee": {"displayName": "Deniz Kılıç"}}}}}`
+	_, _ = m.IngestAgentEvent("claude", withResponse(jiraFixture(t, "post_tool_use_jira_get_issue.json"), jiraBlocks(personal)))
+	transitionBody := `{"transitions": [{"id": "241", "name": "Resolve", "to": {"name": "Done", "statusCategory": {"key": "done"}}, "assignee": "Cem Aksoy"}]}`
+	_, _ = m.IngestAgentEvent("claude", withResponse(jiraFixture(t, "post_tool_use_jira_get_transitions.json"), jiraBlocks(transitionBody)))
+	comment := jiraFixture(t, "post_tool_use_jira_transition_issue.json")
+	comment.ToolInput = json.RawMessage(`{"issue_key": "HOT-40968", "transition_id": "241", "comment": "yorum-metni-gizli Zeynep Polat"}`)
+	_, _ = m.IngestAgentEvent("claude", comment)
+	eventually(t, "geçiş yazıldı", func() bool { tr, _ := st.WorkItemTransitions(context.Background(), "HOT-40968"); return len(tr) == 1 })
+	eventually(t, "üç olay yazıldı", func() bool { return len(sessionEvents(t, st, "s1")) == 3 })
+	time.Sleep(300 * time.Millisecond)
+	dump := dumpDatabase(t, filepath.Join(dir, "test.db"))
+	for _, secret := range []string{"Ayşe", "Yılmazoğlu", "Kerem", "Demirtaş", "Selin", "Karaca", "Mert", "Arslan", "gizli-etiket", "Burak", "Şahin", "05551234567", "açıklama-metni-xyz", "Deniz", "Kılıç", "Cem", "Aksoy", "yorum-metni-gizli", "Zeynep", "Polat"} {
+		if strings.Contains(dump, secret) {
+			t.Errorf("kişisel/yorum verisi %q veritabanına yazılmış", secret)
+		}
+	}
+	if !strings.Contains(dump, "HOT-40968") || !strings.Contains(dump, "Özet") {
+		t.Fatal("izin verilen alanlar yazılmalıydı (test geçersiz)")
+	}
+}

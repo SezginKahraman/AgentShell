@@ -111,15 +111,17 @@ type agentIngest struct {
 	dedupeNext int
 	// Bağ çözücünün bellek durumu: son commit mesajı ve Jira okuma zamanları (Görev 18 recordJiraRead ile besler). linkMu hem bunu
 	// hem de açık/örtük bağ yazımlarını (SetExplicitWorkItem başka bir goroutine'den gelir) sıraya koyar.
-	linkMu        sync.Mutex
-	commitMsg     map[string]string
-	jiraReads     map[string]map[string][]time.Time
-	pending       []domain.AgentEvent
-	touched       map[string]bool
-	titleReadAt   map[string]time.Time
-	secrets       []string
-	secretsLoaded time.Time
-	lastPrune     time.Time
+	// transitionMaps oturum -> issue anahtarı -> hatırlanan jira_get_transitions eşlemesi (linkMu ile korunur).
+	transitionMaps map[string]map[string]rememberedTransitions
+	linkMu         sync.Mutex
+	commitMsg      map[string]string
+	jiraReads      map[string]map[string][]time.Time
+	pending        []domain.AgentEvent
+	touched        map[string]bool
+	titleReadAt    map[string]time.Time
+	secrets        []string
+	secretsLoaded  time.Time
+	lastPrune      time.Time
 }
 
 func newAgentIngest(m *Manager) *agentIngest {
@@ -132,7 +134,7 @@ func newAgentIngest(m *Manager) *agentIngest {
 		done: make(chan struct{}), touched: map[string]bool{}, titleReadAt: map[string]time.Time{}, tracked: map[string]bool{},
 		fileSigs: map[string]fileSig{}, readFacts: m.cfg.agentReadFacts,
 		dedupe: map[string]struct{}{}, dedupeRing: make([]string, agentDedupeKeys),
-		commitMsg: map[string]string{}, jiraReads: map[string]map[string][]time.Time{},
+		transitionMaps: map[string]map[string]rememberedTransitions{}, commitMsg: map[string]string{}, jiraReads: map[string]map[string][]time.Time{},
 	}
 	if a.readFacts == nil {
 		a.readFacts = agents.ReadTranscriptFacts
@@ -523,6 +525,9 @@ func (a *agentIngest) process(it agentItem) {
 		}
 	}
 	a.trackSubagent(session, h, at)
+	if isToolEvent(h) {
+		a.observeJira(ctx, session.ID, h, &cls, at)
+	}
 	if cls.Kind == domain.EventKindCommit {
 		a.rememberCommit(session.ID, cls)
 	}

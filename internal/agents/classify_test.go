@@ -73,7 +73,7 @@ ek satır"`, "[feature/x abc123] HOT-38017 yatak tipi"), "commit", "Commit: HOT-
 		{"deploy trigger", call(t, "mcp__jenkins__triggerBuild", map[string]any{"jobFullName": "stage-deployer"}, mcpText(map[string]any{"queueItemId": 5})),
 			"deploy", "stage-deployer", "job", "stage-deployer"},
 		{"jira transition", call(t, "mcp__weg-jira__jira_transition_issue", map[string]any{"issue_key": "HOT-38017", "transition_id": "71"}, nil),
-			"jira_transition", "Jira: HOT-38017", "key", "HOT-38017"},
+			"jira_transition", "Jira geçişi yapıldı", "key", "HOT-38017"},
 		{"activity read", call(t, "Read", map[string]any{"file_path": "internal/x.go"}, nil), "activity", "Read · internal/x.go", "", nil},
 		{"activity bash", bash(t, "GITLAB_TOKEN=abc ls -la /tmp", ""), "activity", "Bash · ls", "", nil},
 		{"activity mcp", call(t, "mcp__jenkins__getJob", map[string]any{"jobFullName": "x"}, nil), "activity", "getJob", "", nil},
@@ -347,6 +347,57 @@ func TestIsGitWriteCommand(t *testing.T) {
 	for _, c := range no {
 		if IsGitWriteCommand(c) {
 			t.Errorf("%q yazma sayılmamalı", c)
+		}
+	}
+}
+
+func TestJiraTransitionFromTheRealFixtureAndItsFailures(t *testing.T) {
+	h := loadFixture(t, "post_tool_use_jira_transition_issue.json")
+	got := Classify(h)
+	if got.Kind != "jira_transition" || got.Summary != "Jira geçişi yapıldı" || !got.OK || got.Refs["key"] != "HOT-40968" || got.Refs["transition_id"] != "241" {
+		t.Fatalf("got = %+v", got)
+	}
+	if _, has := got.Refs["comment"]; has {
+		t.Errorf("yorum metni saklanmamalı: %v", got.Refs)
+	}
+	// Hedef durum girdide varsa özet onu taşır.
+	withTo := h
+	withTo.ToolInput = json.RawMessage(`{"issue_key":"HOT-1","to":"Testing"}`)
+	if got = Classify(withTo); got.Summary != "Jira: HOT-1 → Testing" || got.Refs["to"] != "Testing" {
+		t.Errorf("to girdisi: %+v", got)
+	}
+	// Başarısız yanıtlar: üç biçimde hata gövdesi, sarmalayıcıda isError, düz "Error:" metni ve PostToolUseFailure.
+	failures := map[string]string{
+		"blocks":  `[{"type":"text","text":"{\"error\": \"transition not allowed\"}"}]`,
+		"string":  `"{\"error\": \"transition not allowed\"}"`,
+		"object":  `{"error": "transition not allowed"}`,
+		"wrapper": `{"content":[{"type":"text","text":"boom"}],"isError":true}`,
+		"text":    `[{"type":"text","text":"Error: 400 transition not allowed"}]`,
+	}
+	for name, resp := range failures {
+		bad := h
+		bad.ToolResponse = json.RawMessage(resp)
+		if got = Classify(bad); got.OK || got.Kind != "jira_transition" {
+			t.Errorf("%s başarısız sayılmalı: %+v", name, got)
+		}
+	}
+	failedEvent := h
+	failedEvent.HookEventName = "PostToolUseFailure"
+	failedEvent.ToolResponse = nil
+	failedEvent.Error = "Jira API 500"
+	if got = Classify(failedEvent); got.OK {
+		t.Errorf("PostToolUseFailure başarısız sayılmalı: %+v", got)
+	}
+	// Başarılı sayılan yanıtlar: gerçek olmayan gövde varsayımı yüzünden her hata olmayan yanıt kabul edilir.
+	for name, resp := range map[string]string{"empty": ``, "ok-object": `{"ok": true}`, "plain": `"Transitioned HOT-1"`, "blocks-plain": `[{"type":"text","text":"done"}]`} {
+		okEvent := h
+		if resp == "" {
+			okEvent.ToolResponse = nil
+		} else {
+			okEvent.ToolResponse = json.RawMessage(resp)
+		}
+		if got = Classify(okEvent); !got.OK {
+			t.Errorf("%s başarılı sayılmalı: %+v", name, got)
 		}
 	}
 }

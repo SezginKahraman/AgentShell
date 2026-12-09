@@ -1,0 +1,18 @@
+{
+  "hook_event_name": "PostToolUse",
+  "session_id": "00000000-0000-4000-8000-000000000001",
+  "cwd": "/Users/user/projects",
+  "transcript_path": "/Users/user/.claude/projects/x/00000000-0000-4000-8000-000000000001.jsonl",
+  "tool_name": "mcp__weg-jira__jira_get_issue",
+  "tool_input": {
+    "issue_key": "HOT-40968",
+    "max_comments": 0
+  },
+  "tool_response": [
+    {
+      "type": "text",
+      "text": "{\"key\": \"HOT-40968\", \"id\": \"559717\", \"fields\": {\"parent\": {\"id\": \"503797\", \"key\": \"HOT-38017\", \"fields\": {\"summary\": \"Otelde Yatak Tipi ve Adedi Seçimi- wegsuite\", \"status\": {\"name\": \"UAT\", \"id\": \"10501\", \"statusCategory\": {\"id\": 4, \"key\": \"indeterminate\", \"name\": \"In Progress\"}}, \"priority\": {\"name\": \"Blocker\", \"id\": \"10000\"}, \"issuetype\": {\"id\": \"10000\", \"name\": \"Epic\", \"subtask\": false}}}, \"resolution\": \"Done\", \"priority\": \"High\", \"status\": \"Done\", \"issuetype\": \"BE Technical Task\", \"project\": \"Hotel\", \"summary\": \"BE · Yatak tipi ve adedi · Wegsuite yatak verisinin modele alınması ve rezervasyona iletilmesi\", \"comments_total\": 2, \"comments\": []}}"
+    }
+  ],
+  "tool_use_id": "toolu_fixture"
+}

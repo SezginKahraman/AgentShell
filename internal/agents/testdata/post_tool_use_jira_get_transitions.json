@@ -1,0 +1,17 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000001",
+  "cwd": "/Users/user/projects",
+  "transcript_path": "/Users/user/.claude/projects/x/00000000-0000-4000-8000-000000000001.jsonl",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "mcp__weg-jira__jira_get_transitions",
+  "tool_input": {
+    "issue_key": "HOT-40968"
+  },
+  "tool_response": [
+    {
+      "type": "text",
+      "text": "{\"expand\": \"transitions\", \"transitions\": [{\"id\": \"241\", \"name\": \"Resolve\", \"to\": {\"name\": \"Done\", \"id\": \"10002\", \"statusCategory\": {\"id\": 3, \"key\": \"done\", \"name\": \"Done\"}}}, {\"id\": \"141\", \"name\": \"To Do\", \"to\": {\"name\": \"To Do\", \"id\": \"10003\", \"statusCategory\": {\"id\": 2, \"key\": \"new\", \"name\": \"To Do\"}}}]}"
+    }
+  ],
+  "tool_use_id": "toolu_fixture2"
+}
