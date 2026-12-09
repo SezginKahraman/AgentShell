@@ -219,21 +219,20 @@ func (a *agentIngest) linkFromTool(ctx context.Context, session *domain.AgentSes
 }
 
 // attributeItemUpdate takipteki bir konuşmanın başarılı update_work_item çağrısını sahiplenir: çağrının yazdığı güncelleme satırının konuşmasını
-// (boşsa) yazar ve konuşmanın maddesi yoksa onu güncellenen anahtara açıkça bağlar. update_id ve anahtar sınıflandırıcıdan gelir (yanıt üç biçimde
-// çözülür). Olayın kendisi güncellenen maddeye yazılsın diye anahtar döner; tanınmazsa boştur. Yalnız işçi goroutine'inden çağrılır.
+// (update_id > 0 ve satır sahipsizse) yazar ve konuşmanın maddesi yoksa onu tool_input.key'e açıkça bağlar; değişiklik olmasa (update_id 0) da bağ kurulur.
+// update_id yanıttan (nesne, JSON metni ya da içerik blokları) okunur. Olay güncelleme satırı yazan bir milestone ise (cls.Kind item_update) olayın
+// ait olacağı güncellenen madde anahtarı döner, aksi hâlde boş. Yalnız işçi goroutine'inden çağrılır.
 func (a *agentIngest) attributeItemUpdate(ctx context.Context, session *domain.AgentSession, h agents.HookInput, cls agents.Classification) string {
-	if h.HookEventName != "PostToolUse" || cls.Kind != domain.EventKindItemUpdate || !a.isTracked(session.ID) {
+	if !a.isTracked(session.ID) {
 		return ""
 	}
-	id, _ := cls.Refs["update_id"].(int64)
+	key, id, ok := agents.ItemUpdateCall(h)
+	if !ok {
+		return ""
+	}
 	if id > 0 {
 		_ = a.m.store.SetWorkItemUpdateSession(ctx, id, session.ID)
 	}
-	var input struct {
-		Key string `json:"key"`
-	}
-	_ = json.Unmarshal(h.ToolInput, &input)
-	key := strings.TrimSpace(input.Key)
 	if !explicitKeyPattern.MatchString(key) {
 		return ""
 	}
@@ -243,6 +242,9 @@ func (a *agentIngest) attributeItemUpdate(ctx context.Context, session *domain.A
 		}
 	}
 	a.touched[session.ID] = true
+	if cls.Kind != domain.EventKindItemUpdate {
+		return ""
+	}
 	return key
 }
 

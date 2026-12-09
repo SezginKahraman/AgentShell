@@ -85,9 +85,10 @@ func (s *Store) ApplyWorkItemRecord(ctx context.Context, key string, patch domai
 	importing := source == domain.UpdateSourceImport
 
 	var cur recordState
-	var blocked int
-	err = tx.QueryRowContext(ctx, `SELECT title,title_source,status_note,next_step,blocked,blocked_reason,blocked_by,open_points,details FROM work_items WHERE key=?`, key).
-		Scan(&cur.title, &cur.titleSource, &cur.statusNote, &cur.nextStep, &blocked, &cur.blockedReason, &cur.blockedBy, &cur.openPoints, &cur.details)
+	var blocked, inNotes int
+	var itemSource string
+	err = tx.QueryRowContext(ctx, `SELECT title,title_source,status_note,next_step,blocked,blocked_reason,blocked_by,open_points,details,source,in_notes FROM work_items WHERE key=?`, key).
+		Scan(&cur.title, &cur.titleSource, &cur.statusNote, &cur.nextStep, &blocked, &cur.blockedReason, &cur.blockedBy, &cur.openPoints, &cur.details, &itemSource, &inNotes)
 	switch {
 	case err == sql.ErrNoRows:
 		itemSource := domain.WorkItemSourceManual
@@ -99,6 +100,11 @@ func (s *Store) ApplyWorkItemRecord(ctx context.Context, key string, patch domai
 		}
 	case err != nil:
 		return domain.WorkItemUpdate{}, false, err
+	case importing && (itemSource == domain.WorkItemSourceNote || (itemSource == domain.WorkItemSourceObserved && inNotes != 0)):
+		// Notlar yüzünden tahtada olan madde içe aktarmayla AgentShell'in kendi kaydı olur (notlar bırakılınca tahtadan düşmesin).
+		if _, err = tx.ExecContext(ctx, `UPDATE work_items SET source=? WHERE key=?`, domain.WorkItemSourceImported, key); err != nil {
+			return domain.WorkItemUpdate{}, false, err
+		}
 	}
 	cur.blocked = blocked != 0
 	next := cur
@@ -243,7 +249,7 @@ type refQueryer interface {
 }
 
 func txRefs(ctx context.Context, q refQueryer, key string) ([]domain.WorkItemRef, error) {
-	rows, err := q.QueryContext(ctx, `SELECT key,url,label,kind,note,added_at,session_id FROM work_item_refs WHERE key=? ORDER BY added_at, url`, key)
+	rows, err := q.QueryContext(ctx, `SELECT key,url,label,kind,note,added_at,session_id FROM work_item_refs WHERE key=? ORDER BY added_at, rowid`, key)
 	if err != nil {
 		return nil, err
 	}

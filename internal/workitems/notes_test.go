@@ -294,3 +294,27 @@ func TestScannerRunStopsWithTheContext(t *testing.T) {
 		t.Fatal("Run bağlam iptalinde durmadı")
 	}
 }
+
+func TestScannerStopsOnceTheImportIsDone(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	dir := notesFixture(t)
+	scans := 0
+	scanner := &Scanner{Store: s, Dir: func(context.Context) string { return dir }, scan: func(d string) (map[string]NoteItem, error) { scans++; return ScanNotes(d) }}
+	if err := scanner.Tick(ctx); err != nil || scans != 1 {
+		t.Fatalf("ilk yoklama: scans=%d err=%v", scans, err)
+	}
+	if err := s.SetWorkNotesImportDone(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	bumpDir(t, dir, 5)
+	if err := scanner.Tick(ctx); err != nil || scans != 1 {
+		t.Fatalf("içe aktarma bitince taranmamalı: scans=%d err=%v", scans, err)
+	}
+	if err := s.SetWorkNotesImportDone(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := scanner.Tick(ctx); err != nil || scans != 2 {
+		t.Fatalf("bayrak kalkınca tarama sürer: scans=%d err=%v", scans, err)
+	}
+}

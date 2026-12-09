@@ -1,6 +1,7 @@
 package workitems
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -91,4 +92,40 @@ func keysOf(board []BoardEntry) []string {
 		out[i] = e.Item.Key
 	}
 	return out
+}
+
+func TestBoardForRecordItemsAndNotesMembership(t *testing.T) {
+	items := []domain.WorkItem{
+		{Key: "NOTE-1", Title: "Yalnız notta", InNotes: true, Source: domain.WorkItemSourceNote, Status: "Development"},
+		{Key: "MAN-1", Title: "Elle", Source: domain.WorkItemSourceManual, Status: "Testing"},
+		{Key: "IMP-1", Title: "İçe aktarılmış", Source: domain.WorkItemSourceImported, InNotes: true},
+		{Key: "MAN-HID", Title: "Gizli elle", Source: domain.WorkItemSourceManual, Hidden: true},
+		{Key: "OBS-1", Title: "Gözlenen", Source: domain.WorkItemSourceObserved, Status: "Development"},
+		{Key: "OBS-ACTIVE", Title: "Gözlenen ve bağlı", Source: domain.WorkItemSourceObserved, Status: "Development"},
+	}
+	active := map[string]bool{"OBS-ACTIVE": true}
+	keys := func(notes bool) string {
+		var out []string
+		for _, e := range BoardFor(boardNow, items, active, notes) {
+			out = append(out, e.Item.Key)
+		}
+		return strings.Join(out, ",")
+	}
+	if got := keys(true); got != "IMP-1,MAN-1,NOTE-1,OBS-ACTIVE" {
+		t.Errorf("notlar açıkken: %s", got)
+	}
+	// İçe aktarma bitince notlar üyelik vermez; kayıt maddeleri ve aktif bağlar kalır.
+	if got := keys(false); got != "IMP-1,MAN-1,OBS-ACTIVE" {
+		t.Errorf("notlar kapalıyken: %s", got)
+	}
+	// Notlardan gelen çocuk madde kendi kartıdır, kayıt maddesi de.
+	children := []BoardEntry{
+		{Item: domain.WorkItem{Key: "P-1", Source: domain.WorkItemSourceManual}},
+		{Item: domain.WorkItem{Key: "C-1", ParentKey: "P-1", Source: domain.WorkItemSourceManual}},
+		{Item: domain.WorkItem{Key: "C-2", ParentKey: "P-1", Source: domain.WorkItemSourceObserved}},
+	}
+	top, kids, _ := RollUp(children)
+	if len(top) != 2 || len(kids["P-1"]) != 1 || kids["P-1"][0] != "C-2" {
+		t.Errorf("top=%v kids=%v", top, kids)
+	}
 }

@@ -1993,14 +1993,31 @@ func TestUpdateEventUntrackedIgnored(t *testing.T) {
 	}
 }
 
-func TestUpdateEventWithoutChangeOwnsNothing(t *testing.T) {
+// TestUpdateEventWithoutChangeStillLinks: değişiklik olmayan (update_id 0) başarılı çağrı da maddesiz konuşmayı bağlar; olay activity kalabilir.
+func TestUpdateEventWithoutChangeStillLinks(t *testing.T) {
 	m, s, _ := agentTestManager(t, Config{})
 	_, _ = m.IngestAgentEvent("claude", updateHook("s1", "HOT-77", 0, nil))
 	eventually(t, "olay", func() bool { return len(sessionEvents(t, s, "s1")) == 1 })
 	if e := sessionEvents(t, s, "s1")[0]; e.Kind != domain.EventKindActivity {
 		t.Errorf("değişiklik olmayan çağrı milestone değil: %+v", e)
 	}
-	if _, ok := currentLink(t, s, "s1"); ok {
-		t.Error("değişiklik olmayan çağrı bağ kurmaz")
+	eventually(t, "açık bağ", func() bool { link, ok := currentLink(t, s, "s1"); return ok && link.Key == "HOT-77" })
+	if link, _ := currentLink(t, s, "s1"); link.Source != domain.LinkSourceExplicit {
+		t.Fatalf("link = %+v", link)
+	}
+	// Maddesi olan konuşma yeniden bağlanmaz; hatalı yanıt ve başarısız çağrı bağ kurmaz.
+	_, _ = m.IngestAgentEvent("claude", updateHook("s1", "HOT-88", 0, nil))
+	m.agent.markTracked("s2")
+	_, _ = m.IngestAgentEvent("claude", updateHook("s2", "HOT-99", 0, map[string]any{"error": "x"}))
+	failed := updateHook("s2", "HOT-98", 0, nil)
+	failed.HookEventName = "PostToolUseFailure"
+	_, _ = m.IngestAgentEvent("claude", failed)
+	eventually(t, "s2 olayları", func() bool { return len(sessionEvents(t, s, "s2")) == 2 })
+	time.Sleep(200 * time.Millisecond)
+	if link, _ := currentLink(t, s, "s1"); link.Key != "HOT-77" {
+		t.Errorf("bağ korunmalı: %+v", link)
+	}
+	if _, ok := currentLink(t, s, "s2"); ok {
+		t.Error("hatalı yanıt ve başarısız çağrı bağ kurmaz")
 	}
 }

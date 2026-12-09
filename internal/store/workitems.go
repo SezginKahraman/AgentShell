@@ -608,3 +608,24 @@ func (s *Store) timelineUpdates(ctx context.Context, key string, q TimelineQuery
 	}
 	return out, rows.Err()
 }
+
+const workNotesImportDoneKey = "work_notes_import_done"
+
+// WorkNotesImportDone notlardan içe aktarmanın tamamlanıp tamamlanmadığını söyler; tamamlanınca notlar tahtayı belirlemez ve tarayıcı durur.
+func (s *Store) WorkNotesImportDone(ctx context.Context) bool {
+	var raw string
+	if err := s.db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key=?`, workNotesImportDoneKey).Scan(&raw); err != nil {
+		return false
+	}
+	return strings.TrimSpace(raw) == "1"
+}
+
+// SetWorkNotesImportDone work_notes_import_done ayarını yazar.
+func (s *Store) SetWorkNotesImportDone(ctx context.Context, done bool) error {
+	value := "0"
+	if done {
+		value = "1"
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, workNotesImportDoneKey, value)
+	return err
+}

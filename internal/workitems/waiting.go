@@ -142,7 +142,7 @@ func RollUp(entries []BoardEntry) (top []BoardEntry, children map[string][]strin
 		for depth := 0; depth < maxRollUpDepth; depth++ {
 			entry := byKey[cur]
 			parent := entry.Item.ParentKey
-			if entry.Item.InNotes || parent == "" {
+			if entry.Item.InNotes || IsRecordItem(entry.Item) || parent == "" {
 				break
 			}
 			if _, onBoard := byKey[parent]; !onBoard {

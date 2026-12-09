@@ -432,3 +432,34 @@ func TestTimelineMergesUpdates(t *testing.T) {
 		t.Errorf("milestone görünümünde güncellemeler kalır: %d", kept)
 	}
 }
+
+func TestImportPromotesNoteItemsToImported(t *testing.T) {
+	s := agentStore(t)
+	ctx := context.Background()
+	for _, item := range []domain.WorkItem{
+		{Key: "N-1", Source: domain.WorkItemSourceNote},
+		{Key: "O-1", Source: domain.WorkItemSourceObserved},
+		{Key: "O-2", Source: domain.WorkItemSourceObserved},
+		{Key: "M-1", Source: domain.WorkItemSourceManual},
+	} {
+		item := item
+		if err := s.UpsertWorkItem(ctx, &item); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.SetWorkItemNotes(ctx, map[string]string{"O-2": "O-2 not"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"N-1", "O-1", "O-2", "M-1"} {
+		// Değişiklik olmasa da (boş yama) içe aktarma, notlar yüzünden tahtada olan maddeyi kayıt maddesi yapar.
+		if _, changed, err := s.ApplyWorkItemRecord(ctx, key, domain.WorkItemRecordPatch{}, domain.UpdateSourceImport, "", workNow); err != nil || changed {
+			t.Fatalf("%s: changed=%v err=%v", key, changed, err)
+		}
+	}
+	want := map[string]string{"N-1": domain.WorkItemSourceImported, "O-1": domain.WorkItemSourceObserved, "O-2": domain.WorkItemSourceImported, "M-1": domain.WorkItemSourceManual}
+	for key, source := range want {
+		if got, _ := s.WorkItem(ctx, key); got.Source != source {
+			t.Errorf("%s kaynağı %q, beklenen %q", key, got.Source, source)
+		}
+	}
+}

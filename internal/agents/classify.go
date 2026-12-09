@@ -893,6 +893,16 @@ func itemUpdateID(c *toolCall) int64 {
 	return 0
 }
 
+// ItemUpdateCall AgentShell'in başarılı bir update_work_item çağrısını tanır (PostToolUse, hata olmayan yanıt): çağrının anahtarını ve yanıttaki update_id'yi
+// (değişiklik olmadıysa 0) döner. Çalışma zamanı bununla konuşmayı maddeye bağlar; update_id 0 olsa da bağ kurulur.
+func ItemUpdateCall(h HookInput) (key string, updateID int64, ok bool) {
+	c := newToolCall(h)
+	if h.HookEventName != "PostToolUse" || !c.isAgentShell() || c.suffix != "update_work_item" || c.failed || responseFailed(c) {
+		return "", 0, false
+	}
+	return strings.TrimSpace(str(c.input, "key")), itemUpdateID(c), true
+}
+
 // isItemUpdate AgentShell'in update_work_item çağrısının bir güncelleme satırı yazdığı (update_id > 0) durumdur; değişiklik olmayan çağrı activity kalır.
 func isItemUpdate(c *toolCall) bool {
 	return c.isAgentShell() && c.suffix == "update_work_item" && !c.failed && !responseFailed(c) && itemUpdateID(c) > 0

@@ -143,7 +143,7 @@ func TestWorkBoardSnapshotQueryCountDoesNotGrowWithItems(t *testing.T) {
 			t.Fatalf("son test sonucu: %+v", r)
 		}
 	}
-	if counts[1] != counts[100] || counts[100] < 5 || counts[100] > 9 {
+	if counts[1] != counts[100] || counts[100] < 5 || counts[100] > 10 {
 		t.Fatalf("sorgu sayısı madde sayısına bağlı olmamalı: %v", counts)
 	}
 }

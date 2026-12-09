@@ -2,9 +2,12 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -1006,5 +1009,248 @@ func TestTimelineMergesUpdates(t *testing.T) {
 	request(t, srv.Client(), "GET", srv.URL+"/api/work-items/HOT-1/timeline?milestones=1", nil, &milestones)
 	if len(milestones.Entries) != 3 {
 		t.Errorf("milestone görünümü: %d", len(milestones.Entries))
+	}
+}
+
+func writeNote(t *testing.T, dir, name, body string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+const noteOne = `---
+tags: [takip]
+---
+# HOT-1 · Birinci madde
+
+**Durum (2026-12-07):** Canlıda.
+**Sıradaki:** PM onayı bekleniyor.
+**Claude oturumu:** yok
+
+## Linkler
+| Link | Ne işe yarıyor |
+|---|---|
+| [Jira HOT-1](https://jira.example.com/browse/HOT-1) | Epik |
+| [hotel !1](https://git.example.com/hotel/-/merge_requests/1) | Kod |
+| düz metin | linksiz |
+
+## Açık konular
+- bir şey
+
+## Gelişmeler
+- **2026-12-07:** bitti
+
+İlgili: [[Takip Panosu]]
+`
+
+func importFixture(t *testing.T, m *runtimepkg.Manager) string {
+	t.Helper()
+	dir := t.TempDir()
+	writeNote(t, dir, "HOT-1 Birinci.md", noteOne)
+	writeNote(t, dir, "HOT-2 Ikinci.md", "# HOT-2 · İkinci madde\n\n**Durum:** Notlardaki durum\n")
+	writeNote(t, dir, "Stage Tagleri.md", "# etiket\n")
+	if err := m.Store().SetWorkNotesDir(context.Background(), dir); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+type importPreview []struct {
+	Key      string   `json:"key"`
+	Title    string   `json:"title"`
+	Fields   []string `json:"fields"`
+	Refs     int      `json:"refs"`
+	Warnings []string `json:"warnings"`
+}
+
+func TestDryRunWritesNothing(t *testing.T) {
+	srv, m := testServer(t)
+	ctx := context.Background()
+	dir := importFixture(t, m)
+	before, _ := os.ReadFile(filepath.Join(dir, "HOT-1 Birinci.md"))
+	var preview importPreview
+	if status := request(t, srv.Client(), "POST", srv.URL+"/api/work-items/import-notes", map[string]any{"dry_run": true}, &preview); status != http.StatusOK {
+		t.Fatalf("status %d", status)
+	}
+	if len(preview) != 2 || preview[0].Key != "HOT-1" || preview[0].Title != "Birinci madde" || preview[0].Refs != 2 || preview[1].Key != "HOT-2" {
+		t.Fatalf("preview = %+v", preview)
+	}
+	if got := strings.Join(preview[0].Fields, ","); got != "title,status_note,next_step,open_points,details,refs" {
+		t.Errorf("fields = %s", got)
+	}
+	if len(preview[0].Warnings) != 1 || !strings.Contains(preview[0].Warnings[0], "Linki olmayan satır atlandı: düz metin") {
+		t.Errorf("warnings = %v", preview[0].Warnings)
+	}
+	// Hiçbir şey yazılmadı: madde yok, güncelleme yok, bayrak yok, notlar aynı.
+	if _, err := m.Store().WorkItem(ctx, "HOT-1"); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("önizleme madde oluşturmamalı: %v", err)
+	}
+	if m.Store().WorkNotesImportDone(ctx) {
+		t.Error("önizleme bayrağı yazmamalı")
+	}
+	after, _ := os.ReadFile(filepath.Join(dir, "HOT-1 Birinci.md"))
+	if string(before) != string(after) {
+		t.Error("notlar değişmemeli")
+	}
+	// Dolu alan önizlemede dolduruluyor görünmez.
+	statusNote := "Benim durumum"
+	if _, _, err := m.Store().ApplyWorkItemRecord(ctx, "HOT-2", domain.WorkItemRecordPatch{StatusNote: &statusNote}, domain.UpdateSourceUser, "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	request(t, srv.Client(), "POST", srv.URL+"/api/work-items/import-notes", map[string]any{"dry_run": true}, &preview)
+	if got := strings.Join(preview[1].Fields, ","); got != "title" {
+		t.Errorf("HOT-2 dolu durumu ezmez: %s", got)
+	}
+}
+
+func TestImportTwiceNoChange(t *testing.T) {
+	srv, m := testServer(t)
+	ctx := context.Background()
+	dir := importFixture(t, m)
+	var first struct {
+		Done     bool `json:"done"`
+		Imported []struct {
+			Key     string `json:"key"`
+			Changed *bool  `json:"changed"`
+		} `json:"imported"`
+	}
+	if status := request(t, srv.Client(), "POST", srv.URL+"/api/work-items/import-notes", map[string]any{"confirm": true}, &first); status != http.StatusOK {
+		t.Fatalf("status %d", status)
+	}
+	if !first.Done || len(first.Imported) != 2 || first.Imported[0].Changed == nil || !*first.Imported[0].Changed {
+		t.Fatalf("first = %+v", first)
+	}
+	item, err := m.Store().WorkItem(ctx, "HOT-1")
+	if err != nil || item.Source != domain.WorkItemSourceImported || item.Title != "Birinci madde" || item.TitleSource != domain.WorkItemTitleNote ||
+		item.StatusNote != "(2026-12-07) Canlıda." || item.NextStep != "PM onayı bekleniyor." || item.OpenPoints != "- bir şey" ||
+		!strings.HasPrefix(item.Details, "**Claude oturumu:** yok\n\n## Linkler (içe aktarılamayan satırlar)\n| düz metin | linksiz |\n\n## Gelişmeler") || strings.Contains(item.Details, "İlgili:") {
+		t.Fatalf("item = %+v err=%v", item, err)
+	}
+	refs, _ := m.Store().WorkItemRefs(ctx, "HOT-1")
+	if len(refs) != 2 || refs[0].Kind != "jira" || refs[1].Kind != "mr" || refs[0].Note != "Epik" {
+		t.Fatalf("refs = %+v", refs)
+	}
+	updates, _ := m.Store().WorkItemUpdates(ctx, "HOT-1", time.Time{}, 10)
+	if len(updates) != 1 || updates[0].Source != domain.UpdateSourceImport || updates[0].SessionID != "" ||
+		updates[0].Summary != "Başlık, Durum, Sıradaki, Açık konular, Ayrıntılar, Linkler güncellendi" {
+		t.Fatalf("updates = %+v", updates)
+	}
+	if !m.Store().WorkNotesImportDone(ctx) {
+		t.Error("onaydan sonra work_notes_import_done yazılmalı")
+	}
+	// İkinci çalıştırma hiçbir değişiklik üretmez; kullanıcı düzenlemesi ve notlar da bozulmaz.
+	next := "Kullanıcının sıradaki"
+	if _, _, err = m.Store().ApplyWorkItemRecord(ctx, "HOT-1", domain.WorkItemRecordPatch{NextStep: &next}, domain.UpdateSourceUser, "", time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	var second struct {
+		Imported []struct {
+			Changed *bool `json:"changed"`
+		} `json:"imported"`
+	}
+	request(t, srv.Client(), "POST", srv.URL+"/api/work-items/import-notes", map[string]any{"confirm": true}, &second)
+	for _, it := range second.Imported {
+		if it.Changed == nil || *it.Changed {
+			t.Fatalf("ikinci çalıştırma değişiklik üretmemeli: %+v", second)
+		}
+	}
+	updates, _ = m.Store().WorkItemUpdates(ctx, "HOT-1", time.Time{}, 10)
+	if len(updates) != 2 || updates[0].Source != domain.UpdateSourceUser {
+		t.Fatalf("ikinci çalıştırma satır eklememeli: %+v", updates)
+	}
+	if item, _ = m.Store().WorkItem(ctx, "HOT-1"); item.NextStep != "Kullanıcının sıradaki" {
+		t.Errorf("kullanıcı düzenlemesi ezilmemeli: %q", item.NextStep)
+	}
+	if body, _ := os.ReadFile(filepath.Join(dir, "HOT-1 Birinci.md")); string(body) != noteOne {
+		t.Error("notlar değişmemeli")
+	}
+}
+
+func TestImportErrors(t *testing.T) {
+	srv, m := testServer(t)
+	if err := m.Store().SetWorkNotesDir(context.Background(), filepath.Join(t.TempDir(), "yok")); err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []map[string]any{{"dry_run": true}, {"confirm": true}} {
+		var failure map[string]string
+		if status := request(t, srv.Client(), "POST", srv.URL+"/api/work-items/import-notes", body, &failure); status != http.StatusConflict || !strings.HasPrefix(failure["error"], "Notlar klasörü bulunamadı") {
+			t.Errorf("%v: %d %v", body, status, failure)
+		}
+	}
+	if m.Store().WorkNotesImportDone(context.Background()) {
+		t.Error("hatalı içe aktarma bayrağı yazmamalı")
+	}
+	for _, body := range []map[string]any{{}, {"dry_run": true, "confirm": true}, {"bilinmeyen": 1}} {
+		if status := request(t, srv.Client(), "POST", srv.URL+"/api/work-items/import-notes", body, nil); status != http.StatusBadRequest {
+			t.Errorf("%v: %d", body, status)
+		}
+	}
+	if status := request(t, srv.Client(), "GET", srv.URL+"/api/work-items/import-notes", nil, nil); status != http.StatusMethodNotAllowed {
+		t.Errorf("GET: %d", status)
+	}
+}
+
+func TestBoardAfterImportIgnoresNotes(t *testing.T) {
+	srv, m := testServer(t)
+	ctx := context.Background()
+	dir := importFixture(t, m)
+	// HOT-1 ve HOT-2 notlardan gelip tarayıcıyla "note" kaynaklı satır olmuştu; HOT-9 yalnız eski bir not üyeliğidir (dosyası yok).
+	seedItem(t, m, domain.WorkItem{Key: "HOT-1", Title: "Birinci madde", Status: "Testing", Source: domain.WorkItemSourceNote, InNotes: true})
+	seedItem(t, m, domain.WorkItem{Key: "HOT-2", Title: "İkinci madde", Status: "Testing", Source: domain.WorkItemSourceNote, InNotes: true})
+	seedItem(t, m, domain.WorkItem{Key: "HOT-9", Title: "Dosyası yok", Status: "Testing", Source: domain.WorkItemSourceNote, InNotes: true})
+	var before boardView
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-items", nil, &before)
+	if got := strings.Join(before.keys("testing"), ","); got != "HOT-1,HOT-2,HOT-9" {
+		t.Fatalf("içe aktarmadan önce notlar üyelik verir: %s", got)
+	}
+	request(t, srv.Client(), "POST", srv.URL+"/api/work-items/import-notes", map[string]any{"confirm": true}, nil)
+	for _, key := range []string{"HOT-1", "HOT-2"} {
+		if item, _ := m.Store().WorkItem(ctx, key); item.Source != domain.WorkItemSourceImported {
+			t.Errorf("%s kaynağı imported olmalı: %q", key, item.Source)
+		}
+	}
+	// Kullanıcı bir maddeyi elle ekler; notlar artık tahtayı belirlemez (HOT-9 düşer), içe aktarılanlar ve elle eklenen kalır.
+	request(t, srv.Client(), "POST", srv.URL+"/api/work-items", map[string]string{"key": "HOT-50", "title": "Elle eklendi"}, nil)
+	writeNote(t, dir, "HOT-60 Sonradan Yazilan Not.md", "# HOT-60 · Sonradan notlara yazıldı\n")
+	var after boardView
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-items", nil, &after)
+	todo := strings.Join(after.keys("unknown"), ",")
+	if todo != "HOT-50" {
+		t.Errorf("elle eklenen madde durumsuz gruptadır: %q", todo)
+	}
+	if got := strings.Join(after.keys("testing"), ","); got != "HOT-1,HOT-2" {
+		t.Errorf("içe aktarmadan sonra yalnız kayıt maddeleri kalır: %s", got)
+	}
+	// Kart: Durum'un ilk satırı ve Kim blokluyor (Bloklu grubunda).
+	multi := "İlk satır\nİkinci satır"
+	by := "DEV-21407"
+	if _, _, err := m.Store().ApplyWorkItemRecord(ctx, "HOT-1", domain.WorkItemRecordPatch{StatusNote: &multi, BlockedBy: &by}, domain.UpdateSourceUser, "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	var cards struct {
+		Groups []struct {
+			ID    string `json:"id"`
+			Items []struct {
+				Key        string `json:"key"`
+				StatusNote string `json:"status_note"`
+				BlockedBy  string `json:"blocked_by"`
+			} `json:"items"`
+		} `json:"groups"`
+	}
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-items", nil, &cards)
+	var found bool
+	for _, g := range cards.Groups {
+		for _, item := range g.Items {
+			if item.Key == "HOT-1" {
+				found = true
+				if g.ID != "blocked" || item.StatusNote != "İlk satır" || item.BlockedBy != "DEV-21407" {
+					t.Errorf("kart = %s %+v", g.ID, item)
+				}
+			}
+		}
+	}
+	if !found {
+		t.Error("HOT-1 kartı yok")
 	}
 }

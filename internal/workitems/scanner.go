@@ -77,8 +77,12 @@ func folderSignature(dir string) (string, error) {
 	return strconv.FormatUint(h.Sum64(), 16), nil
 }
 
-// Tick tek bir yoklamadır: değişim yoksa hiçbir şey yapmaz, varsa klasörü tarayıp maddeleri uygular.
+// Tick tek bir yoklamadır (içe aktarma tamamlandıysa hiçbir şey yapmaz): değişim yoksa hiçbir şey yapmaz, varsa klasörü tarayıp maddeleri uygular.
 func (s *Scanner) Tick(ctx context.Context) error {
+	// Notlardan içe aktarma tamamlandıysa AgentShell notlara bakmaz: tahtayı kendi kaydı belirler.
+	if s.Store.WorkNotesImportDone(ctx) {
+		return nil
+	}
 	dir := s.Dir(ctx)
 	sig, err := folderSignature(dir)
 	if err != nil {
