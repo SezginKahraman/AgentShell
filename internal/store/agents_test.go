@@ -322,3 +322,30 @@ INSERT INTO agent_sessions(id,client,state) VALUES('old1','claude-code','working
 		t.Fatal("UpsertAgentSession takipten çıkarılmış oturumu yeniden takibe aldı")
 	}
 }
+
+func TestClaudePluginRepairSettingDefaultsToOffAndPersists(t *testing.T) {
+	s := agentStore(t)
+	ctx := context.Background()
+	if s.ClaudePluginRepair(ctx) {
+		t.Fatal("varsayılan kapalı olmalı")
+	}
+	if err := s.SetClaudePluginRepair(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if !s.ClaudePluginRepair(ctx) {
+		t.Fatal("açık yazıldı ama okunmadı")
+	}
+	if err := s.SetClaudePluginRepair(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if s.ClaudePluginRepair(ctx) {
+		t.Fatal("kapatılamadı")
+	}
+	// Anlaşılmayan değer kapalı sayılır.
+	if _, err := s.db.ExecContext(ctx, `UPDATE settings SET value='belki' WHERE key='claude_plugin_repair'`); err != nil {
+		t.Fatal(err)
+	}
+	if s.ClaudePluginRepair(ctx) {
+		t.Fatal("anlaşılmayan değer kapalı olmalı")
+	}
+}

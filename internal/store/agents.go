@@ -338,3 +338,21 @@ func (s *Store) TrackedAgentSessionIDs(ctx context.Context) ([]string, error) {
 	}
 	return ids, rows.Err()
 }
+
+const claudePluginRepairKey = "claude_plugin_repair"
+
+// ClaudePluginRepair claude_plugin_repair ayarını döner: eklenti girdisi settings.json'dan silinirse yeniden
+// etkinleştirilsin mi. Yazılmamışsa ya da anlaşılmıyorsa kapalıdır.
+func (s *Store) ClaudePluginRepair(ctx context.Context) bool {
+	var raw string
+	if err := s.db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key=?`, claudePluginRepairKey).Scan(&raw); err != nil {
+		return false
+	}
+	return raw == "true"
+}
+
+// SetClaudePluginRepair claude_plugin_repair ayarını yazar.
+func (s *Store) SetClaudePluginRepair(ctx context.Context, on bool) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, claudePluginRepairKey, strconv.FormatBool(on))
+	return err
+}

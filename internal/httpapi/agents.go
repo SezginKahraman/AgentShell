@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"hash/fnv"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -261,16 +260,7 @@ func (s *Server) agentScreenshot(w http.ResponseWriter, r *http.Request, session
 
 // claudeHookURL dinlenen adresten Claude Code hook'unun çağıracağı adresi türetir. Dinleme adresi
 // tüm arayüzleri gösteriyorsa (boş, 0.0.0.0, ::) hook yerel döngüye bağlanır.
-func claudeHookURL(listenAddr string) (string, error) {
-	host, port, err := net.SplitHostPort(listenAddr)
-	if err != nil {
-		return "", errors.New("listen address is unknown")
-	}
-	if host == "" || host == "0.0.0.0" || host == "::" {
-		host = "127.0.0.1"
-	}
-	return "http://" + net.JoinHostPort(host, port) + agents.HookPath, nil
-}
+func claudeHookURL(listenAddr string) (string, error) { return agents.HookURLFor(listenAddr) }
 
 // claudeSettings kurulum yollarının ortak ön koşullarını denetler: ayar yolu ve hook adresi.
 func (s *Server) claudeSettings(w http.ResponseWriter) (path, hookURL string, ok bool) {
@@ -310,7 +300,15 @@ func (s *Server) integrationsAPI(w http.ResponseWriter, r *http.Request, rest []
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"status": status, "settings_path": path, "hook_url": hookURL, "stats": s.manager.AgentStats()})
-	case rest[1] == "install" || rest[1] == "uninstall":
+	case rest[1] == "install":
+		// Kurulum artık settings.json'a yazarak değil Claude Code eklentisiyle yapılır (internal/claudeplugin).
+		if r.Method != http.MethodPost {
+			method(w)
+			return
+		}
+		writeError(w, http.StatusGone, "Kanca kurulumu artık Claude Code eklentisiyle yapılıyor; bu uç kaldırıldı.")
+	case rest[1] == "uninstall":
+		// Yalnız önceki kurulumdan kalan kanca girdilerinin kaldırılması settings.json'a yazar ve her zaman önce fark gösterir.
 		if r.Method != http.MethodPost {
 			method(w)
 			return
@@ -322,13 +320,8 @@ func (s *Server) integrationsAPI(w http.ResponseWriter, r *http.Request, rest []
 		if !decodeOptional(w, r, &input) {
 			return
 		}
-		install := rest[1] == "install"
 		if input.DryRun == nil || *input.DryRun {
-			plan := agents.PlanUninstall
-			if install {
-				plan = agents.PlanInstall
-			}
-			before, after, err := plan(path, hookURL)
+			before, after, err := agents.PlanUninstall(path, hookURL)
 			if err != nil {
 				writeError(w, http.StatusUnprocessableEntity, err.Error())
 				return
@@ -343,11 +336,7 @@ func (s *Server) integrationsAPI(w http.ResponseWriter, r *http.Request, rest []
 			writeError(w, http.StatusBadRequest, "expected_sha256 gerekli: önce önizleme alın ve onay verirken önizlemenin özetini gönderin")
 			return
 		}
-		apply := agents.ApplyUninstallChecked
-		if install {
-			apply = agents.ApplyInstallChecked
-		}
-		backup, err := apply(path, hookURL, time.Now(), input.ExpectedSHA256)
+		backup, err := agents.ApplyUninstallChecked(path, hookURL, time.Now(), input.ExpectedSHA256)
 		if errors.Is(err, agents.ErrSettingsChanged) {
 			writeError(w, http.StatusConflict, "Ayar dosyası önizlemeden sonra değişti. Önizlemeyi yenileyip değişikliği yeniden onaylayın.")
 			return

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -37,6 +38,22 @@ var applyMu sync.Mutex
 func SettingsSHA256(content []byte) string {
 	sum := sha256.Sum256(content)
 	return hex.EncodeToString(sum[:])
+}
+
+// Not: AgentShell artık hook girdilerini ~/.claude/settings.json'a kendisi yazmaz; kurulum Claude Code eklentisiyle
+// (internal/claudeplugin) yapılır. Bu dosya yalnız önceki kurulumdan kalan girdileri bulur ve onaylı bir farkla kaldırır.
+
+// HookURLFor dinlenen adresten (host:port) hook'ların çağıracağı adresi türetir. Dinleme adresi tüm arayüzleri
+// gösteriyorsa (boş, 0.0.0.0, ::) hook yerel döngüye bağlanır.
+func HookURLFor(listenAddr string) (string, error) {
+	host, port, err := net.SplitHostPort(listenAddr)
+	if err != nil {
+		return "", errors.New("listen address is unknown")
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, port) + HookPath, nil
 }
 
 // HookStatus Claude Code ayar dosyasındaki AgentShell hook'larının durumudur.
@@ -87,27 +104,9 @@ func HookStatusOf(settingsPath, hookURL string) (HookStatus, error) {
 	return status, nil
 }
 
-// PlanInstall kurulumun yazacağı içeriği hesaplar ama hiçbir şey yazmaz. before ayar dosyasının
-// mevcut baytlarıdır (dosya yoksa boş), after kurulumdan sonraki hâlidir.
-func PlanInstall(settingsPath, hookURL string) (before, after []byte, err error) {
-	return plan(settingsPath, func(root, hooks *jsonObject) (bool, error) { return installInto(root, hooks, hookURL) })
-}
-
 // PlanUninstall kaldırmanın yazacağı içeriği hesaplar ama hiçbir şey yazmaz.
 func PlanUninstall(settingsPath, hookURL string) (before, after []byte, err error) {
 	return plan(settingsPath, uninstallFrom)
-}
-
-// ApplyInstall hook'ları kurar. Dosya değişecekse önce yanındaki bir yedeğe kopyalanır (yedek yolu döner);
-// zaten kuruluysa hiçbir şey yazılmaz ve yedek yolu boştur.
-func ApplyInstall(settingsPath, hookURL string, now time.Time) (backupPath string, err error) {
-	return ApplyInstallChecked(settingsPath, hookURL, now, "")
-}
-
-// ApplyInstallChecked ApplyInstall gibidir; expectedSHA256 doluysa yazılacak içeriğin özeti ona eşit olmalıdır,
-// değilse (dosya önizlemeden sonra değişti) ErrSettingsChanged döner ve hiçbir şey yazılmaz.
-func ApplyInstallChecked(settingsPath, hookURL string, now time.Time, expectedSHA256 string) (backupPath string, err error) {
-	return apply(settingsPath, now, expectedSHA256, func(root, hooks *jsonObject) (bool, error) { return installInto(root, hooks, hookURL) })
 }
 
 // ApplyUninstall AgentShell yolunu taşıyan bütün hook girdilerini ve onların boşalttığı grupları kaldırır.
@@ -265,41 +264,6 @@ func rewrite(raw []byte, fn edit) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// installInto dokuz olayın her birine, adresi hookURL olan tek bir grup ekler. Bu adrese ait yinelenen girdiler
-// ve AgentShell yolunu taşıyan eski adresli girdiler kaldırılır; kullanıcının diğer girdilerine dokunulmaz.
-func installInto(root, hooks *jsonObject, hookURL string) (bool, error) {
-	changed := false
-	for _, event := range HookEvents {
-		groups, err := parseGroups(event, hooks.values[event])
-		if err != nil {
-			return false, err
-		}
-		haveCurrent := false
-		groups, groupsChanged, err := filterGroups(groups, func(e agentShellEntry) bool {
-			if !e.current(hookURL) || haveCurrent {
-				return false
-			}
-			haveCurrent = true
-			return true
-		})
-		if err != nil {
-			return false, err
-		}
-		if !haveCurrent {
-			entry, err := newGroup(hookURL)
-			if err != nil {
-				return false, err
-			}
-			groups, groupsChanged = append(groups, entry), true
-		}
-		if groupsChanged {
-			hooks.set(event, joinArray(groups))
-			changed = true
-		}
-	}
-	return changed, nil
-}
-
 // uninstallFrom AgentShell yolunu taşıyan her girdiyi kaldırır; boşalan grup ve olay anahtarı da silinir.
 func uninstallFrom(root, hooks *jsonObject) (bool, error) {
 	changed := false
@@ -356,15 +320,6 @@ func filterGroups(groups []json.RawMessage, keep func(agentShellEntry) bool) ([]
 		out = append(out, obj.bytes())
 	}
 	return out, changed, nil
-}
-
-func newGroup(hookURL string) (json.RawMessage, error) {
-	type hook struct {
-		Type    string `json:"type"`
-		URL     string `json:"url"`
-		Timeout int    `json:"timeout"`
-	}
-	return marshalNoEscape(map[string][]hook{"hooks": {{Type: "http", URL: hookURL, Timeout: hookTimeoutSeconds}}})
 }
 
 // agentShellEntry AgentShell yolunu taşıyan bir hook girdisidir.
@@ -574,4 +529,31 @@ func writeFile(path string, data []byte, perm os.FileMode) error {
 		return err
 	}
 	return os.Rename(name, path)
+}
+
+// HasAgentShellHookEntries ayar dosyasında AgentShell yolunu taşıyan herhangi bir kanca girdisi (önceki kurulumdan kalma)
+// olup olmadığını söyler. Dosya yoksa ya da çözülemiyorsa false döner.
+func HasAgentShellHookEntries(settingsPath string) bool {
+	raw, _, err := readSettings(settingsPath)
+	if err != nil {
+		return false
+	}
+	_, hooks, err := parseSettings(raw)
+	if err != nil {
+		return false
+	}
+	for _, event := range hooks.keys {
+		groups, err := parseGroups(event, hooks.values[event])
+		if err != nil {
+			return false
+		}
+		for _, group := range groups {
+			for _, hook := range groupHooks(group) {
+				if _, ok := parseAgentShellEntry(hook); ok {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }

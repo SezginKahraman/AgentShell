@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
-	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -74,89 +72,53 @@ func countOurHooks(t *testing.T, settings map[string]any, url string) int {
 	return n
 }
 
-func TestInstallMergesAndIsIdempotent(t *testing.T) {
-	path := writeSettings(t, userSettings)
-	backup, err := ApplyInstall(path, testHookURL, installNow)
-	if err != nil || backup == "" {
-		t.Fatalf("backup=%q err=%v", backup, err)
-	}
-	first := readFile(t, path)
-	settings := parseJSON(t, first)
-	if settings["theme"] != "dark" || settings["permissions"] == nil || settings["env"] == nil {
-		t.Fatalf("diğer anahtarlar kayboldu: %v", settings)
-	}
-	if countOurHooks(t, settings, testHookURL) != len(HookEvents) {
-		t.Fatalf("%d AgentShell girdisi, beklenen %d", countOurHooks(t, settings, testHookURL), len(HookEvents))
-	}
-	hooks := settings["hooks"].(map[string]any)
+// legacySettings önceki kurulumun yazdığı biçimde (dokuz olay, her biri kendi grubunda) AgentShell girdileri olan,
+// kullanıcının başka ayarlarını da taşıyan bir settings.json üretir.
+func legacySettings(url string, timeout int) string {
+	var events []string
 	for _, event := range HookEvents {
-		groups, ok := hooks[event].([]any)
-		if !ok || len(groups) == 0 {
-			t.Fatalf("%s için grup yok", event)
-		}
+		events = append(events, fmt.Sprintf(`    %q: [{"hooks": [{"type": "http", "url": %q, "timeout": %d}]}]`, event, url, timeout))
 	}
-	pre := hooks["PreToolUse"].([]any)
-	if len(pre) != 1 || !strings.Contains(first, `echo a && echo b`) {
-		t.Fatalf("kullanıcının PreToolUse hook'u bozuldu: %v", pre)
-	}
-	// Her AgentShell girdisi kendi grubunda, matcher'sız.
-	postTool := hooks["PostToolUse"].([]any)[0].(map[string]any)
-	if _, has := postTool["matcher"]; has {
-		t.Errorf("matcher olmamalı: %v", postTool)
-	}
-	entry := postTool["hooks"].([]any)[0].(map[string]any)
-	if !reflect.DeepEqual(entry, map[string]any{"type": "http", "url": testHookURL, "timeout": float64(2)}) {
-		t.Errorf("girdi = %v", entry)
-	}
-	order := regexp.MustCompile(`"type": "http",\s+"url": "` + regexp.QuoteMeta(testHookURL) + `",\s+"timeout": 2\s+}`)
-	if !order.MatchString(first) {
-		t.Errorf("girdinin alan sırası type, url, timeout olmalı:\n%s", first)
-	}
-	// Anahtar sırası korunur.
-	if !(strings.Index(first, `"theme"`) < strings.Index(first, `"permissions"`) &&
-		strings.Index(first, `"permissions"`) < strings.Index(first, `"hooks"`) &&
-		strings.Index(first, `"hooks"`) < strings.Index(first, `"env"`)) {
-		t.Errorf("anahtar sırası bozuldu:\n%s", first)
-	}
-	if !strings.HasSuffix(first, "}\n") || !strings.Contains(first, "\n  \"theme\"") {
-		t.Errorf("2 boşluk girinti ve sonda satır sonu bekleniyordu:\n%s", first)
-	}
-
-	backup2, err := ApplyInstall(path, testHookURL, installNow.Add(time.Hour))
-	if err != nil || backup2 != "" {
-		t.Fatalf("ikinci kurulum: backup=%q err=%v", backup2, err)
-	}
-	if readFile(t, path) != first {
-		t.Fatal("ikinci kurulum dosyayı değiştirdi")
-	}
+	return `{
+  "theme": "dark",
+  "permissions": {"allow": ["Bash(ls:*)"]},
+  "hooks": {
+    "PreToolUse": [
+      {"matcher": "Bash", "hooks": [{"type": "command", "command": "echo a && echo b"}]}
+    ],
+` + strings.Join(events, ",\n") + `
+  },
+  "env": {"A": "1"}
+}
+`
 }
 
-func TestPlanInstallDoesNotWrite(t *testing.T) {
-	path := writeSettings(t, userSettings)
-	before, after, err := PlanInstall(path, testHookURL)
+func TestPlanUninstallDoesNotWrite(t *testing.T) {
+	content := legacySettings(testHookURL, 2)
+	path := writeSettings(t, content)
+	before, after, err := PlanUninstall(path, testHookURL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(before) != userSettings || !strings.Contains(string(after), testHookURL) {
+	if string(before) != content || strings.Contains(string(after), "agent-events/claude-code") {
 		t.Fatalf("before/after beklenen gibi değil:\n%s\n---\n%s", before, after)
 	}
-	if readFile(t, path) != userSettings {
-		t.Fatal("PlanInstall dosyaya yazdı")
+	if readFile(t, path) != content {
+		t.Fatal("PlanUninstall dosyaya yazdı")
 	}
-	entries, _ := os.ReadDir(filepath.Dir(path))
-	if len(entries) != 1 {
+	if entries, _ := os.ReadDir(filepath.Dir(path)); len(entries) != 1 {
 		t.Fatalf("dizinde fazladan dosya: %v", entries)
 	}
 }
 
-func TestInstallRefusesInvalidJSON(t *testing.T) {
+func TestUninstallRefusesInvalidJSON(t *testing.T) {
 	for _, content := range []string{`{"hooks":`, `[1,2]`, `{"hooks": 5}`, `{"hooks":{"Stop":{}}}`, `{} trailing`} {
 		path := writeSettings(t, content)
-		if _, err := ApplyInstall(path, testHookURL, installNow); err == nil {
+		if _, err := ApplyUninstall(path, testHookURL, installNow); err == nil {
 			t.Errorf("%q kabul edildi", content)
 		}
-		if _, _, err := PlanInstall(path, testHookURL); err == nil {
-			t.Errorf("PlanInstall %q kabul etti", content)
+		if _, _, err := PlanUninstall(path, testHookURL); err == nil {
+			t.Errorf("PlanUninstall %q kabul etti", content)
 		}
 		if got := readFile(t, path); got != content {
 			t.Errorf("%q değişti: %q", content, got)
@@ -167,66 +129,9 @@ func TestInstallRefusesInvalidJSON(t *testing.T) {
 	}
 }
 
-func TestInstallCreatesBackup(t *testing.T) {
-	path := writeSettings(t, userSettings)
-	backup, err := ApplyInstall(path, testHookURL, installNow)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir, _ := filepath.EvalSymlinks(filepath.Dir(path)) // macOS'ta /var, /private/var'a bağlı
-	if filepath.Dir(backup) != dir || !strings.Contains(filepath.Base(backup), "20261209-103000") {
-		t.Errorf("yedek adı: %s", backup)
-	}
-	if readFile(t, backup) != userSettings {
-		t.Error("yedek özgün içerikle aynı değil")
-	}
-	for _, p := range []string{path, backup} {
-		info, err := os.Stat(p)
-		if err != nil || info.Mode().Perm() != 0o600 {
-			t.Errorf("%s izinleri: %v %v", p, info, err)
-		}
-	}
-	entries, _ := os.ReadDir(filepath.Dir(path))
-	if len(entries) != 2 {
-		t.Errorf("geçici dosya kalmış olabilir: %v", entries)
-	}
-}
-
-func TestInstallCreatesMissingFile(t *testing.T) {
-	path := filepath.Join(t.TempDir(), ".claude", "settings.json")
-	backup, err := ApplyInstall(path, testHookURL, installNow)
-	if err != nil || backup != "" {
-		t.Fatalf("backup=%q err=%v", backup, err)
-	}
-	settings := parseJSON(t, readFile(t, path))
-	if countOurHooks(t, settings, testHookURL) != len(HookEvents) {
-		t.Fatalf("settings = %v", settings)
-	}
-}
-
-func TestInstallFollowsSymlink(t *testing.T) {
-	dir := t.TempDir()
-	target := filepath.Join(dir, "dotfiles-settings.json")
-	if err := os.WriteFile(target, []byte(userSettings), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	link := filepath.Join(dir, "settings.json")
-	if err := os.Symlink(target, link); err != nil {
-		t.Skip("symlink yok")
-	}
-	if _, err := ApplyInstall(link, testHookURL, installNow); err != nil {
-		t.Fatal(err)
-	}
-	if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
-		t.Fatalf("sembolik bağ korunmalı: %v %v", info, err)
-	}
-	if !strings.Contains(readFile(t, target), testHookURL) {
-		t.Error("hedef dosya güncellenmedi")
-	}
-}
-
-func TestUninstallRemovesOnlyAgentShell(t *testing.T) {
+func TestUninstallRemovesOnlyAgentShellAndKeepsTheRest(t *testing.T) {
 	mixed := `{
+  "theme": "dark",
   "hooks": {
     "Stop": [
       {"hooks": [
@@ -236,21 +141,26 @@ func TestUninstallRemovesOnlyAgentShell(t *testing.T) {
     ],
     "PreToolUse": [
       {"matcher": "Bash", "hooks": [{"type": "command", "command": "echo a && echo b"}]}
+    ],
+    "PostToolUse": [
+      {"hooks": [{"type": "http", "url": "http://127.0.0.1:4243/api/agent-events/claude-code", "timeout": 2}]}
     ]
   },
-  "theme": "dark"
+  "permissions": {"allow": ["Bash(ls:*)"]}
 }
 `
 	path := writeSettings(t, mixed)
-	if _, err := ApplyInstall(path, testHookURL, installNow); err != nil {
-		t.Fatal(err)
+	backup, err := ApplyUninstall(path, testHookURL, installNow)
+	if err != nil || backup == "" {
+		t.Fatalf("backup=%q err=%v", backup, err)
 	}
-	if _, err := ApplyUninstall(path, testHookURL, installNow.Add(time.Minute)); err != nil {
-		t.Fatal(err)
+	if readFile(t, backup) != mixed {
+		t.Error("yedek özgün içerik olmalı")
 	}
-	after := parseJSON(t, readFile(t, path))
-	if countOurHooks(t, after, testHookURL) != 0 || strings.Contains(readFile(t, path), "/api/agent-events/claude-code") {
-		t.Fatalf("AgentShell girdileri kaldı:\n%s", readFile(t, path))
+	got := readFile(t, path)
+	after := parseJSON(t, got)
+	if strings.Contains(got, "/api/agent-events/claude-code") {
+		t.Fatalf("AgentShell girdileri kaldı:\n%s", got)
 	}
 	hooks := after["hooks"].(map[string]any)
 	stop := hooks["Stop"].([]any)
@@ -260,22 +170,34 @@ func TestUninstallRemovesOnlyAgentShell(t *testing.T) {
 	if _, has := hooks["PreToolUse"]; !has || len(hooks) != 2 {
 		t.Fatalf("boşalan olaylar silinmeli, diğerleri kalmalı: %v", hooks)
 	}
-	if after["theme"] != "dark" {
-		t.Error("theme kayboldu")
+	if after["theme"] != "dark" || after["permissions"] == nil || !strings.Contains(got, "echo a && echo b") {
+		t.Error("kullanıcının ayarları korunmalı")
+	}
+	// Anahtar sırası korunur.
+	if strings.Index(got, `"theme"`) > strings.Index(got, `"hooks"`) || strings.Index(got, `"hooks"`) > strings.Index(got, `"permissions"`) {
+		t.Errorf("anahtar sırası bozuldu:\n%s", got)
 	}
 	// Kaldıracak bir şey yoksa dosya olduğu gibi kalır, yedek alınmaz.
 	again := readFile(t, path)
-	backup, err := ApplyUninstall(path, testHookURL, installNow.Add(2*time.Minute))
-	if err != nil || backup != "" || readFile(t, path) != again {
+	if backup, err = ApplyUninstall(path, testHookURL, installNow.Add(time.Minute)); err != nil || backup != "" || readFile(t, path) != again {
 		t.Fatalf("ikinci kaldırma: backup=%q err=%v", backup, err)
+	}
+	// Eksik dosya için kaldırma bir şey oluşturmaz.
+	missing := filepath.Join(t.TempDir(), "nope", "settings.json")
+	if backup, err = ApplyUninstall(missing, testHookURL, installNow); err != nil || backup != "" {
+		t.Fatalf("eksik dosya: %q %v", backup, err)
+	}
+	if _, statErr := os.Stat(missing); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatal("eksik dosya için dosya oluşturuldu")
 	}
 }
 
-func TestUninstallRemovesEmptiedHooksObjectOnlyWhenWeEmptiedIt(t *testing.T) {
-	path := writeSettings(t, "{\"theme\": \"dark\"}\n")
-	if _, err := ApplyInstall(path, testHookURL, installNow); err != nil {
-		t.Fatal(err)
+func TestUninstallRemovesTheEmptiedHooksObjectOnlyWhenWeEmptiedIt(t *testing.T) {
+	var events []string
+	for _, event := range HookEvents {
+		events = append(events, fmt.Sprintf(`%q: [{"hooks": [{"type": "http", "url": %q, "timeout": 2}]}]`, event, testHookURL))
 	}
+	path := writeSettings(t, `{"theme": "dark", "hooks": {`+strings.Join(events, ",")+`}}`+"\n")
 	if _, err := ApplyUninstall(path, testHookURL, installNow); err != nil {
 		t.Fatal(err)
 	}
@@ -290,70 +212,66 @@ func TestUninstallRemovesEmptiedHooksObjectOnlyWhenWeEmptiedIt(t *testing.T) {
 	}
 }
 
+func TestUninstallFollowsSymlinkAndKeepsTheMode(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "dotfiles-settings.json")
+	if err := os.WriteFile(target, []byte(legacySettings(testHookURL, 2)), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "settings.json")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skip("symlink yok")
+	}
+	backup, err := ApplyUninstall(link, testHookURL, installNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info, lerr := os.Lstat(link); lerr != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("sembolik bağ korunmalı: %v %v", info, lerr)
+	}
+	if strings.Contains(readFile(t, target), testHookURL) {
+		t.Error("hedef dosya güncellenmedi")
+	}
+	for _, p := range []string{target, backup} {
+		if info, serr := os.Stat(p); serr != nil || info.Mode().Perm() != 0o640 {
+			t.Errorf("%s izinleri: %v %v", p, info, serr)
+		}
+	}
+}
+
 func TestHookStatus(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "nope.json")
 	if st, err := HookStatusOf(missing, testHookURL); err != nil || st.Installed || st.Outdated || len(st.Events) != 0 {
 		t.Fatalf("eksik dosya: %+v %v", st, err)
 	}
-	path := writeSettings(t, userSettings)
-	if st, _ := HookStatusOf(path, testHookURL); st.Installed || st.Outdated {
-		t.Fatalf("kurulmamış: %+v", st)
+	if st, _ := HookStatusOf(writeSettings(t, userSettings), testHookURL); st.Installed || st.Outdated {
+		t.Fatalf("girdisiz: %+v", st)
 	}
-	if _, err := ApplyInstall(path, testHookURL, installNow); err != nil {
-		t.Fatal(err)
-	}
-	st, err := HookStatusOf(path, testHookURL)
+	st, err := HookStatusOf(writeSettings(t, legacySettings(testHookURL, 2)), testHookURL)
 	if err != nil || !st.Installed || st.Outdated || len(st.Events) != len(HookEvents) {
 		t.Fatalf("kurulu: %+v %v", st, err)
+	}
+	// Başka port ya da eski zaman aşımı eskimiş sayılır.
+	if st, _ = HookStatusOf(writeSettings(t, legacySettings("http://127.0.0.1:4243/api/agent-events/claude-code", 2)), testHookURL); !st.Outdated || st.Installed {
+		t.Fatalf("eski port: %+v", st)
+	}
+	if st, _ = HookStatusOf(writeSettings(t, legacySettings(testHookURL, 5)), testHookURL); !st.Outdated || st.Installed || len(st.Events) != 0 {
+		t.Fatalf("eski zaman aşımı: %+v", st)
 	}
 	if _, err = HookStatusOf(writeSettings(t, "{bozuk"), testHookURL); err == nil {
 		t.Error("bozuk JSON için hata beklenirdi")
 	}
 }
 
-func TestHookStatusOutdated(t *testing.T) {
-	const oldURL = "http://127.0.0.1:4243/api/agent-events/claude-code"
-	path := writeSettings(t, userSettings)
-	if _, err := ApplyInstall(path, oldURL, installNow); err != nil {
-		t.Fatal(err)
+func TestHasAgentShellHookEntries(t *testing.T) {
+	if HasAgentShellHookEntries(filepath.Join(t.TempDir(), "yok.json")) {
+		t.Error("eksik dosya")
 	}
-	st, err := HookStatusOf(path, testHookURL)
-	if err != nil || !st.Outdated || st.Installed {
-		t.Fatalf("eski port: %+v %v", st, err)
+	if HasAgentShellHookEntries(writeSettings(t, userSettings)) || HasAgentShellHookEntries(writeSettings(t, "{bozuk")) {
+		t.Error("AgentShell girdisi yok")
 	}
-	// Yeniden kurulum eski girdileri değiştirir: yenisi var, eskisi kalmaz, kullanıcınınki durur.
-	if _, err = ApplyInstall(path, testHookURL, installNow.Add(time.Minute)); err != nil {
-		t.Fatal(err)
-	}
-	if got := readFile(t, path); strings.Contains(got, ":4243") || !strings.Contains(got, "echo a && echo b") {
-		t.Fatalf("eski girdi kaldı ya da kullanıcı hook'u gitti:\n%s", got)
-	}
-	st, _ = HookStatusOf(path, testHookURL)
-	if !st.Installed || st.Outdated {
-		t.Fatalf("yeniden kurulumdan sonra: %+v", st)
-	}
-}
-
-func TestHookStatusOldTimeoutIsOutdatedAndReinstallUpdatesIt(t *testing.T) {
-	var events []string
-	for _, event := range HookEvents {
-		events = append(events, fmt.Sprintf(`%q: [{"hooks": [{"type": "http", "url": %q, "timeout": 5}]}]`, event, testHookURL))
-	}
-	path := writeSettings(t, "{\"hooks\": {"+strings.Join(events, ",")+"}}\n")
-	st, err := HookStatusOf(path, testHookURL)
-	if err != nil || !st.Outdated || st.Installed || len(st.Events) != 0 {
-		t.Fatalf("eski zaman aşımı: %+v %v", st, err)
-	}
-	backup, err := ApplyInstall(path, testHookURL, installNow)
-	if err != nil || backup == "" {
-		t.Fatalf("backup=%q err=%v", backup, err)
-	}
-	got := readFile(t, path)
-	if strings.Contains(got, `"timeout": 5`) || strings.Count(got, testHookURL) != len(HookEvents) {
-		t.Fatalf("eski girdiler değişmeli, yinelenmemeli:\n%s", got)
-	}
-	if st, _ = HookStatusOf(path, testHookURL); !st.Installed || st.Outdated {
-		t.Fatalf("yeniden kurulumdan sonra: %+v", st)
+	if !HasAgentShellHookEntries(writeSettings(t, legacySettings("http://127.0.0.1:9999/api/agent-events/claude-code", 5))) {
+		t.Error("başka port ya da zaman aşımıyla da olsa eski girdi bulunmalı")
 	}
 }
 
@@ -392,8 +310,8 @@ func TestMaskSettingsSecrets(t *testing.T) {
 }
 
 func TestApplyChecksTheExpectedHash(t *testing.T) {
-	path := writeSettings(t, userSettings)
-	_, after, err := PlanInstall(path, testHookURL)
+	path := writeSettings(t, legacySettings(testHookURL, 2))
+	_, after, err := PlanUninstall(path, testHookURL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -402,11 +320,11 @@ func TestApplyChecksTheExpectedHash(t *testing.T) {
 		t.Fatalf("sha256 hex 64 karakter olmalı: %q", hash)
 	}
 	// Önizlemeden sonra dosya değişirse uygulama reddedilir ve dosyaya dokunulmaz.
-	changed := strings.Replace(userSettings, `"theme": "dark"`, `"theme": "light"`, 1)
+	changed := strings.Replace(legacySettings(testHookURL, 2), `"theme": "dark"`, `"theme": "light"`, 1)
 	if err = os.WriteFile(path, []byte(changed), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = ApplyInstallChecked(path, testHookURL, installNow, hash); !errors.Is(err, ErrSettingsChanged) {
+	if _, err = ApplyUninstallChecked(path, testHookURL, installNow, hash); !errors.Is(err, ErrSettingsChanged) {
 		t.Fatalf("beklenen ErrSettingsChanged, gelen %v", err)
 	}
 	if readFile(t, path) != changed {
@@ -415,46 +333,40 @@ func TestApplyChecksTheExpectedHash(t *testing.T) {
 	if entries, _ := os.ReadDir(filepath.Dir(path)); len(entries) != 1 {
 		t.Fatalf("reddedilen uygulama yedek bıraktı: %v", entries)
 	}
-	// Doğru özetle uygulanır; kaldırma da aynı denetimi yapar.
-	_, after, _ = PlanInstall(path, testHookURL)
-	if _, err = ApplyInstallChecked(path, testHookURL, installNow, SettingsSHA256(after)); err != nil {
+	_, after, _ = PlanUninstall(path, testHookURL)
+	if _, err = ApplyUninstallChecked(path, testHookURL, installNow, SettingsSHA256(after)); err != nil {
 		t.Fatal(err)
-	}
-	if _, err = ApplyUninstallChecked(path, testHookURL, installNow, "yanlis"); !errors.Is(err, ErrSettingsChanged) {
-		t.Fatalf("uninstall: %v", err)
 	}
 }
 
 func TestBackupsInTheSameSecondDoNotOverwriteEachOther(t *testing.T) {
-	path := writeSettings(t, userSettings)
-	first, err := ApplyInstall(path, testHookURL, installNow)
+	path := writeSettings(t, legacySettings(testHookURL, 2))
+	first, err := ApplyUninstall(path, testHookURL, installNow)
 	if err != nil || first == "" {
-		t.Fatalf("install: %q %v", first, err)
+		t.Fatalf("ilk kaldırma: %q %v", first, err)
+	}
+	// Dosya yeniden bozulur (başka bir yazar girdileri geri getirir) ve aynı saniyede yeniden kaldırılır.
+	if err = os.WriteFile(path, []byte(legacySettings(testHookURL, 2)), 0o600); err != nil {
+		t.Fatal(err)
 	}
 	second, err := ApplyUninstall(path, testHookURL, installNow)
-	if err != nil || second == "" {
-		t.Fatalf("uninstall: %q %v", second, err)
+	if err != nil || second == "" || first == second {
+		t.Fatalf("aynı saniyede aynı yedek adı: %q %q %v", first, second, err)
 	}
-	if first == second {
-		t.Fatalf("aynı saniyede aynı yedek adı: %s", first)
-	}
-	if readFile(t, first) != userSettings {
-		t.Error("ilk yedek özgün içeriği taşımalı ve ezilmemeli")
-	}
-	if !strings.Contains(readFile(t, second), testHookURL) {
-		t.Error("ikinci yedek kurulu hâli taşımalı")
+	if !strings.Contains(readFile(t, first), testHookURL) || !strings.Contains(readFile(t, second), testHookURL) {
+		t.Error("iki yedek de girdili özgün içeriği taşımalı")
 	}
 }
 
 func TestConcurrentAppliesAreSerialized(t *testing.T) {
-	path := writeSettings(t, userSettings)
+	path := writeSettings(t, legacySettings(testHookURL, 2))
 	var wg sync.WaitGroup
 	backups := make(chan string, 8)
 	for i := 0; i < 8; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if backup, err := ApplyInstall(path, testHookURL, installNow); err != nil {
+			if backup, err := ApplyUninstall(path, testHookURL, installNow); err != nil {
 				t.Error(err)
 			} else if backup != "" {
 				backups <- backup
@@ -471,7 +383,7 @@ func TestConcurrentAppliesAreSerialized(t *testing.T) {
 	if n != 1 {
 		t.Fatalf("%d yedek alındı, beklenen 1", n)
 	}
-	if countOurHooks(t, parseJSON(t, readFile(t, path)), testHookURL) != len(HookEvents) {
-		t.Fatal("dosya bozuldu")
+	if HasAgentShellHookEntries(path) {
+		t.Fatal("girdiler kaldırılmalıydı")
 	}
 }
