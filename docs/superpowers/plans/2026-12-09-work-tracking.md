@@ -367,15 +367,129 @@ Spec sections: "Tracking a conversation", "Claude Code plugin", and the plugin f
 
 ---
 
-# Phase 2: Work items and timeline (task level)
+# Phase 2: Work items and timeline
 
-Planned in detail after Phase 1 ships, against real event data.
+Spec sections: "Model" (`work_items`, `work_item_links`, `work_item_transitions`), "Work item linking", "Which items are on the board", "Phases and blocked", "Observed Jira data (Phase 2)", "Surfaces". Mockups: `.superpowers/brainstorm/79771-1796797408/content/sidebar.html` (board) and `timeline-v4.html` (item page); read both before Task 20.
 
-1. **Work item tables and board membership.** `work_items`, `work_item_links`, `work_item_transitions`; items from note file names in `work_notes_dir/maddeler` (default `~/notes/takip/maddeler`, `arsiv` excluded), plus keys linked by non-dormant conversations; Done items in a collapsed "Tamamlananlar" for 30 days.
-2. **Link resolver.** Precedence explicit > branch > worktree > commit > mention; explicit links re-attribute the session's unattributed events; roll-up to a parent on the board.
-3. **Observed Jira data.** Parse transition tool inputs and issue reads (`key`, `summary`, `status`, `parent`) into `work_items` and `work_item_transitions` with `source = observed`; fixtures from `weg-jira`.
-4. **Timeline API and MCP.** `GET /api/work-items`, `/{key}`, `/{key}/timeline`, `PUT /api/agents/{id}/work-item`, `PUT /api/work-items/{key}`; MCP `list_work_items`, `get_work_item`, `get_work_item_timeline`, `link_work_item` (matched through the same call's `PostToolUse`).
-5. **Board and item page.** Mockups `sidebar.html` and `timeline-v4.html`; sidebar badge counts items waiting for the user; "Maddeye bağla" on unlinked conversations.
+**What the Phase 1 data showed (2026-12-09), and the rulings it forces**
+
+- A conversation that only read files in `~/projects/hotel` was linked to HOT-41156, because that shared checkout happened to be on another item's branch. **Ruling:** a repo's branch and worktree count for linking only when the conversation *wrote* in that repo (see Task 17). Reads, greps and `cd` do not link.
+- Conversation titles often carry the key ("HOT-38017 Misafir badge MR'ları", "… HOT-40093 alt bölge …"). **Ruling:** a key in the title is a link source, ranked right after explicit. This adds `title` to the spec's precedence list; the spec is updated in the same commit as Task 17.
+- `git commit -F <file>` leaves `refs.message` empty, so commit linking had nothing to read. **Ruling:** when the message is empty, parse the `[<branch> <sha>] <subject>` line of the commit output.
+- `jira_transition_issue` takes only `issue_key` and `transition_id`; the target status name is only in an earlier `jira_get_transitions` response. **Ruling:** remember that mapping per conversation for one hour; without it, record the transition with an unknown target.
+- The status-to-phase map is a Phase 3 *setting*, but the Phase 2 board needs groups. **Ruling:** Phase 2 ships the default map as code (spec values); Phase 3 adds the Settings editor.
+
+**Global constraints added for Phase 2**
+
+- Only tracked conversations take part. Nothing in Phase 2 reads data of untracked conversations.
+- The notes folder is read-only for AgentShell: file names and the first `# ` heading only, never other content (Phase 3 reads sections).
+- Jira data is parsed only from agents' own `jira_get_issue`, `jira_get_transitions` and `jira_transition_issue` calls (any MCP server whose name contains `jira`). Personal fields (assignee, creator, reporter, watchers, visibility lists, comments) are never stored in Phase 2.
+- MCP `tool_response` may arrive as a JSON object, a JSON string, or an array of `{"type":"text","text":...}` blocks; decoders accept all three. The real shape is confirmed in Task 21.
+- Fixtures: `.superpowers/sdd/2026-12-09-work-tracking/fixtures/post_tool_use_jira_*.json` (redacted real `weg-jira` responses; personal fields removed). Copy into `internal/agents/testdata/`.
+- Timeline rows read `agent_events.work_item` and `work_item_transitions` only.
+- No new dependencies. English identifiers, Turkish UI copy and summaries.
+
+**Review Focus for Phase 2**
+
+1. **Shared checkout** (two conversations read in `~/projects/hotel` on someone else's branch): neither is linked by branch; the one that commits is. Test in Task 17.
+2. **A note renamed or moved to `arsiv`** while AgentShell runs: the item leaves the board on the next scan; its links and timeline stay reachable by key. Test in Task 16.
+3. **Jira responses in all three shapes, or not JSON at all** (truncated text, an error string): nothing is stored, no panic. Test in Task 18.
+4. **A long-lived item with thousands of events**: the timeline pages by cursor and the board query stays one round trip per request, not per item. Test in Task 19.
+5. **A conversation moving between items** (title key changes, then an explicit link, then cleared): link time ranges close and open correctly and old events keep their item. Test in Task 17.
+
+### Task 16: Work item store and board membership
+
+**Files:** `internal/domain/workitems.go` (new), `internal/store/store.go`, `internal/store/workitems.go` (new, + tests), `internal/workitems/notes.go` (new, + tests), `internal/workitems/phase.go` (new, + tests)
+
+**Interfaces:**
+- Tables:
+  - `work_items`: `key` PK, `title`, `title_source` (`note`, `observed`, `manual`), `status`, `status_category` (`todo`, `in_progress`, `done`, empty), `issue_type`, `parent_key`, `priority`, `blocked` bool, `blocked_reason`, `hidden` bool, `in_notes` bool, `note_name`, `source` (`observed`, `manual`, `note`), `status_changed_at`, `updated_at`.
+  - `work_item_links`: `id`, `session_id`, `key`, `source` (`explicit`, `title`, `branch`, `worktree`, `commit`, `mention`), `from`, `to` (null while open). One open link per session.
+  - `work_item_transitions`: `id`, `key`, `at`, `from_status`, `to_status`, `actor` (conversation short id or empty), `source` (`observed`, `manual`).
+- Store: `UpsertWorkItem`, `WorkItem(key)`, `WorkItems(filter)`, `SetWorkItemNotes(keys map[string]string /*key→note name*/)` (sets `in_notes` for these, clears it for the rest), `InsertWorkItemTransition`, `WorkItemTransitions(key)`, `OpenWorkItemLink(sessionID, key, source, at)` (closes the previous open link), `CurrentWorkItemLink(sessionID)`, `WorkItemLinks(key)`.
+- `workitems.ScanNotes(dir string) (map[string]NoteItem, error)`: files `<KEY> <words>.md` directly in `dir` (subfolders such as `arsiv` ignored); key by `agents.DefaultKeyPattern` at the start of the name; title from the first line starting `# ` with the leading key and a `·` separator removed, else the words of the file name. Reads at most the first 4 KiB of each file.
+- A scanner goroutine re-scans when the folder's mtime changes, checked every 60 s. Setting `work_notes_dir`, default `~/notes/takip/maddeler`; a missing folder means no note items and no error.
+- `workitems.PhaseOf(status, category string) Phase` with the spec's default map: Development, In Development, In Progress → `development`; Code Review → `review`; Testing → `testing`; UAT, Ready for Deployment, Control, W4D → `uat`; Done, Closed → `live`; unknown → by category (`todo` → `todo`, `in_progress` → `development`, `done` → `live`). Plus `blocked` from the item flag.
+- `workitems.Board(now)` membership: items with `in_notes`, plus keys with an open link from a tracked, non-dormant session, minus `hidden`; items in `live`/done stay in "Tamamlananlar" for 30 days after `status_changed_at`.
+
+- [ ] **Step 1: Failing tests:** `TestScanNotesTakesKeyAndHeading` (fixture folder with `HOT-38017 Yatak Tipi ve Adedi.md` whose first heading is `# HOT-38017 · Otelde yatak tipi ve adedi seçimi (Wegsuite)` → title "Otelde yatak tipi ve adedi seçimi (Wegsuite)"; `PoC Simplify.md` ignored; `arsiv/HOT-1 X.md` ignored); `TestScanNotesRenameAndArchive`; `TestPhaseOfDefaultMap`; `TestBoardMembership` (note item, linked item, hidden item, done item 29 and 31 days old); `TestOpenLinkClosesPrevious`.
+- [ ] **Step 2: Run** `go test ./internal/store ./internal/workitems -count=1`. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** again. Expected: PASS.
+
+### Task 17: Link resolver
+
+**Files:** `internal/workitems/links.go` (new, + tests), `internal/runtime/agents.go` (+ tests), `internal/agents/classify.go` (commit subject), `internal/store/agents.go` (`agent_session_repos.wrote_at`), `docs/superpowers/specs/2026-12-09-work-tracking-design.md` (precedence list: add `title`, add the "wrote in the repo" rule)
+
+**Interfaces:**
+- `agent_session_repos` gains `wrote_at`. A tool call *writes* in a repo when it is `Edit`, `Write` or `NotebookEdit` with a `file_path` inside it, or a Bash / AgentShell `run` whose command, in the resolved repo, runs `git commit|push|checkout|switch|merge|rebase|cherry-pick|tag|worktree add`, or the event kind is `commit`, `push`, `tag` or `mr`.
+- `workitems.Resolve(in ResolveInput) (key, source string)`, pure. `ResolveInput{Explicit string; Title string; Repos []RepoFact /*root, branch, worktree folder, wroteAt, lastSeenAt*/; LastCommitMessage string; JiraReads map[string]int /*last hour*/}`. Precedence: explicit, title, branch of the most recently *written* repo, its worktree folder, last commit message, mention (most read key in the last hour, ties by most recent). Empty when nothing matches.
+- Runtime: after each processed event, recompute; when the result differs from `CurrentWorkItemLink`, `OpenWorkItemLink`. `agent_sessions.work_item` mirrors the open link; new events take it. `session.WorkItem = workItemFor(focus)` is removed.
+- Explicit links: `SetExplicitWorkItem(sessionID, key)` opens an explicit link and runs `UPDATE agent_events SET work_item=? WHERE session_id=? AND work_item=''`; key `""` clears explicit and falls back to the resolver.
+- Classifier: for `commit` with an empty message, read the subject from `^\[(\S+) [0-9a-f]+\] (.*)$` in the output.
+- Mention links show "tahmini" in the UI (`source == "mention"`).
+
+- [ ] **Step 1: Failing tests:** `TestResolvePrecedence` (table, one row per source); `TestSharedCheckoutReadDoesNotLink` (Read in a repo on `feature/HOT-41156-x` → no link; Edit there → HOT-41156); `TestTitleKeyWins` (title "HOT-38017 Misafir badge" and a written repo on HOT-40499 → HOT-38017); `TestExplicitReattributesEmptyEvents` (events with `""` move, events with another key stay); `TestLinkRangesAcrossChanges`; `TestCommitSubjectFromOutput` (`[feature/HOT-1-x a1b2c3d] HOT-1: fix` → message "HOT-1: fix").
+- [ ] **Step 2: Run** `go test ./internal/... -count=1`. Expected: FAIL.
+- [ ] **Step 3: Implement**, and update the spec's precedence list in the same change.
+- [ ] **Step 4: Run** again. Expected: PASS.
+
+### Task 18: Observed Jira data
+
+**Files:** `internal/workitems/jira.go` (new, + tests), `internal/agents/classify.go` (`jira_transition` summary), `internal/runtime/agents.go` (+ tests)
+
+**Interfaces:**
+- `workitems.ParseJiraIssue(resp json.RawMessage) (JiraIssue, bool)`: `key`, `fields.summary`, `fields.status` (string, or object with `name`), `fields.issuetype` (string or object), `fields.parent.key` with `fields.parent.fields.summary`, `.status.name`, `.status.statusCategory.key`, `.issuetype.name`. Category keys map `new` → `todo`, `indeterminate` → `in_progress`, `done` → `done`. Nothing else is read.
+- `workitems.ParseJiraTransitions(resp) map[string]JiraStatus` (`transition id` → `to.name`, `to.statusCategory.key`).
+- Runtime, for tracked sessions only: `jira_get_issue` upserts the issue and its parent with `source = observed` (title, status, category, issue type, parent key); a status change also inserts a transition (`actor` empty: observed, not caused by this conversation). `jira_get_transitions` stores the map in memory per session for one hour. `jira_transition_issue` with `ok` inserts a transition with `actor` = conversation short id and `to` from the map (or empty), updates the item status when known, and the event becomes kind `jira_transition` with summary "Jira: <from> → <to>" or "Jira geçişi yapıldı" when unknown.
+- Every `jira_get_issue` read also feeds the mention counter used by Task 17.
+- An item with `title_source = note` keeps its note title; observed titles fill only empty or observed titles.
+
+- [ ] **Step 1: Failing tests** with the three fixtures, each in all three response shapes (object, JSON string, content blocks): `TestParseJiraIssueAndParent`, `TestParseJiraTransitions`, `TestTransitionUsesRememberedMap`, `TestTransitionWithoutMapIsUnknown`, `TestJiraGarbageStoresNothing` (plain text, truncated JSON, `{"error":...}`), `TestNoPersonalFieldsStored` (assignee name from the original response appears nowhere in the DB).
+- [ ] **Step 2: Run.** Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run.** Expected: PASS.
+
+### Task 19: Work item API and MCP tools
+
+**Files:** `internal/httpapi/workitems.go` (new, + tests), `internal/httpapi/server.go`, `internal/store/workitems.go`, `internal/mcpserver/*` (+ tests), `internal/runtime/agents.go` (`link_work_item` matching)
+
+**Interfaces:**
+- `GET /api/work-items?project_id=` → `{groups: [{id, label, items: [BoardItem]}], unlinked: [AgentView]}`. Groups in order: `blocked` "Bloklu", `development` "Geliştirme · Code Review" (development and review), `testing` "Testing", `uat` "UAT · Canlıda", `todo` "Yapılacak", `done` "Tamamlananlar" (collapsed in UI). `BoardItem{key, title, status, phase, parent_key, children []string, last_milestone {at, summary, kind, ok}, conversations [{id, title, short_id, state, color, child_key}], waiting_reason, quiet_since}`. Roll-up: a linked key whose `parent_key` is on the board shows under the parent with `child_key`. One store query per request for items and one for open links plus last milestones, not per item.
+- `GET /api/work-items/{key}` → item, conversations (with subagents and branch), phase durations from transitions.
+- `GET /api/work-items/{key}/timeline?cursor=&session=&limit=` → newest first: events with `work_item` in {key, children} and transitions of those keys, merged by time, cursor `(at, id)`.
+- `PUT /api/agents/{id}/work-item {"key": "HOT-1" | ""}` (explicit link or clear); `PUT /api/work-items/{key}` `{blocked?, blocked_reason?, hidden?, title?}` (`title` sets `title_source = manual`).
+- Waiting reasons (v1, generic): a linked conversation in `needs_approval` → "Onay bekleyen chat"; latest `deploy` or `test_run` of the item failed → "Son test düştü" / "Son deploy düştü"; `blocked` → the reason text; open item whose conversations are all dormant for 2 days → "2 gündür sessiz". The sidebar badge counts items with a reason.
+- Setting `work_item_url_template` (default empty; example `https://jira.example.com/browse/{key}`); when set, the API returns `url` per item.
+- MCP: `list_work_items` (board summary), `get_work_item(key)`, `get_work_item_timeline(key, limit)` (milestones and transitions only, no activity), `link_work_item(key)`. The bridge does not know its session, so `link_work_item` only answers "Bağlantı isteği alındı; bu sohbet AgentShell'de takipteyse maddeye bağlanır." and the ingest makes the explicit link from the same call's `PostToolUse` (`tool_name` ends with `__link_work_item`, server contains `agentshell`, `tool_input.key`).
+
+- [ ] **Step 1: Failing tests:** `TestBoardGroupsAndRollUp`, `TestBoardQueryCount` (100 items, bounded query count), `TestTimelineMergesTransitionsAndPages`, `TestTimelineSessionFilter`, `TestExplicitLinkEndpoint`, `TestWaitingReasons`, `TestLinkWorkItemFromPostToolUse` (tracked links; untracked does nothing), MCP tool tests against a fake daemon.
+- [ ] **Step 2: Run.** Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run.** Expected: PASS.
+
+### Task 20: Work items board and item page
+
+**Files:** `web/src/workitems.tsx` (new), `web/src/workitems.test.tsx` (new), `web/e2e/workitems.spec.ts` (new), `web/src/types.ts`, `web/src/api/client.ts`, `web/src/api/demo.ts`, `web/src/workspace.ts` (`AppPage` gains `'work-items'`), `web/src/App.tsx` (nav "Work items" right before Agents with the waiting count; routes), `web/src/agents.tsx` (drawer "Maddeye bağla"), `web/dist`
+
+**Interfaces:**
+- Board, as `sidebar.html`: groups with counts; each row: key and title, last milestone with relative time, conversation dots with state, the orange waiting text; "Maddesiz chat'ler" at the bottom with "maddeye bağla"; "Tamamlananlar" collapsed. Clicking a row opens the item page.
+- Item page, as `timeline-v4.html`: header (key · title, status, "Jira'da aç" when `url`); phase bar with time spent in each phase; one row per conversation (title, client, short id, repo · branch, state, subagents nested; clicking filters the timeline, clicking again clears); timeline grouped by day ("Bugün", "Dün", date), newest first, each conversation's rows with its color bar and its title only when the speaker changes; transitions blue with a dotted bar; consecutive activity collapsed into one line ("Başladı · 126 okuma ve düzenleme", expandable "göster"); child-key rows show the child key.
+- "Maddeye bağla": a small dialog with a key input, suggestions from board items, and "Bağlantıyı kaldır" when explicit.
+- Demo data matching the two mockups (HOT-38017 with three conversations and the listed milestones; board with the five groups).
+
+- [ ] **Step 1: Failing tests:** Vitest (group order and counts, speaker change shows title once, activity collapsing, transition styling class, conversation filter toggles, phase bar durations); Playwright (nav shows Work items with the waiting count; board → item page; filtering by a conversation; "maddeye bağla" moves a conversation out of "Maddesiz chat'ler" in demo).
+- [ ] **Step 2: Run.** Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** `npm run build`, `npm test`, Playwright. Expected: PASS except the two known failures.
+
+### Task 21: Live verification (Phase 2)
+
+- [ ] **Step 1:** Rebuild and restart when no other session's Run is active.
+- [ ] **Step 2:** Board shows the notes' items with their headings, and tracked conversations under the right items (title key, a written repo's branch), with the shared-checkout conversation not mislinked.
+- [ ] **Step 3:** In a tracked conversation: read a Jira issue, list transitions; confirm the item's status, parent and the observed shape of MCP `tool_response`. Do not transition a real issue for testing without the user's explicit request.
+- [ ] **Step 4:** "Maddeye bağla" from the board re-attributes earlier events; `link_work_item` from a conversation links it.
+- [ ] **Step 5:** Item page of an item with real activity matches what happened; report gaps with redacted fixtures.
 
 # Phase 3: Connectors and notes (task level)
 
