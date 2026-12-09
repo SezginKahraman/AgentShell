@@ -1,0 +1,727 @@
+package agents
+
+import (
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// Classification bir araç çağrısının zaman çizelgesindeki karşılığıdır.
+// Ham tool_input ve tool_response saklanmaz; yalnız özet ve refs kalır.
+type Classification struct {
+	Kind    string
+	Summary string
+	Refs    map[string]any
+	OK      bool
+}
+
+// toolCall hook olayının kuralların okuyacağı çözülmüş hâlidir.
+type toolCall struct {
+	h        HookInput
+	name     string         // tam araç adı
+	suffix   string         // son "__" sonrası kısım (MCP dışında tam ad)
+	server   string         // MCP sunucu kısmı, MCP değilse boş
+	input    map[string]any // tool_input nesnesi
+	command  string         // Bash ya da AgentShell run komutu
+	output   string         // yanıtın düz metni (Bash stdout+stderr, MCP metin blokları, hata)
+	response map[string]any // yanıttan çıkan JSON nesnesi, yoksa nil
+	failed   bool           // PostToolUseFailure
+	exitCode *int           // yanıtta bildirilen çıkış kodu
+}
+
+type classifyRule struct {
+	match func(c *toolCall) bool
+	build func(c *toolCall) Classification
+}
+
+// Classify çağrıyı ilk eşleşen kurala göre sınıflandırır; hiçbiri uymazsa activity döner.
+// OK; PostToolUseFailure, sıfırdan farklı çıkış kodu ve başarısız Jenkins sonucunda false olur.
+// Özetler RedactSummary'den geçer; çağıran kütüphane secret'larını ayrıca maskeleyebilir.
+func Classify(h HookInput) Classification {
+	c := newToolCall(h)
+	result := activityClassification(c)
+	for _, rule := range classifyRules {
+		if rule.match(c) {
+			result = rule.build(c)
+			break
+		}
+	}
+	result.OK = result.OK && !c.failed
+	result.Summary = RedactSummary(result.Summary, nil)
+	if msg, ok := result.Refs["message"].(string); ok {
+		result.Refs["message"] = RedactSummary(msg, nil)
+	}
+	return result
+}
+
+var classifyRules = []classifyRule{
+	{isEnvUp, buildEnvUp},
+	{isTestRun, buildTestRun},
+	{isBrowserTest, buildBrowserTest},
+	{func(c *toolCall) bool { return gitCommitPattern.MatchString(c.command) }, buildCommit},
+	{func(c *toolCall) bool { return gitPushPattern.MatchString(c.command) }, buildPush},
+	{func(c *toolCall) bool { return tagName(c.command) != "" }, buildTag},
+	{isMR, buildMR},
+	{isPipeline, buildPipeline},
+	{isDeploy, buildDeploy},
+	{func(c *toolCall) bool { return strings.Contains(c.name, "transition_issue") }, buildJiraTransition},
+}
+
+func newToolCall(h HookInput) *toolCall {
+	c := &toolCall{h: h, name: h.ToolName, suffix: h.ToolName, failed: h.HookEventName == "PostToolUseFailure"}
+	if strings.HasPrefix(h.ToolName, "mcp__") {
+		if i := strings.LastIndex(h.ToolName, "__"); i > len("mcp__")-1 {
+			c.suffix, c.server = h.ToolName[i+2:], h.ToolName[len("mcp__"):i]
+		}
+	}
+	if len(h.ToolInput) > 0 {
+		_ = json.Unmarshal(h.ToolInput, &c.input)
+	}
+	if h.ToolName == "Bash" || (c.isAgentShell() && c.suffix == "run") {
+		c.command = str(c.input, "command")
+	}
+	c.output, c.response = decodeResponse(h.ToolResponse)
+	if c.failed && h.Error != "" {
+		c.output = h.Error
+	}
+	c.exitCode = exitCodeOf(c.response)
+	return c
+}
+
+func (c *toolCall) isAgentShell() bool { return strings.Contains(c.server, "agentshell") }
+
+// commandOK komutun çıkış kodu sıfır ya da bilinmiyorsa true döner.
+func (c *toolCall) commandOK() bool { return c.exitCode == nil || *c.exitCode == 0 }
+
+func str(m map[string]any, keys ...string) string {
+	for _, k := range keys {
+		if s, ok := m[k].(string); ok && s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+// decodeResponse yanıtı düz metne ve (varsa) JSON nesnesine çevirir. Bash yanıtı stdout/stderr alanlı
+// bir nesnedir; MCP yanıtı ise metin bloklarından oluşur ve metin çoğu zaman JSON'dur.
+func decodeResponse(raw json.RawMessage) (string, map[string]any) {
+	if len(raw) == 0 {
+		return "", nil
+	}
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return string(raw), nil
+	}
+	switch t := v.(type) {
+	case string:
+		return t, nil
+	case map[string]any:
+		if blocks, ok := t["content"].([]any); ok {
+			return decodeBlocks(blocks)
+		}
+		var parts []string
+		for _, k := range []string{"stdout", "stderr"} {
+			if s, ok := t[k].(string); ok && s != "" {
+				parts = append(parts, s)
+			}
+		}
+		return strings.Join(parts, "\n"), t
+	case []any:
+		return decodeBlocks(t)
+	}
+	return string(raw), nil
+}
+
+// decodeBlocks MCP metin bloklarını birleştirir; JSON nesnesi olan ilk blok yanıt nesnesi sayılır.
+func decodeBlocks(blocks []any) (string, map[string]any) {
+	var texts []string
+	var obj map[string]any
+	for _, b := range blocks {
+		m, ok := b.(map[string]any)
+		if !ok {
+			continue
+		}
+		text, _ := m["text"].(string)
+		if text == "" {
+			continue
+		}
+		texts = append(texts, text)
+		var parsed map[string]any
+		if obj == nil && json.Unmarshal([]byte(text), &parsed) == nil {
+			obj = parsed
+		}
+	}
+	return strings.Join(texts, "\n"), obj
+}
+
+var exitInterpretation = regexp.MustCompile(`(?i)exit code (\d+)`)
+
+func exitCodeOf(resp map[string]any) *int {
+	for _, k := range []string{"exit_code", "exitCode", "returnCode"} {
+		if n, ok := resp[k].(float64); ok {
+			v := int(n)
+			return &v
+		}
+	}
+	if s, ok := resp["returnCodeInterpretation"].(string); ok {
+		if m := exitInterpretation.FindStringSubmatch(s); m != nil {
+			v, _ := strconv.Atoi(m[1])
+			return &v
+		}
+	}
+	return nil
+}
+
+func firstLine(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i]
+	}
+	return strings.TrimSpace(s)
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// ---- activity ----
+
+var envAssignmentPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+
+// Activity özeti araç adını ve en çok ilk argümanı taşır; Bash'te ortam atamaları atılır, ilk üç sözcük kalır.
+func activityClassification(c *toolCall) Classification {
+	summary := c.suffix
+	if arg := firstArgument(c); arg != "" {
+		summary += " · " + arg
+	}
+	return Classification{Kind: "activity", Summary: summary, OK: true}
+}
+
+func firstArgument(c *toolCall) string {
+	if c.name == "Bash" {
+		var words []string
+		for _, w := range strings.Fields(firstLine(c.command)) {
+			if len(words) == 0 && envAssignmentPattern.MatchString(w) {
+				continue
+			}
+			words = append(words, w)
+			if len(words) == 3 {
+				break
+			}
+		}
+		return strings.Join(words, " ")
+	}
+	if s := str(c.input, "file_path", "path", "pattern", "command", "url", "query", "name", "id"); s != "" {
+		return firstLine(s)
+	}
+	keys := make([]string, 0, len(c.input))
+	for k := range c.input {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		if s, ok := c.input[k].(string); ok && s != "" {
+			return firstLine(s)
+		}
+	}
+	return ""
+}
+
+// ---- env_up ----
+
+func isEnvUp(c *toolCall) bool {
+	if !c.isAgentShell() {
+		return false
+	}
+	switch c.suffix {
+	case "start_stack", "start_command", "restart_stack":
+		return true
+	}
+	return false
+}
+
+func buildEnvUp(c *toolCall) Classification {
+	name := firstNonEmpty(str(c.response, "name", "stack_name"), nestedName(c.response, "stack"), str(c.input, "id"))
+	summary := "Lokal ortamı kaldırdı"
+	if c.suffix == "restart_stack" {
+		summary = "Lokal ortamı yeniden başlattı"
+	}
+	refs := map[string]any{}
+	if ids := collectRunIDs(c.response); len(ids) > 0 {
+		refs["run_ids"] = ids
+	}
+	if name != "" {
+		key := "command"
+		if strings.Contains(c.suffix, "stack") {
+			key = "stack"
+		}
+		refs[key] = name
+		summary += ": " + name
+	}
+	return Classification{Kind: "env_up", Summary: summary, Refs: refs, OK: true}
+}
+
+func nestedName(m map[string]any, key string) string {
+	if nested, ok := m[key].(map[string]any); ok {
+		return str(nested, "name")
+	}
+	return ""
+}
+
+// collectRunIDs yanıtta run'a benzeyen nesnelerin (id ile birlikte status ya da root_pid olan) ve
+// run_id alanlarının değerlerini bulunma sırasıyla toplar.
+func collectRunIDs(v any) []string {
+	var ids []string
+	seen := map[string]bool{}
+	add := func(id string) {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	var walk func(v any)
+	walk = func(v any) {
+		switch t := v.(type) {
+		case map[string]any:
+			_, hasStatus := t["status"]
+			_, hasPID := t["root_pid"]
+			if id, ok := t["id"].(string); ok && (hasStatus || hasPID) {
+				add(id)
+			}
+			if id, ok := t["run_id"].(string); ok {
+				add(id)
+			}
+			keys := make([]string, 0, len(t))
+			for k := range t {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				walk(t[k])
+			}
+		case []any:
+			for _, item := range t {
+				walk(item)
+			}
+		}
+	}
+	walk(v)
+	return ids
+}
+
+// ---- test_run ----
+
+type testRunner struct {
+	name    string
+	label   string
+	pattern *regexp.Regexp
+}
+
+func newRunner(needle, name, label string) testRunner {
+	// "cargo test" içindeki "go test" gibi yan eşleşmeleri önlemek için başta sözcük sınırı aranır.
+	expr := `(?:^|[\s;&|(/])` + strings.ReplaceAll(regexp.QuoteMeta(needle), ` `, `\s+`) + `\b`
+	return testRunner{name: name, label: label, pattern: regexp.MustCompile(expr)}
+}
+
+var testRunners = []testRunner{
+	newRunner("go test", "go test", "Unit testler"),
+	newRunner("npm test", "npm test", "Unit testler"),
+	newRunner("npx vitest", "vitest", "Unit testler"),
+	newRunner("vitest", "vitest", "Unit testler"),
+	newRunner("playwright test", "playwright test", "E2E testler"),
+	newRunner("phpunit", "phpunit", "Unit testler"),
+	newRunner("pytest", "pytest", "Unit testler"),
+}
+
+func runnerFor(command string) (testRunner, bool) {
+	for _, r := range testRunners {
+		if r.pattern.MatchString(command) {
+			return r, true
+		}
+	}
+	return testRunner{}, false
+}
+
+func isTestRun(c *toolCall) bool {
+	if c.isAgentShell() && (c.suffix == "run_check" || c.suffix == "run_checks") {
+		return true
+	}
+	_, ok := runnerFor(c.command)
+	return ok
+}
+
+var (
+	goOKPattern      = regexp.MustCompile(`(?m)^ok[ \t]+\S+`)
+	goFailPattern    = regexp.MustCompile(`(?m)^FAIL[ \t]+\S+`)
+	vitestPattern    = regexp.MustCompile(`Tests\s+(?:(\d+) failed\s*\|\s*)?(\d+) passed`)
+	phpunitOKPattern = regexp.MustCompile(`OK \((\d+) tests?`)
+	phpunitPattern   = regexp.MustCompile(`Tests: (\d+), Assertions: \d+, Failures: (\d+)`)
+	passedPattern    = regexp.MustCompile(`(\d+) passed`)
+	failedPattern    = regexp.MustCompile(`(\d+) failed`)
+)
+
+// testCounts çıktıdan geçen ve kalan sayısını çıkarır; emin değilse known false döner.
+func testCounts(runner, out string) (passed, failed int, known bool) {
+	atoi := func(s string) int { n, _ := strconv.Atoi(s); return n }
+	if runner == "go test" {
+		passed, failed = len(goOKPattern.FindAllString(out, -1)), len(goFailPattern.FindAllString(out, -1))
+		return passed, failed, passed+failed > 0
+	}
+	if m := vitestPattern.FindStringSubmatch(out); m != nil {
+		return atoi(m[2]), atoi(m[1]), true
+	}
+	if m := phpunitPattern.FindStringSubmatch(out); m != nil {
+		return atoi(m[1]) - atoi(m[2]), atoi(m[2]), true
+	}
+	if m := phpunitOKPattern.FindStringSubmatch(out); m != nil {
+		return atoi(m[1]), 0, true
+	}
+	p, f := passedPattern.FindStringSubmatch(out), failedPattern.FindStringSubmatch(out)
+	if p != nil {
+		passed = atoi(p[1])
+	}
+	if f != nil {
+		failed = atoi(f[1])
+	}
+	return passed, failed, p != nil || f != nil
+}
+
+func buildTestRun(c *toolCall) Classification {
+	label, runnerName := "Kontroller", "check"
+	if r, ok := runnerFor(c.command); ok {
+		label, runnerName = r.label, r.name
+	}
+	refs := map[string]any{"runner": runnerName}
+	ok := c.commandOK()
+	detail := runnerName
+	if runnerName != "check" {
+		if passed, failed, known := testCounts(runnerName, c.output); known {
+			refs["passed"], refs["failed"] = passed, failed
+			ok = ok && failed == 0
+			unit := "test"
+			if runnerName == "go test" {
+				unit = "paket"
+			}
+			detail += fmt.Sprintf(" %d %s", passed+failed, unit)
+		}
+	}
+	mark := "✓"
+	if !ok || c.failed {
+		mark = "✗"
+	}
+	return Classification{Kind: "test_run", Summary: fmt.Sprintf("%s %s · %s", label, mark, detail), Refs: refs, OK: ok}
+}
+
+// ---- browser_test ----
+
+var screenshotPathPattern = regexp.MustCompile(`\S+\.(?:png|jpe?g)\b`)
+
+func isBrowserTest(c *toolCall) bool {
+	return strings.HasPrefix(c.name, "mcp__plugin_playwright_") || strings.HasPrefix(c.name, "mcp__claude-in-chrome__") ||
+		(strings.HasPrefix(c.name, "mcp__") && strings.Contains(c.name, "chrome-devtools"))
+}
+
+func buildBrowserTest(c *toolCall) Classification {
+	refs := map[string]any{}
+	if strings.Contains(c.suffix, "screenshot") {
+		path := str(c.input, "filePath", "filename", "path", "file_path")
+		if path == "" {
+			path = screenshotPathPattern.FindString(c.output)
+		}
+		if path != "" {
+			refs["screenshot"] = path
+		}
+	}
+	return Classification{Kind: "browser_test", Summary: "Tarayıcıda test: " + c.suffix, Refs: refs, OK: true}
+}
+
+// ---- git: commit, push, tag ----
+
+var (
+	gitCommitPattern = regexp.MustCompile(`\bgit\s+(?:-C\s+\S+\s+)?commit\b`)
+	gitPushPattern   = regexp.MustCompile(`\bgit\s+(?:-C\s+\S+\s+)?push\b`)
+	gitTagPattern    = regexp.MustCompile(`\bgit\s+(?:-C\s+\S+\s+)?tag\b(.*)`)
+	heredocPattern   = regexp.MustCompile(`<<-?\s*['"]?\w+['"]?\n([^\n]*)`)
+	messagePattern   = regexp.MustCompile(`(?s)(?:-m|--message)[ =]\s*("(?:[^"\\]|\\.)*"|'[^']*'|\S+)`)
+	commitOutPattern = regexp.MustCompile(`\[[^\]]+\]\s+(.+)`)
+	pushedRefPattern = regexp.MustCompile(`->\s+(\S+)`)
+)
+
+func commitMessage(c *toolCall) string {
+	if m := heredocPattern.FindStringSubmatch(c.command); m != nil {
+		return firstLine(m[1])
+	}
+	if m := messagePattern.FindStringSubmatch(c.command); m != nil {
+		msg := m[1]
+		if len(msg) >= 2 && (msg[0] == '"' || msg[0] == '\'') {
+			msg = msg[1 : len(msg)-1]
+		}
+		return firstLine(msg)
+	}
+	if m := commitOutPattern.FindStringSubmatch(c.output); m != nil {
+		return firstLine(m[1])
+	}
+	return ""
+}
+
+func buildCommit(c *toolCall) Classification {
+	msg := commitMessage(c)
+	refs := map[string]any{"message": msg}
+	if keys := DefaultKeyPattern.FindAllString(msg, -1); len(keys) > 0 {
+		refs["keys"] = keys
+	}
+	return Classification{Kind: "commit", Summary: "Commit: " + msg, Refs: refs, OK: c.commandOK()}
+}
+
+// gitArgs git alt komutundan sonraki sözcüklerden bayrakları atar; argüman alan bayrakların değerini de atar.
+// Komut zincirini ayıran işaretten (&&, ;, |) sonrası okunmaz.
+func gitArgs(words []string, withValue ...string) []string {
+	var out []string
+	for i := 0; i < len(words); i++ {
+		w := words[i]
+		switch {
+		case w == "&&" || w == ";" || w == "|" || w == "||":
+			return out
+		case strings.HasPrefix(w, "-"):
+			for _, flag := range withValue {
+				if w == flag {
+					i++
+				}
+			}
+		default:
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+func pushedBranch(c *toolCall) string {
+	loc := gitPushPattern.FindStringIndex(c.command)
+	args := gitArgs(strings.Fields(c.command[loc[1]:]), "--repo", "-o", "--push-option")
+	if len(args) >= 2 {
+		branch := args[1]
+		if i := strings.LastIndexByte(branch, ':'); i >= 0 {
+			branch = branch[i+1:]
+		}
+		return strings.TrimPrefix(branch, "refs/heads/")
+	}
+	if m := pushedRefPattern.FindStringSubmatch(c.output); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+func buildPush(c *toolCall) Classification {
+	branch := pushedBranch(c)
+	summary := "Push"
+	refs := map[string]any{}
+	if branch != "" {
+		summary += ": " + branch
+		refs["branch"] = branch
+	}
+	return Classification{Kind: "push", Summary: summary, Refs: refs, OK: c.commandOK()}
+}
+
+// tagName `git tag` ile oluşturulan etiketin adını döner; listeleme, silme ve doğrulama boş döner.
+func tagName(command string) string {
+	m := gitTagPattern.FindStringSubmatch(command)
+	if m == nil {
+		return ""
+	}
+	words := strings.Fields(m[1])
+	for _, w := range words {
+		switch w {
+		case "-l", "--list", "-d", "--delete", "-v", "--verify":
+			return ""
+		}
+	}
+	args := gitArgs(words, "-m", "-F", "-u", "--message", "--file", "--local-user", "--cleanup")
+	if len(args) == 0 {
+		return ""
+	}
+	return strings.Trim(args[0], `"'`)
+}
+
+func buildTag(c *toolCall) Classification {
+	tag := tagName(c.command)
+	summary := "Tag " + tag
+	if strings.HasSuffix(tag, "-stage") {
+		summary = "Stage tag " + tag
+	}
+	return Classification{Kind: "tag", Summary: summary, Refs: map[string]any{"tag": tag}, OK: c.commandOK()}
+}
+
+// ---- mr ----
+
+var (
+	mrURLPattern     = regexp.MustCompile(`https?://[^/\s"]+/(?:[^\s"]*/)?([^/\s"-][^/\s"]*)/(?:-/)?(?:merge_requests|pull)/(\d+)`)
+	gitHostMRCreate  = regexp.MustCompile(`\b(?:glab\s+mr\s+create|gh\s+pr\s+create)\b`)
+	mrReadPrefixes   = []string{"get_", "list_", "read_", "search_", "view_"}
+	mrMergeIndicator = regexp.MustCompile(`merge_merge_request|^accept`)
+)
+
+// isMR MR/PR oluşturan ya da değiştiren araçları yakalar; okuma araçları (get_, list_ ...) activity kalır.
+func isMR(c *toolCall) bool {
+	if gitHostMRCreate.MatchString(c.command) {
+		return true
+	}
+	if !strings.Contains(c.name, "merge_request") && !strings.Contains(c.name, "create_pull_request") {
+		return false
+	}
+	for _, p := range mrReadPrefixes {
+		if strings.HasPrefix(c.suffix, p) {
+			return false
+		}
+	}
+	return true
+}
+
+func buildMR(c *toolCall) Classification {
+	refs := map[string]any{}
+	url := firstNonEmpty(str(c.response, "web_url", "html_url", "url"), mrURLPattern.FindString(c.output))
+	repo := ""
+	if url != "" {
+		refs["url"] = url
+		if m := mrURLPattern.FindStringSubmatch(url); m != nil {
+			repo = m[1]
+			if n, err := strconv.Atoi(m[2]); err == nil {
+				refs["iid"] = n
+			}
+		}
+	}
+	for _, key := range []string{"iid", "number"} {
+		if n, ok := c.response[key].(float64); ok {
+			refs["iid"] = int(n)
+			break
+		}
+	}
+	if repo == "" {
+		repo = str(c.input, "project_id", "project", "repo")
+	}
+	verb := "MR açtı"
+	switch {
+	case mrMergeIndicator.MatchString(c.suffix):
+		verb = "MR birleştirdi"
+	case c.command == "" && !strings.Contains(c.suffix, "create"):
+		verb = "MR güncelledi"
+	}
+	summary := verb
+	iid, hasIID := refs["iid"].(int)
+	switch {
+	case repo != "" && hasIID:
+		summary += fmt.Sprintf(": %s !%d", repo, iid)
+	case hasIID:
+		summary += fmt.Sprintf(": !%d", iid)
+	case repo != "":
+		summary += ": " + repo
+	}
+	return Classification{Kind: "mr", Summary: summary, Refs: refs, OK: c.commandOK()}
+}
+
+// ---- pipeline ----
+
+var terminalPipelineStatuses = map[string]bool{"failed": true, "success": true, "passed": true, "canceled": true, "cancelled": true}
+
+// isPipeline yalnız sonuçlanmış (geçti, düştü, iptal) pipeline okumalarını yakalar; süren pipeline activity kalır.
+func isPipeline(c *toolCall) bool {
+	return strings.Contains(strings.ToLower(c.name), "pipeline") && terminalPipelineStatuses[strings.ToLower(str(c.response, "status"))]
+}
+
+func buildPipeline(c *toolCall) Classification {
+	status := strings.ToLower(str(c.response, "status"))
+	refs := map[string]any{"status": status}
+	failedJob := str(c.response, "failed_job")
+	if jobs, ok := c.response["jobs"].([]any); ok && failedJob == "" {
+		for _, j := range jobs {
+			if m, ok := j.(map[string]any); ok && strings.ToLower(str(m, "status")) == "failed" {
+				failedJob = str(m, "name")
+				break
+			}
+		}
+	}
+	if failedJob != "" {
+		refs["failed_job"] = failedJob
+	}
+	switch status {
+	case "success", "passed":
+		return Classification{Kind: "pipeline", Summary: "Pipeline geçti", Refs: refs, OK: true}
+	case "failed":
+		summary := "Pipeline düştü"
+		if failedJob != "" {
+			summary += ": " + failedJob
+		}
+		return Classification{Kind: "pipeline", Summary: summary, Refs: refs, OK: false}
+	}
+	return Classification{Kind: "pipeline", Summary: "Pipeline iptal edildi", Refs: refs, OK: false}
+}
+
+// ---- deploy ----
+
+func isDeploy(c *toolCall) bool {
+	if !strings.Contains(c.server, "jenkins") {
+		return false
+	}
+	switch c.suffix {
+	case "triggerBuild":
+		return true
+	case "getBuild":
+		return str(c.response, "result") != ""
+	}
+	return false
+}
+
+func buildDeploy(c *toolCall) Classification {
+	job := str(c.input, "jobFullName")
+	stage := strings.Contains(job, "stage")
+	refs := map[string]any{"job": job}
+	build := ""
+	if n, ok := c.response["number"].(float64); ok {
+		refs["build"] = int(n)
+		build = fmt.Sprintf(" #%d", int(n))
+	}
+	if c.suffix == "triggerBuild" {
+		verb := "Deploy başlattı"
+		if stage {
+			verb = "Stage'e deploy başlattı"
+		}
+		return Classification{Kind: "deploy", Summary: verb + ": " + job, Refs: refs, OK: true}
+	}
+	result := str(c.response, "result")
+	refs["result"] = result
+	ok := result == "SUCCESS"
+	verb, mark := "Deploy etti", "✓"
+	switch {
+	case !ok && stage:
+		verb, mark = "Stage deploy düştü", "✗"
+	case !ok:
+		verb, mark = "Deploy düştü", "✗"
+	case stage:
+		verb = "Stage'e deploy etti"
+	}
+	return Classification{Kind: "deploy", Summary: fmt.Sprintf("%s: %s%s %s", verb, job, build, mark), Refs: refs, OK: ok}
+}
+
+// ---- jira_transition ----
+
+func buildJiraTransition(c *toolCall) Classification {
+	key := firstNonEmpty(str(c.input, "issue_key", "issueKey", "key", "issueIdOrKey"), str(c.response, "key"))
+	to := firstNonEmpty(str(c.input, "to", "status", "transition_name"), str(c.response, "to", "status"))
+	refs := map[string]any{"key": key}
+	summary := "Jira: " + key
+	if to != "" {
+		refs["to"] = to
+		summary += " → " + to
+	} else if id := str(c.input, "transition_id"); id != "" {
+		refs["transition_id"] = id
+		summary += " → geçiş " + id
+	}
+	return Classification{Kind: "jira_transition", Summary: summary, Refs: refs, OK: true}
+}

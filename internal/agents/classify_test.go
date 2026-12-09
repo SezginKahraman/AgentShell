@@ -1,0 +1,186 @@
+package agents
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+func call(t *testing.T, tool string, input, response any) HookInput {
+	t.Helper()
+	h := HookInput{SessionID: "s", HookEventName: "PostToolUse", ToolName: tool, Cwd: "/p"}
+	var err error
+	if input != nil {
+		if h.ToolInput, err = json.Marshal(input); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if response != nil {
+		if h.ToolResponse, err = json.Marshal(response); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return h
+}
+
+// mcpText MCP araç yanıtının biçimini üretir: metin bloklarından oluşan dizi.
+func mcpText(payload any) []map[string]string {
+	raw, _ := json.Marshal(payload)
+	return []map[string]string{{"type": "text", "text": string(raw)}}
+}
+
+func bash(t *testing.T, command string, stdout string) HookInput {
+	return call(t, "Bash", map[string]any{"command": command}, map[string]any{"stdout": stdout, "stderr": "", "interrupted": false})
+}
+
+func TestClassifyRules(t *testing.T) {
+	goOut := "ok  \texample/a\t0.2s\nok  \texample/b\t0.3s\n?   \texample/c\t[no test files]\n"
+	cases := []struct {
+		name    string
+		in      HookInput
+		kind    string
+		summary string
+		refKey  string
+		refVal  any
+	}{
+		{"env_up stack", call(t, "mcp__agentshell__start_stack", map[string]any{"id": "stk1"},
+			mcpText(map[string]any{"name": "Booking / Funnel", "runs": []map[string]any{{"id": "run-1", "status": "running"}, {"id": "run-2", "status": "running"}}})),
+			"env_up", "Lokal ortamı kaldırdı: Booking / Funnel", "stack", "Booking / Funnel"},
+		{"env_up plugin form command", call(t, "mcp__plugin_x_agentshell__start_command", map[string]any{"id": "cmd1"}, mcpText(map[string]any{"id": "run-9", "status": "running"})),
+			"env_up", "Lokal ortamı kaldırdı", "command", "cmd1"},
+		{"test_run go", bash(t, "cd /repo && go test ./...", goOut), "test_run", "Unit testler", "runner", "go test"},
+		{"test_run agentshell run", call(t, "mcp__agentshell__run", map[string]any{"command": "npx vitest run", "cwd": "/repo"},
+			mcpText(map[string]any{"id": "r", "status": "completed", "exit_code": 0})), "test_run", "Unit testler", "runner", "vitest"},
+		{"test_run playwright", bash(t, "npx playwright test", "  3 passed (4s)"), "test_run", "E2E testler", "runner", "playwright test"},
+		{"test_run check", call(t, "mcp__agentshell__run_check", map[string]any{"id": "c1"}, mcpText(map[string]any{"status": "completed"})), "test_run", "Kontrol", "runner", "check"},
+		{"browser_test", call(t, "mcp__plugin_playwright_playwright__browser_take_screenshot", map[string]any{"filename": "/tmp/shot.png"}, nil),
+			"browser_test", "Tarayıcıda test: browser_take_screenshot", "screenshot", "/tmp/shot.png"},
+		{"browser_test chrome", call(t, "mcp__claude-in-chrome__navigate", map[string]any{"url": "https://x"}, nil), "browser_test", "Tarayıcıda test", "", nil},
+		{"commit", bash(t, `git commit -m "HOT-38017 yatak tipi
+
+ek satır"`, "[feature/x abc123] HOT-38017 yatak tipi"), "commit", "Commit: HOT-38017 yatak tipi", "message", "HOT-38017 yatak tipi"},
+		{"commit heredoc", bash(t, "git commit -F - <<'EOF'\nHOT-5 baslik\n\ngovde\nEOF", ""), "commit", "Commit: HOT-5 baslik", "message", "HOT-5 baslik"},
+		{"push", bash(t, "git push -u origin feature/HOT-38017", ""), "push", "Push: feature/HOT-38017", "branch", "feature/HOT-38017"},
+		{"tag", bash(t, `git tag -a v16.3.42-stage -m "HOT-1 stage"`, ""), "tag", "Stage tag v16.3.42-stage", "tag", "v16.3.42-stage"},
+		{"mr gitlab tool", call(t, "mcp__gitlab__create_merge_request", map[string]any{"project_id": "hotel"},
+			mcpText(map[string]any{"iid": 7840, "web_url": "https://git.mulk.net/hotel-developers/hotel/-/merge_requests/7840"})), "mr", "MR açtı: hotel !7840", "iid", 7840},
+		{"mr glab bash", bash(t, "glab mr create --fill", "https://git.mulk.net/g/hotel/-/merge_requests/12\n"), "mr", "MR açtı: hotel !12", "url", "https://git.mulk.net/g/hotel/-/merge_requests/12"},
+		{"pipeline failed", call(t, "mcp__gitlab__get_pipeline", nil,
+			mcpText(map[string]any{"status": "failed", "jobs": []map[string]any{{"name": "unit", "status": "success"}, {"name": "sonarqube", "status": "failed"}}})),
+			"pipeline", "Pipeline düştü: sonarqube", "failed_job", "sonarqube"},
+		{"deploy getBuild", call(t, "mcp__jenkins__getBuild", map[string]any{"jobFullName": "stage-deployer"}, mcpText(map[string]any{"number": 1288, "result": "SUCCESS"})),
+			"deploy", "Stage'e deploy etti: stage-deployer #1288 ✓", "result", "SUCCESS"},
+		{"deploy trigger", call(t, "mcp__jenkins__triggerBuild", map[string]any{"jobFullName": "stage-deployer"}, mcpText(map[string]any{"queueItemId": 5})),
+			"deploy", "stage-deployer", "job", "stage-deployer"},
+		{"jira transition", call(t, "mcp__weg-jira__jira_transition_issue", map[string]any{"issue_key": "HOT-38017", "transition_id": "71"}, nil),
+			"jira_transition", "Jira: HOT-38017", "key", "HOT-38017"},
+		{"activity read", call(t, "Read", map[string]any{"file_path": "internal/x.go"}, nil), "activity", "Read · internal/x.go", "", nil},
+		{"activity bash", bash(t, "GITLAB_TOKEN=abc ls -la /tmp", ""), "activity", "Bash · ls -la /tmp", "", nil},
+		{"activity mcp", call(t, "mcp__jenkins__getJob", map[string]any{"jobFullName": "x"}, nil), "activity", "getJob", "", nil},
+	}
+	for _, c := range cases {
+		got := Classify(c.in)
+		if got.Kind != c.kind {
+			t.Errorf("%s: kind %q, want %q (summary %q)", c.name, got.Kind, c.kind, got.Summary)
+			continue
+		}
+		if !strings.Contains(got.Summary, c.summary) {
+			t.Errorf("%s: summary %q, want substring %q", c.name, got.Summary, c.summary)
+		}
+		if c.refKey != "" && got.Refs[c.refKey] != c.refVal {
+			t.Errorf("%s: refs[%s] = %v, want %v (refs %v)", c.name, c.refKey, got.Refs[c.refKey], c.refVal, got.Refs)
+		}
+		if !got.OK && c.name != "pipeline failed" {
+			t.Errorf("%s: OK false", c.name)
+		}
+	}
+}
+
+func TestClassifyRefs(t *testing.T) {
+	stack := Classify(call(t, "mcp__agentshell__start_stack", map[string]any{"id": "stk1"},
+		mcpText(map[string]any{"runs": []map[string]any{{"id": "run-1", "status": "running"}, {"id": "run-2", "status": "running"}}})))
+	if ids, _ := stack.Refs["run_ids"].([]string); len(ids) != 2 || ids[0] != "run-1" {
+		t.Errorf("run_ids = %v", stack.Refs["run_ids"])
+	}
+	commit := Classify(bash(t, `git commit -m "HOT-1 ve FLY-22 düzeltme"`, ""))
+	if keys, _ := commit.Refs["keys"].([]string); len(keys) != 2 || keys[1] != "FLY-22" {
+		t.Errorf("keys = %v", commit.Refs["keys"])
+	}
+	counts := Classify(bash(t, "go test ./...", "ok  \ta\t1s\nok  \tb\t1s\nFAIL\tc\t1s\n"))
+	if counts.Refs["passed"] != 2 || counts.Refs["failed"] != 1 || counts.OK {
+		t.Errorf("go counts: %+v", counts)
+	}
+	vitest := Classify(bash(t, "npx vitest run", " Tests  150 passed (150)\n"))
+	if vitest.Refs["passed"] != 150 || !vitest.OK {
+		t.Errorf("vitest: %+v", vitest)
+	}
+	noCounts := Classify(bash(t, "pytest", "no summary here"))
+	if _, ok := noCounts.Refs["passed"]; ok {
+		t.Errorf("belirsizken sayı yazılmamalı: %+v", noCounts.Refs)
+	}
+	deploy := Classify(call(t, "mcp__jenkins__getBuild", map[string]any{"jobFullName": "stage-deployer"}, mcpText(map[string]any{"number": 3, "result": "FAILURE"})))
+	if deploy.OK || deploy.Kind != "deploy" || !strings.Contains(deploy.Summary, "✗") {
+		t.Errorf("başarısız deploy: %+v", deploy)
+	}
+	building := Classify(call(t, "mcp__jenkins__getBuild", map[string]any{"jobFullName": "stage-deployer"}, mcpText(map[string]any{"number": 3, "building": true})))
+	if building.Kind != "activity" {
+		t.Errorf("sonucu olmayan build activity olmalı: %+v", building)
+	}
+	read := Classify(call(t, "mcp__gitlab__get_merge_request", map[string]any{"iid": 1}, nil))
+	if read.Kind != "activity" {
+		t.Errorf("MR okuma activity olmalı: %+v", read)
+	}
+	list := Classify(bash(t, "git tag --list 'v16*'", "v16.3.1\n"))
+	if list.Kind != "activity" {
+		t.Errorf("tag listeleme activity olmalı: %+v", list)
+	}
+	cargo := Classify(bash(t, "cargo test", ""))
+	if cargo.Kind != "activity" {
+		t.Errorf("cargo test go test sayılmamalı: %+v", cargo)
+	}
+}
+
+func TestClassifyFailure(t *testing.T) {
+	h := HookInput{SessionID: "s", HookEventName: "PostToolUseFailure", ToolName: "Bash", Error: "Exit code 1\nFAIL\texample/a\t0.1s",
+		ToolInput: json.RawMessage(`{"command":"go test ./..."}`)}
+	got := Classify(h)
+	if got.Kind != "test_run" || got.OK {
+		t.Fatalf("%+v", got)
+	}
+	if got.Refs["failed"] != 1 {
+		t.Errorf("refs = %v", got.Refs)
+	}
+	exit := Classify(call(t, "Bash", map[string]any{"command": "go test ./..."}, map[string]any{"stdout": "", "exit_code": 2}))
+	if exit.Kind != "test_run" || exit.OK {
+		t.Errorf("sıfırdan farklı çıkış kodu başarısız olmalı: %+v", exit)
+	}
+	run := Classify(call(t, "mcp__agentshell__run", map[string]any{"command": "pytest"}, mcpText(map[string]any{"exit_code": 1})))
+	if run.OK {
+		t.Errorf("run çıkış kodu 1: %+v", run)
+	}
+}
+
+func TestClassifyRedactsSummary(t *testing.T) {
+	got := Classify(bash(t, `git commit -m "deploy API_TOKEN=abc123 done"`, ""))
+	if got.Kind != "commit" || strings.Contains(got.Summary, "abc123") || strings.Contains(got.Refs["message"].(string), "abc123") {
+		t.Errorf("%+v", got)
+	}
+	act := Classify(bash(t, "mysql -psecret -u root", ""))
+	if strings.Contains(act.Summary, "secret") {
+		t.Errorf("activity özeti sızdırdı: %s", act.Summary)
+	}
+	if n := len([]rune(Classify(call(t, "Read", map[string]any{"file_path": strings.Repeat("x", 600)}, nil)).Summary)); n > 300 {
+		t.Errorf("özet %d karakter", n)
+	}
+}
+
+func TestClassifyFailedPipelineIsNotOK(t *testing.T) {
+	got := Classify(call(t, "mcp__gitlab__get_pipeline", nil, mcpText(map[string]any{"status": "failed"})))
+	if got.Kind != "pipeline" || got.OK || got.Summary != "Pipeline düştü" {
+		t.Fatalf("%+v", got)
+	}
+	running := Classify(call(t, "mcp__gitlab__get_pipeline", nil, mcpText(map[string]any{"status": "running"})))
+	if running.Kind != "activity" {
+		t.Fatalf("süren pipeline activity olmalı: %+v", running)
+	}
+}
