@@ -34,7 +34,7 @@ MARKETPLACE   Apps · MCP servers
 
 - Cursor, Codex and Paperclip agents. The ingest endpoint is client-neutral, but only Claude Code hooks are installed in v1.
 - Domain rules such as "the item changed a migration but has no SQL Request". The "waiting for you" signals in v1 are generic (below).
-- Editing notes. The markdown notes in `~/notes/takip` stay the place for decisions; AgentShell only links to them and shows their open sections read-only.
+- Writing back to the markdown notes. Since Phase 2b AgentShell is the place for each item's state (user decision, 2026-12-09); the notes are imported once and then left alone.
 - The Home page redesign, the Runs page merge and the sidebar regrouping. They are a separate, small UI change after this one.
 - Marketplace (Apps, MCP servers).
 - Reading conversation content. From the transcript tail only the title lines and the `model` field of assistant lines are read; message text is discarded unread.
@@ -43,7 +43,7 @@ MARKETPLACE   Apps · MCP servers
 
 - Anything that slows or breaks a conversation when AgentShell is down or slow.
 - Secrets or customer data stored in the event log.
-- A second source of truth for decisions and context that competes with the markdown notes.
+- Two live sources for an item's state. After the one-time import the board no longer reads the notes.
 
 ## Approaches considered
 
@@ -209,7 +209,13 @@ A conversation with no key is listed under "Maddesiz chat'ler" on the board.
 
 **Phase 2: Work items and timeline.** `work_items`, links, transitions (observed only), the item page and the board, MCP tools. Item status comes from what agents observed plus manual edits.
 
-**Phase 3: Connectors and notes.** Read-only Jira and GitLab connectors in Settings (base URL, token as a secret, never shown again). For every item on the board they fetch status, assignee, due, epic and the changelog every 5 minutes, and MR state and pipelines for MRs seen in events. Transitions by people and automation appear on the timeline. The item page shows the open sections ("Açık konular", "Fark", "Sıradaki") of `~/notes/takip/maddeler/<KEY> *.md` read-only with a link to NoteDiscovery (setting `work_notes_dir`).
+**Phase 2b: Item record.** Each item carries its own state (durum, sıradaki, blokaj, links, açık konular, details), written by conversations through MCP and by the user on the item page. Every change is a row on the item's timeline. The notes are imported once; the board stops reading them. A conversation tracked again links to its title key at once.
+
+**Phase 2c: Reading conversations on the web.** The item page and the Agents page show a tracked conversation's messages, read from its transcript.
+
+**Phase 2d: Conversations run from the web.** AgentShell starts and continues Claude Code conversations itself (Remote Control is disabled by company policy), with approvals as buttons. Designed separately.
+
+**Phase 3: Connectors.** Read-only Jira and GitLab connectors in Settings (base URL, token as a secret, never shown again). For every item on the board they fetch status, assignee, due, epic and the changelog every 5 minutes, and MR state and pipelines for MRs seen in events. Transitions by people and automation appear on the timeline.
 
 Each phase ships on its own and is useful alone.
 
@@ -250,6 +256,42 @@ Each phase ships on its own and is useful alone.
 **Phases and blocked.** Board groups come from a status-to-phase map in Settings (`work_item_phase_map`), seeded with the HOT workflow names seen in the notes and Jira: Development and In Progress map to Geliştirme; Code Review to Code Review; Testing to Testing; UAT, Ready for Deployment, Control and W4D to UAT; Done and Closed to Canlı. Unknown names fall back to the status category. An item is blocked when it is flagged in Jira or has an open "is blocked by" link (Phase 3), or when the user marks it; the reason shown is the blocking issue's key and summary, or the user's text. Moving an item to "Canlıda" when it is live but not Done needs a production deploy signal and is out of scope for v1. (Builder decision; names to be checked against the Jira workflow during Phase 3.)
 
 **Observed Jira data (Phase 2).** Only two things are parsed from agents' Jira tool calls: the target status in transition tool inputs, and `key`, `summary`, `status`, `parent` from issue reads when those fields are present as JSON. Fixtures are recorded from the `weg-jira` server on this machine. Anything else waits for the Phase 3 connector. (Builder decision.)
+
+## Item record (Phase 2b)
+
+The user wants AgentShell to replace the Takip Panosu notes, not mirror them (user decision, 2026-12-09). The flow: the user tracks a conversation, asks it to "reflect the item's current state", and the conversation writes the state into AgentShell; later the item page shows the whole journey and who or what blocks it.
+
+**Fields on `work_items`** (all optional text, Markdown allowed):
+
+| Field | Meaning (UI label) |
+|---|---|
+| `status_note` | Durum: one or two sentences on where the item stands |
+| `next_step` | Sıradaki: what happens next |
+| `blocked_by` | Kim blokluyor: an issue key, a person's role or a team (no personal names required; free text) |
+| `open_points` | Açık konular: a Markdown list |
+| `details` | Ayrıntılar: free Markdown for anything else (test environments, tables) |
+
+`blocked` and `blocked_reason` already exist. `blocked_by` non-empty implies `blocked`.
+
+**`work_item_refs`**: `key`, `url`, `label`, `kind` (`jira`, `mr`, `build`, `env`, `snippet`, `doc`, `other`), `note` ("ne işe yarıyor"), `added_at`, `session_id` (empty when the user added it). Unique on (`key`, `url`); writing the same URL updates label, kind and note. A local file path is allowed as `url` and shown as text, not a link.
+
+**`work_item_updates`**: `id`, `key`, `at`, `session_id` (empty for the user or the import), `source` (`agent`, `user`, `import`), `changes` (JSON list of `{field, before, after}`, each value cut to 300 characters), `summary` (one line). One row per write that changed something; a write that changes nothing adds no row.
+
+**Who writes.**
+
+- MCP `update_work_item(key, title?, status_note?, next_step?, blocked?, blocked_reason?, blocked_by?, open_points?, details?, add_refs?, remove_refs?)`. Missing arguments leave the field as is; an empty string clears it. It creates the item when the key is new (source `manual`). It is open to any conversation. The update row is written by the call with an empty `session_id`; the tool's response carries `update_id`, and the runtime sets the row's `session_id` from the `PostToolUse` event of the same call (tracked conversations only). When that conversation is tracked and has no work item, the call also links it explicitly to the key. The event becomes milestone kind `item_update` with the update's summary.
+- The item page: every field and the links are editable by the user (`PUT /api/work-items/{key}`, `source = user`). A "+ Madde" action on the board creates an item from a key and title.
+- `get_work_item` returns all fields and refs, so a conversation reads the current state before it writes.
+
+**Timeline.** Update rows join the item timeline. An agent row carries its conversation's color and title like events; a user row shows "Sen"; an import row shows "Notlardan alındı". The summary names the changed fields ("Durum, Sıradaki güncellendi"); the row expands to the before and after texts.
+
+**Board.** Membership: every item with source `manual` or `imported` that is not hidden (Done items 30 days in "Tamamlananlar", as before), plus keys linked by active conversations as today. A card shows the item's `status_note` (first line) and, in "Bloklu", `blocked_by`.
+
+**Import from notes.** `POST /api/work-items/import-notes` with `{"dry_run": true}` lists what would be imported; with `{"confirm": true}` it imports. For each top-level `maddeler/<KEY> *.md`: the first `# ` heading after the frontmatter is the title (prefix up to " · " dropped when it repeats the key); a `**Durum (...):**` or `**Durum:**` line is `status_note`; `**Sıradaki:**` is `next_step`; the rows of a `## Linkler` table become refs (`[text](url)` cells; plain code-span paths kept as path refs); the body of `## Açık konular` is `open_points`; every other section, unchanged, is `details`. Fields already set in AgentShell are not overwritten. Each imported item gets one `import` update row. The notes are never written. After a confirmed import the setting `work_notes_import_done` is set and the board stops reading the notes; the notes scanner remains only for the import.
+
+**Tracking fix.** `/agentshell:track` on a conversation that already has a row recomputes its link at once (title key first), without waiting for a tool call.
+
+**Not in 2b.** Editing items over MCP from untracked conversations is allowed but not attributed on the timeline beyond "Bir sohbet". Comments, assignees and due dates wait for Phase 3.
 
 ## Tracking a conversation
 

@@ -491,9 +491,90 @@ Spec sections: "Model" (`work_items`, `work_item_links`, `work_item_transitions`
 - [ ] **Step 4:** "Maddeye bağla" from the board re-attributes earlier events; `link_work_item` from a conversation links it.
 - [ ] **Step 5:** Item page of an item with real activity matches what happened; report gaps with redacted fixtures.
 
-# Phase 3: Connectors and notes (task level)
+# Phase 2b: Item record
+
+Spec section "Item record (Phase 2b)". Global Constraints above apply. Additional constraints:
+
+- Item text fields are stored as given (Markdown); the web renders Markdown without raw HTML (no `dangerouslySetInnerHTML` on agent or note text).
+- `update_work_item` never stores personal data it did not receive as an argument; nothing from Jira is copied into the new fields automatically.
+- The notes directory is only read, never written, and only by the import and the existing scanner.
+- Review Focus additions: (6) a conversation writes the same text twice: no second update row; (7) import run twice: second run changes nothing; (8) a note without frontmatter, without "Linkler" or with a malformed table imports what it can and reports the rest; (9) a field cleared with "" shows as a change from text to empty; (10) a re-tracked conversation with a key in its title links within the track call.
+
+### Task 22: Item record store and the re-track link fix
+
+**Files:** `internal/store/store.go` (columns, two tables), `internal/store/workitems.go` (+ tests), `internal/domain/workitems.go`, `internal/runtime/agents.go` (+ tests)
+
+**Interfaces:**
+- Columns on `work_items`: `status_note`, `next_step`, `blocked_by`, `open_points`, `details` (TEXT NOT NULL DEFAULT '').
+- Tables `work_item_refs` and `work_item_updates` as in the spec.
+- `domain.WorkItemRef{Key, URL, Label, Kind, Note, AddedAt, SessionID}`, `domain.WorkItemFieldChange{Field, Before, After}`, `domain.WorkItemUpdate{ID, Key, At, SessionID, Source, Changes, Summary}`.
+- `domain.WorkItemRecordPatch` with pointer fields for title, status_note, next_step, blocked, blocked_reason, blocked_by, open_points, details, plus `AddRefs []WorkItemRef`, `RemoveRefs []string` (URLs).
+- `Store.ApplyWorkItemRecord(ctx, key string, patch WorkItemRecordPatch, source, sessionID string, at time.Time) (domain.WorkItemUpdate, changed bool, err error)`: one transaction; creates the item with source `manual` when absent (`imported` when source is `import`); computes changes against stored values; for source `import` only fills empty fields; writes one update row only when something changed; summary "<Alanlar> güncellendi" with Turkish labels (Başlık, Durum, Sıradaki, Blokaj, Kim blokluyor, Açık konular, Ayrıntılar, Linkler); `blocked_by` non-empty sets `blocked`.
+- `Store.WorkItemRefs(ctx, key)`, `Store.WorkItemUpdates(ctx, key, before time.Time, limit int)`, `Store.SetWorkItemUpdateSession(ctx, id int64, sessionID string)` (only when the row's session is empty).
+- Runtime: a track command for an existing session calls `recompute` immediately after the tracked set changes.
+
+- [ ] **Step 1: Failing tests:** `TestApplyRecordCreatesItemAndUpdate`, `TestApplyRecordNoChangeNoRow`, `TestApplyRecordClearField`, `TestApplyRecordRefsUpsertAndRemove`, `TestImportSourceFillsOnlyEmpty`, `TestBlockedByImpliesBlocked`, `TestRetrackLinksTitleKeyAtOnce` (session with title "HOT-38017 x", untracked, then track command: `work_item` is HOT-38017 before any tool event).
+- [ ] **Step 2: Run.** Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** `go vet ./... && go test ./... -count=1`. Expected: PASS.
+
+### Task 23: API, MCP `update_work_item`, attribution and timeline
+
+**Files:** `internal/httpapi/workitems.go` (+ tests), `internal/mcpserver` (tool + tests), `internal/agents/classify.go` (+ tests), `internal/runtime/links.go` or `agents.go` (+ tests), `internal/store/workitems.go` (timeline merge)
+
+**Interfaces:**
+- `GET /api/work-items/{key}` adds `record` (the five fields), `refs`, and `updates` (latest 20).
+- `PUT /api/work-items/{key}` accepts the record fields, `add_refs`, `remove_refs` alongside the existing manual fields; writes with source `user`.
+- `POST /api/work-items {key, title}` creates a manual item (409 when it exists and is not hidden; a hidden one is unhidden). Key format as the existing resolver accepts.
+- MCP `update_work_item` with the spec's arguments; returns the item's record, refs and `update_id` (0 when nothing changed) as JSON text. Description in Turkish tells the agent to call `get_work_item` first and to write short Turkish texts.
+- `get_work_item` includes record and refs.
+- Ingest: a successful `PostToolUse` of `mcp__agentshell__update_work_item` in a tracked session reads `update_id` from `tool_response` (object, JSON string or content blocks), calls `SetWorkItemUpdateSession`, and, when the session has no work item, links it explicitly to `tool_input.key`. The event's kind is `item_update` and its summary the update's summary.
+- Timeline (`GET .../timeline`): update rows merged by time with events and transitions, as entries `{type: "update", at, session (id, title, color) or null, source, summary, changes}`; the `session` filter applies to them.
+
+- [ ] **Step 1: Failing tests:** `TestPutRecordWritesUserUpdate`, `TestPostWorkItemCreates`, `TestMCPUpdateWorkItemReturnsUpdateID`, `TestUpdateEventAttributesSession`, `TestUpdateEventLinksUnlinkedSession`, `TestUpdateEventUntrackedIgnored`, `TestTimelineMergesUpdates`.
+- [ ] **Step 2: Run.** Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** Go verification. Expected: PASS.
+
+### Task 24: Import from notes and board membership
+
+**Files:** `internal/workitems/importnotes.go` (+ tests with fixtures copied from two real notes, redacted), `internal/httpapi/workitems.go`, `internal/workitems/board.go`, `internal/store/workboard.go`, `cmd/agentshell/main.go` (scanner gated)
+
+**Interfaces:**
+- `workitems.ParseNoteRecord(name string, body []byte) (key string, patch domain.WorkItemRecordPatch, warnings []string)` following the spec's import rules; warnings in Turkish name what was skipped.
+- `POST /api/work-items/import-notes`: `{"dry_run": true}` returns `[{key, title, fields: [...], refs: n, warnings: [...]}]`; `{"confirm": true}` applies with source `import` and sets `work_notes_import_done`. Neither writes the notes.
+- Board membership per spec: items with source `manual` or `imported`, not hidden; notes membership only while `work_notes_import_done` is unset. Card adds `status_note` first line and `blocked_by`.
+
+- [ ] **Step 1: Failing tests:** `TestParseNoteRecordFull`, `TestParseNoteRecordNoLinks`, `TestParseNoteRecordMalformedTable`, `TestImportTwiceNoChange`, `TestBoardAfterImportIgnoresNotes`, `TestDryRunWritesNothing`.
+- [ ] **Step 2: Run.** Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** Go verification. Expected: PASS.
+
+### Task 25: Item page record, editing, board and import UI
+
+**Files:** `web/src/workitems.tsx`, `web/src/api/{types,client,demoWork}.ts`, `web/e2e/workitems.spec.ts`, Settings › Claude Code or the board header for import, `web/dist`
+
+**Interfaces / behavior:**
+- Item page, under the header: "Durum", "Sıradaki", "Kim blokluyor" (with reason), "Linkler" table (label as link, kind, "ne işe yarıyor"; local paths as code text), "Açık konular", "Ayrıntılar" (Markdown, no raw HTML). Each section has "Düzenle" (textarea, Kaydet / Vazgeç); links have add and remove. Empty sections show a one-line hint: "Sohbetten 'maddenin güncel halini AgentShell'e yaz' diyebilirsin."
+- Timeline shows update rows per spec, expandable to before/after.
+- Board: "+ Madde" (key, title); cards show the Durum line; Bloklu cards show "Kim blokluyor".
+- Import: board header button "Notlardan içe al" while `work_notes_import_done` is unset: dry-run list in a dialog, then "İçe al". Hidden after import.
+- Demo data covers record, refs and updates.
+
+- [ ] **Step 1: Failing tests** (vitest for Markdown rendering without raw HTML and the update row; Playwright: edit Durum and see it on the timeline; import dialog in demo).
+- [ ] **Step 2: Implement.**
+- [ ] **Step 3: Run** web verification and Playwright. Expected: PASS except the two known failures.
+
+### Task 26: Live verification (Phase 2b)
+
+- [ ] **Step 1:** Rebuild and restart when no other session's Run is active.
+- [ ] **Step 2:** Dry-run then import the notes with the user's OK; spot-check three items against their notes.
+- [ ] **Step 3:** The user re-tracks a conversation with a key in its title: linked at once.
+- [ ] **Step 4:** The user asks that conversation to write the item's current state: fields, refs and an attributed update row appear; the board card shows the Durum line.
+- [ ] **Step 5:** The user edits a field on the item page: "Sen" row on the timeline.
+
+# Phase 3: Connectors (task level)
 
 1. **Jira connector.** Settings: base URL, token as a secret; every 5 minutes status, assignee, due, epic, parent, flag, "is blocked by" links and changelog for board items; JQL `work_item_jql` default "assigned to me and not Done".
 2. **GitLab connector.** MR state, approvals and pipelines for MRs seen in events.
 3. **Phase map and blocked.** `work_item_phase_map` setting seeded with HOT statuses; blocked reason from the blocking issue or the user's text.
-4. **Notes.** Read-only "Açık konular", "Fark", "Sıradaki" from the item's note, with a NoteDiscovery link.
