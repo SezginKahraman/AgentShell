@@ -140,6 +140,21 @@ CREATE TABLE IF NOT EXISTS agent_events (
  tool_name TEXT NOT NULL DEFAULT '', mcp_server TEXT NOT NULL DEFAULT '', ok INTEGER NOT NULL DEFAULT 1, duration_ms INTEGER NOT NULL DEFAULT 0,
  kind TEXT NOT NULL DEFAULT 'activity', summary TEXT NOT NULL DEFAULT '', refs TEXT NOT NULL DEFAULT '{}', work_item TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS work_items (
+ key TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', title_source TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT '',
+ status_category TEXT NOT NULL DEFAULT '', issue_type TEXT NOT NULL DEFAULT '', parent_key TEXT NOT NULL DEFAULT '',
+ priority TEXT NOT NULL DEFAULT '', blocked INTEGER NOT NULL DEFAULT 0, blocked_reason TEXT NOT NULL DEFAULT '',
+ hidden INTEGER NOT NULL DEFAULT 0, in_notes INTEGER NOT NULL DEFAULT 0, note_name TEXT NOT NULL DEFAULT '',
+ source TEXT NOT NULL DEFAULT 'observed', status_changed_at TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS work_item_links (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, key TEXT NOT NULL, source TEXT NOT NULL,
+ from_at TEXT NOT NULL, to_at TEXT
+);
+CREATE TABLE IF NOT EXISTS work_item_transitions (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL, at TEXT NOT NULL, from_status TEXT NOT NULL DEFAULT '',
+ to_status TEXT NOT NULL DEFAULT '', actor TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT 'observed'
+);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);`)
 	if err != nil {
 		return err
@@ -180,6 +195,9 @@ CREATE INDEX IF NOT EXISTS http_request_history_request_idx ON http_request_hist
 CREATE INDEX IF NOT EXISTS agent_events_session_idx ON agent_events(session_id,at);
 CREATE INDEX IF NOT EXISTS agent_events_work_item_idx ON agent_events(work_item,at);
 CREATE INDEX IF NOT EXISTS agent_sessions_last_event_idx ON agent_sessions(last_event_at);
+CREATE UNIQUE INDEX IF NOT EXISTS work_item_links_open_idx ON work_item_links(session_id) WHERE to_at IS NULL;
+CREATE INDEX IF NOT EXISTS work_item_links_key_idx ON work_item_links(key, from_at);
+CREATE INDEX IF NOT EXISTS work_item_transitions_key_idx ON work_item_transitions(key, at);
 INSERT OR IGNORE INTO environment_library(id, names, keys, value_json) VALUES('workspace', '["local","prod","stage","test"]', '[]', '{}');`)
 	if err != nil {
 		return err
