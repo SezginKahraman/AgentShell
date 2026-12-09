@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/agentshell/agentshell/internal/agents"
 )
@@ -176,6 +178,43 @@ type Service struct {
 	CLI     CLI
 	// Probe `claude` komutunu bulur ve sürümünü döner; nil ya da bulamazsa CLI yok sayılır.
 	Probe func(ctx context.Context) (version string, found bool)
+
+	// now testler içindir; probe sonucu 1 dakika önbelleklenir ve yaşam döngüsü komutlarından sonra geçersiz kılınır.
+	now        func() time.Time
+	probeMu    sync.Mutex
+	probeAt    time.Time
+	probeVer   string
+	probeFound bool
+}
+
+const probeCacheTTL = time.Minute
+
+func (s *Service) clock() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
+}
+
+// probe Probe sonucunu bir dakika önbellekler: Ayarlar durumu her okuduğunda oturum kabuğu açılmasın.
+func (s *Service) probe(ctx context.Context) (string, bool) {
+	if s.Probe == nil {
+		return "", false
+	}
+	s.probeMu.Lock()
+	defer s.probeMu.Unlock()
+	if !s.probeAt.IsZero() && s.clock().Sub(s.probeAt) < probeCacheTTL {
+		return s.probeVer, s.probeFound
+	}
+	s.probeVer, s.probeFound = s.Probe(ctx)
+	s.probeAt = s.clock()
+	return s.probeVer, s.probeFound
+}
+
+func (s *Service) invalidateProbe() {
+	s.probeMu.Lock()
+	s.probeAt = time.Time{}
+	s.probeMu.Unlock()
 }
 
 // Dir eklentinin yazıldığı yerel pazar yeri klasörüdür (~/.agentshell/claude-plugin).
@@ -188,6 +227,8 @@ func (s *Service) installedPath() string {
 }
 
 func (s *Service) run(ctx context.Context, steps ...[]string) error {
+	// Komutlar claude'un kendisini değiştirebilir (kurulum, güncelleme): sürüm bilgisi yeniden okunsun.
+	defer s.invalidateProbe()
 	if s.CLI == nil {
 		return errors.New("claude CLI is not configured")
 	}
@@ -264,6 +305,9 @@ const (
 	EnabledMissing = "missing"
 	EnabledTrue    = "true"
 	EnabledFalse   = "false"
+	// EnabledUnreadable ayar dosyası okunamıyor, boş, bozuk ya da girdi beklenmeyen bir değer taşıyor demektir.
+	// Bu durumda hiçbir şey yapılmaz (özellikle onarım): kullanıcının dosyası yarım yazılmış olabilir.
+	EnabledUnreadable = "unreadable"
 )
 
 // PluginStatus Ayarlar'da gösterilen eklenti durumudur.
@@ -282,11 +326,9 @@ type PluginStatus struct {
 // Status Claude Code'un kayıt dosyalarını okuyarak eklentinin durumunu döner; hiçbir dosyaya yazmaz.
 func (s *Service) Status(ctx context.Context) PluginStatus {
 	st := PluginStatus{Enabled: EnabledMissing}
-	if s.Probe != nil {
-		st.CLIVersion, st.CLIFound = s.Probe(ctx)
-	}
+	st.CLIVersion, st.CLIFound = s.probe(ctx)
 	st.InstalledVersion, st.Installed = readInstalledVersion(s.installedPath())
-	st.Enabled = readEnabled(s.settingsPath())
+	st.Enabled, _ = readEnabled(s.settingsPath())
 	if st.Installed {
 		st.Outdated = NormalizeVersion(st.InstalledVersion) != NormalizeVersion(s.Version)
 	}
@@ -321,25 +363,40 @@ func readInstalledVersion(path string) (version string, installed bool) {
 	return records[0].Version, true
 }
 
-// readEnabled settings.json enabledPlugins girdisini okur; dosya yoksa ya da bozuksa girdi yok sayılır.
-func readEnabled(path string) string {
+// readEnabled settings.json enabledPlugins girdisini okur. İkinci değer, dosyanın geçerli bir JSON nesnesi olarak
+// çözüldüğünü söyler. Dosya yoksa ("missing", false) döner; okunamayan, boş, bozuk, nesne olmayan dosya ya da
+// beklenmeyen değerli girdi "unreadable" olur. Geçerli nesnede girdi ya da enabledPlugins hiç yoksa ("missing", true).
+func readEnabled(path string) (state string, parsed bool) {
 	raw, err := os.ReadFile(path)
-	if err != nil {
-		return EnabledMissing
+	if errors.Is(err, os.ErrNotExist) {
+		return EnabledMissing, false
 	}
-	var doc struct {
-		Enabled map[string]json.RawMessage `json:"enabledPlugins"`
+	if err != nil || len(bytes.TrimSpace(raw)) == 0 {
+		return EnabledUnreadable, false
 	}
-	if json.Unmarshal(raw, &doc) != nil {
-		return EnabledMissing
+	var doc map[string]json.RawMessage
+	if json.Unmarshal(raw, &doc) != nil || doc == nil {
+		return EnabledUnreadable, false
 	}
-	switch strings.TrimSpace(string(doc.Enabled[PluginKey])) {
+	section, present := doc["enabledPlugins"]
+	if !present {
+		return EnabledMissing, true
+	}
+	var entries map[string]json.RawMessage
+	if json.Unmarshal(section, &entries) != nil || entries == nil {
+		return EnabledUnreadable, false
+	}
+	value, present := entries[PluginKey]
+	if !present {
+		return EnabledMissing, true
+	}
+	switch strings.TrimSpace(string(value)) {
 	case "true":
-		return EnabledTrue
+		return EnabledTrue, true
 	case "false":
-		return EnabledFalse
+		return EnabledFalse, true
 	}
-	return EnabledMissing
+	return EnabledUnreadable, false
 }
 
 // marketplaceKnown known_marketplaces.json'da AgentShell pazar yerinin kayıtlı olup olmadığını söyler.

@@ -20,8 +20,12 @@ import (
 )
 
 const (
-	agentQueueSize     = 2048
-	agentBlockWait     = 20 * time.Millisecond
+	agentQueueSize = 2048
+	agentBlockWait = 20 * time.Millisecond
+	// agentTrackWait izleme komutunun kuyrukta yer açılmasını bekleyebileceği süredir (hook bütçesi 2 sn).
+	agentTrackWait = 1500 * time.Millisecond
+	// agentDedupeKeys yinelenen olayları elemek için hatırlanan son (oturum, araç kimliği, olay adı) sayısıdır.
+	agentDedupeKeys    = 4096
 	agentFlushEvery    = 200 * time.Millisecond
 	agentFlushBatch    = 100
 	agentTitleEvery    = 10 * time.Minute
@@ -77,8 +81,6 @@ type agentItem struct {
 	client string
 	h      agents.HookInput
 	at     time.Time
-	// track "track" ya da "untrack"; olay izleme komutunun kendisiyse dolu gelir. İstemin metni burada tutulmaz.
-	track string
 }
 
 // agentIngest hook olaylarını kuyruğa alıp tek bir işçide sırayla işler. Hook yanıtı hiç bloklanmaz:
@@ -105,6 +107,9 @@ type agentIngest struct {
 	// Aşağıdakiler yalnız işçi goroutine'inden okunur ve yazılır.
 	readFacts     func(path string) (title, source, model string)
 	fileSigs      map[string]fileSig
+	dedupe        map[string]struct{}
+	dedupeRing    []string
+	dedupeNext    int
 	pending       []domain.AgentEvent
 	touched       map[string]bool
 	titleReadAt   map[string]time.Time
@@ -122,6 +127,7 @@ func newAgentIngest(m *Manager) *agentIngest {
 		m: m, queue: make(chan agentItem, agentQueueSize), git: agents.NewGitResolver(run, agentGitTTL),
 		done: make(chan struct{}), touched: map[string]bool{}, titleReadAt: map[string]time.Time{}, tracked: map[string]bool{},
 		fileSigs: map[string]fileSig{}, readFacts: m.cfg.agentReadFacts,
+		dedupe: map[string]struct{}{}, dedupeRing: make([]string, agentDedupeKeys),
 	}
 	if a.readFacts == nil {
 		a.readFacts = agents.ReadTranscriptFacts
@@ -188,8 +194,14 @@ func (m *Manager) IngestAgentEvent(client string, h agents.HookInput) (string, e
 	h.Prompt = ""
 	reply := ""
 	if action != "" {
-		a.setTracked(h.SessionID, action == "track")
+		tracked := action == "track"
+		a.setTracked(h.SessionID, tracked)
 		reply = trackReply(action, h.SessionID)
+		// Bayrak, satır varsa bu istekte eşzamanlı yazılır: takipten çıkarma kuyruğa, işçiye ya da yeniden başlatmaya bağlı
+		// kalmaz (kullanıcı çıkmayı seçtiyse yeniden başlatma onu sessizce geri almamalı). Satır yoksa ilk takipte işçi oluşturur.
+		if err := m.store.SetAgentTracking(context.Background(), h.SessionID, tracked, time.Now()); err == nil && m.bus != nil {
+			m.bus.Publish(events.Event{Type: "agent", Data: map[string]any{"session_ids": []string{h.SessionID}}})
+		}
 	} else if !a.isTracked(h.SessionID) {
 		a.ignored.Add(1)
 		return "", nil
@@ -204,17 +216,21 @@ func (m *Manager) IngestAgentEvent(client string, h agents.HookInput) (string, e
 		h.ToolInput = nil
 	}
 	a.received.Add(1)
-	item := agentItem{client: client, h: h, at: time.Now(), track: action}
+	item := agentItem{client: client, h: h, at: time.Now()}
 	select {
 	case a.queue <- item:
 		return reply, nil
 	default:
 	}
-	if isToolEvent(h) && agents.Classify(h).Kind == domain.EventKindActivity {
+	if isToolEvent(h) && agents.ClassifyFor(h, m.cfg.AgentSelfAddr).Kind == domain.EventKindActivity {
 		a.dropped.Add(1)
 		return reply, nil
 	}
-	timer := time.NewTimer(agentBlockWait)
+	wait := agentBlockWait
+	if action != "" {
+		wait = agentTrackWait // izleme komutu düşürülmez: kuyrukta yer açılmasını hook bütçesi kadar bekler
+	}
+	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	select {
 	case a.queue <- item:
@@ -222,6 +238,21 @@ func (m *Manager) IngestAgentEvent(client string, h agents.HookInput) (string, e
 		a.dropped.Add(1)
 	}
 	return reply, nil
+}
+
+// AgentGate gövdesi henüz çözülmemiş bir hook olayının işlenip işlenmeyeceğini söyler: izleme komutuysa ya da oturum takipteyse
+// true; aksi hâlde olay yok sayılır (sayılır) ve false döner. HTTP katmanı bununla takipsiz olayların gövdesini hiç çözmez.
+func (m *Manager) AgentGate(sessionID, hookEvent, prompt string) bool {
+	if hookEvent == "UserPromptSubmit" {
+		if _, ok := agents.TrackCommand(prompt); ok {
+			return true
+		}
+	}
+	if m.agent.isTracked(sessionID) {
+		return true
+	}
+	m.agent.ignored.Add(1)
+	return false
 }
 
 // SetAgentTracked bilinen bir oturumu panelden takibe alır ya da takipten çıkarır; satır yoksa store.ErrNotFound döner.
@@ -400,8 +431,13 @@ func (a *agentIngest) process(it agentItem) {
 		return
 	}
 	isNew := session.StartedAt.Equal(at) && session.State == ""
-	if isNew && it.track == "untrack" {
-		return // kaydı olmayan oturumun takipten çıkarılması satır oluşturmaz
+	if isNew && !a.isTracked(h.SessionID) {
+		// Satır yalnız takipteki oturum için oluşur: takip sonradan bırakıldıysa (ya da kaydı olmayan oturum
+		// takipten çıkarıldıysa) bu olay satır oluşturmaz.
+		return
+	}
+	if a.duplicate(h) {
+		return
 	}
 	if it.client != "" {
 		session.Client = it.client
@@ -456,9 +492,9 @@ func (a *agentIngest) process(it agentItem) {
 	if err = st.UpsertAgentSession(ctx, &session); err != nil {
 		return
 	}
-	if it.track != "" {
-		// Takip bayrağı komutun olayıyla birlikte yazılır; geçmiş olaylar ve satır korunur.
-		_ = st.SetAgentTracking(ctx, session.ID, it.track == "track", at)
+	if isNew {
+		// Yeni satırın takip durumu açıkça yazılır (sütun varsayılanı takipsizdir).
+		_ = st.SetAgentTracking(ctx, session.ID, true, at)
 	}
 	a.touched[session.ID] = true
 
@@ -500,6 +536,25 @@ func applyFacts(s *domain.AgentSession, title, source, model string, titleLocked
 		changed = true
 	}
 	return changed
+}
+
+// duplicate aynı (oturum, araç kimliği, olay adı) ile gelen olayı ikinci kez görürse true döner. Eski kancalar ve eklenti
+// birlikte kuruluysa her olay iki kez gelir; kimliği olmayan olaylar elenmez. Son agentDedupeKeys anahtar hatırlanır.
+func (a *agentIngest) duplicate(h agents.HookInput) bool {
+	if h.ToolUseID == "" {
+		return false
+	}
+	key := h.SessionID + "\x00" + h.ToolUseID + "\x00" + h.HookEventName
+	if _, seen := a.dedupe[key]; seen {
+		return true
+	}
+	if old := a.dedupeRing[a.dedupeNext]; old != "" {
+		delete(a.dedupe, old)
+	}
+	a.dedupeRing[a.dedupeNext] = key
+	a.dedupe[key] = struct{}{}
+	a.dedupeNext = (a.dedupeNext + 1) % len(a.dedupeRing)
+	return false
 }
 
 // refreshFacts yeni oturumda ve son okumadan sonra belli aralıkla konuşma dosyasından başlığı ve modeli okur.
@@ -640,7 +695,7 @@ func (a *agentIngest) linkRuns(sessionID string, h agents.HookInput) {
 // recordEvent olayı sınıflandırıp yazma tamponuna ekler. Disk kritikken activity olayları düşer;
 // milestone'lar ve durum değişiklikleri korunur.
 func (a *agentIngest) recordEvent(session domain.AgentSession, h agents.HookInput, at time.Time) {
-	cls := agents.Classify(h)
+	cls := agents.ClassifyFor(h, a.m.cfg.AgentSelfAddr)
 	if cls.Kind == domain.EventKindActivity && errors.Is(a.m.guardDisk(), ErrDiskCritical) {
 		a.dropped.Add(1)
 		return

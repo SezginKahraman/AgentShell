@@ -75,6 +75,10 @@ func seedAgent(t *testing.T, m *runtimepkg.Manager, s domain.AgentSession, repos
 	if err := m.Store().UpsertAgentSession(ctx, &s); err != nil {
 		t.Fatal(err)
 	}
+	// Yeni satırlar açıkça takibe alınana kadar takipsizdir.
+	if err := m.Store().SetAgentTracking(ctx, s.ID, true, s.StartedAt); err != nil {
+		t.Fatal(err)
+	}
 	for _, root := range repos {
 		if err := m.Store().UpsertAgentSessionRepo(ctx, s.ID, domain.AgentSessionRepo{RepoRoot: root, Branch: "master", LastSeenAt: time.Now().UTC()}); err != nil {
 			t.Fatal(err)
@@ -1015,5 +1019,87 @@ func TestClaudeCodeEnableListsTheCommandAndRunsItOnlyAfterConfirm(t *testing.T) 
 	}
 	if code := request(t, client, "POST", base, map[string]any{"confirm": true}, &failure); code != http.StatusBadGateway || !strings.Contains(failure.Error, "komut çıktısı") {
 		t.Fatalf("hata: %d %q", code, failure.Error)
+	}
+}
+
+func TestUntrackedEventsAreAnsweredAtTheGateWithoutDecodingTheBody(t *testing.T) {
+	srv, m := testServer(t)
+	url := srv.URL + "/api/agent-events/claude-code"
+	huge := strings.Repeat("x", 5<<20)
+	untracked := fmt.Sprintf(`{"session_id":"stranger","hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"ls"},"tool_response":{"stdout":%q}}`, huge)
+	if status := postRaw(t, url, untracked); status != http.StatusNoContent {
+		t.Fatalf("takipsiz olay: %d", status)
+	}
+	if stats := m.AgentStats(); stats.Ignored != 1 || stats.Received != 0 {
+		t.Fatalf("stats = %+v", stats)
+	}
+	// Geçersiz gövde ve eksik alanlar kapıdan önce 400 alır (kapı yalnız geçerli kimlikli olayları süzer).
+	for _, bad := range []string{`{bozuk`, `{"hook_event_name":"Stop"}`, `{"session_id":7,"hook_event_name":"Stop"}`, `[1]`} {
+		if status := postRaw(t, url, bad); status != http.StatusBadRequest {
+			t.Errorf("%s: %d", bad, status)
+		}
+	}
+	// 16 MiB sınırı korunur.
+	tooBig := `{"session_id":"stranger","hook_event_name":"Stop","pad":"` + strings.Repeat("x", 17<<20) + `"}`
+	if status := postRaw(t, url, tooBig); status != http.StatusRequestEntityTooLarge {
+		t.Errorf("17 MiB: %d", status)
+	}
+	// İzleme komutu ve takipteki oturum kapıdan geçer.
+	trackOverHTTP(t, srv.URL, "stranger")
+	if status := postRaw(t, url, untracked); status != http.StatusNoContent {
+		t.Fatalf("takipteki oturum: %d", status)
+	}
+	eventually := time.Now().Add(5 * time.Second)
+	for time.Now().Before(eventually) {
+		if events, _, _ := m.Store().AgentEvents(context.Background(), "stranger", "", 5); len(events) == 1 {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("takipteki oturumun olayı yazılmadı")
+}
+
+func TestInstallCanSetTheRepairToggleAndUninstallTurnsItOff(t *testing.T) {
+	env := newIntegration(t, filepath.Join(t.TempDir(), "settings.json"), "127.0.0.1:4242", true)
+	base := env.srv.URL + "/api/integrations/claude-code"
+	client := env.srv.Client()
+	ctx := context.Background()
+	if env.m.Store().ClaudePluginRepair(ctx) {
+		t.Fatal("varsayılan kapalı olmalı")
+	}
+	// Önizleme ayara dokunmaz.
+	request(t, client, "POST", base+"/install", map[string]any{"repair": true}, nil)
+	if env.m.Store().ClaudePluginRepair(ctx) {
+		t.Fatal("onaysız istek ayarı yazdı")
+	}
+	var done struct {
+		OK     bool `json:"ok"`
+		Repair struct {
+			Enabled bool `json:"enabled"`
+		} `json:"repair"`
+	}
+	if code := request(t, client, "POST", base+"/install", map[string]any{"confirm": true, "repair": true}, &done); code != 200 || !done.OK || !done.Repair.Enabled || !env.m.Store().ClaudePluginRepair(ctx) {
+		t.Fatalf("kurulum + onarım açık: %d %+v", code, done)
+	}
+	// repair verilmeyen kurulum mevcut ayara dokunmaz.
+	if code := request(t, client, "POST", base+"/install", map[string]any{"confirm": true}, nil); code != 200 || !env.m.Store().ClaudePluginRepair(ctx) {
+		t.Fatalf("repair verilmedi: %d", code)
+	}
+	// Başarısız kurulum ayarı değiştirmez.
+	env.cli.failOn = "plugin"
+	if code := request(t, client, "POST", base+"/install", map[string]any{"confirm": true, "repair": false}, nil); code != http.StatusBadGateway || !env.m.Store().ClaudePluginRepair(ctx) {
+		t.Fatalf("başarısız kurulum ayarı değiştirdi: %d", code)
+	}
+	env.cli.failOn = ""
+	if code := request(t, client, "POST", base+"/uninstall", map[string]any{"confirm": true}, nil); code != 200 || env.m.Store().ClaudePluginRepair(ctx) {
+		t.Fatalf("kaldırma onarımı kapatmalı: %d", code)
+	}
+	// Başarısız kaldırma onarımı kapatmaz.
+	if err := env.m.Store().SetClaudePluginRepair(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	env.cli.failOn = "plugin uninstall"
+	if code := request(t, client, "POST", base+"/uninstall", map[string]any{"confirm": true}, nil); code != http.StatusBadGateway || !env.m.Store().ClaudePluginRepair(ctx) {
+		t.Fatalf("başarısız kaldırma: %d", code)
 	}
 }

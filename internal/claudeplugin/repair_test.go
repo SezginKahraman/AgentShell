@@ -172,7 +172,7 @@ func TestRepairKeepsTheLast20ResultsAndReportsFailures(t *testing.T) {
 		writeSettings(t, home, `{"n": `+strings.Repeat("1", i+1)+`}`, seconds)
 		r.Tick(ctx, epoch.Add(time.Duration(seconds)*time.Second))
 		r.Tick(ctx, epoch.Add(time.Duration(seconds+3)*time.Second))
-		seconds += 10
+		seconds += 800 // saatte en çok 5 onarım sınırına takılmasın
 	}
 	results := r.Results()
 	if len(results) != 20 {
@@ -225,5 +225,113 @@ func TestRepairEvaluatesOnceAtStart(t *testing.T) {
 	}
 	if len(cli2.lines()) != 0 {
 		t.Fatalf("false girdi açılışta onarıldı: %v", cli2.lines())
+	}
+}
+
+func TestRepairDoesNothingWhenSettingsIsUnreadableEmptyOrMissing(t *testing.T) {
+	cases := map[string]string{
+		"kesik JSON":                 `{"enabledPlugins": {"other@x": true`,
+		"boş dosya":                  "",
+		"nesne değer":                `{"enabledPlugins": {"agentshell@agentshell-local": {}}}`,
+		"metin değer":                `{"enabledPlugins": {"agentshell@agentshell-local": "true"}}`,
+		"dizi kök":                   `[1, 2]`,
+		"enabledPlugins nesne değil": `{"enabledPlugins": 7}`,
+	}
+	for name, content := range cases {
+		r, cli, home := repairFixture(t)
+		writeSettings(t, home, content, 2)
+		for i := 2; i <= 10; i++ {
+			r.Tick(context.Background(), epoch.Add(time.Duration(i)*time.Second))
+		}
+		if len(cli.lines()) != 0 || len(r.Results()) != 0 {
+			t.Errorf("%s: okunamayan dosyada onarım yapıldı: %v", name, cli.lines())
+		}
+	}
+	// Dosya hiç yoksa da dokunulmaz.
+	r, cli, home := repairFixture(t)
+	if err := os.Remove(filepath.Join(home, ".claude", "settings.json")); err != nil {
+		t.Fatal(err)
+	}
+	for i := 2; i <= 10; i++ {
+		r.Tick(context.Background(), epoch.Add(time.Duration(i)*time.Second))
+	}
+	if len(cli.lines()) != 0 {
+		t.Fatalf("eksik dosyada onarım yapıldı: %v", cli.lines())
+	}
+	// Dosya geçerli bir nesneye dönünce (girdi yok) onarım yapılır.
+	writeSettings(t, home, `{}`, 12)
+	for i := 12; i <= 16; i++ {
+		r.Tick(context.Background(), epoch.Add(time.Duration(i)*time.Second))
+	}
+	if len(cli.lines()) != 1 {
+		t.Fatalf("geçerli nesnede girdi yokken onarım beklenirdi: %v", cli.lines())
+	}
+}
+
+// blockingCLI Enable komutunu serbest bırakılana kadar bekletir.
+type blockingCLI struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (b *blockingCLI) Run(context.Context, ...string) (string, error) {
+	close(b.started)
+	<-b.release
+	return "ok", nil
+}
+
+func TestResultsDoNotBlockWhileAnEnableIsRunning(t *testing.T) {
+	r, _, home := repairFixture(t)
+	slow := &blockingCLI{started: make(chan struct{}), release: make(chan struct{})}
+	r.Service.CLI = slow
+	writeSettings(t, home, wiped, 2)
+	r.Tick(context.Background(), epoch.Add(2*time.Second))
+	done := make(chan struct{})
+	go func() { r.Tick(context.Background(), epoch.Add(4*time.Second)); close(done) }()
+	select {
+	case <-slow.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Enable başlamadı")
+	}
+	got := make(chan []RepairResult, 1)
+	go func() { got <- r.Results() }()
+	select {
+	case results := <-got:
+		if len(results) != 0 {
+			t.Fatalf("henüz sonuç olmamalı: %v", results)
+		}
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("Results yavaş Enable sırasında bloklandı")
+	}
+	// Çakışan bir yoklama ikinci bir Enable başlatmaz.
+	r.Tick(context.Background(), epoch.Add(5*time.Second))
+	close(slow.release)
+	<-done
+	if results := r.Results(); len(results) != 1 || !results[0].OK {
+		t.Fatalf("sonuç Enable bitince yazılmalı: %v", results)
+	}
+}
+
+func TestRepairIsCappedAtFivePerHour(t *testing.T) {
+	r, cli, home := repairFixture(t)
+	r.MinGap = time.Nanosecond
+	ctx := context.Background()
+	at := 1
+	repairAt := func(content string, seconds int) {
+		writeSettings(t, home, content, seconds)
+		r.Tick(ctx, epoch.Add(time.Duration(seconds)*time.Second))
+		r.Tick(ctx, epoch.Add(time.Duration(seconds+3)*time.Second))
+	}
+	for i := 0; i < 7; i++ {
+		repairAt(`{"n": `+strings.Repeat("1", i+1)+`}`, at)
+		at += 10
+	}
+	if len(cli.lines()) != 5 {
+		t.Fatalf("saatte en çok 5 onarım: %d çağrı", len(cli.lines()))
+	}
+	// Bir saat geçince bekleyen onarım yeniden yapılabilir.
+	r.Tick(ctx, epoch.Add(61*time.Minute))
+	if len(cli.lines()) != 6 {
+		t.Fatalf("saat dolunca bekleyen onarım yapılmalı: %d çağrı", len(cli.lines()))
 	}
 }

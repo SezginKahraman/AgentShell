@@ -34,7 +34,7 @@ import (
 
 const (
 	defaultAddr = "127.0.0.1:4242"
-	version     = "0.2.0"
+	version     = "0.2.1"
 )
 
 func main() {
@@ -144,7 +144,7 @@ func serverCommand(args []string) error {
 	}
 	defer st.Close()
 	bus := events.New()
-	manager := runtimepkg.NewManager(st, bus, runtimepkg.Config{DataDir: *dataDir, StopGrace: *grace})
+	manager := runtimepkg.NewManager(st, bus, runtimepkg.Config{DataDir: *dataDir, StopGrace: *grace, AgentSelfAddr: listenAddress})
 	defer manager.Close()
 	runtimeLifecycle := lifecycle.New(record, databasePath, bus)
 	defer runtimeLifecycle.Close()

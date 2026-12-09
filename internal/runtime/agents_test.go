@@ -667,6 +667,9 @@ func TestTrackedSetIsLoadedFromTheStoreAtStart(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err = st.SetAgentTracking(ctx, "on", true, now); err != nil {
+		t.Fatal(err)
+	}
 	if err = st.SetAgentTracking(ctx, "off", false, now); err != nil {
 		t.Fatal(err)
 	}
@@ -932,6 +935,9 @@ func TestTitleWatcherNeverReadsUntrackedEndedOrOldSessions(t *testing.T) {
 		if err := s.UpsertAgentSession(ctx, &sess); err != nil {
 			t.Fatal(err)
 		}
+		if err := s.SetAgentTracking(ctx, id, true, now); err != nil {
+			t.Fatal(err)
+		}
 		return path
 	}
 	seed("active", domain.AgentWorking, now)
@@ -949,6 +955,9 @@ func TestTitleWatcherNeverReadsUntrackedEndedOrOldSessions(t *testing.T) {
 			t.Fatal(err)
 		}
 		_ = s.SetAgentTracking(ctx, "fifo-untracked", false, now)
+	}
+	if err := s.SetAgentTracking(ctx, "active", true, now); err != nil {
+		t.Fatal(err)
 	}
 	m.agent.markTracked("active")
 	eventually(t, "etkin oturumun başlığı okundu", func() bool { title, _ := sessionTitle(s, "active"); return title == "Ad active" })
@@ -992,4 +1001,178 @@ func TestTranscriptCustomTitleOverridesAStoredCustomOneButHookTitleStaysAuthorit
 		title, source := sessionTitle(s, "s1")
 		return title == "Yeniden verilen ad" && source == "custom"
 	})
+}
+
+// fillQueue duraklatılmış işçinin kuyruğunu doldurur (agentTestManager ile agentPaused kullanılmalı).
+func fillQueue(t *testing.T, m *Manager) {
+	t.Helper()
+	for i := 0; len(m.agent.queue) < cap(m.agent.queue); i++ {
+		m.agent.queue <- agentItem{client: "claude", h: toolHook("s1", "Read", map[string]any{"file_path": fmt.Sprintf("/a/%d", i)}, nil), at: time.Now()}
+	}
+}
+
+func TestUntrackIsWrittenSynchronouslyEvenWhenTheQueueIsFull(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{agentPaused: true})
+	ctx := context.Background()
+	now := time.Now().UTC()
+	if err := s.UpsertAgentSession(ctx, &domain.AgentSession{ID: "s1", Client: "claude", State: domain.AgentWorking, StartedAt: now, LastEventAt: now, StateSince: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetAgentTracking(ctx, "s1", true, now); err != nil {
+		t.Fatal(err)
+	}
+	fillQueue(t, m)
+	begin := time.Now()
+	text, err := m.IngestAgentEvent("claude", trackPrompt("s1", "/agentshell:untrack"))
+	if err != nil || text != "AgentShell: bu sohbet takipten çıkarıldı · s1" {
+		t.Fatalf("text=%q err=%v", text, err)
+	}
+	// İşçi hiç çalışmadan (kuyruk dolu, duraklatılmış) bayrak veritabanına yazılmış olmalı.
+	if got, _ := s.AgentSession(ctx, "s1"); got.Tracked || got.UntrackedAt == nil {
+		t.Fatalf("takipten çıkarma kuyruğa bağlı kalmamalı: %+v", got)
+	}
+	if d := time.Since(begin); d > 3*time.Second {
+		t.Fatalf("istek %v sürdü", d)
+	}
+	// Yeniden takip de aynı şekilde eşzamanlı yazılır.
+	if _, err = m.IngestAgentEvent("claude", trackPrompt("s1", "/agentshell:track")); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.AgentSession(ctx, "s1"); !got.Tracked {
+		t.Fatalf("takip kuyruğa bağlı kalmamalı: %+v", got)
+	}
+}
+
+func TestUntrackSurvivesARestart(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	m := NewManager(st, events.New(), Config{DataDir: dir, StopGrace: time.Second, PollInterval: time.Hour, AgentGit: fakeAgentGit, agentPaused: true})
+	_, _ = m.IngestAgentEvent("claude", trackPrompt("rs", "/agentshell:track"))
+	m.resumeAgentWorker()
+	eventually(t, "satır oluştu", func() bool { g, err := st.AgentSession(ctx, "rs"); return err == nil && g.Tracked })
+	// İşçi çalışmıyormuş gibi: yeni bir yönetici, eski olay kuyrukta kalmışken çıkarma yazılır.
+	m.Close()
+	m = NewManager(st, events.New(), Config{DataDir: dir, StopGrace: time.Second, PollInterval: time.Hour, AgentGit: fakeAgentGit, agentPaused: true})
+	if _, err = m.IngestAgentEvent("claude", trackPrompt("rs", "/agentshell:untrack")); err != nil {
+		t.Fatal(err)
+	}
+	m.Close() // işçi hiç çalışmadı; bayrak yalnız eşzamanlı yazımla kalıcı olabilir
+
+	m = NewManager(st, events.New(), Config{DataDir: dir, StopGrace: time.Second, PollInterval: time.Hour, AgentGit: fakeAgentGit})
+	defer m.Close()
+	if stats := m.AgentStats(); stats.Tracked != 0 {
+		t.Fatalf("yeniden başlatma takipten çıkarılmış oturumu geri getirdi: %+v", stats)
+	}
+	_, _ = m.IngestAgentEvent("claude", toolHook("rs", "Read", map[string]any{"file_path": "/a/b"}, nil))
+	time.Sleep(400 * time.Millisecond)
+	if n := len(sessionEvents(t, st, "rs")); n != 0 {
+		t.Fatalf("takipten çıkarılmış oturumun olayı saklandı: %d", n)
+	}
+}
+
+func TestTrackFollowedQuicklyByUntrackDoesNotLeaveATrackedRow(t *testing.T) {
+	m, s, _ := agentGateManager(t, Config{agentPaused: true})
+	_, _ = m.IngestAgentEvent("claude", trackPrompt("race", "/agentshell:track"))
+	_, _ = m.IngestAgentEvent("claude", trackPrompt("race", "/agentshell:untrack"))
+	m.resumeAgentWorker()
+	time.Sleep(500 * time.Millisecond)
+	if g, err := s.AgentSession(context.Background(), "race"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("takip sonra bırakma: satır oluşmamalı ya da takipsiz olmalı: %+v %v", g, err)
+	}
+	if ids, _ := s.TrackedAgentSessionIDs(context.Background()); len(ids) != 0 {
+		t.Fatalf("takipte oturum kalmamalı: %v", ids)
+	}
+}
+
+func TestATrackCommandWaitsForQueueSpaceInsteadOfBeingDropped(t *testing.T) {
+	m, s, _ := agentGateManager(t, Config{agentPaused: true})
+	fillQueue(t, m)
+	done := make(chan struct{})
+	go func() {
+		_, _ = m.IngestAgentEvent("claude", trackPrompt("wait-1", "/agentshell:track"))
+		close(done)
+	}()
+	select {
+	case <-done:
+		t.Fatal("kuyruk doluyken izleme komutu beklemeden döndü")
+	case <-time.After(300 * time.Millisecond): // 20 ms'lik eski bekleme çoktan dolmuş olurdu
+	}
+	m.resumeAgentWorker() // işçi boşaltmaya başlar, komut kuyruğa girer
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("izleme komutu kuyruk boşalınca bile girmedi")
+	}
+	eventually(t, "satır oluştu", func() bool { g, err := s.AgentSession(context.Background(), "wait-1"); return err == nil && g.Tracked })
+	if m.AgentStats().Dropped != 0 {
+		t.Fatalf("izleme komutu düşürüldü: %+v", m.AgentStats())
+	}
+}
+
+func TestDuplicateToolEventsAreStoredOnce(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{})
+	call := toolHook("s1", "Read", map[string]any{"file_path": "/a/b"}, nil)
+	call.ToolUseID = "toolu_01ABC"
+	sub := toolHook("s1", "Read", map[string]any{"file_path": "/a/c"}, nil)
+	sub.ToolUseID, sub.AgentID, sub.AgentType = "toolu_01SUB", "a1", "Explore"
+	other := toolHook("s1", "Read", map[string]any{"file_path": "/a/d"}, nil)
+	other.ToolUseID = "toolu_01ABC" // aynı araç kimliği ama başka olay adı: ayrı olay
+	other.HookEventName = "PostToolUseFailure"
+	noID := toolHook("s1", "Read", map[string]any{"file_path": "/a/e"}, nil) // kimliksiz olaylar elenmez
+	for _, h := range []agents.HookInput{call, call, sub, sub, other, noID, noID} {
+		if _, err := m.IngestAgentEvent("claude", h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	eventually(t, "olaylar yazıldı", func() bool { return len(sessionEvents(t, s, "s1")) >= 5 })
+	time.Sleep(300 * time.Millisecond)
+	if n := len(sessionEvents(t, s, "s1")); n != 5 {
+		t.Fatalf("%d olay yazıldı, beklenen 5 (iki yinelenen elendi, kimliksizler korundu)", n)
+	}
+	if g, _ := s.AgentSession(context.Background(), "s1"); len(g.Subagents) != 1 || g.Subagents[0].ToolCount != 1 {
+		t.Fatalf("yinelenen olay alt ajan sayacını şişirdi: %+v", g.Subagents)
+	}
+	// Başka oturumda aynı araç kimliği ayrı sayılır.
+	again := call
+	again.SessionID = "s2"
+	_, _ = m.IngestAgentEvent("claude", again)
+	eventually(t, "ikinci oturumun olayı", func() bool { return len(sessionEvents(t, s, "s2")) == 1 })
+}
+
+func TestAgentGateCountsIgnoredEventsAndLetsTrackedOnesAndCommandsThrough(t *testing.T) {
+	m, _, _ := agentTestManager(t, Config{})
+	if !m.AgentGate("s1", "PostToolUse", "") {
+		t.Error("takipteki oturum geçmeli")
+	}
+	if !m.AgentGate("stranger", "UserPromptSubmit", "/agentshell:track") || !m.AgentGate("stranger", "UserPromptSubmit", " /agentshell:untrack bir şey") {
+		t.Error("izleme komutu takipsiz oturumdan da geçmeli")
+	}
+	if m.AgentGate("stranger", "PostToolUse", "/agentshell:track") || m.AgentGate("stranger", "UserPromptSubmit", "sıradan istem") {
+		t.Error("takipsiz oturumun diğer olayları geçmemeli (istem yalnız UserPromptSubmit'te komut sayılır)")
+	}
+	if stats := m.AgentStats(); stats.Ignored != 2 || stats.Received != 0 {
+		t.Fatalf("stats = %+v", stats)
+	}
+}
+
+func TestIngestSeparatesAgentShellsOwnBrowserTargetFromOtherLocalApps(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{AgentSelfAddr: "127.0.0.1:4242"})
+	nav := func(url string) agents.HookInput {
+		return toolHook("s1", "mcp__plugin_playwright_playwright__browser_navigate", map[string]any{"url": url}, nil)
+	}
+	_, _ = m.IngestAgentEvent("claude", nav("http://127.0.0.1:4242/api/agents"))
+	_, _ = m.IngestAgentEvent("claude", nav("http://localhost:6006/otel"))
+	eventually(t, "iki olay", func() bool { return len(sessionEvents(t, s, "s1")) == 2 })
+	count := map[string]int{}
+	for _, e := range sessionEvents(t, s, "s1") {
+		count[e.Kind]++
+	}
+	if count[domain.EventKindActivity] != 1 || count[domain.EventKindBrowserTest] != 1 {
+		t.Fatalf("türler = %v", count)
+	}
 }

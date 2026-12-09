@@ -251,7 +251,7 @@ describe('ClaudeCodeSettings', () => {
     fireEvent.click(screen.getByTestId('claude-code-install'))
     await screen.findByTestId('claude-code-actions')
     fireEvent.click(screen.getByTestId('claude-code-actions-confirm'))
-    await vi.waitFor(() => expect(api.installClaudeCodePlugin).toHaveBeenLastCalledWith(true))
+    await vi.waitFor(() => expect(api.installClaudeCodePlugin).toHaveBeenLastCalledWith(true, false))
     expect(await screen.findByTestId('claude-code-result')).toHaveTextContent('Tamamlandı')
   })
 
@@ -275,6 +275,37 @@ describe('ClaudeCodeSettings', () => {
       await vi.waitFor(() => expect(api.enableClaudeCodePlugin).toHaveBeenLastCalledWith(true))
       unmount()
     }
+  })
+
+  it('offers the repair checkbox in the install dialog and sends its state with the confirmation', async () => {
+    const api = apiWith({ repair: { enabled: false, recent: [] } })
+    render(<ClaudeCodeSettings api={api as never} />)
+    fireEvent.click(await screen.findByTestId('claude-code-install'))
+    const box = await screen.findByTestId('claude-code-actions-repair')
+    expect(box).not.toBeChecked()
+    fireEvent.click(box)
+    expect(box).toBeChecked()
+    fireEvent.click(screen.getByTestId('claude-code-actions-confirm'))
+    await vi.waitFor(() => expect(api.installClaudeCodePlugin).toHaveBeenLastCalledWith(true, true))
+  })
+
+  it('starts the install dialog checkbox from the current repair setting and omits it for uninstall and enable', async () => {
+    const api = apiWith({ plugin: { installed: true, installed_version: '0.0.3', enabled: 'true', outdated: true }, repair: { enabled: true, recent: [] } })
+    const { unmount } = render(<ClaudeCodeSettings api={api as never} />)
+    fireEvent.click(await screen.findByTestId('claude-code-install'))
+    expect(await screen.findByTestId('claude-code-actions-repair')).toBeChecked()
+    unmount()
+    const off = apiWith({ plugin: { installed: true, installed_version: '0.2.0', enabled: 'true' } })
+    render(<ClaudeCodeSettings api={off as never} />)
+    fireEvent.click(await screen.findByTestId('claude-code-uninstall'))
+    await screen.findByTestId('claude-code-actions')
+    expect(screen.queryByTestId('claude-code-actions-repair')).not.toBeInTheDocument()
+  })
+
+  it('reports an unreadable settings file and offers no enable button for it', async () => {
+    render(<ClaudeCodeSettings api={apiWith({ plugin: { installed: true, installed_version: '0.2.0', enabled: 'unreadable' } }) as never} />)
+    expect(await screen.findByTestId('claude-code-status')).toHaveTextContent('Ayar dosyası okunamıyor')
+    expect(screen.queryByTestId('claude-code-enable')).not.toBeInTheDocument()
   })
 
   it('uninstalls through the same confirmation', async () => {

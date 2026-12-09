@@ -61,7 +61,7 @@ export interface AgentShellApi {
   listAgents(includeEnded: boolean, projectID?: string): Promise<AgentSession[]>
   agentEvents(id: string, cursor?: string, limit?: number): Promise<AgentEventPage>
   claudeCodeIntegration(): Promise<ClaudeCodeIntegration>
-  installClaudeCodePlugin(confirm: boolean): Promise<ClaudeCodeActions>
+  installClaudeCodePlugin(confirm: boolean, repair?: boolean): Promise<ClaudeCodeActions>
   uninstallClaudeCodePlugin(confirm: boolean): Promise<ClaudeCodeActions>
   enableClaudeCodePlugin(confirm: boolean): Promise<ClaudeCodeActions>
   setClaudeCodeRepair(enabled: boolean): Promise<ClaudeRepairState>
@@ -190,7 +190,7 @@ export class HttpApi implements AgentShellApi {
     return { events: page?.events ?? [], next_cursor: page?.next_cursor ?? '' }
   }
   claudeCodeIntegration() { return request<ClaudeCodeIntegration>('/api/integrations/claude-code') }
-  installClaudeCodePlugin(confirm: boolean) { return request<ClaudeCodeActions>('/api/integrations/claude-code/install', { method: 'POST', body: JSON.stringify({ confirm }) }) }
+  installClaudeCodePlugin(confirm: boolean, repair?: boolean) { return request<ClaudeCodeActions>('/api/integrations/claude-code/install', { method: 'POST', body: JSON.stringify({ confirm, ...(repair === undefined ? {} : { repair }) }) }) }
   uninstallClaudeCodePlugin(confirm: boolean) { return request<ClaudeCodeActions>('/api/integrations/claude-code/uninstall', { method: 'POST', body: JSON.stringify({ confirm }) }) }
   enableClaudeCodePlugin(confirm: boolean) { return request<ClaudeCodeActions>('/api/integrations/claude-code/enable', { method: 'POST', body: JSON.stringify({ confirm }) }) }
   setClaudeCodeRepair(enabled: boolean) { return request<ClaudeRepairState>('/api/integrations/claude-code/repair', { method: 'PUT', body: JSON.stringify({ enabled }) }) }

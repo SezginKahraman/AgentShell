@@ -3,6 +3,7 @@ package agents
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/url"
 	"regexp"
 	"sort"
@@ -31,6 +32,7 @@ type toolCall struct {
 	response map[string]any // yanıttan çıkan JSON nesnesi, yoksa nil
 	failed   bool           // PostToolUseFailure
 	exitCode *int           // yanıtta bildirilen çıkış kodu
+	selfAddr string         // AgentShell'in kendi dinleme adresi (host:port), boş olabilir
 }
 
 type classifyRule struct {
@@ -41,8 +43,14 @@ type classifyRule struct {
 // Classify çağrıyı ilk eşleşen kurala göre sınıflandırır; hiçbiri uymazsa activity döner.
 // OK; PostToolUseFailure, sıfırdan farklı çıkış kodu ve başarısız Jenkins sonucunda false olur.
 // Özetler RedactSummary'den geçer; çağıran kütüphane secret'larını ayrıca maskeleyebilir.
-func Classify(h HookInput) Classification {
+func Classify(h HookInput) Classification { return ClassifyFor(h, "") }
+
+// ClassifyFor Classify gibidir; selfAddr AgentShell'in kendi dinleme adresidir (host:port). Tarayıcı çağrıları yalnız bu adrese
+// gidiyorsa (kendi paneli ve API'si) activity sayılır; yerel başka uygulamalara (ör. localhost:6006) yapılan çağrılar
+// gerçek tarayıcı testi olarak kalır. selfAddr boşsa hiçbir adres muaf tutulmaz.
+func ClassifyFor(h HookInput, selfAddr string) Classification {
 	c := newToolCall(h)
+	c.selfAddr = selfAddr
 	result := activityClassification(c)
 	for _, rule := range classifyRules {
 		if rule.match(c) {
@@ -495,21 +503,30 @@ func buildTestRun(c *toolCall) Classification {
 
 var screenshotPathPattern = regexp.MustCompile(`\S+\.(?:png|jpe?g)\b`)
 
-// localHosts tarayıcının AgentShell'in kendi paneline ya da yerel geliştirme sunucusuna gittiği adreslerdir.
+// localHosts AgentShell'in kendi adresini gösterebilen yerel ad ve adreslerdir.
 var localHosts = map[string]bool{"127.0.0.1": true, "localhost": true, "::1": true}
 
-// isLocalBrowserTarget çağrının url girdisi yerel bir adresi gösteriyorsa true döner; bu çağrılar test değil faaliyettir.
-func isLocalBrowserTarget(c *toolCall) bool {
+// isSelfBrowserTarget çağrının url girdisi AgentShell'in kendi adresini gösteriyorsa true döner: host yerel bir ad ve
+// port AgentShell'in portu olmalıdır. Bu çağrılar (kendi paneline bakmak) test değil faaliyettir.
+func isSelfBrowserTarget(c *toolCall) bool {
+	_, selfPort, err := net.SplitHostPort(c.selfAddr)
 	raw := str(c.input, "url")
-	if raw == "" {
+	if err != nil || raw == "" {
 		return false
 	}
-	u, err := url.Parse(raw)
-	return err == nil && localHosts[strings.ToLower(u.Hostname())]
+	u, parseErr := url.Parse(raw)
+	if parseErr != nil || !localHosts[strings.ToLower(u.Hostname())] {
+		return false
+	}
+	port := u.Port()
+	if port == "" {
+		port = map[string]string{"http": "80", "https": "443"}[u.Scheme]
+	}
+	return port == selfPort
 }
 
 func isBrowserTest(c *toolCall) bool {
-	if isLocalBrowserTarget(c) {
+	if isSelfBrowserTarget(c) {
 		return false
 	}
 	return strings.HasPrefix(c.name, "mcp__plugin_playwright_") || strings.HasPrefix(c.name, "mcp__claude-in-chrome__") ||

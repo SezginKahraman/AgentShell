@@ -582,12 +582,12 @@ export class DemoApi implements AgentShellApi {
       : ['claude plugin uninstall agentshell@agentshell-local --scope user', 'claude plugin marketplace remove agentshell-local']
   }
   // Demo yalnız bellekteki durumu değiştirir; hiçbir komut çalışmaz, hiçbir dosyaya yazılmaz.
-  async installClaudeCodePlugin(confirm: boolean): Promise<ClaudeCodeActions> {
-    if (confirm) this.claudePluginInstalled = true
+  async installClaudeCodePlugin(confirm: boolean, repair?: boolean): Promise<ClaudeCodeActions> {
+    if (confirm) { this.claudePluginInstalled = true; if (repair !== undefined) this.claudeRepair = repair }
     return confirm ? { ok: true, actions: this.pluginActions(true) } : { confirm_required: true, actions: this.pluginActions(true) }
   }
   async uninstallClaudeCodePlugin(confirm: boolean): Promise<ClaudeCodeActions> {
-    if (confirm) this.claudePluginInstalled = false
+    if (confirm) { this.claudePluginInstalled = false; this.claudeRepair = false } // kaldırma onarımı da kapatır
     return confirm ? { ok: true, actions: this.pluginActions(false) } : { confirm_required: true, actions: this.pluginActions(false) }
   }
   async enableClaudeCodePlugin(confirm: boolean): Promise<ClaudeCodeActions> {

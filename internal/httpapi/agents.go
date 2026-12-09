@@ -1,9 +1,11 @@
 package httpapi
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"hash/fnv"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -57,14 +59,35 @@ func (s *Server) agentEventsAPI(w http.ResponseWriter, r *http.Request, rest []s
 		method(w)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, agentEventMaxBody)
-	var h agents.HookInput
-	if err := json.NewDecoder(r.Body).Decode(&h); err != nil {
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, agentEventMaxBody))
+	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
 			writeError(w, http.StatusRequestEntityTooLarge, "request body is too large")
 			return
 		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	// İlk geçiş yalnız oturum kimliğini, olay adını ve istemi okur (araç alanları kopyalanmaz); takipte olmayan oturumların
+	// olayları kapıdan dönüp gövdesi hiç çözülmeden 204 alır. Çözülemeyen ya da eksik gövde tam çözümde 400 verir.
+	var peek struct {
+		SessionID     json.RawMessage `json:"session_id"`
+		HookEventName json.RawMessage `json:"hook_event_name"`
+		Prompt        json.RawMessage `json:"prompt"`
+	}
+	if json.NewDecoder(bytes.NewReader(raw)).Decode(&peek) == nil {
+		var sessionID, hookEvent, prompt string
+		_ = json.Unmarshal(peek.SessionID, &sessionID)
+		_ = json.Unmarshal(peek.HookEventName, &hookEvent)
+		_ = json.Unmarshal(peek.Prompt, &prompt)
+		if sessionID != "" && hookEvent != "" && !s.manager.AgentGate(sessionID, hookEvent, prompt) {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+	}
+	var h agents.HookInput
+	if err = json.NewDecoder(bytes.NewReader(raw)).Decode(&h); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -332,6 +355,8 @@ func (s *Server) integrationsAPI(w http.ResponseWriter, r *http.Request, rest []
 		}
 		var input struct {
 			Confirm bool `json:"confirm"`
+			// Repair yalnız kurulumda anlamlıdır: kurulum başarılı olursa onarım ayarı bu değere yazılır (verilmezse dokunulmaz).
+			Repair *bool `json:"repair"`
 		}
 		if !decodeOptional(w, r, &input) {
 			return
@@ -352,7 +377,17 @@ func (s *Server) integrationsAPI(w http.ResponseWriter, r *http.Request, rest []
 			writeError(w, http.StatusBadGateway, err.Error())
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "actions": actions})
+		// Kaldırma onarımı kapatır (yeniden kurulunca sessizce geri açılmasın); kurulumda onay penceresindeki seçim yazılır.
+		switch {
+		case rest[1] == "uninstall":
+			_ = s.store.SetClaudePluginRepair(r.Context(), false)
+		case rest[1] == "install" && input.Repair != nil:
+			if err := s.store.SetClaudePluginRepair(r.Context(), *input.Repair); err != nil {
+				fail(w, err)
+				return
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "actions": actions, "repair": s.repairState(r)})
 	case rest[1] == "repair":
 		if r.Method != http.MethodPut {
 			method(w)

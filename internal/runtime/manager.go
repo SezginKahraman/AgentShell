@@ -50,6 +50,8 @@ type Config struct {
 	// DockerSocket ve DockerBinary testler içindir: doluysa Docker soketi keşfedilmez / docker ikilisi aranmaz.
 	DockerSocket string
 	DockerBinary string
+	// AgentSelfAddr AgentShell'in kendi dinleme adresidir (host:port); kendi paneline giden tarayıcı çağrıları faaliyet sayılır.
+	AgentSelfAddr string
 	// AgentGit testler için git çağrısını değiştirir; boşsa gerçek git çalışır.
 	AgentGit func(dir string, args ...string) (string, error)
 	// DiskLowBytes altında panel uyarır, DiskCriticalBytes altında yeni Run başlatılmaz.

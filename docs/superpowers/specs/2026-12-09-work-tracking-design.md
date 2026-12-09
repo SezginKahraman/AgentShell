@@ -37,7 +37,7 @@ MARKETPLACE   Apps · MCP servers
 - Editing notes. The markdown notes in `~/notes/takip` stay the place for decisions; AgentShell only links to them and shows their open sections read-only.
 - The Home page redesign, the Runs page merge and the sidebar regrouping. They are a separate, small UI change after this one.
 - Marketplace (Apps, MCP servers).
-- Reading conversation content. Only title lines of the transcript are read.
+- Reading conversation content. From the transcript tail only the title lines and the `model` field of assistant lines are read; message text is discarded unread.
 
 ## Anti-goals
 
@@ -99,7 +99,7 @@ New tables. All timestamps UTC.
 - `transcript_path` (kept only to re-read titles)
 - `tracked` (bool), `tracked_at`, `untracked_at`
 
-A row is created only when the user tracks the conversation. Sessions recorded before opt-in existed stay as they are, marked tracked.
+A row is created only when the user tracks the conversation. Sessions recorded before opt-in existed are migrated once to untracked, with their history kept (user decision, 2026-12-09).
 
 State machine:
 
@@ -270,7 +270,7 @@ AgentShell embeds a plugin and writes it, as a local marketplace, to `~/.agentsh
 
 **Uninstall**: `claude plugin uninstall agentshell@agentshell-local` and `claude plugin marketplace remove agentshell-local`, and repair turns off. **Port change**: the plugin folder is rewritten with a higher version and Settings offers `claude plugin update`.
 
-**Status** in Settings: CLI found (and version), plugin installed, enabled, outdated, repair on, last repair, events received in the last hour, conversations tracked. When the `claude` CLI is not on PATH, Settings says so and offers nothing else. Agents can read the status over MCP but cannot install, uninstall or change repair.
+**Status** in Settings: CLI found (and version), plugin installed, enabled, outdated, repair on, last repair, events received in the last hour, conversations tracked. When the `claude` CLI is not on PATH, Settings says so and offers nothing else. Agents cannot install, uninstall, enable or change repair; there is no MCP tool for the plugin.
 
 ## Errors
 

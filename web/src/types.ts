@@ -349,7 +349,7 @@ export interface ClaudePluginStatus {
   cli_version?: string
   installed: boolean
   installed_version?: string
-  enabled: 'missing' | 'true' | 'false'
+  enabled: 'missing' | 'true' | 'false' | 'unreadable'
   outdated: boolean
   old_hooks: boolean
 }

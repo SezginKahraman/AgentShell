@@ -261,30 +261,40 @@ func TestTestRunnersMatchOnlyAtTheStartOfACommand(t *testing.T) {
 	}
 }
 
-func TestBrowserCallsToLocalAddressesAreActivity(t *testing.T) {
+func TestBrowserCallsToAgentShellItselfAreActivityButOtherLocalAppsAreTests(t *testing.T) {
+	const self = "127.0.0.1:4242"
+	nav := "mcp__plugin_playwright_playwright__browser_navigate"
 	cases := []struct {
 		tool string
 		url  string
 		kind string
 	}{
-		{"mcp__plugin_playwright_playwright__browser_navigate", "http://127.0.0.1:4242/api/agents", "activity"},
-		{"mcp__plugin_playwright_playwright__browser_navigate", "http://localhost:3000/", "activity"},
-		{"mcp__plugin_playwright_playwright__browser_navigate", "http://LOCALHOST/x", "activity"},
-		{"mcp__plugin_playwright_playwright__browser_navigate", "http://[::1]:8080/", "activity"},
-		{"mcp__claude-in-chrome__navigate", "http://127.0.0.1:5173", "activity"},
-		{"mcp__plugin_chrome-devtools-mcp_chrome-devtools__navigate_page", "http://localhost:4173/#/x", "activity"},
-		{"mcp__plugin_playwright_playwright__browser_navigate", "https://stage.example.com/otel", "browser_test"},
-		{"mcp__plugin_playwright_playwright__browser_navigate", "https://localhost.example.com/", "browser_test"},
-		{"mcp__plugin_playwright_playwright__browser_navigate", "https://notlocalhost/", "browser_test"},
+		{nav, "http://127.0.0.1:4242/api/agents", "activity"},
+		{nav, "http://localhost:4242/", "activity"},
+		{nav, "http://LOCALHOST:4242/x", "activity"},
+		{nav, "http://[::1]:4242/", "activity"},
+		{"mcp__claude-in-chrome__navigate", "http://127.0.0.1:4242", "activity"},
+		{"mcp__plugin_chrome-devtools-mcp_chrome-devtools__navigate_page", "http://localhost:4242/#/x", "activity"},
+		// AgentShell'in kendi adresi dışındaki yerel uygulamalar (ör. otel arayüzü) gerçek tarayıcı testidir.
+		{nav, "http://localhost:6006/otel", "browser_test"},
+		{nav, "http://127.0.0.1:4173/", "browser_test"},
+		{nav, "http://localhost/", "browser_test"},
+		{nav, "https://stage.example.com/otel", "browser_test"},
+		{nav, "https://localhost.example.com:4242/", "browser_test"},
+		{nav, "https://notlocalhost/", "browser_test"},
 	}
 	for _, c := range cases {
-		got := Classify(call(t, c.tool, map[string]any{"url": c.url}, nil))
+		got := ClassifyFor(call(t, c.tool, map[string]any{"url": c.url}, nil), self)
 		if got.Kind != c.kind {
 			t.Errorf("%s %s: kind %q, want %q", c.tool, c.url, got.Kind, c.kind)
 		}
 	}
+	// Kendi adresi bilinmiyorsa hiçbir yerel adres muaf tutulmaz.
+	if got := Classify(call(t, nav, map[string]any{"url": "http://127.0.0.1:4242/api/agents"}, nil)); got.Kind != "browser_test" {
+		t.Errorf("adres bilinmeden muafiyet: %q", got.Kind)
+	}
 	// URL taşımayan tarayıcı çağrıları (tıklama, anlık görüntü) tarayıcı testi olarak kalır.
-	if got := Classify(call(t, "mcp__plugin_playwright_playwright__browser_click", map[string]any{"ref": "e5"}, nil)); got.Kind != "browser_test" {
+	if got := ClassifyFor(call(t, "mcp__plugin_playwright_playwright__browser_click", map[string]any{"ref": "e5"}, nil), self); got.Kind != "browser_test" {
 		t.Errorf("URL'siz çağrı: %q", got.Kind)
 	}
 }

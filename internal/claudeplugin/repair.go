@@ -12,6 +12,7 @@ const (
 	defaultRepairDebounce = 2 * time.Second
 	defaultRepairMinGap   = time.Minute
 	maxRepairResults      = 20
+	maxRepairsPerHour     = 5
 )
 
 // RepairResult tek bir onarım denemesinin sonucudur.
@@ -37,6 +38,8 @@ type Repair struct {
 	dirtyAt    time.Time
 	pending    bool
 	lastRepair time.Time
+	busy       bool
+	attempts   []time.Time
 	results    []RepairResult
 }
 
@@ -81,47 +84,74 @@ func (r *Repair) fileSignature() string {
 }
 
 // Tick tek bir yoklama adımıdır (testler zamanı kendisi verir). İlk yoklama temel değişim zamanını kaydeder ve bir değerlendirme planlar.
-// Değişiklik görülünce sessizlik süresi (Debounce) beklenir; sonra onarım gerekiyorsa ve son onarımdan en az MinGap
-// geçmişse Enable çalışır, geçmediyse onarım beklemeye alınır ve sonraki adımlarda yeniden denenir.
+// Değişiklik görülünce sessizlik süresi (Debounce) beklenir; sonra onarım gerekiyorsa ve son onarımdan en az MinGap geçmiş,
+// son bir saatte de en çok 5 onarım yapılmışsa Enable çalışır; olmadıysa onarım beklemeye alınır ve sonraki adımlarda yeniden denenir.
+// Karar kilit altında verilir, Enable (dakikalarca sürebilir) kilidin dışında çalışır ve sonuç yeniden kilit altında yazılır.
 func (r *Repair) Tick(ctx context.Context, now time.Time) {
+	if !r.decide(ctx, now) {
+		return
+	}
+	result := RepairResult{At: now, OK: true, Message: "Eklenti yeniden etkinleştirildi"}
+	if err := r.Service.Enable(ctx); err != nil {
+		result.OK, result.Message = false, "Eklenti etkinleştirilemedi: "+err.Error()
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.busy = false
+	r.results = append(r.results, result)
+	if len(r.results) > maxRepairResults {
+		r.results = r.results[len(r.results)-maxRepairResults:]
+	}
+}
+
+// decide yoklama durumunu günceller ve şimdi Enable çalıştırılması gerekiyorsa true döner (busy işaretlenir).
+func (r *Repair) decide(ctx context.Context, now time.Time) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.busy {
+		return false
+	}
 	signature := r.fileSignature()
 	if !r.started {
 		// İlk yoklama temel değişim zamanını kaydeder ve değerlendirmeyi de başlatır: AgentShell kapalıyken
 		// settings.json yeniden yazıldıysa sessizlik süresinden sonra onarım gerekip gerekmediğine bakılır.
 		r.started, r.signature, r.dirtyAt = true, signature, now
-		return
+		return false
 	}
 	if signature != r.signature {
 		r.signature = signature
 		r.dirtyAt = now
 	}
 	if r.dirtyAt.IsZero() && !r.pending {
-		return
+		return false
 	}
 	if !r.dirtyAt.IsZero() && now.Sub(r.dirtyAt) < r.debounce() {
-		return
+		return false
 	}
 	r.dirtyAt = time.Time{}
 	if !r.needsRepair(ctx) {
 		r.pending = false
-		return
+		return false
 	}
 	if !r.lastRepair.IsZero() && now.Sub(r.lastRepair) < r.minGap() {
 		r.pending = true
-		return
+		return false
 	}
-	r.pending = false
-	r.lastRepair = now
-	result := RepairResult{At: now, OK: true, Message: "Eklenti yeniden etkinleştirildi"}
-	if err := r.Service.Enable(ctx); err != nil {
-		result.OK, result.Message = false, "Eklenti etkinleştirilemedi: "+err.Error()
+	// Saatte en çok maxRepairsPerHour onarım: ayar dosyası sürekli bozuluyorsa (ya da çökme döngüsünde) komut yağmuru olmasın.
+	recent := r.attempts[:0]
+	for _, at := range r.attempts {
+		if now.Sub(at) < time.Hour {
+			recent = append(recent, at)
+		}
 	}
-	r.results = append(r.results, result)
-	if len(r.results) > maxRepairResults {
-		r.results = r.results[len(r.results)-maxRepairResults:]
+	r.attempts = recent
+	if len(r.attempts) >= maxRepairsPerHour {
+		r.pending = true
+		return false
 	}
+	r.attempts = append(r.attempts, now)
+	r.pending, r.busy, r.lastRepair = false, true, now
+	return true
 }
 
 // needsRepair onarım açıkken, eklenti kuruluysa ve enabledPlugins girdisi hiç yoksa true döner.
@@ -129,9 +159,12 @@ func (r *Repair) needsRepair(ctx context.Context) bool {
 	if r.Enabled == nil || !r.Enabled() {
 		return false
 	}
-	// Yoklama kabuk açmasın diye yalnız dosyalar okunur (Status'taki gibi CLI sorgulanmaz).
+	// Yoklama kabuk açmasın diye yalnız dosyalar okunur (Status'taki gibi CLI sorgulanmaz). Onarım yalnız dosya geçerli bir
+	// JSON nesnesi olarak çözülüyor ve girdi hiç yoksa yapılır: eksik, boş, kesik ya da beklenmeyen değerli dosyaya dokunulmaz,
+	// çünkü başka bir yazar dosyayı o anda yazıyor olabilir.
 	_, installed := readInstalledVersion(r.Service.installedPath())
-	return installed && readEnabled(r.Service.settingsPath()) == EnabledMissing
+	state, parsed := readEnabled(r.Service.settingsPath())
+	return installed && parsed && state == EnabledMissing
 }
 
 // Results son onarım sonuçlarını en yeni başta olmak üzere döner (en çok 20).

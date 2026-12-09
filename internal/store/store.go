@@ -125,7 +125,7 @@ CREATE TABLE IF NOT EXISTS agent_sessions (
  cwd TEXT NOT NULL DEFAULT '', repo_root TEXT NOT NULL DEFAULT '', branch TEXT NOT NULL DEFAULT '', worktree INTEGER NOT NULL DEFAULT 0,
  model TEXT NOT NULL DEFAULT '', state TEXT NOT NULL DEFAULT '', state_since TEXT NOT NULL DEFAULT '', started_at TEXT NOT NULL DEFAULT '',
  last_event_at TEXT NOT NULL DEFAULT '', ended_at TEXT, end_reason TEXT NOT NULL DEFAULT '', transcript_path TEXT NOT NULL DEFAULT '',
- work_item TEXT NOT NULL DEFAULT '', tracked INTEGER NOT NULL DEFAULT 1, tracked_at TEXT, untracked_at TEXT
+ work_item TEXT NOT NULL DEFAULT '', tracked INTEGER NOT NULL DEFAULT 0, tracked_at TEXT, untracked_at TEXT
 );
 CREATE TABLE IF NOT EXISTS agent_session_repos (
  session_id TEXT NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE, repo_root TEXT NOT NULL, branch TEXT NOT NULL DEFAULT '',
@@ -154,7 +154,8 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 		"http_collections":    {"project_id TEXT NOT NULL DEFAULT ''", "folder_id TEXT NOT NULL DEFAULT ''"},
 		"http_folders":        {"parent_id TEXT NOT NULL DEFAULT ''"},
 		"environment_library": {"secret_keys TEXT NOT NULL DEFAULT '[]'"},
-		// Takip öncesi satırlar DEFAULT 1 ile takipte kalır.
+		// Eski veritabanlarına eklenen sütun SQLite kuralı gereği DEFAULT 1 alır; takip öncesi satırları aşağıdaki tek seferlik
+		// geçiş takipten çıkarır. Yeni satırların takip durumunu çalışma zamanı açıkça yazar (SetAgentTracking).
 		"agent_sessions": {"tracked INTEGER NOT NULL DEFAULT 1", "tracked_at TEXT", "untracked_at TEXT"},
 	}
 	for table, defs := range columns {
@@ -183,10 +184,41 @@ INSERT OR IGNORE INTO environment_library(id, names, keys, value_json) VALUES('w
 	if err != nil {
 		return err
 	}
+	if err = s.migrateLegacyAgentTracking(); err != nil {
+		return err
+	}
 	if err = s.backfillHTTPCollectionProjects(); err != nil {
 		return err
 	}
 	return s.ensureSeededEnvironmentNames()
+}
+
+const legacyAgentTrackingKey = "agent_tracking_migrated"
+
+// migrateLegacyAgentTracking takip kapısından önce kaydedilmiş oturumları (tracked_at boş) bir kez takipten çıkarır:
+// kimse onları /agentshell:track ile seçmedi. Geçmişleri silinmez, yalnız listeden gizlenir ve tek tıkla yeniden takibe alınabilir.
+// Geçiş settings tablosundaki bir işaretle korunur; sonraki açılışlar satırlara bir daha dokunmaz.
+func (s *Store) migrateLegacyAgentTracking() error {
+	var done string
+	err := s.db.QueryRow(`SELECT value FROM settings WHERE key=?`, legacyAgentTrackingKey).Scan(&done)
+	if err == nil {
+		return nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec(`UPDATE agent_sessions SET tracked=0, untracked_at=? WHERE tracked_at IS NULL AND tracked=1`, agentTS(time.Now())); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(`INSERT INTO settings(key,value) VALUES(?,?)`, legacyAgentTrackingKey, "1"); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) backfillHTTPCollectionProjects() error {

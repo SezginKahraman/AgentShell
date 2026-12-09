@@ -98,7 +98,7 @@ func TestWritePluginContent(t *testing.T) {
 			t.Fatal(err)
 		}
 		text := string(raw)
-		if !strings.HasPrefix(text, "---\ndescription: ") || !strings.Contains(text, word) {
+		if !strings.HasPrefix(text, "---\ndescription: ") || !strings.Contains(text, word) || !strings.Contains(strings.SplitN(text, "\n---\n", 2)[0], "\ndisable-model-invocation: true") {
 			t.Errorf("%s başlığı: %q", name, text)
 		}
 		for _, want := range []string{`"AgentShell:"`, "tek satırda", "ulaşılamadı", "hiçbir araç çağırma"} {
@@ -255,9 +255,18 @@ func TestStatusEnabledStatesAndOldHooks(t *testing.T) {
 	if st.Enabled != EnabledMissing || !st.OldHooks {
 		t.Fatalf("eski kancalar işaretlenmeli: %+v", st)
 	}
-	writeClaudeFile(t, home, "settings.json", "{bozuk")
-	if st = svc.Status(context.Background()); st.Enabled != EnabledMissing || st.OldHooks {
-		t.Fatalf("bozuk ayar dosyası: %+v", st)
+	for _, broken := range []string{"{bozuk", "", "   \n", "[1,2]", "null", `{"enabledPlugins": 5}`, `{"enabledPlugins": {"agentshell@agentshell-local": {}}}`, `{"enabledPlugins": {"agentshell@agentshell-local": "true"}}`} {
+		writeClaudeFile(t, home, "settings.json", broken)
+		if st = svc.Status(context.Background()); st.Enabled != EnabledUnreadable || st.OldHooks {
+			t.Fatalf("%q okunamayan durum olmalı: %+v", broken, st)
+		}
+	}
+	// Geçerli nesnede girdi ya da enabledPlugins hiç yoksa "yok" sayılır.
+	for _, valid := range []string{`{}`, `{"theme": "dark"}`, `{"enabledPlugins": {}}`} {
+		writeClaudeFile(t, home, "settings.json", valid)
+		if st = svc.Status(context.Background()); st.Enabled != EnabledMissing {
+			t.Fatalf("%q girdi yok olmalı: %+v", valid, st)
+		}
 	}
 }
 
@@ -357,5 +366,40 @@ func TestInstallIsIdempotentWhenAlreadyRegistered(t *testing.T) {
 	writeClaudeFile(t, home, "plugins/known_marketplaces.json", "{bozuk")
 	if got := svc.InstallSteps()[0]; got[2] != "add" {
 		t.Fatalf("bozuk dosya: %v", got)
+	}
+}
+
+func TestStatusProbeIsCachedForAMinuteAndResetAfterLifecycleCommands(t *testing.T) {
+	svc, _, _ := newService(t)
+	probes := 0
+	svc.Probe = func(context.Context) (string, bool) { probes++; return "2.1.227", true }
+	now := epoch
+	svc.now = func() time.Time { return now }
+	ctx := context.Background()
+	svc.Status(ctx)
+	svc.Status(ctx)
+	now = now.Add(59 * time.Second)
+	svc.Status(ctx)
+	if probes != 1 {
+		t.Fatalf("1 dakika içinde %d yoklama", probes)
+	}
+	now = now.Add(2 * time.Second)
+	svc.Status(ctx)
+	if probes != 2 {
+		t.Fatalf("1 dakika sonra yeniden yoklanmalı: %d", probes)
+	}
+	for name, run := range map[string]func(context.Context) error{"install": svc.Install, "uninstall": svc.Uninstall, "enable": svc.Enable, "update": svc.Update} {
+		before := probes
+		svc.Status(ctx) // önbellekten
+		if probes != before {
+			t.Fatalf("%s öncesi yoklama: %d", name, probes)
+		}
+		if err := run(ctx); err != nil {
+			t.Fatal(err)
+		}
+		svc.Status(ctx)
+		if probes != before+1 {
+			t.Fatalf("%s sonrası önbellek geçersiz kılınmalı: %d -> %d", name, before, probes)
+		}
 	}
 }
