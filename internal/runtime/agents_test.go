@@ -1840,3 +1840,36 @@ func TestLinkWorkItemFromPostToolUseIgnoresUntrackedConversations(t *testing.T) 
 		t.Error("takipsiz konuşma satır oluşturmamalı")
 	}
 }
+
+// TestRetrackLinksTitleKeyAtOnce: takipten çıkıp yeniden takibe alınan konuşma, başlığındaki anahtara hiçbir araç çağrısını beklemeden bağlanır.
+func TestRetrackLinksTitleKeyAtOnce(t *testing.T) {
+	m, s, _ := agentGateManager(t, Config{})
+	ctx := context.Background()
+	now := time.Now().UTC()
+	// Satır var, başlığında anahtar var, takipsiz ve bağsız (canlıda görülen durum).
+	if err := s.UpsertAgentSession(ctx, &domain.AgentSession{ID: "rt", Client: "claude-code", Title: "HOT-38017 x", TitleSource: "custom", State: domain.AgentYourTurn, StartedAt: now.Add(-time.Hour), StateSince: now, LastEventAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetAgentTracking(ctx, "rt", false, now); err != nil {
+		t.Fatal(err)
+	}
+	if sessionWorkItem(s, "rt") != "" {
+		t.Fatal("başlangıçta bağ olmamalı")
+	}
+	_, _ = m.IngestAgentEvent("claude", trackPrompt("rt", "/agentshell:track"))
+	eventually(t, "başlık anahtarı bağlandı", func() bool { return sessionWorkItem(s, "rt") == "HOT-38017" })
+	link, ok := currentLink(t, s, "rt")
+	if !ok || link.Key != "HOT-38017" || link.Source != domain.LinkSourceTitle {
+		t.Fatalf("link = %+v ok=%v", link, ok)
+	}
+	if g, _ := s.AgentSession(ctx, "rt"); !g.Tracked {
+		t.Fatal("takipte olmalı")
+	}
+	// Çıkıp yeniden takibe alınca (bağ zaten varken) bağ değişmez.
+	_, _ = m.IngestAgentEvent("claude", trackPrompt("rt", "/agentshell:untrack"))
+	_, _ = m.IngestAgentEvent("claude", trackPrompt("rt", "/agentshell:track"))
+	time.Sleep(300 * time.Millisecond)
+	if link2, _ := currentLink(t, s, "rt"); link2.ID != link.ID {
+		t.Fatalf("aynı bağ sürmeli: %+v != %+v", link2, link)
+	}
+}

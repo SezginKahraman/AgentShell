@@ -155,6 +155,14 @@ CREATE TABLE IF NOT EXISTS work_item_transitions (
  id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL, at TEXT NOT NULL, from_status TEXT NOT NULL DEFAULT '',
  to_status TEXT NOT NULL DEFAULT '', actor TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT 'observed'
 );
+CREATE TABLE IF NOT EXISTS work_item_refs (
+ key TEXT NOT NULL, url TEXT NOT NULL, label TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT 'other', note TEXT NOT NULL DEFAULT '',
+ added_at TEXT NOT NULL DEFAULT '', session_id TEXT NOT NULL DEFAULT '', PRIMARY KEY(key, url)
+);
+CREATE TABLE IF NOT EXISTS work_item_updates (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL, at TEXT NOT NULL, session_id TEXT NOT NULL DEFAULT '', source TEXT NOT NULL,
+ changes TEXT NOT NULL DEFAULT '[]', summary TEXT NOT NULL DEFAULT ''
+);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);`)
 	if err != nil {
 		return err
@@ -170,6 +178,8 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 		"http_folders":        {"parent_id TEXT NOT NULL DEFAULT ''"},
 		"environment_library": {"secret_keys TEXT NOT NULL DEFAULT '[]'"},
 		"agent_session_repos": {"wrote_at TEXT"},
+		// Madde kaydı (Phase 2b): konuşmaların ve kullanıcının yazdığı alanlar.
+		"work_items": {"status_note TEXT NOT NULL DEFAULT ''", "next_step TEXT NOT NULL DEFAULT ''", "blocked_by TEXT NOT NULL DEFAULT ''", "open_points TEXT NOT NULL DEFAULT ''", "details TEXT NOT NULL DEFAULT ''"},
 		// Eski veritabanlarına eklenen sütun SQLite kuralı gereği DEFAULT 1 alır; takip öncesi satırları aşağıdaki tek seferlik
 		// geçiş takipten çıkarır. Yeni satırların takip durumunu çalışma zamanı açıkça yazar (SetAgentTracking).
 		"agent_sessions": {"tracked INTEGER NOT NULL DEFAULT 1", "tracked_at TEXT", "untracked_at TEXT"},
@@ -199,6 +209,7 @@ CREATE INDEX IF NOT EXISTS agent_sessions_last_event_idx ON agent_sessions(last_
 CREATE UNIQUE INDEX IF NOT EXISTS work_item_links_open_idx ON work_item_links(session_id) WHERE to_at IS NULL;
 CREATE INDEX IF NOT EXISTS work_item_links_key_idx ON work_item_links(key, from_at);
 CREATE INDEX IF NOT EXISTS work_item_transitions_key_idx ON work_item_transitions(key, at);
+CREATE INDEX IF NOT EXISTS work_item_updates_key_idx ON work_item_updates(key, at);
 INSERT OR IGNORE INTO environment_library(id, names, keys, value_json) VALUES('workspace', '["local","prod","stage","test"]', '[]', '{}');`)
 	if err != nil {
 		return err

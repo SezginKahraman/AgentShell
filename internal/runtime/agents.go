@@ -80,6 +80,8 @@ type agentItem struct {
 	client string
 	h      agents.HookInput
 	at     time.Time
+	// track /agentshell:track komutunun olayıdır: işçi, satır zaten varsa bağı hemen yeniden hesaplar.
+	track bool
 }
 
 // agentIngest hook olaylarını kuyruğa alıp tek bir işçide sırayla işler. Hook yanıtı hiç bloklanmaz:
@@ -223,7 +225,7 @@ func (m *Manager) IngestAgentEvent(client string, h agents.HookInput) (string, e
 		h.ToolInput = nil
 	}
 	a.received.Add(1)
-	item := agentItem{client: client, h: h, at: time.Now()}
+	item := agentItem{client: client, h: h, at: time.Now(), track: action == "track"}
 	select {
 	case a.queue <- item:
 		return reply, nil
@@ -532,7 +534,8 @@ func (a *agentIngest) process(it agentItem) {
 	if cls.Kind == domain.EventKindCommit {
 		a.rememberCommit(session.ID, cls)
 	}
-	if isNew || session.Title != titleBefore || isToolEvent(h) {
+	// Takip komutu mevcut satırda da hemen yeniden hesaplanır (başlıktaki anahtar önce); bayrak IngestAgentEvent'te zaten yazıldığı için işçi takipli görür.
+	if isNew || it.track || session.Title != titleBefore || isToolEvent(h) {
 		a.recompute(ctx, &session, at)
 	}
 	if !isToolEvent(h) {

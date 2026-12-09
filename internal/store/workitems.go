@@ -15,6 +15,9 @@ import (
 	"github.com/agentshell/agentshell/internal/domain"
 )
 
+// workItemReadCols okumalarda kullanılır: yazılan sütunlara madde kaydı alanları eklenir (onları yalnız ApplyWorkItemRecord yazar).
+const workItemReadCols = workItemCols + `,status_note,next_step,blocked_by,open_points,details`
+
 const workItemCols = `key,title,title_source,status,status_category,issue_type,parent_key,priority,blocked,blocked_reason,hidden,in_notes,note_name,source,status_changed_at,updated_at`
 
 func scanWorkItem(row scanner) (domain.WorkItem, error) {
@@ -22,7 +25,7 @@ func scanWorkItem(row scanner) (domain.WorkItem, error) {
 	var blocked, hidden, inNotes int
 	var changed, updated string
 	err := row.Scan(&v.Key, &v.Title, &v.TitleSource, &v.Status, &v.StatusCategory, &v.IssueType, &v.ParentKey, &v.Priority, &blocked, &v.BlockedReason,
-		&hidden, &inNotes, &v.NoteName, &v.Source, &changed, &updated)
+		&hidden, &inNotes, &v.NoteName, &v.Source, &changed, &updated, &v.StatusNote, &v.NextStep, &v.BlockedBy, &v.OpenPoints, &v.Details)
 	if errors.Is(err, sql.ErrNoRows) {
 		return v, ErrNotFound
 	}
@@ -60,7 +63,7 @@ func (s *Store) EnsureWorkItem(ctx context.Context, key, source string) error {
 
 // WorkItem tek bir maddeyi döner.
 func (s *Store) WorkItem(ctx context.Context, key string) (domain.WorkItem, error) {
-	return scanWorkItem(s.db.QueryRowContext(ctx, `SELECT `+workItemCols+` FROM work_items WHERE key=?`, key))
+	return scanWorkItem(s.db.QueryRowContext(ctx, `SELECT `+workItemReadCols+` FROM work_items WHERE key=?`, key))
 }
 
 // WorkItemFilter madde listesini daraltır: Keys doluysa yalnız o anahtarlar, IncludeHidden kapalıysa gizlenmiş maddeler gelmez.
@@ -71,7 +74,7 @@ type WorkItemFilter struct {
 
 // WorkItems maddeleri anahtara göre sıralı döner.
 func (s *Store) WorkItems(ctx context.Context, f WorkItemFilter) ([]domain.WorkItem, error) {
-	query := `SELECT ` + workItemCols + ` FROM work_items WHERE 1=1`
+	query := `SELECT ` + workItemReadCols + ` FROM work_items WHERE 1=1`
 	var args []any
 	if !f.IncludeHidden {
 		query += ` AND hidden=0`
