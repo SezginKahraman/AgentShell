@@ -50,6 +50,8 @@ type Config struct {
 	// DockerSocket ve DockerBinary testler içindir: doluysa Docker soketi keşfedilmez / docker ikilisi aranmaz.
 	DockerSocket string
 	DockerBinary string
+	// AgentGit testler için git çağrısını değiştirir; boşsa gerçek git çalışır.
+	AgentGit func(dir string, args ...string) (string, error)
 	// DiskLowBytes altında panel uyarır, DiskCriticalBytes altında yeni Run başlatılmaz.
 	// Sıfır değer varsayılanı (10 GiB / 3 GiB) kullanır.
 	DiskLowBytes      uint64
@@ -61,6 +63,7 @@ type Config struct {
 	dockerTick      time.Duration
 	freeSpace       func(path string) (free, total uint64, err error)
 	persistEvery    time.Duration
+	agentPaused     bool
 }
 
 // observationPersistEvery CPU ve bellek değişimlerinin en geç bu aralıkla diske yazılmasını sağlar.
@@ -92,6 +95,7 @@ type Manager struct {
 	ctx               context.Context
 	cancel            context.CancelFunc
 	closeOnce         sync.Once
+	agent             *agentIngest
 }
 
 func NewManager(s *store.Store, b *events.Bus, cfg Config) *Manager {
@@ -115,9 +119,11 @@ func NewManager(s *store.Store, b *events.Bus, cfg Config) *Manager {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	m := &Manager{store: s, bus: b, cfg: cfg, cmds: map[string]*exec.Cmd{}, stopping: map[string]bool{}, forceKilled: map[string]bool{}, observed: map[string]persistedObservation{}, ctx: ctx, cancel: cancel}
+	m.agent = newAgentIngest(m)
 	m.checkDisk()
 	m.reconcile()
 	go m.poll()
+	go m.agent.run()
 	if !cfg.dockerNoWatcher {
 		m.docker.watchStopped = make(chan struct{})
 		go m.watchDocker()
@@ -154,6 +160,7 @@ func (m *Manager) Close() {
 			time.Sleep(25 * time.Millisecond)
 		}
 		m.cancel()
+		m.agent.wait()
 		if m.docker.watchStopped != nil {
 			select {
 			case <-m.docker.watchStopped:

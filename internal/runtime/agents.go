@@ -1,0 +1,458 @@
+package runtime
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/agentshell/agentshell/internal/agents"
+	"github.com/agentshell/agentshell/internal/domain"
+	"github.com/agentshell/agentshell/internal/events"
+	"github.com/agentshell/agentshell/internal/store"
+)
+
+const (
+	agentQueueSize     = 2048
+	agentBlockWait     = 20 * time.Millisecond
+	agentFlushEvery    = 200 * time.Millisecond
+	agentFlushBatch    = 100
+	agentTitleEvery    = 10 * time.Minute
+	agentPruneEvery    = time.Hour
+	agentSecretsEvery  = time.Minute
+	agentGitTTL        = 60 * time.Second
+	agentCloseWait     = 3 * time.Second
+	minAgentSecretSize = 4
+	// agentMaxPayload tool_input ve tool_response için kuyrukta tutulan en büyük gövdedir.
+	agentMaxPayload = 1 << 20
+)
+
+var agentRunIDPattern = regexp.MustCompile(`run_[0-9a-f]{20}`)
+
+// AgentStats hook alımının sayaçlarıdır (Ayarlar paneli okur).
+type AgentStats struct {
+	Received    int64     `json:"received"`
+	Dropped     int64     `json:"dropped"`
+	LastEventAt time.Time `json:"last_event_at"`
+}
+
+type agentItem struct {
+	client string
+	h      agents.HookInput
+	at     time.Time
+}
+
+// agentIngest hook olaylarını kuyruğa alıp tek bir işçide sırayla işler. Hook yanıtı hiç bloklanmaz:
+// işçi yavaşlarsa kuyruk dolar ve olaylar sayılarak düşürülür.
+type agentIngest struct {
+	m     *Manager
+	queue chan agentItem
+	git   *agents.GitResolver
+	done  chan struct{}
+	// resume yalnız testler içindir: Config.agentPaused doluyken işçi bu kanal kapanana kadar bekler.
+	resume     chan struct{}
+	resumeOnce sync.Once
+
+	received atomic.Int64
+	dropped  atomic.Int64
+	lastNano atomic.Int64
+	seq      atomic.Uint64
+
+	// Aşağıdakiler yalnız işçi goroutine'inden okunur ve yazılır.
+	pending       []domain.AgentEvent
+	touched       map[string]bool
+	titleReadAt   map[string]time.Time
+	secrets       []string
+	secretsLoaded time.Time
+	lastPrune     time.Time
+}
+
+func newAgentIngest(m *Manager) *agentIngest {
+	run := m.cfg.AgentGit
+	if run == nil {
+		run = agents.NewExecGitRunner()
+	}
+	a := &agentIngest{
+		m: m, queue: make(chan agentItem, agentQueueSize), git: agents.NewGitResolver(run, agentGitTTL),
+		done: make(chan struct{}), touched: map[string]bool{}, titleReadAt: map[string]time.Time{},
+	}
+	if m.cfg.agentPaused {
+		a.resume = make(chan struct{})
+	}
+	return a
+}
+
+// IngestAgentEvent hook olayını doğrular ve kuyruğa alır; asla uzun süre bloklanmaz. Kuyruk doluyken
+// yalnız activity olacak olaylar anında düşer, diğerleri en çok 20 ms bekler. Düşen olay hata sayılmaz.
+func (m *Manager) IngestAgentEvent(client string, h agents.HookInput) error {
+	if err := h.Validate(); err != nil {
+		return err
+	}
+	if m.ctx.Err() != nil {
+		return errors.New("runtime is shutting down")
+	}
+	// Kuyruktaki her öğe ham gövdeleri bellekte tutar: dev bir dosya okuması ya da yazması
+	// 2048 öğe boyunca birikmesin diye 1 MiB üstü gövdeler atılır. Sınıflandırma yalnız girdiyle
+	// devam eder; bu büyüklükteki yanıtlar neredeyse hep dosya okumasıdır (activity).
+	if len(h.ToolResponse) > agentMaxPayload {
+		h.ToolResponse = nil
+	}
+	if len(h.ToolInput) > agentMaxPayload {
+		h.ToolInput = nil
+	}
+	a := m.agent
+	a.received.Add(1)
+	item := agentItem{client: client, h: h, at: time.Now()}
+	select {
+	case a.queue <- item:
+		return nil
+	default:
+	}
+	if isToolEvent(h) && agents.Classify(h).Kind == domain.EventKindActivity {
+		a.dropped.Add(1)
+		return nil
+	}
+	timer := time.NewTimer(agentBlockWait)
+	defer timer.Stop()
+	select {
+	case a.queue <- item:
+	case <-timer.C:
+		a.dropped.Add(1)
+	}
+	return nil
+}
+
+// AgentStats alınan ve düşürülen olay sayısını ve son olayın zamanını döner.
+func (m *Manager) AgentStats() AgentStats {
+	stats := AgentStats{Received: m.agent.received.Load(), Dropped: m.agent.dropped.Load()}
+	if n := m.agent.lastNano.Load(); n != 0 {
+		stats.LastEventAt = time.Unix(0, n).UTC()
+	}
+	return stats
+}
+
+// resumeAgentWorker yalnız testler içindir: duraklatılmış işçiyi başlatır.
+func (m *Manager) resumeAgentWorker() {
+	if m.agent.resume != nil {
+		m.agent.resumeOnce.Do(func() { close(m.agent.resume) })
+	}
+}
+
+// isToolEvent zaman çizelgesine satır yazan olayları ayırır: araç çağrısı bittikten sonraki olaylar.
+func isToolEvent(h agents.HookInput) bool {
+	return h.HookEventName == "PostToolUse" || h.HookEventName == "PostToolUseFailure"
+}
+
+// run işçi döngüsüdür; m.ctx iptal edilince kuyruğu boşaltıp son kez yazar.
+func (a *agentIngest) run() {
+	defer close(a.done)
+	if a.resume != nil {
+		select {
+		case <-a.resume:
+		case <-a.m.ctx.Done():
+		}
+	}
+	ticker := time.NewTicker(agentFlushEvery)
+	defer ticker.Stop()
+	for {
+		select {
+		case item := <-a.queue:
+			a.process(item)
+			if len(a.pending) >= agentFlushBatch {
+				a.flush()
+			}
+		case <-ticker.C:
+			a.flush()
+			a.pruneIfDue()
+		case <-a.m.ctx.Done():
+			for {
+				select {
+				case item := <-a.queue:
+					a.process(item)
+				default:
+					a.flush()
+					return
+				}
+			}
+		}
+	}
+}
+
+// wait Close içindir: işçinin kuyruğu boşaltıp bitmesini sınırlı süre bekler.
+func (a *agentIngest) wait() {
+	select {
+	case <-a.done:
+	case <-time.After(agentCloseWait):
+	}
+}
+
+func (a *agentIngest) flush() {
+	if len(a.pending) > 0 {
+		if err := a.m.store.InsertAgentEvents(context.Background(), a.pending); err != nil {
+			// Yazılamayan olaylar bir sonraki flush'ta yeniden denenir; kuyruk sınırsız büyümesin diye en eski olaylar düşer.
+			if len(a.pending) > agentQueueSize {
+				a.dropped.Add(int64(len(a.pending) - agentQueueSize))
+				a.pending = a.pending[len(a.pending)-agentQueueSize:]
+			}
+			return
+		}
+		a.pending = a.pending[:0]
+	}
+	if len(a.touched) == 0 {
+		return
+	}
+	ids := make([]string, 0, len(a.touched))
+	for id := range a.touched {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	a.touched = map[string]bool{}
+	if a.m.bus != nil {
+		a.m.bus.Publish(events.Event{Type: "agent", Data: map[string]any{"session_ids": ids}})
+	}
+}
+
+func (a *agentIngest) pruneIfDue() {
+	now := time.Now()
+	if !a.lastPrune.IsZero() && now.Sub(a.lastPrune) < agentPruneEvery {
+		return
+	}
+	a.lastPrune = now
+	ctx := context.Background()
+	days := a.m.store.AgentEventRetentionDays(ctx)
+	_, _ = a.m.store.PruneAgentEvents(ctx, now.Add(-time.Duration(days)*24*time.Hour))
+}
+
+// secretValues ortam kütüphanesindeki secret anahtarların bütün ortam profillerindeki değerlerini döner; en çok bir dakika önbelleklenir.
+// Çok kısa değerler atlanır: bir karakterlik "parola" bütün özeti bozardı.
+func (a *agentIngest) secretValues() []string {
+	if !a.secretsLoaded.IsZero() && time.Since(a.secretsLoaded) < agentSecretsEvery {
+		return a.secrets
+	}
+	a.secretsLoaded = time.Now()
+	lib, err := a.m.store.EnvironmentLibrary(context.Background())
+	if err != nil {
+		return a.secrets
+	}
+	var values []string
+	for _, key := range lib.SecretKeys {
+		for _, v := range lib.Values[key] {
+			if len(v) >= minAgentSecretSize {
+				values = append(values, v)
+			}
+		}
+	}
+	a.secrets = values
+	return values
+}
+
+func (a *agentIngest) redactRefs(refs map[string]any) {
+	secrets := a.secretValues()
+	for k, v := range refs {
+		switch t := v.(type) {
+		case string:
+			refs[k] = agents.RedactSummary(t, secrets)
+		case []string:
+			out := make([]string, len(t))
+			for i, s := range t {
+				out[i] = agents.RedactSummary(s, secrets)
+			}
+			refs[k] = out
+		}
+	}
+}
+
+// process tek bir olayı işler: oturum, alt ajan, repo, olay satırı ve run bağı.
+func (a *agentIngest) process(it agentItem) {
+	ctx := context.Background()
+	h, at := it.h, it.at
+	st := a.m.store
+	session, err := st.AgentSession(ctx, h.SessionID)
+	if errors.Is(err, store.ErrNotFound) {
+		session = domain.AgentSession{ID: h.SessionID, StartedAt: at, StateSince: at}
+	} else if err != nil {
+		return
+	}
+	isNew := session.StartedAt.Equal(at) && session.State == ""
+	if it.client != "" {
+		session.Client = it.client
+	}
+	if h.Cwd != "" {
+		session.Cwd = h.Cwd
+	}
+	if h.Model != "" {
+		session.Model = h.Model
+	}
+	if h.TranscriptPath != "" {
+		session.TranscriptPath = h.TranscriptPath
+	}
+	if h.SessionTitle != "" {
+		session.Title, session.TitleSource = h.SessionTitle, "custom"
+	} else {
+		a.refreshTitle(&session, isNew, at)
+	}
+
+	next := agents.NextState(session.State, h)
+	if next == "" {
+		next = domain.AgentYourTurn
+	}
+	if next != session.State {
+		session.State, session.StateSince = next, at
+	}
+	if next == domain.AgentEnded {
+		session.EndedAt, session.EndReason = &at, h.Reason
+		delete(a.titleReadAt, session.ID)
+	} else {
+		session.EndedAt, session.EndReason = nil, ""
+	}
+	if at.After(session.LastEventAt) {
+		session.LastEventAt = at
+	}
+	a.lastNano.Store(at.UnixNano())
+
+	var focus *agents.GitFacts
+	var cwdRepo *agents.GitFacts
+	if isToolEvent(h) {
+		focus, cwdRepo = a.resolveRepos(h)
+		if focus == nil && cwdRepo != nil && session.RepoRoot == "" {
+			focus = cwdRepo
+		}
+		if focus != nil {
+			session.RepoRoot, session.Branch, session.Worktree = focus.RepoRoot, focus.Branch, focus.Worktree
+			session.WorkItem = workItemFor(*focus)
+		}
+	}
+	if err = st.UpsertAgentSession(ctx, &session); err != nil {
+		return
+	}
+	a.touched[session.ID] = true
+
+	if focus != nil {
+		_ = st.UpsertAgentSessionRepo(ctx, session.ID, domain.AgentSessionRepo{RepoRoot: focus.RepoRoot, Branch: focus.Branch, Worktree: focus.Worktree, LastSeenAt: at})
+	}
+	if cwdRepo != nil && !hasRepo(session.Repos, cwdRepo.RepoRoot) && (focus == nil || focus.RepoRoot != cwdRepo.RepoRoot) {
+		_ = st.UpsertAgentSessionRepo(ctx, session.ID, domain.AgentSessionRepo{RepoRoot: cwdRepo.RepoRoot, Branch: cwdRepo.Branch, Worktree: cwdRepo.Worktree, LastSeenAt: at.Add(-time.Nanosecond)})
+	}
+	a.trackSubagent(session, h, at)
+	if !isToolEvent(h) {
+		return
+	}
+	a.linkRuns(session.ID, h)
+	a.recordEvent(session, h, at)
+}
+
+// refreshTitle yeni oturumda ve son okumadan 10 dakika sonra, başlık elle verilmemişse konuşma dosyasından başlığı okur.
+func (a *agentIngest) refreshTitle(s *domain.AgentSession, isNew bool, at time.Time) {
+	if s.TitleSource == "custom" || s.TranscriptPath == "" {
+		return
+	}
+	last, seen := a.titleReadAt[s.ID]
+	if !isNew && seen && at.Sub(last) < agentTitleEvery {
+		return
+	}
+	a.titleReadAt[s.ID] = at
+	if title, source := agents.ReadTitle(s.TranscriptPath); title != "" {
+		s.Title, s.TitleSource = title, source
+	}
+}
+
+// resolveRepos araç çağrısının dokunduğu dizinleri çözer. focus çağrının kendi dizinlerinden ilk repodur
+// (oturumun "güncel repo"su); cwdRepo hook cwd'sinin reposudur.
+func (a *agentIngest) resolveRepos(h agents.HookInput) (focus, cwdRepo *agents.GitFacts) {
+	for _, dir := range agents.ToolDirs(h) {
+		if facts, ok := a.git.Resolve(dir); ok {
+			focus = &facts
+			break
+		}
+	}
+	if h.Cwd != "" {
+		if facts, ok := a.git.Resolve(h.Cwd); ok {
+			cwdRepo = &facts
+		}
+	}
+	return focus, cwdRepo
+}
+
+func hasRepo(repos []domain.AgentSessionRepo, root string) bool {
+	for _, r := range repos {
+		if r.RepoRoot == root {
+			return true
+		}
+	}
+	return false
+}
+
+// workItemFor iş anahtarını önce dal adından, bulunamazsa repo klasörünün adından çıkarır.
+func workItemFor(f agents.GitFacts) string {
+	if key := agents.ExtractKey(f.Branch, nil); key != "" {
+		return key
+	}
+	return agents.ExtractKey(filepath.Base(f.RepoRoot), nil)
+}
+
+// trackSubagent alt ajan başlangıcını, bitişini ve araç sayısını günceller; oturum satırı önceden yazılmış olmalıdır.
+func (a *agentIngest) trackSubagent(session domain.AgentSession, h agents.HookInput, at time.Time) {
+	if h.AgentID == "" {
+		return
+	}
+	sub := domain.AgentSubagent{AgentID: h.AgentID, AgentType: h.AgentType, StartedAt: at}
+	for _, existing := range session.Subagents {
+		if existing.AgentID == h.AgentID {
+			sub = existing
+			if sub.AgentType == "" {
+				sub.AgentType = h.AgentType
+			}
+		}
+	}
+	switch {
+	case h.HookEventName == "SubagentStop":
+		sub.StoppedAt = &at
+	case isToolEvent(h):
+		sub.ToolCount++
+	case h.HookEventName != "SubagentStart":
+		return
+	}
+	_ = a.m.store.UpsertAgentSubagent(context.Background(), session.ID, sub)
+}
+
+// linkRuns AgentShell araçlarının yanıtındaki run kimliklerini oturuma bağlar.
+func (a *agentIngest) linkRuns(sessionID string, h agents.HookInput) {
+	if !strings.HasPrefix(h.ToolName, "mcp__") || !strings.Contains(h.ToolName, "agentshell") {
+		return
+	}
+	seen := map[string]bool{}
+	for _, id := range agentRunIDPattern.FindAllString(string(h.ToolResponse), -1) {
+		if !seen[id] {
+			seen[id] = true
+			_ = a.m.store.LinkRunToAgentSession(context.Background(), id, sessionID)
+		}
+	}
+}
+
+// recordEvent olayı sınıflandırıp yazma tamponuna ekler. Disk kritikken activity olayları düşer;
+// milestone'lar ve durum değişiklikleri korunur.
+func (a *agentIngest) recordEvent(session domain.AgentSession, h agents.HookInput, at time.Time) {
+	cls := agents.Classify(h)
+	if cls.Kind == domain.EventKindActivity && errors.Is(a.m.guardDisk(), ErrDiskCritical) {
+		a.dropped.Add(1)
+		return
+	}
+	a.redactRefs(cls.Refs)
+	server := h.MCPServer
+	if server == "" && strings.HasPrefix(h.ToolName, "mcp__") {
+		if rest := strings.TrimPrefix(h.ToolName, "mcp__"); strings.Contains(rest, "__") {
+			server = rest[:strings.LastIndex(rest, "__")]
+		}
+	}
+	a.pending = append(a.pending, domain.AgentEvent{
+		ID: fmt.Sprintf("ev_%016x_%06x", at.UnixNano(), a.seq.Add(1)&0xffffff), SessionID: session.ID, AgentID: h.AgentID, At: at,
+		HookEvent: h.HookEventName, ToolName: h.ToolName, MCPServer: server, OK: cls.OK, DurationMS: h.DurationMS,
+		Kind: cls.Kind, Summary: agents.RedactSummary(cls.Summary, a.secretValues()), Refs: cls.Refs, WorkItem: session.WorkItem,
+	})
+}

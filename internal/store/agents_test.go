@@ -192,3 +192,20 @@ func TestPruneAgentEvents(t *testing.T) {
 		t.Fatalf("left = %+v err=%v", left, err)
 	}
 }
+
+func TestAgentEventRetentionDays(t *testing.T) {
+	s := agentStore(t)
+	ctx := context.Background()
+	if got := s.AgentEventRetentionDays(ctx); got != 90 {
+		t.Fatalf("varsayılan %d", got)
+	}
+	cases := map[string]int{"30": 30, "1": 1, "3650": 3650, "0": 90, "3651": 90, "abc": 90, "-5": 90}
+	for raw, want := range cases {
+		if _, err := s.db.ExecContext(ctx, `INSERT INTO settings(key,value) VALUES('agent_event_retention_days',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, raw); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.AgentEventRetentionDays(ctx); got != want {
+			t.Errorf("%q: %d, want %d", raw, got, want)
+		}
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"time"
 
 	"github.com/agentshell/agentshell/internal/domain"
@@ -253,4 +254,25 @@ func (s *Store) PruneAgentEvents(ctx context.Context, before time.Time) (int64, 
 		return 0, err
 	}
 	return res.RowsAffected()
+}
+
+const (
+	agentRetentionSettingKey  = "agent_event_retention_days"
+	defaultAgentRetentionDays = 90
+	minAgentRetentionDays     = 1
+	maxAgentRetentionDays     = 3650
+)
+
+// AgentEventRetentionDays agent_event_retention_days ayarını gün olarak döner; yazılmamış, sayı olmayan
+// ya da 1..3650 dışındaysa varsayılan 90'dır.
+func (s *Store) AgentEventRetentionDays(ctx context.Context) int {
+	var raw string
+	if err := s.db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key=?`, agentRetentionSettingKey).Scan(&raw); err != nil {
+		return defaultAgentRetentionDays
+	}
+	days, err := strconv.Atoi(raw)
+	if err != nil || days < minAgentRetentionDays || days > maxAgentRetentionDays {
+		return defaultAgentRetentionDays
+	}
+	return days
 }
