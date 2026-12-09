@@ -367,3 +367,65 @@ export interface ClaudeCodeIntegration {
 export interface ClaudeCodeActions { confirm_required?: boolean; ok?: boolean; actions: string[] }
 // Eski kanca girdilerinin kaldırılması: dry_run true iken before/after (gizli değerler maskeli) ve after_sha256, false iken backup dolu gelir.
 export interface ClaudeCodeChange { before?: string; after?: string; after_sha256?: string; backup?: string }
+
+// İş maddeleri: tahta, madde sayfası ve zaman çizelgesi (bkz. /api/work-items).
+export type WorkPhase = 'todo' | 'development' | 'review' | 'testing' | 'uat' | 'live'
+export type WorkGroupID = 'blocked' | 'development' | 'testing' | 'uat' | 'todo' | 'done'
+export interface WorkMilestone { at: string; summary: string; kind: AgentEventKind; ok: boolean }
+export interface BoardConversation { id: string; title: string; short_id: string; state: AgentState; color: number; child_key?: string }
+export interface BoardItem {
+  key: string
+  title: string
+  status: string
+  phase: WorkPhase
+  issue_type?: string
+  parent_key?: string
+  children: string[]
+  blocked: boolean
+  blocked_reason?: string
+  url?: string
+  last_milestone: WorkMilestone | null
+  conversations: BoardConversation[]
+  waiting_reason?: string
+  quiet_since?: string
+}
+export interface BoardGroup { id: WorkGroupID; label: string; items: BoardItem[] }
+// Konuşma, madde sayfasında ve "Maddesiz chat'ler" listesinde kısa kimlikle gelir.
+export type WorkAgent = AgentSession & { short_id: string }
+export interface WorkBoard { groups: BoardGroup[]; unlinked: WorkAgent[]; waiting_count: number }
+export interface WorkItem {
+  key: string
+  title: string
+  title_source?: string
+  status?: string
+  status_category?: string
+  issue_type?: string
+  parent_key?: string
+  blocked: boolean
+  blocked_reason?: string
+  hidden: boolean
+  in_notes: boolean
+  note_name?: string
+  source: string
+  updated_at: string
+  phase: WorkPhase
+  phase_label: string
+  url?: string
+}
+export interface WorkItemLink { id: number; session_id: string; key: string; source: string; from: string; to?: string }
+export interface WorkItemConversation { links: WorkItemLink[]; agent: WorkAgent }
+export interface PhaseDuration { phase: WorkPhase; label: string; seconds: number; current: boolean }
+export interface WorkItemDetail {
+  item: WorkItem
+  children: string[]
+  conversations: WorkItemConversation[]
+  phase_durations: PhaseDuration[]
+  waiting_reason?: string
+  quiet_since?: string
+}
+export interface WorkItemTransition { id: number; key: string; at: string; from_status?: string; to_status: string; actor?: string; source: string }
+export type TimelineEntry =
+  | { type: 'event'; id: string; at: string; event: AgentEvent }
+  | { type: 'transition'; id: string; at: string; transition: WorkItemTransition }
+export interface TimelinePage { entries: TimelineEntry[]; next_cursor: string }
+export interface WorkItemPatch { blocked?: boolean; blocked_reason?: string; hidden?: boolean; title?: string }

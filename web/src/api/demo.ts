@@ -1,5 +1,5 @@
 import type { AgentShellApi } from './client'
-import type { AgentEvent, AgentEventKind, AgentSession, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, ComposeInspectInput, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, WorkspaceSettings } from '../types'
+import type { AgentEvent, AgentEventKind, AgentSession, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, ComposeInspectInput, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, WorkItemPatch, WorkspaceSettings } from '../types'
 import { httpCollectionVars, interpolateTemplate } from '../httpInterpolate'
 import { exportPostmanCollectionDocument, parseHTTPCollectionDocument } from '../httpCollectionTransfer'
 import { importPostmanEnvironmentDocument, postmanEnvironmentDocument } from '../environmentTransfer'
@@ -7,6 +7,8 @@ import { parseCurl, rewriteURLWithVars } from '../parseCurl'
 import { assertionLine, evaluateAssertions } from '../checkAssertions'
 import { diffJSONBodies } from '../compareDiff'
 import { effectiveAgentState } from '../agents'
+import { demoBoard, demoDetail, demoItemTimeline, demoTimeline38017, demoWorkItems, demoWorkLinks, demoWorkSessions, pageTimeline } from './demoWork'
+import type { DemoWorkItem } from './demoWork'
 
 const now = Date.now()
 // Aynı milisaniyede açılan kayıtlar çakışmasın diye kimliğe sayaç eklenir.
@@ -131,6 +133,9 @@ const demoAgentSessions: Omit<AgentSession, 'effective_state'>[] = [
     repos: [{ repo_root: '/Users/dev/projects/hotel-admin', branch: 'feature/HOT-38017-ots', worktree: false, last_seen_at: iso(8) }] },
   { id: '5713d0cc-423c-4903-b705-e36d5ee087ac', client: 'claude-code', title: 'Detay sayfası yatak seçimi', title_source: 'ai', cwd: '/Users/dev/projects', repo_root: '/Users/dev/projects/hotel-next-js', branch: 'feature/HOT-38017', worktree: false, model: 'claude-sonnet-5-5', state: 'ended', state_since: iso(1500), started_at: iso(1800), last_event_at: iso(1500), ended_at: iso(1500), end_reason: 'prompt_input_exit', work_item: 'HOT-38017', color: 2,
     repos: [{ repo_root: '/Users/dev/projects/hotel-next-js', branch: 'feature/HOT-38017', worktree: false, last_seen_at: iso(1500) }] },
+  // Hiçbir maddeye bağlı olmayan konuşma: tahtada "Maddesiz chat'ler" altında görünür.
+  { id: 'a9d3e6f1-2b4c-4d5e-8f60-71829304a5b6', client: 'claude-code', title: 'AgentShell', title_source: 'ai', cwd: '/Users/dev/projects/agentshell', repo_root: '/Users/dev/projects/agentshell', branch: 'main', worktree: false, model: 'claude-sonnet-5-5', state: 'working', state_since: iso(3), started_at: iso(95), last_event_at: iso(2), color: 3,
+    repos: [{ repo_root: '/Users/dev/projects/agentshell', branch: 'main', worktree: false, last_seen_at: iso(2) }] },
 ]
 const demoEvent = (session: string, n: number, minutes: number, kind: AgentEventKind, summary: string, patch: Partial<AgentEvent> = {}): AgentEvent =>
   ({ id: `${session.slice(0, 4)}-ev${String(n).padStart(2, '0')}`, session_id: session, at: iso(minutes), ok: true, kind, summary, hook_event: 'PostToolUse', work_item: 'HOT-38017', ...patch })
@@ -175,6 +180,10 @@ export class DemoApi implements AgentShellApi {
   private claudeRepair = false
   private claudePluginEnabled = true
   private untrackedAgents = new Set<string>()
+  // Konuşma -> madde anahtarı bağları ve elle bağlanan, tanımı olmayan anahtarlar için üretilen boş maddeler.
+  private workLinks = demoWorkLinks()
+  private stubItems: DemoWorkItem[] = []
+  private itemPatches = new Map<string, WorkItemPatch>()
   mode = 'demo' as const
   private listeners = new Set<() => void>()
   private runtimeStatus: RuntimeInfo['status'] = 'running'
@@ -559,7 +568,7 @@ export class DemoApi implements AgentShellApi {
   async listAgents(includeEnded: boolean, projectID?: string): Promise<AgentSession[]> {
     const project = projectID ? projects.find(item => item.id === projectID) : undefined
     const inProject = (agent: Omit<AgentSession, 'effective_state'>) => !projectID || !!project && (agent.repos ?? []).some(repo => repo.repo_root === project.root_path || repo.repo_root.startsWith(`${project.root_path}/`))
-    return structuredClone(demoAgentSessions.filter(agent => !this.untrackedAgents.has(agent.id) && (includeEnded || agent.state !== 'ended') && inProject(agent)).map(agent => ({ ...agent, effective_state: effectiveAgentState(agent, new Date()) })))
+    return structuredClone(demoAgentSessions.filter(agent => !this.untrackedAgents.has(agent.id) && (includeEnded || agent.state !== 'ended') && inProject(agent)).map(agent => ({ ...agent, work_item: this.workLinks.get(agent.id), effective_state: effectiveAgentState(agent, new Date()) })))
   }
   async agentEvents(id: string, cursor?: string, limit = 50) {
     const all = demoAgentEvents[id]
@@ -605,6 +614,57 @@ export class DemoApi implements AgentShellApi {
     if (dryRun) return { before, after, after_sha256: 'demo' }
     this.claudeOldHooks = false
     return { backup: '~/.claude/settings.json.agentshell-backup-demo' }
+  }
+  private workItems(): DemoWorkItem[] {
+    return [...demoWorkItems, ...this.stubItems].map(item => {
+      const patch = this.itemPatches.get(item.key)
+      return patch ? { ...item, title: patch.title ?? item.title, blocked: patch.blocked ?? item.blocked, blocked_reason: patch.blocked ? (patch.blocked_reason ?? item.blocked_reason) : patch.blocked === false ? undefined : item.blocked_reason } : item
+    })
+  }
+  private workSessions() { return [...demoAgentSessions.filter(agent => !this.untrackedAgents.has(agent.id)), ...demoWorkSessions] }
+  async listWorkItems(projectID?: string): Promise<WorkBoard> {
+    const board = demoBoard(this.workItems(), this.workSessions(), this.workLinks, new Date())
+    if (!projectID) return structuredClone(board)
+    // Çalışma alanı süzgeci: yalnız kökü proje içinde olan bir konuşması bulunan kartlar ve maddesiz konuşmalar kalır.
+    const project = projects.find(item => item.id === projectID)
+    if (!project) throw demoError('not found', 404)
+    const inProject = (id: string) => (this.workSessions().find(agent => agent.id === id)?.repos ?? []).some(repo => repo.repo_root === project.root_path || repo.repo_root.startsWith(`${project.root_path}/`))
+    const groups = board.groups.map(group => ({ ...group, items: group.items.filter(card => this.workSessions().some(agent => this.workLinks.get(agent.id) === card.key && inProject(agent.id))) }))
+    return structuredClone({ ...board, groups, unlinked: board.unlinked.filter(agent => inProject(agent.id)), waiting_count: groups.flatMap(group => group.items).filter(card => card.waiting_reason).length })
+  }
+  async getWorkItem(key: string): Promise<WorkItemDetail> {
+    const item = this.workItems().find(entry => entry.key === key)
+    if (!item) throw demoError('not found', 404)
+    const sessions = this.workSessions()
+    return structuredClone(demoDetail(item, sessions, this.workLinks, demoBoard(this.workItems(), sessions, this.workLinks, new Date()), new Date()))
+  }
+  async workItemTimeline(key: string, options: { cursor?: string; session?: string; limit?: number } = {}): Promise<TimelinePage> {
+    const item = this.workItems().find(entry => entry.key === key)
+    if (!item) throw demoError('not found', 404)
+    const first = this.workSessions().find(agent => this.workLinks.get(agent.id) === key)
+    const entries = key === 'HOT-38017' ? demoTimeline38017(new Date(now)) : demoItemTimeline(item, first?.id ?? 'demo', new Date(now))
+    return structuredClone(pageTimeline(entries, options))
+  }
+  async updateWorkItem(key: string, patch: WorkItemPatch): Promise<WorkItemDetail> {
+    if (!this.workItems().some(entry => entry.key === key)) throw demoError('not found', 404)
+    if (patch.title !== undefined && !patch.title.trim()) throw demoError('başlık boş olamaz', 400)
+    this.itemPatches.set(key, { ...this.itemPatches.get(key), ...patch })
+    this.emit()
+    return this.getWorkItem(key)
+  }
+  async setAgentWorkItem(id: string, key: string): Promise<WorkAgent> {
+    const session = demoAgentSessions.find(agent => agent.id === id)
+    if (!session) throw demoError('not found', 404)
+    if (this.untrackedAgents.has(id)) throw demoError('konuşma takipte değil', 409)
+    const clean = key.trim()
+    if (clean && !/^[A-Z][A-Z0-9]+-\d+$/.test(clean)) throw demoError('madde anahtarı HOT-123 biçiminde olmalı', 400)
+    if (!clean) this.workLinks.delete(id)
+    else {
+      this.workLinks.set(id, clean)
+      if (!this.workItems().some(entry => entry.key === clean)) this.stubItems.push({ key: clean, title: '', status: 'To Do', phase: 'todo' })
+    }
+    this.emit()
+    return structuredClone({ ...session, work_item: clean || undefined, tracked: true, effective_state: effectiveAgentState(session, new Date()), short_id: id.slice(0, 8) })
   }
   async untrackAgent(id: string): Promise<AgentSession> {
     const session = demoAgentSessions.find(agent => agent.id === id)

@@ -1,4 +1,4 @@
-import type { AgentEventPage, AgentSession, CheckDefinition, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckInput, Collection, CollectionInput, CommandInput, CommandSource, ComposeInspectInput, ComposeProject, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPFolder, HTTPCompareResult, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, LogResponse, NeededStack, Project, ProjectInput, PromoteRunInput, PromoteRunResult, Run, RuntimeInfo, SavedCommand, ShutdownResult, Snapshot, Stack, StackInput, Summary, Listener, WorkspaceSettings } from '../types'
+import type { AgentEventPage, AgentSession, CheckDefinition, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckInput, Collection, CollectionInput, CommandInput, CommandSource, ComposeInspectInput, ComposeProject, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPFolder, HTTPCompareResult, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, LogResponse, NeededStack, Project, ProjectInput, PromoteRunInput, PromoteRunResult, Run, RuntimeInfo, SavedCommand, ShutdownResult, Snapshot, Stack, StackInput, Summary, Listener, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, WorkItemPatch, WorkspaceSettings } from '../types'
 import type { PostmanCollectionDocument } from '../httpCollectionTransfer'
 import type { PostmanEnvironmentDocument } from '../environmentTransfer'
 
@@ -67,6 +67,11 @@ export interface AgentShellApi {
   setClaudeCodeRepair(enabled: boolean): Promise<ClaudeRepairState>
   removeOldClaudeCodeHooks(dryRun: boolean, expectedSHA256?: string): Promise<ClaudeCodeChange>
   untrackAgent(id: string): Promise<AgentSession>
+  listWorkItems(projectID?: string): Promise<WorkBoard>
+  getWorkItem(key: string): Promise<WorkItemDetail>
+  workItemTimeline(key: string, options?: { cursor?: string; session?: string; limit?: number }): Promise<TimelinePage>
+  updateWorkItem(key: string, patch: WorkItemPatch): Promise<WorkItemDetail>
+  setAgentWorkItem(id: string, key: string): Promise<WorkAgent>
   subscribe(onChange: (event?: string) => void): () => void
 }
 
@@ -196,6 +201,22 @@ export class HttpApi implements AgentShellApi {
   setClaudeCodeRepair(enabled: boolean) { return request<ClaudeRepairState>('/api/integrations/claude-code/repair', { method: 'PUT', body: JSON.stringify({ enabled }) }) }
   removeOldClaudeCodeHooks(dryRun: boolean, expectedSHA256?: string) { return request<ClaudeCodeChange>('/api/integrations/claude-code/remove-old-hooks', { method: 'POST', body: JSON.stringify({ dry_run: dryRun, ...(expectedSHA256 ? { expected_sha256: expectedSHA256 } : {}) }) }) }
   untrackAgent(id: string) { return request<AgentSession>(`/api/agents/${encodeURIComponent(id)}/untrack`, { method: 'POST' }) }
+  async listWorkItems(projectID?: string) {
+    const board = await request<Partial<WorkBoard> | null>(`/api/work-items${projectID ? `?project_id=${encodeURIComponent(projectID)}` : ''}`)
+    return { groups: board?.groups ?? [], unlinked: board?.unlinked ?? [], waiting_count: board?.waiting_count ?? 0 }
+  }
+  getWorkItem(key: string) { return request<WorkItemDetail>(`/api/work-items/${encodeURIComponent(key)}`) }
+  async workItemTimeline(key: string, options: { cursor?: string; session?: string; limit?: number } = {}) {
+    const params = new URLSearchParams()
+    if (options.cursor) params.set('cursor', options.cursor)
+    if (options.session) params.set('session', options.session)
+    if (options.limit) params.set('limit', String(options.limit))
+    const query = params.toString()
+    const page = await request<Partial<TimelinePage> | null>(`/api/work-items/${encodeURIComponent(key)}/timeline${query ? `?${query}` : ''}`)
+    return { entries: page?.entries ?? [], next_cursor: page?.next_cursor ?? '' }
+  }
+  updateWorkItem(key: string, patch: WorkItemPatch) { return request<WorkItemDetail>(`/api/work-items/${encodeURIComponent(key)}`, { method: 'PUT', body: JSON.stringify(patch) }) }
+  setAgentWorkItem(id: string, key: string) { return request<WorkAgent>(`/api/agents/${encodeURIComponent(id)}/work-item`, { method: 'PUT', body: JSON.stringify({ key }) }) }
   subscribe(onChange: (event?: string) => void) {
     const source = new EventSource('/api/events')
     const handler = (event: Event) => onChange(event.type)

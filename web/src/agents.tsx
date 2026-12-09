@@ -33,7 +33,7 @@ export function shortDuration(ms: number, coarse = false): string {
   return coarse || rest === 0 ? `${hours} sa` : `${hours} sa ${rest} dk`
 }
 
-const agoText = (iso: string, now: Date) => {
+export const agoText = (iso: string, now: Date) => {
   const ms = now.getTime() - new Date(iso).getTime()
   return ms < 60_000 ? 'az önce' : `${shortDuration(ms, true)} önce`
 }
@@ -51,7 +51,7 @@ export function stateText(agent: AgentSession, now: Date): string {
   }
 }
 
-const stateTone = (state: AgentState) =>
+export const stateTone = (state: AgentState) =>
   state === 'working' ? 'text-green'
   : state === 'needs_approval' ? 'text-amber-text'
   : state === 'your_turn' ? 'text-blue-text'
@@ -67,13 +67,13 @@ const stateEdge = (state: AgentState) =>
 // activeAgentCount bitmemiş ve uykuya dalmamış konuşmaları sayar (kenar çubuğundaki rozet).
 export const activeAgentCount = (agents: AgentSession[]) => agents.filter(agent => agent.effective_state !== 'ended' && agent.effective_state !== 'dormant').length
 
-const shortId = (id: string) => id.slice(0, 8)
-const baseName = (path?: string) => (path ?? '').replace(/\/+$/, '').split('/').pop() ?? ''
-const clientLabel = (client: string) => client === 'claude-code' ? 'Claude Code' : client
+export const shortId = (id: string) => id.slice(0, 8)
+export const baseName = (path?: string) => (path ?? '').replace(/\/+$/, '').split('/').pop() ?? ''
+export const clientLabel = (client: string) => client === 'claude-code' ? 'Claude Code' : client
 
 // latestRepo oturumun en son dokunduğu repo (API repoları son görülene göre sıralı verir).
-const latestRepo = (agent: AgentSession) => agent.repos?.[0] ?? (agent.repo_root ? { repo_root: agent.repo_root, branch: agent.branch, worktree: agent.worktree, last_seen_at: agent.last_event_at } : undefined)
-const folderOf = (agent: AgentSession) => baseName(latestRepo(agent)?.repo_root) || baseName(agent.cwd)
+export const latestRepo = (agent: AgentSession) => agent.repos?.[0] ?? (agent.repo_root ? { repo_root: agent.repo_root, branch: agent.branch, worktree: agent.worktree, last_seen_at: agent.last_event_at } : undefined)
+export const folderOf = (agent: AgentSession) => baseName(latestRepo(agent)?.repo_root) || baseName(agent.cwd)
 
 // agentTitle başlık boşsa kısa kimliği ve klasörü gösterir.
 export function agentTitle(agent: AgentSession): string {
@@ -144,8 +144,8 @@ export type TimelineRow =
   | { type: 'activity'; events: AgentEvent[]; label: string }
 export interface TimelineDay { key: string; label: string; rows: TimelineRow[] }
 
-const dayKey = (date: Date) => `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`
-const dayLabel = (date: Date, now: Date) => {
+export const dayKey = (date: Date) => `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`
+export const dayLabel = (date: Date, now: Date) => {
   const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)
   if (dayKey(date) === dayKey(now)) return 'Bugün'
   if (dayKey(date) === dayKey(yesterday)) return 'Dün'
@@ -180,7 +180,7 @@ const activityLabel = (events: AgentEvent[]) => {
   return `${events.length} okuma ve düzenleme · ${shortDuration(Math.max(...times) - Math.min(...times))}`
 }
 
-const clock = (iso: string) => new Date(iso).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })
+export const clock = (iso: string) => new Date(iso).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })
 
 const defaultScreenshotHref = (event: AgentEvent) => `/api/agents/${encodeURIComponent(event.session_id)}/events/${encodeURIComponent(event.id)}/screenshot`
 
