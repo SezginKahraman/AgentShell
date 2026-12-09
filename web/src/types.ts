@@ -395,7 +395,7 @@ export interface BoardItem {
 export interface BoardGroup { id: WorkGroupID; label: string; items: BoardItem[] }
 // Konuşma, madde sayfasında ve "Maddesiz chat'ler" listesinde kısa kimlikle gelir.
 export type WorkAgent = AgentSession & { short_id: string }
-export interface WorkBoard { groups: BoardGroup[]; unlinked: WorkAgent[]; waiting_count: number; notes_imported?: boolean }
+export interface WorkBoard { groups: BoardGroup[]; unlinked: WorkAgent[]; waiting_count: number }
 export interface WorkItem {
   key: string
   title: string
@@ -421,7 +421,7 @@ export interface PhaseDuration { phase: WorkPhase; label: string; seconds: numbe
 export interface WorkRecord { status_note: string; next_step: string; blocked_by: string; open_points: string; details: string }
 export type WorkRefKind = 'jira' | 'mr' | 'build' | 'env' | 'snippet' | 'doc' | 'other'
 export interface WorkRef { key: string; url: string; label?: string; kind: WorkRefKind; note?: string; added_at: string; session_id?: string }
-export type WorkUpdateSource = 'agent' | 'user' | 'import'
+export type WorkUpdateSource = 'agent' | 'user'
 export interface WorkFieldChange { field: string; before: string; after: string }
 export interface WorkUpdate { id: number; key: string; at: string; session_id?: string; source: WorkUpdateSource; changes: WorkFieldChange[]; summary: string }
 export interface WorkItemDetail {
@@ -457,6 +457,3 @@ export interface WorkItemPatch {
   add_refs?: WorkRefInput[]
   remove_refs?: string[]
 }
-// Notlardan içe aktarma önizlemesi ve sonucu (POST /api/work-items/import-notes).
-export interface ImportNoteItem { key: string; title: string; fields: string[]; refs: number; warnings: string[]; changed?: boolean }
-export interface ImportNotesResult { imported: ImportNoteItem[]; done: boolean }

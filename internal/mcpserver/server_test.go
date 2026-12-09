@@ -647,7 +647,7 @@ func TestMCPUpdateWorkItemReturnsUpdateID(t *testing.T) {
 		t.Errorf("geçersiz girdi daemon'a gitti: %v", requests)
 	}
 	tools := toolDescriptions(t, session)
-	if desc := tools["update_work_item"]; !strings.Contains(desc, "get_work_item") || !strings.Contains(desc, "Türkçe") {
+	if desc := tools["update_work_item"]; !strings.Contains(desc, "get_work_item") || !strings.Contains(desc, "Türkçe") || !strings.Contains(desc, "~/notes/takip/maddeler/<KEY> *.md") || !strings.Contains(desc, "kişi adlarını kopyalama") {
 		t.Errorf("açıklama: %q", desc)
 	}
 	// update_work_item salt okunur değil.

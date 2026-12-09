@@ -13,17 +13,17 @@ var boardNow = time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 func TestBoardMembership(t *testing.T) {
 	days := func(n int) time.Time { return boardNow.Add(-time.Duration(n) * 24 * time.Hour) }
 	items := []domain.WorkItem{
-		{Key: "NOTE-1", Title: "Notlu", InNotes: true, Status: "Development", StatusChangedAt: days(2)},
+		{Key: "NOTE-1", Title: "Notlu", Source: domain.WorkItemSourceManual, Status: "Development", StatusChangedAt: days(2)},
 		{Key: "LINK-1", Title: "Bağlı", Status: "Testing", StatusCategory: "in_progress"},
-		{Key: "BOTH-1", Title: "İkisi de", InNotes: true, Status: "Code Review"},
-		{Key: "HID-1", Title: "Gizli", InNotes: true, Hidden: true},
+		{Key: "BOTH-1", Title: "İkisi de", Source: domain.WorkItemSourceManual, Status: "Code Review"},
+		{Key: "HID-1", Title: "Gizli", Source: domain.WorkItemSourceManual, Hidden: true},
 		{Key: "HIDLINK-1", Title: "Gizli bağlı", Hidden: true},
 		{Key: "ORPHAN-1", Title: "Ne notta ne bağlı", Status: "Development"},
-		{Key: "DONE-29", Title: "29 gün önce bitti", InNotes: true, Status: "Done", StatusChangedAt: days(29)},
-		{Key: "DONE-31", Title: "31 gün önce bitti", InNotes: true, Status: "Done", StatusChangedAt: days(31)},
+		{Key: "DONE-29", Title: "29 gün önce bitti", Source: domain.WorkItemSourceManual, Status: "Done", StatusChangedAt: days(29)},
+		{Key: "DONE-31", Title: "31 gün önce bitti", Source: domain.WorkItemSourceManual, Status: "Done", StatusChangedAt: days(31)},
 		{Key: "CLOSED-LINK", Title: "Bağlı ve kapandı", Status: "Closed", StatusChangedAt: days(1)},
-		{Key: "DONE-NODATE", Title: "Tarihi bilinmeyen", InNotes: true, Status: "Done", UpdatedAt: days(40)},
-		{Key: "BLOCKED-1", Title: "Bloklu", InNotes: true, Status: "Development", Blocked: true, BlockedReason: "SQL Request açılmadı"},
+		{Key: "DONE-NODATE", Title: "Tarihi bilinmeyen", Source: domain.WorkItemSourceManual, Status: "Done", UpdatedAt: days(40)},
+		{Key: "BLOCKED-1", Title: "Bloklu", Source: domain.WorkItemSourceManual, Status: "Development", Blocked: true, BlockedReason: "SQL Request açılmadı"},
 	}
 	active := map[string]bool{"LINK-1": true, "BOTH-1": true, "HIDLINK-1": true, "CLOSED-LINK": true, "GONE-1": true}
 	board := Board(boardNow, items, active)
@@ -71,7 +71,7 @@ func TestBoardMembership(t *testing.T) {
 
 func TestBoardCompletedWindowBoundary(t *testing.T) {
 	at := func(d time.Duration) []domain.WorkItem {
-		return []domain.WorkItem{{Key: "D-1", InNotes: true, Status: "Done", StatusChangedAt: boardNow.Add(-d)}}
+		return []domain.WorkItem{{Key: "D-1", Source: domain.WorkItemSourceManual, Status: "Done", StatusChangedAt: boardNow.Add(-d)}}
 	}
 	if len(Board(boardNow, at(30*24*time.Hour-time.Second), nil)) != 1 {
 		t.Error("30 günden kısa süre önce biten tahtada kalmalı")
@@ -80,7 +80,7 @@ func TestBoardCompletedWindowBoundary(t *testing.T) {
 		t.Error("30 günü geçen tahtadan çıkmalı")
 	}
 	// Kategorisi done olan bilinmeyen durum adı da tamamlanmış sayılır.
-	odd := []domain.WorkItem{{Key: "D-2", InNotes: true, Status: "Bitti", StatusCategory: "done", StatusChangedAt: boardNow.Add(-time.Hour)}}
+	odd := []domain.WorkItem{{Key: "D-2", Source: domain.WorkItemSourceManual, Status: "Bitti", StatusCategory: "done", StatusChangedAt: boardNow.Add(-time.Hour)}}
 	if got := Board(boardNow, odd, nil); len(got) != 1 || !got[0].Completed {
 		t.Errorf("kategori done: %+v", got)
 	}
@@ -94,31 +94,24 @@ func keysOf(board []BoardEntry) []string {
 	return out
 }
 
-func TestBoardForRecordItemsAndNotesMembership(t *testing.T) {
+func TestBoardMembershipIsRecordItemsAndActiveLinks(t *testing.T) {
 	items := []domain.WorkItem{
-		{Key: "NOTE-1", Title: "Yalnız notta", InNotes: true, Source: domain.WorkItemSourceNote, Status: "Development"},
 		{Key: "MAN-1", Title: "Elle", Source: domain.WorkItemSourceManual, Status: "Testing"},
-		{Key: "IMP-1", Title: "İçe aktarılmış", Source: domain.WorkItemSourceImported, InNotes: true},
 		{Key: "MAN-HID", Title: "Gizli elle", Source: domain.WorkItemSourceManual, Hidden: true},
 		{Key: "OBS-1", Title: "Gözlenen", Source: domain.WorkItemSourceObserved, Status: "Development"},
 		{Key: "OBS-ACTIVE", Title: "Gözlenen ve bağlı", Source: domain.WorkItemSourceObserved, Status: "Development"},
+		// Eski veritabanlarında kalan "note" kaynaklı satır panoya girmez (notlar artık üyelik vermez).
+		{Key: "OLD-NOTE", Title: "Eski not", Source: "note", Status: "Development"},
 	}
 	active := map[string]bool{"OBS-ACTIVE": true}
-	keys := func(notes bool) string {
-		var out []string
-		for _, e := range BoardFor(boardNow, items, active, notes) {
-			out = append(out, e.Item.Key)
-		}
-		return strings.Join(out, ",")
+	var keys []string
+	for _, e := range Board(boardNow, items, active) {
+		keys = append(keys, e.Item.Key)
 	}
-	if got := keys(true); got != "IMP-1,MAN-1,NOTE-1,OBS-ACTIVE" {
-		t.Errorf("notlar açıkken: %s", got)
+	if got := strings.Join(keys, ","); got != "MAN-1,OBS-ACTIVE" {
+		t.Errorf("üyeler: %s", got)
 	}
-	// İçe aktarma bitince notlar üyelik vermez; kayıt maddeleri ve aktif bağlar kalır.
-	if got := keys(false); got != "IMP-1,MAN-1,OBS-ACTIVE" {
-		t.Errorf("notlar kapalıyken: %s", got)
-	}
-	// Notlardan gelen çocuk madde kendi kartıdır, kayıt maddesi de.
+	// Kayıt maddesi kendi kartıdır; gözlenen çocuk üstün altına girer.
 	children := []BoardEntry{
 		{Item: domain.WorkItem{Key: "P-1", Source: domain.WorkItemSourceManual}},
 		{Item: domain.WorkItem{Key: "C-1", ParentKey: "P-1", Source: domain.WorkItemSourceManual}},

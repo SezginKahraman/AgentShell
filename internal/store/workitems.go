@@ -5,8 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -18,27 +16,27 @@ import (
 // workItemReadCols okumalarda kullanılır: yazılan sütunlara madde kaydı alanları eklenir (onları yalnız ApplyWorkItemRecord yazar).
 const workItemReadCols = workItemCols + `,status_note,next_step,blocked_by,open_points,details`
 
-const workItemCols = `key,title,title_source,status,status_category,issue_type,parent_key,priority,blocked,blocked_reason,hidden,in_notes,note_name,source,status_changed_at,updated_at`
+const workItemCols = `key,title,title_source,status,status_category,issue_type,parent_key,priority,blocked,blocked_reason,hidden,source,status_changed_at,updated_at`
 
 func scanWorkItem(row scanner) (domain.WorkItem, error) {
 	var v domain.WorkItem
-	var blocked, hidden, inNotes int
+	var blocked, hidden int
 	var changed, updated string
 	err := row.Scan(&v.Key, &v.Title, &v.TitleSource, &v.Status, &v.StatusCategory, &v.IssueType, &v.ParentKey, &v.Priority, &blocked, &v.BlockedReason,
-		&hidden, &inNotes, &v.NoteName, &v.Source, &changed, &updated, &v.StatusNote, &v.NextStep, &v.BlockedBy, &v.OpenPoints, &v.Details)
+		&hidden, &v.Source, &changed, &updated, &v.StatusNote, &v.NextStep, &v.BlockedBy, &v.OpenPoints, &v.Details)
 	if errors.Is(err, sql.ErrNoRows) {
 		return v, ErrNotFound
 	}
 	if err != nil {
 		return v, err
 	}
-	v.Blocked, v.Hidden, v.InNotes = blocked != 0, hidden != 0, inNotes != 0
+	v.Blocked, v.Hidden = blocked != 0, hidden != 0
 	v.StatusChangedAt, v.UpdatedAt = parseTime(changed), parseTime(updated)
 	return v, nil
 }
 
-// UpsertWorkItem maddeyi anahtara göre yazar. in_notes ve note_name yalnız SetWorkItemNotes ile değişir (notlar tarayıcısı
-// sahibidir), böylece Jira'dan gelen bir güncelleme maddenin not üyeliğini bozmaz. UpdatedAt sıfırsa şimdi yazılır.
+// UpsertWorkItem maddeyi anahtara göre yazar (madde kaydı alanlarına dokunmaz: onları yalnız ApplyWorkItemRecord yazar). UpdatedAt sıfırsa şimdi yazılır.
+// Eski in_notes ve note_name sütunları şemada kalır ama artık okunmaz ve yazılmaz.
 func (s *Store) UpsertWorkItem(ctx context.Context, v *domain.WorkItem) error {
 	if v.UpdatedAt.IsZero() {
 		v.UpdatedAt = time.Now().UTC()
@@ -46,12 +44,12 @@ func (s *Store) UpsertWorkItem(ctx context.Context, v *domain.WorkItem) error {
 	if v.Source == "" {
 		v.Source = domain.WorkItemSourceObserved
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO work_items (`+workItemCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO work_items (`+workItemCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(key) DO UPDATE SET title=excluded.title,title_source=excluded.title_source,status=excluded.status,status_category=excluded.status_category,
 issue_type=excluded.issue_type,parent_key=excluded.parent_key,priority=excluded.priority,blocked=excluded.blocked,blocked_reason=excluded.blocked_reason,
 hidden=excluded.hidden,source=excluded.source,status_changed_at=excluded.status_changed_at,updated_at=excluded.updated_at`,
 		v.Key, v.Title, v.TitleSource, v.Status, v.StatusCategory, v.IssueType, v.ParentKey, v.Priority, boolInt(v.Blocked), v.BlockedReason,
-		boolInt(v.Hidden), boolInt(v.InNotes), v.NoteName, v.Source, agentTS(v.StatusChangedAt), agentTS(v.UpdatedAt))
+		boolInt(v.Hidden), v.Source, agentTS(v.StatusChangedAt), agentTS(v.UpdatedAt))
 	return err
 }
 
@@ -99,48 +97,6 @@ func (s *Store) WorkItems(ctx context.Context, f WorkItemFilter) ([]domain.WorkI
 		out = append(out, v)
 	}
 	return out, rows.Err()
-}
-
-// SetWorkItemNotes not klasöründeki anahtarları (anahtar -> not adı) bir işlemde uygular: verilenlerin in_notes'unu açar
-// (satır yoksa not kaynaklı olarak oluşturur, var olanın başlığına ve kaynağına dokunmaz), listede olmayanların in_notes'unu
-// temizler. Maddelerin kendisi ve bağları silinmez: notu arşive taşınan madde yalnız tahtadan çıkar.
-func (s *Store) SetWorkItemNotes(ctx context.Context, keys map[string]string) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	now := agentTS(time.Now())
-	for key, name := range keys {
-		if _, err = tx.ExecContext(ctx, `INSERT INTO work_items(key,source,in_notes,note_name,updated_at) VALUES(?,?,1,?,?)
-ON CONFLICT(key) DO UPDATE SET in_notes=1,note_name=excluded.note_name`, key, domain.WorkItemSourceNote, name, now); err != nil {
-			return err
-		}
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT key FROM work_items WHERE in_notes=1`)
-	if err != nil {
-		return err
-	}
-	var stale []string
-	for rows.Next() {
-		var key string
-		if err = rows.Scan(&key); err != nil {
-			rows.Close()
-			return err
-		}
-		if _, kept := keys[key]; !kept {
-			stale = append(stale, key)
-		}
-	}
-	if err = rows.Close(); err != nil {
-		return err
-	}
-	for _, key := range stale {
-		if _, err = tx.ExecContext(ctx, `UPDATE work_items SET in_notes=0, note_name='' WHERE key=?`, key); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
 }
 
 // InsertWorkItemTransition bir durum geçişini kaydeder ve t.ID'yi doldurur.
@@ -283,35 +239,6 @@ WHERE l.to_at IS NULL AND s.tracked=1 AND ((s.state=? AND COALESCE(s.ended_at, s
 		out[key] = true
 	}
 	return out, rows.Err()
-}
-
-const (
-	workNotesDirKey     = "work_notes_dir"
-	defaultWorkNotesDir = "~/notes/takip/maddeler"
-)
-
-func expandHome(path string) string {
-	if path == "~" || strings.HasPrefix(path, "~/") {
-		if home, err := os.UserHomeDir(); err == nil {
-			return filepath.Join(home, strings.TrimPrefix(path, "~"))
-		}
-	}
-	return path
-}
-
-// WorkNotesDir work_notes_dir ayarını (not klasörü) döner; yazılmamışsa ya da boşsa ~/notes/takip/maddeler. Baştaki "~" ev dizinine açılır.
-func (s *Store) WorkNotesDir(ctx context.Context) string {
-	var raw string
-	if err := s.db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key=?`, workNotesDirKey).Scan(&raw); err != nil || strings.TrimSpace(raw) == "" {
-		raw = defaultWorkNotesDir
-	}
-	return expandHome(strings.TrimSpace(raw))
-}
-
-// SetWorkNotesDir work_notes_dir ayarını yazar; boş değer varsayılana döndürür.
-func (s *Store) SetWorkNotesDir(ctx context.Context, dir string) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, workNotesDirKey, strings.TrimSpace(dir))
-	return err
 }
 
 // ErrInvalidCursor zaman çizelgesi imleci çözülemediğinde döner.
@@ -607,25 +534,4 @@ func (s *Store) timelineUpdates(ctx context.Context, key string, q TimelineQuery
 		out = append(out, TimelineEntry{Type: TimelineUpdate, ID: updateSortID(u.ID), At: u.At, Update: &u})
 	}
 	return out, rows.Err()
-}
-
-const workNotesImportDoneKey = "work_notes_import_done"
-
-// WorkNotesImportDone notlardan içe aktarmanın tamamlanıp tamamlanmadığını söyler; tamamlanınca notlar tahtayı belirlemez ve tarayıcı durur.
-func (s *Store) WorkNotesImportDone(ctx context.Context) bool {
-	var raw string
-	if err := s.db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key=?`, workNotesImportDoneKey).Scan(&raw); err != nil {
-		return false
-	}
-	return strings.TrimSpace(raw) == "1"
-}
-
-// SetWorkNotesImportDone work_notes_import_done ayarını yazar.
-func (s *Store) SetWorkNotesImportDone(ctx context.Context, done bool) error {
-	value := "0"
-	if done {
-		value = "1"
-	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, workNotesImportDoneKey, value)
-	return err
 }

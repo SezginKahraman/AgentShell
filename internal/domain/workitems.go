@@ -6,11 +6,7 @@ import "time"
 const (
 	WorkItemSourceObserved = "observed"
 	WorkItemSourceManual   = "manual"
-	WorkItemSourceNote     = "note"
-	// WorkItemSourceImported notlardan içe aktarılan maddedir.
-	WorkItemSourceImported = "imported"
 
-	WorkItemTitleNote     = "note"
 	WorkItemTitleObserved = "observed"
 	WorkItemTitleManual   = "manual"
 
@@ -29,9 +25,8 @@ const (
 	TransitionSourceManual   = "manual"
 
 	// Madde kaydı güncellemesinin kaynağı (WorkItemUpdate.Source).
-	UpdateSourceAgent  = "agent"
-	UpdateSourceUser   = "user"
-	UpdateSourceImport = "import"
+	UpdateSourceAgent = "agent"
+	UpdateSourceUser  = "user"
 
 	// Link türleri (WorkItemRef.Kind).
 	RefKindJira    = "jira"
@@ -46,8 +41,8 @@ const (
 // WorkItemRefKinds geçerli link türleridir; tanınmayan tür "other" sayılır.
 var WorkItemRefKinds = []string{RefKindJira, RefKindMR, RefKindBuild, RefKindEnv, RefKindSnippet, RefKindDoc, RefKindOther}
 
-// WorkItem tahtadaki bir iş maddesidir (Jira anahtarıyla). Not klasöründeki dosyadan, bir konuşmanın bağlandığı
-// anahtardan ya da elle oluşur. InNotes ve NoteName'i yalnız notlar tarayıcısı değiştirir.
+// WorkItem panodaki bir iş maddesidir (Jira anahtarıyla). Bir konuşmanın bağlandığı anahtardan (observed) ya da
+// elle (manual: kullanıcı ya da bir sohbet) oluşur.
 type WorkItem struct {
 	Key            string `json:"key"`
 	Title          string `json:"title"`
@@ -60,8 +55,6 @@ type WorkItem struct {
 	Blocked        bool   `json:"blocked"`
 	BlockedReason  string `json:"blocked_reason,omitempty"`
 	Hidden         bool   `json:"hidden"`
-	InNotes        bool   `json:"in_notes"`
-	NoteName       string `json:"note_name,omitempty"`
 	Source         string `json:"source"`
 	// Madde kaydı alanları (Markdown olabilir): Durum, Sıradaki, Kim blokluyor, Açık konular, Ayrıntılar.
 	StatusNote string `json:"status_note,omitempty"`

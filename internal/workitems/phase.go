@@ -1,4 +1,4 @@
-// Package workitems iş maddelerinin tahta üyeliğini, fazlarını ve not klasöründen gelen maddeleri yönetir.
+// Package workitems iş maddelerinin pano üyeliğini, fazlarını, bekleme nedenlerini ve Jira yanıtlarının ayrıştırılmasını yönetir.
 package workitems
 
 import "strings"

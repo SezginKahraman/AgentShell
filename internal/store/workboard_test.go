@@ -92,7 +92,7 @@ func seedBoard(t *testing.T, s *Store, n int) {
 	for i := 0; i < n; i++ {
 		key := fmt.Sprintf("HOT-%d", 1000+i)
 		id := fmt.Sprintf("session-%d", i)
-		if err := s.UpsertWorkItem(ctx, &domain.WorkItem{Key: key, Title: key, Status: "Testing", InNotes: true}); err != nil {
+		if err := s.UpsertWorkItem(ctx, &domain.WorkItem{Key: key, Title: key, Status: "Testing", Source: domain.WorkItemSourceManual}); err != nil {
 			t.Fatal(err)
 		}
 		session := domain.AgentSession{ID: id, Client: "claude", Title: key, State: domain.AgentWorking, StartedAt: now.Add(-time.Hour), LastEventAt: now, StateSince: now, WorkItem: key}

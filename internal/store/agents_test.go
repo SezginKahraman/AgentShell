@@ -503,7 +503,7 @@ func TestEnsureWorkItemCreatesOnlyMissingRows(t *testing.T) {
 	}
 	one, _ := s.WorkItem(ctx, "HOT-1")
 	two, err := s.WorkItem(ctx, "HOT-2")
-	if err != nil || one.Title != "Var olan" || one.Status != "Testing" || one.Source != "manual" || two.Source != "observed" || two.Title != "" || two.InNotes {
+	if err != nil || one.Title != "Var olan" || one.Status != "Testing" || one.Source != "manual" || two.Source != "observed" || two.Title != "" {
 		t.Fatalf("one=%+v two=%+v err=%v", one, two, err)
 	}
 }

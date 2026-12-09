@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -12,7 +11,7 @@ import (
 
 var workNow = time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 
-func TestWorkItemUpsertRoundTripKeepsNoteOwnedFields(t *testing.T) {
+func TestWorkItemUpsertRoundTrip(t *testing.T) {
 	s := agentStore(t)
 	ctx := context.Background()
 	changed := workNow.Add(-time.Hour)
@@ -29,48 +28,17 @@ func TestWorkItemUpsertRoundTripKeepsNoteOwnedFields(t *testing.T) {
 	if _, err = s.WorkItem(ctx, "NOPE-1"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("olmayan madde: %v", err)
 	}
-	// Notlar tarayıcısının sahip olduğu alanlar (in_notes, note_name) maddenin sonraki yazmalarında ezilmez.
-	if err = s.SetWorkItemNotes(ctx, map[string]string{"HOT-38017": "HOT-38017 Yatak Tipi ve Adedi"}); err != nil {
+	// Jira yazımı madde kaydı alanlarını ezmez.
+	text := "Benim durumum"
+	if _, _, err = s.ApplyWorkItemRecord(ctx, "HOT-38017", domain.WorkItemRecordPatch{StatusNote: &text}, domain.UpdateSourceUser, "", workNow); err != nil {
 		t.Fatal(err)
 	}
 	item.Status = "Code Review"
-	item.InNotes, item.NoteName = false, ""
 	if err = s.UpsertWorkItem(ctx, &item); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ = s.WorkItem(ctx, "HOT-38017"); got.Status != "Code Review" || !got.InNotes || got.NoteName != "HOT-38017 Yatak Tipi ve Adedi" {
-		t.Fatalf("not alanları korunmalı: %+v", got)
-	}
-}
-
-func TestSetWorkItemNotesSetsAndClears(t *testing.T) {
-	s := agentStore(t)
-	ctx := context.Background()
-	if err := s.UpsertWorkItem(ctx, &domain.WorkItem{Key: "HOT-1", Title: "Bir", Source: "observed"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.SetWorkItemNotes(ctx, map[string]string{"HOT-1": "HOT-1 Bir", "HOT-2": "HOT-2 Iki"}); err != nil {
-		t.Fatal(err)
-	}
-	// Kayıtlı olmayan anahtar için de satır oluşur (not kaynaklı), var olanın başlığına dokunulmaz.
-	one, _ := s.WorkItem(ctx, "HOT-1")
-	two, err := s.WorkItem(ctx, "HOT-2")
-	if err != nil || !one.InNotes || one.Title != "Bir" || one.Source != "observed" || !two.InNotes || two.Source != "note" || two.NoteName != "HOT-2 Iki" {
-		t.Fatalf("one=%+v two=%+v err=%v", one, two, err)
-	}
-	// Notlarda artık olmayan anahtarın in_notes'u temizlenir ama satır ve geçmiş kalır.
-	if err = s.SetWorkItemNotes(ctx, map[string]string{"HOT-2": "HOT-2 Iki"}); err != nil {
-		t.Fatal(err)
-	}
-	one, err = s.WorkItem(ctx, "HOT-1")
-	if err != nil || one.InNotes || one.NoteName != "" || one.Title != "Bir" {
-		t.Fatalf("one = %+v err=%v", one, err)
-	}
-	if err = s.SetWorkItemNotes(ctx, nil); err != nil {
-		t.Fatal(err)
-	}
-	if two, _ = s.WorkItem(ctx, "HOT-2"); two.InNotes {
-		t.Fatalf("boş küme hepsini temizlemeli: %+v", two)
+	if got, _ = s.WorkItem(ctx, "HOT-38017"); got.Status != "Code Review" || got.StatusNote != "Benim durumum" {
+		t.Fatalf("kayıt alanları korunmalı: %+v", got)
 	}
 }
 
@@ -235,28 +203,6 @@ func TestActiveLinkedWorkItemKeysCountTrackedLiveSessionsAndRecentlyEndedOnes(t 
 		if !keys[k] {
 			t.Errorf("%s eksik: %v", k, keys)
 		}
-	}
-}
-
-func TestWorkNotesDirSettingDefaultsToTheTakipFolder(t *testing.T) {
-	s := agentStore(t)
-	ctx := context.Background()
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	if got := s.WorkNotesDir(ctx); got != filepath.Join(home, "notes", "takip", "maddeler") {
-		t.Fatalf("varsayılan = %q", got)
-	}
-	if err := s.SetWorkNotesDir(ctx, "~/baska/klasor"); err != nil {
-		t.Fatal(err)
-	}
-	if got := s.WorkNotesDir(ctx); got != filepath.Join(home, "baska", "klasor") {
-		t.Fatalf("~ açılmalı: %q", got)
-	}
-	if err := s.SetWorkNotesDir(ctx, "/mutlak/yol"); err != nil || s.WorkNotesDir(ctx) != "/mutlak/yol" {
-		t.Fatalf("mutlak yol: %q %v", s.WorkNotesDir(ctx), err)
-	}
-	if err := s.SetWorkNotesDir(ctx, "   "); err != nil || s.WorkNotesDir(ctx) != filepath.Join(home, "notes", "takip", "maddeler") {
-		t.Fatalf("boş değer varsayılana dönmeli: %q", s.WorkNotesDir(ctx))
 	}
 }
 

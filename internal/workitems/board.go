@@ -18,26 +18,17 @@ type BoardEntry struct {
 	Completed bool
 }
 
-// Board tahta üyeliğini hesaplar (notlar üyeliği belirlerken; bkz. BoardFor). Üye: kayıt maddesi (manual/imported), notlarda olan ya da takipte olan, uykuda olmayan bir konuşmanın açık bağını
-// taşıyan (active) maddeler; gizlenmişler çıkar. Biten (live fazındaki) maddeler status_changed_at'ten (bilinmiyorsa
-// updated_at'ten) sonra 30 gün "Tamamlananlar" grubunda kalır, sonra tahtadan çıkar. Sonuç anahtara göre sıralıdır.
-// Tahta, istek başına bir sorguyla okunan maddeler ve active kümesiyle hesaplanır; madde başına sorgu yoktur.
+// IsRecordItem maddenin AgentShell'in kendi kaydı olup olmadığını söyler: kullanıcının ya da bir sohbetin yazdığı (kaynak manual).
+func IsRecordItem(item domain.WorkItem) bool { return item.Source == domain.WorkItemSourceManual }
+
+// Board pano üyeliğini hesaplar. Üye: kaynağı manual olan (kullanıcının ya da bir sohbetin yazdığı) ve gizli olmayan maddeler ile takipte olan, uykuda
+// olmayan bir konuşmanın açık bağını taşıyan (active) maddeler; gizlenmişler çıkar. Notlar üyelik vermez. Biten (live fazındaki) maddeler
+// status_changed_at'ten (bilinmiyorsa updated_at'ten) sonra 30 gün "Tamamlananlar" grubunda kalır, sonra panodan çıkar. Sonuç anahtara göre sıralıdır.
+// Pano, istek başına bir sorguyla okunan maddeler ve active kümesiyle hesaplanır; madde başına sorgu yoktur.
 func Board(now time.Time, items []domain.WorkItem, active map[string]bool) []BoardEntry {
-	return BoardFor(now, items, active, true)
-}
-
-// IsRecordItem maddenin AgentShell'in kendi kaydı olup olmadığını söyler: elle ya da notlardan içe aktarılarak oluşmuş (kaynak manual ya da imported).
-func IsRecordItem(item domain.WorkItem) bool {
-	return item.Source == domain.WorkItemSourceManual || item.Source == domain.WorkItemSourceImported
-}
-
-// BoardFor Board gibidir; notesMembership notlarda olmanın (in_notes) tahta üyeliği sayılıp sayılmadığıdır. Üyelik: gizli olmayan ve (kaynağı manual ya da
-// imported olan, takipte olan uykuda olmayan bir konuşmanın açık bağını taşıyan ya da notesMembership açıkken notlarda olan) maddeler. Notlardan içe aktarma
-// tamamlanınca (work_notes_import_done) notesMembership kapanır ve notlar tahtayı belirlemez.
-func BoardFor(now time.Time, items []domain.WorkItem, active map[string]bool, notesMembership bool) []BoardEntry {
 	out := make([]BoardEntry, 0, len(items))
 	for _, item := range items {
-		if item.Hidden || !(IsRecordItem(item) || active[item.Key] || (notesMembership && item.InNotes)) {
+		if item.Hidden || !(IsRecordItem(item) || active[item.Key]) {
 			continue
 		}
 		phase := PhaseOf(item.Status, item.StatusCategory)

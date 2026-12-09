@@ -79,8 +79,12 @@ func TestGroupOf(t *testing.T) {
 	}
 }
 
-func entryFor(key, parent string, inNotes bool) BoardEntry {
-	return BoardEntry{Item: domain.WorkItem{Key: key, ParentKey: parent, InNotes: inNotes}}
+func entryFor(key, parent string, record bool) BoardEntry {
+	item := domain.WorkItem{Key: key, ParentKey: parent}
+	if record {
+		item.Source = domain.WorkItemSourceManual
+	}
+	return BoardEntry{Item: item}
 }
 
 func TestRollUp(t *testing.T) {
@@ -88,7 +92,7 @@ func TestRollUp(t *testing.T) {
 		entryFor("HOT-1", "", true),
 		entryFor("HOT-2", "HOT-1", false),  // üst tahtada: altına girer
 		entryFor("HOT-3", "HOT-2", false),  // zincir: HOT-1'in altına girer
-		entryFor("HOT-4", "HOT-1", true),   // notlarda: kendi kartı
+		entryFor("HOT-4", "HOT-1", true),   // kayıt maddesi: kendi kartı
 		entryFor("HOT-5", "HOT-99", false), // üst tahtada değil: kendi kartı
 		entryFor("HOT-6", "HOT-6", false),  // kendi üstü: döngü yok
 		entryFor("HOT-7", "HOT-8", false),  // iki öğelik döngü

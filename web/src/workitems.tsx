@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ArrowLeft, ClipboardList, ExternalLink, FileDown, Link2, Plus } from 'lucide-react'
+import { ArrowLeft, ClipboardList, ExternalLink, Link2, Plus } from 'lucide-react'
 import type { AgentShellApi } from './api/client'
 import { agentColor, agoText, clientLabel, clock, dayKey, dayLabel, folderOf, latestRepo, shortDuration, shortId, stateText, stateTone } from './agents'
 import { Markdown, safeHref } from './markdown'
 import { ModalClose } from './modalClose'
-import type { AgentEvent, AgentSession, AgentState, BoardConversation, BoardItem, ImportNoteItem, ImportNotesResult, PhaseDuration, TimelineEntry, WorkAgent, WorkBoard, WorkFieldChange, WorkItemConversation, WorkItemDetail, WorkItemPatch, WorkPhase, WorkRef, WorkRefInput, WorkRefKind, WorkUpdateSource } from './types'
+import type { AgentEvent, AgentSession, AgentState, BoardConversation, BoardItem, PhaseDuration, TimelineEntry, WorkAgent, WorkBoard, WorkFieldChange, WorkItemConversation, WorkItemDetail, WorkItemPatch, WorkPhase, WorkRef, WorkRefInput, WorkRefKind, WorkUpdateSource } from './types'
 import { button, buttonPrimary, buttonDangerSubtle, buttonSmall, cn } from './ui'
 
 const mono = 'font-mono'
+
+// Pano boşken gösterilen metin: madde bir sohbetten ya da "+ Madde" ile eklenir (notlar okunmaz).
+const EMPTY_BOARD = "Henüz madde yok. Bir sohbette 'HOT-123'ü AgentShell'e al' de ya da + Madde ile ekle."
 
 // ---- Yardımcılar ----
 
@@ -97,7 +100,7 @@ function UnlinkedRow({ agent, onLink, now }: { agent: WorkAgent; onLink: (agent:
 }
 
 // WorkBoardPage maddeleri gruplara bölerek listeler; Tamamlananlar varsayılan kapalıdır. Boş gruplar gösterilmez.
-export function WorkBoardPage({ board, onOpen, onLink, onCreate, onImport, now = new Date() }: { board: WorkBoard | null; onOpen: (key: string) => void; onLink: (agent: WorkAgent) => void; onCreate?: () => void; onImport?: () => void; now?: Date }) {
+export function WorkBoardPage({ board, onOpen, onLink, onCreate, now = new Date() }: { board: WorkBoard | null; onOpen: (key: string) => void; onLink: (agent: WorkAgent) => void; onCreate?: () => void; now?: Date }) {
   const [doneOpen, setDoneOpen] = useState(false)
   if (!board) return <section className="rounded-[7px] border border-line bg-glass p-6 text-center text-[12px] text-muted shadow-card" data-testid="work-board">Yükleniyor…</section>
   const groups = board.groups.filter(group => group.items.length)
@@ -105,11 +108,10 @@ export function WorkBoardPage({ board, onOpen, onLink, onCreate, onImport, now =
   const done = groups.find(group => group.id === 'done')
   const empty = !groups.length && !board.unlinked.length
   return <section className="mb-4 rounded-[7px] border border-line bg-glass px-[15px] pb-3 shadow-card" data-testid="work-board">
-    {(onCreate || (onImport && !board.notes_imported)) && <div className="flex flex-wrap items-center justify-end gap-2 pt-3">
-      {onImport && !board.notes_imported && <button type="button" className={cn(button, buttonSmall)} data-testid="work-import-open" onClick={onImport}><FileDown /> Notlardan içe al</button>}
-      {onCreate && <button type="button" className={cn(button, buttonSmall, buttonPrimary)} data-testid="work-create-open" onClick={onCreate}><Plus /> Madde</button>}
+    {onCreate && <div className="flex flex-wrap items-center justify-end gap-2 pt-3">
+      <button type="button" className={cn(button, buttonSmall, buttonPrimary)} data-testid="work-create-open" onClick={onCreate}><Plus /> Madde</button>
     </div>}
-    {empty && <div className="flex min-h-40 flex-col items-center justify-center gap-1.5 text-faint [&_svg]:size-5" data-testid="work-empty"><ClipboardList /><strong className="text-[12px] text-ink">Henüz madde yok.</strong></div>}
+    {empty && <div className="flex min-h-40 flex-col items-center justify-center gap-1.5 text-faint [&_svg]:size-5" data-testid="work-empty"><ClipboardList /><strong className="text-[12px] text-ink">{EMPTY_BOARD}</strong></div>}
     {active.map(group => <div key={group.id} data-testid={`work-group-${group.id}`}>
       <div className={secHead}>{group.label} <span className="font-normal" data-testid={`work-count-${group.id}`}>{group.items.length}</span></div>
       {group.id === 'unknown' && <p className="m-0 mb-1 text-[11px] normal-case text-faint" data-testid="work-unknown-hint">Bir chat bu maddeyi Jira'da okuyunca durumu dolar.</p>}
@@ -137,7 +139,7 @@ export interface TimelineDayModel { key: string; label: string; rows: TimelineRo
 
 // updateActor güncelleme satırını yazanın görünen adıdır.
 export const updateActor = (update: { source: WorkUpdateSource; session: { title: string } | null }) =>
-  update.session ? (update.session.title.trim() || 'Bir sohbet') : update.source === 'user' ? 'Sen' : update.source === 'import' ? 'Notlardan alındı' : 'Bir sohbet'
+  update.session ? (update.session.title.trim() || 'Bir sohbet') : update.source === 'user' ? 'Sen' : 'Bir sohbet'
 
 const fieldNames: Record<string, string> = { title: 'Başlık', status_note: 'Durum', next_step: 'Sıradaki', blocked: 'Blokaj', blocked_reason: 'Blokaj nedeni', blocked_by: 'Kim blokluyor', open_points: 'Açık konular', details: 'Ayrıntılar', refs: 'Linkler' }
 
@@ -163,7 +165,7 @@ export function buildTimeline(entries: TimelineEntry[], itemKey: string, titleOf
       continue
     }
     if (entry.type === 'update') {
-      // Güncelleme satırı: konuşma yazdıysa konuşmanın başlığı ve rengi, kullanıcıysa "Sen", içe aktarmaysa "Notlardan alındı", sahipsiz ajan yazımı "Bir sohbet".
+      // Güncelleme satırı: konuşma yazdıysa konuşmanın başlığı ve rengi, kullanıcıysa "Sen", sahipsiz ajan yazımı "Bir sohbet".
       const actor = updateActor(entry)
       const speakerKey = entry.session?.id ?? `source:${entry.source}`
       day.rows.push({ type: 'update', key: entry.id, at: entry.at, summary: entry.summary, changes: entry.changes, source: entry.source, sessionID: entry.session?.id ?? '', color: entry.session?.color ?? null, actor, ...(speaker === speakerKey ? {} : { who: actor }) })
@@ -232,7 +234,7 @@ function TimelineActivity({ row, color, screenshotHref }: { row: Extract<Timelin
 }
 
 const updateBarColor = (row: Extract<TimelineRowModel, { type: 'update' }>) =>
-  row.color !== null ? agentColor({ color: row.color }) : row.source === 'user' ? 'var(--blue)' : row.source === 'import' ? 'var(--muted)' : 'var(--amber)'
+  row.color !== null ? agentColor({ color: row.color }) : row.source === 'user' ? 'var(--blue)' : 'var(--amber)'
 
 // TimelineUpdate madde kaydı güncellemesidir: özet satırı, açılınca değişen her alanın önceki ve sonraki metni.
 function TimelineUpdate({ row }: { row: Extract<TimelineRowModel, { type: 'update' }> }) {
@@ -535,7 +537,7 @@ export function LinkWorkItemDialog({ agent, suggestions, canRemove, onClose, onL
 }
 
 
-// ---- Madde oluştur ve notlardan içe al ----
+// ---- Madde oluştur ----
 
 // CreateWorkItemDialog tahtadaki "+ Madde" penceresidir: anahtar ve başlıkla elle madde oluşturur.
 export function CreateWorkItemDialog({ onClose, onCreate }: { onClose: () => void; onCreate: (key: string, title: string) => Promise<void> }) {
@@ -562,42 +564,4 @@ export function CreateWorkItemDialog({ onClose, onCreate }: { onClose: () => voi
     {error && <div className="mt-2.5 rounded-[5px] border border-red-border bg-red-soft p-2 text-[12px] text-red-text" role="alert" data-testid="create-error">{error}</div>}
     <footer className="mt-[22px] flex justify-end gap-2"><button type="button" className={button} onClick={onClose} disabled={busy}>Vazgeç</button><button type="submit" className={cn(button, buttonPrimary)} data-testid="create-submit" disabled={busy}>Ekle</button></footer>
   </form></>
-}
-
-const importFieldNames: Record<string, string> = { title: 'Başlık', status_note: 'Durum', next_step: 'Sıradaki', open_points: 'Açık konular', details: 'Ayrıntılar', refs: 'Linkler' }
-
-// ImportNotesDialog önce kuru çalıştırma listesini (anahtar, başlık, dolacak alanlar, link sayısı, uyarılar) gösterir; "İçe al" onayla uygular.
-// Notlara yazılmaz ve dolu alanlar ezilmez; sonra tahta notları okumaz.
-export function ImportNotesDialog({ api, onClose, onDone }: { api: Pick<AgentShellApi, 'previewNoteImport' | 'importNotes'>; onClose: () => void; onDone: (result: ImportNotesResult) => void }) {
-  const [items, setItems] = useState<ImportNoteItem[] | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  useEffect(() => {
-    let cancelled = false
-    api.previewNoteImport().then(list => { if (!cancelled) setItems(list) }).catch((reason: unknown) => { if (!cancelled) setError(reason instanceof Error ? reason.message : 'Notlar okunamadı') })
-    return () => { cancelled = true }
-  }, [api])
-  const confirm = async () => {
-    setBusy(true); setError('')
-    try { const result = await api.importNotes(); onDone(result); onClose() } catch (reason) { setError(reason instanceof Error ? reason.message : 'İçe alınamadı'); setBusy(false) }
-  }
-  return <><button className={modalScrim} aria-label="Vazgeç" onClick={onClose} /><section className={cn(modalShell, 'w-[min(640px,calc(100vw-28px))]')} role="dialog" aria-modal="true" aria-labelledby="import-notes-title" data-testid="import-dialog"><ModalClose />
-    <span className="flex size-[42px] items-center justify-center rounded-lg border border-green-border bg-green-soft text-green [&_svg]:h-5 [&_svg]:w-auto"><FileDown /></span>
-    <h2 className="mt-[18px] mb-2 text-[18px]" id="import-notes-title">Notlardan içe al</h2>
-    <p className="m-0 text-[11px] leading-[1.6] text-muted">Takip notları madde kaydına çevrilir: başlık, durum, sıradaki, linkler, açık konular ve kalan her şey ayrıntılar. Notlara yazılmaz; AgentShell'de dolu olan alanlar ezilmez. İçe aldıktan sonra pano notları okumaz.</p>
-    {!items && !error && <div className="mt-4 text-[12px] text-muted" data-testid="import-loading">Notlar okunuyor…</div>}
-    {items && <>
-      <div className="mt-3 text-[12px] text-muted" data-testid="import-count">{items.length ? `${items.length} madde içe alınacak` : 'İçe alınacak yeni bir şey yok.'}</div>
-      {items.length > 0 && <ul className="mt-2 mb-0 max-h-[46vh] list-none overflow-auto rounded-md border border-line p-0" data-testid="import-list">{items.map(item => <li key={item.key} className="border-b border-line px-3 py-2 text-[12px] last:border-b-0" data-testid={`import-item-${item.key}`}>
-        <div className="flex items-baseline gap-2"><strong className={cn(mono, 'text-strong')}>{item.key}</strong><span className="min-w-0 truncate">{item.title || 'Başlıksız'}</span></div>
-        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-muted">
-          {item.fields.map(field => <span key={field} className="rounded-full border border-line bg-chip px-2 py-px">{importFieldNames[field] ?? field}</span>)}
-          <span>{item.refs} link</span>
-        </div>
-        {item.warnings.length > 0 && <ul className="mt-1 mb-0 list-none p-0 text-[11px] text-amber-text" data-testid="import-warnings">{item.warnings.map((warning, index) => <li key={index}>⚠ {warning}</li>)}</ul>}
-      </li>)}</ul>}
-    </>}
-    {error && <div className="mt-2.5 rounded-[5px] border border-red-border bg-red-soft p-2 text-[12px] text-red-text" role="alert" data-testid="import-error">{error}</div>}
-    <footer className="mt-[22px] flex justify-end gap-2"><button type="button" className={button} onClick={onClose} disabled={busy}>Vazgeç</button><button type="button" className={cn(button, buttonPrimary)} data-testid="import-confirm" disabled={busy || !items} onClick={() => void confirm()}>İçe al</button></footer>
-  </section></>
 }

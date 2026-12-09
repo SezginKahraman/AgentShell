@@ -1593,11 +1593,12 @@ func TestJiraGetIssueUpsertsTheItemAndItsParentAndFeedsTheMentionSeam(t *testing
 	}
 }
 
-func TestObservedTitlesFillOnlyEmptyOrObservedTitles(t *testing.T) {
+func TestObservedTitlesNeverOverwriteManualTitles(t *testing.T) {
 	m, s, _ := agentTestManager(t, Config{})
 	ctx := context.Background()
+	// HOT-40968: eski veritabanından kalan "note" başlığı (elle değil), HOT-38017: elle yazılmış başlık.
 	for key, src := range map[string]string{"HOT-40968": "note", "HOT-38017": "manual"} {
-		it := domain.WorkItem{Key: key, Title: "Başlık " + src, TitleSource: src, Source: src}
+		it := domain.WorkItem{Key: key, Title: "Başlık " + src, TitleSource: src, Source: "manual"}
 		if err := s.UpsertWorkItem(ctx, &it); err != nil {
 			t.Fatal(err)
 		}
@@ -1606,8 +1607,8 @@ func TestObservedTitlesFillOnlyEmptyOrObservedTitles(t *testing.T) {
 	eventually(t, "durum yazıldı", func() bool { it, _ := s.WorkItem(ctx, "HOT-40968"); return it.Status == "Done" })
 	note, _ := s.WorkItem(ctx, "HOT-40968")
 	manual, _ := s.WorkItem(ctx, "HOT-38017")
-	if note.Title != "Başlık note" || note.TitleSource != "note" || note.Source != "note" || manual.Title != "Başlık manual" || manual.TitleSource != "manual" || manual.Source != "manual" {
-		t.Fatalf("not ve elle başlıklar korunmalı: %+v %+v", note, manual)
+	if note.Title == "Başlık note" || note.TitleSource != "observed" || manual.Title != "Başlık manual" || manual.TitleSource != "manual" || manual.Source != "manual" {
+		t.Fatalf("gözlenen başlık not başlığının yerine geçer, elle başlık korunur: %+v %+v", note, manual)
 	}
 	if manual.Status != "UAT" || manual.IssueType != "Epic" {
 		t.Fatalf("durum ve tür yine de işlenmeli: %+v", manual)

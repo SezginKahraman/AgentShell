@@ -126,7 +126,7 @@ func GroupOf(e BoardEntry) string {
 // maxRollUpDepth üst zincirinin en çok kaç basamak yürüneceğidir (döngü ve aşırı derinlik koruması).
 const maxRollUpDepth = 8
 
-// RollUp tahta girdilerini üst maddenin altına toplar: üstü de tahtada olan ve kendisi notlarda olmayan madde kendi kartını açmaz,
+// RollUp tahta girdilerini üst maddenin altına toplar: üstü de tahtada olan ve kendisi kayıt maddesi (manual) olmayan madde kendi kartını açmaz,
 // en üstteki tahta ataşının kartına çocuk olarak girer. top kart olacak girdilerdir (girdi sırası korunur); children kart anahtarı ->
 // altına giren anahtarlar; target her girdinin anahtarı -> kart anahtarı (kart kendine eşlenir). Döngüler ve kendi üstü olan madde kendi kartında kalır.
 func RollUp(entries []BoardEntry) (top []BoardEntry, children map[string][]string, target map[string]string) {
@@ -142,7 +142,7 @@ func RollUp(entries []BoardEntry) (top []BoardEntry, children map[string][]strin
 		for depth := 0; depth < maxRollUpDepth; depth++ {
 			entry := byKey[cur]
 			parent := entry.Item.ParentKey
-			if entry.Item.InNotes || IsRecordItem(entry.Item) || parent == "" {
+			if IsRecordItem(entry.Item) || parent == "" {
 				break
 			}
 			if _, onBoard := byKey[parent]; !onBoard {

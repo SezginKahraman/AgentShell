@@ -8,7 +8,7 @@ import {
   PanelLeftClose, PanelLeftOpen, RefreshCcwDot, Bot, ClipboardList,
 } from 'lucide-react'
 import { activeAgentCount, AgentDetail, AgentHeading, AgentsPage, ClaudeCodeSettings, demoScreenshotHref } from './agents'
-import { CreateWorkItemDialog, createTrailingThrottle, ImportNotesDialog, LinkWorkItemDialog, workItemSuggestions, WorkBoardPage, WorkItemPage } from './workitems'
+import { CreateWorkItemDialog, createTrailingThrottle, LinkWorkItemDialog, workItemSuggestions, WorkBoardPage, WorkItemPage } from './workitems'
 import { BrandMark } from './BrandMark'
 import { resolveApi } from './api'
 import type { AgentShellApi } from './api/client'
@@ -1504,7 +1504,6 @@ export default function App() {
   const [workItemKey, setWorkItemKey] = useState('')
   const [workTick, setWorkTick] = useState(0)
   const [createWorkOpen, setCreateWorkOpen] = useState(false)
-  const [importNotesOpen, setImportNotesOpen] = useState(false)
   const [linkTarget, setLinkTarget] = useState<{ agent: AgentSession | WorkAgent; canRemove?: boolean } | null>(null)
   const workThrottle = useRef<ReturnType<typeof createTrailingThrottle> | null>(null)
   const workspaceIDRef = useRef<string | null>(null)
@@ -1922,7 +1921,7 @@ export default function App() {
 		{page === 'dashboard' && <Dashboard data={view} select={select} runAction={runAction} runAgain={runAgain} busy={busy} navigate={setPage} promote={setPromoteRun} accepting={accepting} commandAction={commandAction} recreateCommand={recreateCommand} stackAction={stackAction} openCommand={command => openCommand(command.id)} openStack={stack => setSelectedStackID(stack.id)} workspaceName={workspace?.name} />}
         {page === 'work-items' && api && (workItemKey
           ? <WorkItemPage api={api} itemKey={workItemKey} refreshToken={workTick} onBack={() => setWorkItemKey('')} onChanged={() => void reloadBoard()} screenshotHref={api.mode === 'demo' ? demoScreenshotHref : undefined} />
-          : <WorkBoardPage board={board} onOpen={setWorkItemKey} onLink={agent => setLinkTarget({ agent, canRemove: false })} onCreate={() => setCreateWorkOpen(true)} onImport={() => setImportNotesOpen(true)} />)}
+          : <WorkBoardPage board={board} onOpen={setWorkItemKey} onLink={agent => setLinkTarget({ agent, canRemove: false })} onCreate={() => setCreateWorkOpen(true)} />)}
         {page === 'agents' && <AgentsPage agents={agents} onOpen={agent => setSelectedAgentID(agent.id)} />}
         {page === 'runs' && <Panel title={`${filter(view.runs).filter(r => running(r.status)).length} active runs`}><div>{filter(view.runs).filter(r => running(r.status)).map(r => <RunCard key={r.id} run={r} select={tab => select(r, tab)} act={a => runAction(r, a)} busy={busy === r.id} accepting={accepting} />)}</div></Panel>}
         {page === 'ports' && <Panel title={`${view.ports.length} listening ports`}><PortsTable ports={view.ports} full /></Panel>}
@@ -1938,7 +1937,6 @@ export default function App() {
       </div>
     </main>
     {createWorkOpen && api && <CreateWorkItemDialog onClose={() => setCreateWorkOpen(false)} onCreate={async (key, title) => { await api.createWorkItem(key, title); await reloadBoard(); setWorkItemKey(key) }} />}
-    {importNotesOpen && api && <ImportNotesDialog api={api} onClose={() => setImportNotesOpen(false)} onDone={() => void reloadBoard()} />}
     {linkTarget && api && <LinkWorkItemDialog agent={linkTarget.agent} suggestions={workItemSuggestions(board)} canRemove={linkTarget.canRemove} onClose={() => setLinkTarget(null)} onLink={async key => { await api.setAgentWorkItem(linkTarget.agent.id, key); await Promise.all([reloadBoard(), reloadAgents()]); setWorkTick(tick => tick + 1) }} />}
     {selectedAgent && api && <AgentDrawer agent={selectedAgent} api={api} onLink={() => setLinkTarget({ agent: selectedAgent })} close={() => setSelectedAgentID('')} untrack={async () => { await api.untrackAgent(selectedAgent.id); setSelectedAgentID(''); await reloadAgents() }} />}
     {selected && api && <DetailDrawer run={selected} tab={tab} setTab={setTab} close={() => { setSelected(null); setCheckReturnID('') }} back={checkBack} checks={data.checks.filter(check => check.owner_type === 'run' && check.owner_id === selected.id)} commands={data.commands} api={api} action={a => runAction(selected, a)} runCheck={checkAction} busy={busy === selected.id} globalBusy={busy} accepting={accepting} refresh={reload} />}

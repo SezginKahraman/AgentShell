@@ -34,7 +34,7 @@ MARKETPLACE   Apps · MCP servers
 
 - Cursor, Codex and Paperclip agents. The ingest endpoint is client-neutral, but only Claude Code hooks are installed in v1.
 - Domain rules such as "the item changed a migration but has no SQL Request". The "waiting for you" signals in v1 are generic (below).
-- Writing back to the markdown notes. Since Phase 2b AgentShell is the place for each item's state (user decision, 2026-12-09); the notes are imported once and then left alone.
+- Writing back to the markdown notes. Since Phase 2b AgentShell is the place for each item's state (user decision, 2026-12-09); conversations bring items over from the notes one at a time when the user asks.
 - The Home page redesign, the Runs page merge and the sidebar regrouping. They are a separate, small UI change after this one.
 - Marketplace (Apps, MCP servers).
 - Reading conversation content. From the transcript tail only the title lines and the `model` field of assistant lines are read; message text is discarded unread.
@@ -43,7 +43,7 @@ MARKETPLACE   Apps · MCP servers
 
 - Anything that slows or breaks a conversation when AgentShell is down or slow.
 - Secrets or customer data stored in the event log.
-- Two live sources for an item's state. After the one-time import the board no longer reads the notes.
+- Two live sources for an item's state. The board never reads the notes.
 
 ## Approaches considered
 
@@ -209,7 +209,7 @@ A conversation with no key is listed under "Maddesiz chat'ler" on the board.
 
 **Phase 2: Work items and timeline.** `work_items`, links, transitions (observed only), the item page and the board, MCP tools. Item status comes from what agents observed plus manual edits.
 
-**Phase 2b: Item record.** Each item carries its own state (durum, sıradaki, blokaj, links, açık konular, details), written by conversations through MCP and by the user on the item page. Every change is a row on the item's timeline. The notes are imported once; the board stops reading them. A conversation tracked again links to its title key at once.
+**Phase 2b: Item record.** Each item carries its own state (durum, sıradaki, blokaj, links, açık konular, details), written by conversations through MCP and by the user on the item page. Every change is a row on the item's timeline. The board no longer reads the notes; conversations bring items in one at a time. A conversation tracked again links to its title key at once.
 
 **Phase 2c: Reading conversations on the web.** The item page and the Agents page show a tracked conversation's messages, read from its transcript.
 
@@ -248,7 +248,7 @@ Each phase ships on its own and is useful alone.
 
 **Which items are on the board (user decision, 2026-12-09).**
 
-- Every note in `work_notes_dir/maddeler` (today `~/notes/takip/maddeler`, the items of the user's Takip Panosu) is an item, keyed by the key at the start of its file name. Moving a note to `arsiv` removes the item.
+- Every item a conversation or the user wrote (source `manual`, Phase 2b). Before Phase 2b the notes in `~/notes/takip/maddeler` were items too; that was dropped (user decision, 2026-12-09).
 - Every key a conversation is linked to (after roll-up) is an item while the conversation is not `dormant`, or until the user hides it.
 - Phase 3 adds a Jira query, by default "assigned to me and not Done" (setting `work_item_jql`).
 - Done items are not dropped: they move to a collapsed "Tamamlananlar" group at the bottom of the board and stay there for 30 days.
@@ -275,7 +275,7 @@ The user wants AgentShell to replace the Takip Panosu notes, not mirror them (us
 
 **`work_item_refs`**: `key`, `url`, `label`, `kind` (`jira`, `mr`, `build`, `env`, `snippet`, `doc`, `other`), `note` ("ne işe yarıyor"), `added_at`, `session_id` (empty when the user added it). Unique on (`key`, `url`); writing the same URL updates label, kind and note. A local file path is allowed as `url` and shown as text, not a link.
 
-**`work_item_updates`**: `id`, `key`, `at`, `session_id` (empty for the user or the import), `source` (`agent`, `user`, `import`), `changes` (JSON list of `{field, before, after}`, each value cut to 300 characters), `summary` (one line). One row per write that changed something; a write that changes nothing adds no row.
+**`work_item_updates`**: `id`, `key`, `at`, `session_id` (empty for the user), `source` (`agent`, `user`), `changes` (JSON list of `{field, before, after}`, each value cut to 300 characters), `summary` (one line). One row per write that changed something; a write that changes nothing adds no row.
 
 **Who writes.**
 
@@ -283,11 +283,11 @@ The user wants AgentShell to replace the Takip Panosu notes, not mirror them (us
 - The item page: every field and the links are editable by the user (`PUT /api/work-items/{key}`, `source = user`). A "+ Madde" action on the board creates an item from a key and title.
 - `get_work_item` returns all fields and refs, so a conversation reads the current state before it writes.
 
-**Timeline.** Update rows join the item timeline. An agent row carries its conversation's color and title like events; a user row shows "Sen"; an import row shows "Notlardan alındı". The summary names the changed fields ("Durum, Sıradaki güncellendi"); the row expands to the before and after texts.
+**Timeline.** Update rows join the item timeline. An agent row carries its conversation's color and title like events; a user row shows "Sen"; The summary names the changed fields ("Durum, Sıradaki güncellendi"); the row expands to the before and after texts.
 
-**Board.** Membership: every item with source `manual` or `imported` that is not hidden (Done items 30 days in "Tamamlananlar", as before), plus keys linked by active conversations as today. A card shows the item's `status_note` (first line) and, in "Bloklu", `blocked_by`.
+**Board.** Membership: every item with source `manual` that is not hidden (Done items 30 days in "Tamamlananlar", as before), plus keys linked by active conversations as today. A card shows the item's `status_note` (first line) and, in "Bloklu", `blocked_by`.
 
-**Import from notes.** `POST /api/work-items/import-notes` with `{"dry_run": true}` lists what would be imported; with `{"confirm": true}` it imports. For each top-level `maddeler/<KEY> *.md`: the first `# ` heading after the frontmatter is the title (prefix up to " · " dropped when it repeats the key); a `**Durum (...):**` or `**Durum:**` line is `status_note`; `**Sıradaki:**` is `next_step`; the rows of a `## Linkler` table become refs (`[text](url)` cells; plain code-span paths kept as path refs); the body of `## Açık konular` is `open_points`; every other section, unchanged, is `details`. Fields already set in AgentShell are not overwritten. Each imported item gets one `import` update row. The notes are never written. After a confirmed import the setting `work_notes_import_done` is set and the board stops reading the notes; the notes scanner remains only for the import.
+**No import from notes (user decision, 2026-12-09).** The board does not read the notes at all, and there is no bulk import. The user asks a conversation to bring an item in ("bunu AgentShell'e al"); the conversation reads the note itself and writes it with `update_work_item`. The tool's description says so. An observed item becomes `manual` when a conversation or the user writes its record, so it stays on the board. The notes scanner and the `in_notes` membership are removed; the `in_notes` and `note_name` columns stay unused.
 
 **Tracking fix.** `/agentshell:track` on a conversation that already has a row recomputes its link at once (title key first), without waiting for a tool call.
 

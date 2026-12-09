@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { buildTimeline, conversationSummary, CreateWorkItemDialog, createTrailingThrottle, ImportNotesDialog, ItemTimeline, LinkWorkItemDialog, linkErrorText, phaseBar, transitionText, updateActor, WorkBoardPage, WorkItemPage } from './workitems'
-import type { AgentEvent, AgentSession, BoardGroup, BoardItem, ImportNoteItem, TimelineEntry, WorkAgent, WorkBoard, WorkItemConversation, WorkItemDetail, WorkItemPatch } from './types'
+import { buildTimeline, conversationSummary, CreateWorkItemDialog, createTrailingThrottle, ItemTimeline, LinkWorkItemDialog, linkErrorText, phaseBar, transitionText, updateActor, WorkBoardPage, WorkItemPage } from './workitems'
+import type { AgentEvent, AgentSession, BoardGroup, BoardItem, TimelineEntry, WorkAgent, WorkBoard, WorkItemConversation, WorkItemDetail, WorkItemPatch } from './types'
 
 afterEach(() => { cleanup(); vi.useRealTimers() })
 
@@ -97,7 +97,7 @@ describe('work board', () => {
 
   it('says there are no items when the board is empty', () => {
     render(<WorkBoardPage board={{ groups: [], unlinked: [], waiting_count: 0 }} onOpen={() => undefined} onLink={() => undefined} now={now} />)
-    expect(screen.getByTestId('work-empty')).toHaveTextContent('Henüz madde yok.')
+    expect(screen.getByTestId('work-empty')).toHaveTextContent("Henüz madde yok. Bir sohbette 'HOT-123'ü AgentShell'e al' de ya da + Madde ile ekle.")
   })
 
   it('summarizes conversations by state', () => {
@@ -375,20 +375,19 @@ const update = (id: number, minutes: number, patch: Partial<Extract<TimelineEntr
 })
 
 describe('timeline update rows', () => {
-  it('names the writer: conversation title, "Sen", "Notlardan alındı" or "Bir sohbet"', () => {
+  it('names the writer: conversation title, "Sen" or "Bir sohbet"', () => {
     expect(updateActor({ source: 'agent', session: { title: 'Birinci konuşma' } })).toBe('Birinci konuşma')
     expect(updateActor({ source: 'user', session: null })).toBe('Sen')
-    expect(updateActor({ source: 'import', session: null })).toBe('Notlardan alındı')
     expect(updateActor({ source: 'agent', session: null })).toBe('Bir sohbet')
     const entries = [
       update(4, 5, { source: 'agent', session: { id: 's1', title: 'Birinci konuşma', color: 2 } }),
       update(3, 6, { source: 'agent' }),
       update(2, 7),
-      update(1, 8, { source: 'import', summary: 'Başlık, Durum güncellendi' }),
+      update(1, 8, { source: 'user', summary: 'Başlık, Durum güncellendi' }),
     ]
     render(<ItemTimeline entries={entries} itemKey="HOT-1" agents={sessions} now={now} />)
-    expect(screen.getAllByTestId('timeline-who').map(node => node.textContent)).toEqual(['Birinci konuşma', 'Bir sohbet', 'Sen', 'Notlardan alındı'])
-    expect(screen.getAllByTestId('timeline-update-summary')[3]).toHaveTextContent('Başlık, Durum güncellendi')
+    expect(screen.getAllByTestId('timeline-who').map(node => node.textContent)).toEqual(['Birinci konuşma', 'Bir sohbet', 'Sen'])
+    expect(screen.getAllByTestId('timeline-update-summary')[3]).toHaveTextContent('Başlık, Durum güncellendi') // aynı konuşan (Sen) için başlık bir kez yazılır
   })
 
   it('shows the conversation color on agent rows and expands to before and after per changed field', () => {
@@ -538,17 +537,13 @@ describe('board card record and board actions', () => {
     expect(within(screen.getByTestId('work-row-HOT-3')).queryByTestId('work-status-note')).not.toBeInTheDocument()
   })
 
-  it('offers "+ Madde" and "Notlardan içe al", and hides the import once it is done', () => {
+  it('offers "+ Madde" and no notes import', () => {
     const onCreate = vi.fn()
-    const onImport = vi.fn()
-    const view = render(<WorkBoardPage board={board()} onOpen={() => undefined} onLink={() => undefined} onCreate={onCreate} onImport={onImport} now={now} />)
+    render(<WorkBoardPage board={board()} onOpen={() => undefined} onLink={() => undefined} onCreate={onCreate} now={now} />)
     fireEvent.click(screen.getByTestId('work-create-open'))
-    fireEvent.click(screen.getByTestId('work-import-open'))
     expect(onCreate).toHaveBeenCalledTimes(1)
-    expect(onImport).toHaveBeenCalledTimes(1)
-    view.rerender(<WorkBoardPage board={board({ notes_imported: true })} onOpen={() => undefined} onLink={() => undefined} onCreate={onCreate} onImport={onImport} now={now} />)
     expect(screen.queryByTestId('work-import-open')).not.toBeInTheDocument()
-    expect(screen.getByTestId('work-create-open')).toBeInTheDocument()
+    expect(screen.queryByText(/Notlardan içe al/)).not.toBeInTheDocument()
   })
 })
 
@@ -576,43 +571,5 @@ describe('create dialog', () => {
     fireEvent.change(screen.getByTestId('create-title-input'), { target: { value: 'x' } })
     await act(async () => { fireEvent.click(screen.getByTestId('create-submit')) })
     expect(await screen.findByTestId('create-error')).toHaveTextContent('Bu madde zaten panoda.')
-  })
-})
-
-describe('import dialog', () => {
-  const preview: ImportNoteItem[] = [
-    { key: 'HOT-41171', title: 'OTS için MCP', fields: ['title', 'status_note', 'details', 'refs'], refs: 2, warnings: [] },
-    { key: 'HOT-40505', title: "Hotel DB'ye kolon talepleri", fields: ['title', 'next_step'], refs: 0, warnings: ['Linki olmayan satır atlandı: DEV-21413'] },
-  ]
-
-  it('lists what would be filled (fields, link count, warnings) and imports only after "İçe al"', async () => {
-    const importNotes = vi.fn(async () => ({ imported: [], done: true }))
-    const previewNoteImport = vi.fn(async () => preview)
-    const onDone = vi.fn()
-    const onClose = vi.fn()
-    render(<ImportNotesDialog api={{ previewNoteImport, importNotes }} onClose={onClose} onDone={onDone} />)
-    expect(await screen.findByTestId('import-count')).toHaveTextContent('2 madde içe alınacak')
-    const first = screen.getByTestId('import-item-HOT-41171')
-    expect(first).toHaveTextContent('OTS için MCP')
-    for (const name of ['Başlık', 'Durum', 'Ayrıntılar', 'Linkler']) expect(first).toHaveTextContent(name)
-    expect(first).toHaveTextContent('2 link')
-    expect(within(screen.getByTestId('import-item-HOT-40505')).getByTestId('import-warnings')).toHaveTextContent('Linki olmayan satır atlandı: DEV-21413')
-    expect(importNotes).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByTestId('import-confirm'))
-    await waitFor(() => expect(importNotes).toHaveBeenCalledTimes(1))
-    await waitFor(() => expect(onDone).toHaveBeenCalledWith({ imported: [], done: true }))
-    expect(onClose).toHaveBeenCalled()
-  })
-
-  it('shows the server error (for example a missing notes folder) and stays open', async () => {
-    const previewNoteImport = vi.fn(async () => { throw new Error('Notlar klasörü bulunamadı: /x') })
-    render(<ImportNotesDialog api={{ previewNoteImport, importNotes: vi.fn() }} onClose={() => undefined} onDone={() => undefined} />)
-    expect(await screen.findByTestId('import-error')).toHaveTextContent('Notlar klasörü bulunamadı')
-    expect(screen.getByTestId('import-confirm')).toBeDisabled()
-  })
-
-  it('says there is nothing new when the preview is empty', async () => {
-    render(<ImportNotesDialog api={{ previewNoteImport: async () => [], importNotes: vi.fn() }} onClose={() => undefined} onDone={() => undefined} />)
-    expect(await screen.findByTestId('import-count')).toHaveTextContent('İçe alınacak yeni bir şey yok.')
   })
 })

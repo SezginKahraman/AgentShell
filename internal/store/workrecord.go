@@ -71,40 +71,32 @@ type recordState struct {
 	blocked                            bool
 }
 
-// ApplyWorkItemRecord madde kaydına bir değişiklik uygular; tek işlemdir. Madde yoksa oluşturulur (kaynak manual, source "import" ise imported).
+// ApplyWorkItemRecord madde kaydına bir değişiklik uygular; tek işlemdir. source "agent" (bir sohbet) ya da "user"dır. Madde yoksa kaynak manual ile
+// oluşturulur; yalnız Jira gözleminden gelen (observed) madde bir değişiklik yazılınca manual olur (yazılan madde panoda kalır).
 // Değişiklikler saklı değerlere göre hesaplanır; yalnız bir şey değiştiyse tek bir güncelleme satırı yazılır ve changed true döner
-// (satır bilinmeyen alanları atlar; yeni oluşan madde için de ayarlanan alanlar listelenir). source "import" yalnız boş alanları doldurur ve
-// yalnız henüz olmayan URL'li linkleri ekler; silmez, etiket/notu ezmez. blocked_by dolu verilirse (ve aynı yazımda blocked açıkça verilmediyse)
-// madde bloklu olur; açık blocked=false ise (aynı yazımda verilmediyse) blocked_by ve blocked_reason temizlenir. Başlık değişirse title_source manual olur (içe aktarmada note). Boş metin alanı temizler.
+// (yeni oluşan madde için de ayarlanan alanlar listelenir). blocked_by dolu verilirse (ve aynı yazımda blocked açıkça verilmediyse)
+// madde bloklu olur; açık blocked=false ise (aynı yazımda verilmediyse) blocked_by ve blocked_reason temizlenir. Başlık değişirse title_source manual olur.
+// Boş metin alanı temizler.
 func (s *Store) ApplyWorkItemRecord(ctx context.Context, key string, patch domain.WorkItemRecordPatch, source, sessionID string, at time.Time) (domain.WorkItemUpdate, bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return domain.WorkItemUpdate{}, false, err
 	}
 	defer tx.Rollback()
-	importing := source == domain.UpdateSourceImport
 
 	var cur recordState
-	var blocked, inNotes int
+	var blocked int
 	var itemSource string
-	err = tx.QueryRowContext(ctx, `SELECT title,title_source,status_note,next_step,blocked,blocked_reason,blocked_by,open_points,details,source,in_notes FROM work_items WHERE key=?`, key).
-		Scan(&cur.title, &cur.titleSource, &cur.statusNote, &cur.nextStep, &blocked, &cur.blockedReason, &cur.blockedBy, &cur.openPoints, &cur.details, &itemSource, &inNotes)
+	err = tx.QueryRowContext(ctx, `SELECT title,title_source,status_note,next_step,blocked,blocked_reason,blocked_by,open_points,details,source FROM work_items WHERE key=?`, key).
+		Scan(&cur.title, &cur.titleSource, &cur.statusNote, &cur.nextStep, &blocked, &cur.blockedReason, &cur.blockedBy, &cur.openPoints, &cur.details, &itemSource)
 	switch {
 	case err == sql.ErrNoRows:
-		itemSource := domain.WorkItemSourceManual
-		if importing {
-			itemSource = domain.WorkItemSourceImported
-		}
+		itemSource = domain.WorkItemSourceManual
 		if _, err = tx.ExecContext(ctx, `INSERT INTO work_items(key,source,updated_at) VALUES(?,?,?)`, key, itemSource, agentTS(at)); err != nil {
 			return domain.WorkItemUpdate{}, false, err
 		}
 	case err != nil:
 		return domain.WorkItemUpdate{}, false, err
-	case importing && (itemSource == domain.WorkItemSourceNote || (itemSource == domain.WorkItemSourceObserved && inNotes != 0)):
-		// Notlar yüzünden tahtada olan madde içe aktarmayla AgentShell'in kendi kaydı olur (notlar bırakılınca tahtadan düşmesin).
-		if _, err = tx.ExecContext(ctx, `UPDATE work_items SET source=? WHERE key=?`, domain.WorkItemSourceImported, key); err != nil {
-			return domain.WorkItemUpdate{}, false, err
-		}
 	}
 	cur.blocked = blocked != 0
 	next := cur
@@ -115,7 +107,7 @@ func (s *Store) ApplyWorkItemRecord(ctx context.Context, key string, patch domai
 			return
 		}
 		v := strings.TrimSpace(*value)
-		if v == current || (importing && (current != "" || v == "")) {
+		if v == current {
 			return
 		}
 		changes = append(changes, domain.WorkItemFieldChange{Field: field, Before: cutText(current), After: cutText(v)})
@@ -126,7 +118,7 @@ func (s *Store) ApplyWorkItemRecord(ctx context.Context, key string, patch domai
 	text("next_step", cur.nextStep, patch.NextStep, func(v string) { next.nextStep = v })
 	// Açık blocked=false aynı yazımda verilmediyse blocked_by'ı da temizler (kullanıcı artık kimsenin bloklamadığını söylüyor).
 	blockedBy := patch.BlockedBy
-	if blockedBy == nil && !importing && patch.Blocked != nil && !*patch.Blocked && cur.blockedBy != "" {
+	if blockedBy == nil && patch.Blocked != nil && !*patch.Blocked && cur.blockedBy != "" {
 		empty := ""
 		blockedBy = &empty
 	}
@@ -142,15 +134,12 @@ func (s *Store) ApplyWorkItemRecord(ctx context.Context, key string, patch domai
 	case patch.BlockedBy != nil && next.blockedBy != "" && next.blockedBy != cur.blockedBy:
 		wantBlocked = true
 	}
-	if importing && cur.blocked {
-		wantBlocked = true // doluyu içe aktarma değiştirmez
-	}
 	if wantBlocked != cur.blocked {
 		changes = append(changes, domain.WorkItemFieldChange{Field: "blocked", Before: yesNo(cur.blocked), After: yesNo(wantBlocked)})
 		next.blocked = wantBlocked
 	}
 	reason := patch.BlockedReason
-	if reason == nil && !wantBlocked && cur.blocked && cur.blockedReason != "" && !importing {
+	if reason == nil && !wantBlocked && cur.blocked && cur.blockedReason != "" {
 		empty := ""
 		reason = &empty
 	}
@@ -178,7 +167,7 @@ func (s *Store) ApplyWorkItemRecord(ctx context.Context, key string, patch domai
 		}
 		label, note := strings.TrimSpace(add.Label), strings.TrimSpace(add.Note)
 		if existing, ok := byURL[url]; ok {
-			if importing || (existing.Label == label && existing.Kind == kind && existing.Note == note) {
+			if existing.Label == label && existing.Kind == kind && existing.Note == note {
 				continue
 			}
 			if _, err = tx.ExecContext(ctx, `UPDATE work_item_refs SET label=?,kind=?,note=? WHERE key=? AND url=?`, label, kind, note, key, url); err != nil {
@@ -194,18 +183,16 @@ func (s *Store) ApplyWorkItemRecord(ctx context.Context, key string, patch domai
 		}
 		refsChanged = true
 	}
-	if !importing {
-		for _, remove := range patch.RemoveRefs {
-			url := strings.TrimSpace(remove)
-			if _, ok := byURL[url]; !ok {
-				continue
-			}
-			if _, err = tx.ExecContext(ctx, `DELETE FROM work_item_refs WHERE key=? AND url=?`, key, url); err != nil {
-				return domain.WorkItemUpdate{}, false, err
-			}
-			delete(byURL, url)
-			refsChanged = true
+	for _, remove := range patch.RemoveRefs {
+		url := strings.TrimSpace(remove)
+		if _, ok := byURL[url]; !ok {
+			continue
 		}
+		if _, err = tx.ExecContext(ctx, `DELETE FROM work_item_refs WHERE key=? AND url=?`, key, url); err != nil {
+			return domain.WorkItemUpdate{}, false, err
+		}
+		delete(byURL, url)
+		refsChanged = true
 	}
 	if refsChanged {
 		changes = append(changes, domain.WorkItemFieldChange{Field: "refs", Before: refCountText(before), After: refCountText(len(byURL))})
@@ -219,14 +206,15 @@ func (s *Store) ApplyWorkItemRecord(ctx context.Context, key string, patch domai
 		switch {
 		case next.title == "":
 			titleSource = ""
-		case importing:
-			titleSource = domain.WorkItemTitleNote
 		default:
 			titleSource = domain.WorkItemTitleManual
 		}
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE work_items SET title=?,title_source=?,status_note=?,next_step=?,blocked=?,blocked_reason=?,blocked_by=?,open_points=?,details=?,updated_at=? WHERE key=?`,
-		next.title, titleSource, next.statusNote, next.nextStep, boolInt(next.blocked), next.blockedReason, next.blockedBy, next.openPoints, next.details, agentTS(at), key); err != nil {
+	if itemSource == domain.WorkItemSourceObserved {
+		itemSource = domain.WorkItemSourceManual
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE work_items SET title=?,title_source=?,status_note=?,next_step=?,blocked=?,blocked_reason=?,blocked_by=?,open_points=?,details=?,source=?,updated_at=? WHERE key=?`,
+		next.title, titleSource, next.statusNote, next.nextStep, boolInt(next.blocked), next.blockedReason, next.blockedBy, next.openPoints, next.details, itemSource, agentTS(at), key); err != nil {
 		return domain.WorkItemUpdate{}, false, err
 	}
 	raw, err := json.Marshal(changes)

@@ -1,5 +1,5 @@
 import { effectiveAgentState } from '../agents'
-import type { AgentEvent, AgentEventKind, AgentSession, BoardConversation, BoardGroup, BoardItem, ImportNoteItem, PhaseDuration, TimelineEntry, TimelinePage, WorkAgent, WorkBoard, WorkFieldChange, WorkGroupID, WorkItem, WorkItemConversation, WorkItemDetail, WorkItemPatch, WorkPhase, WorkRecord, WorkRef, WorkUpdate } from '../types'
+import type { AgentEvent, AgentEventKind, AgentSession, BoardConversation, BoardGroup, BoardItem, PhaseDuration, TimelineEntry, TimelinePage, WorkAgent, WorkBoard, WorkFieldChange, WorkGroupID, WorkItem, WorkItemConversation, WorkItemDetail, WorkItemPatch, WorkPhase, WorkRecord, WorkRef, WorkUpdate } from '../types'
 
 // Demo iş maddesi verisi: iki onaylı taslağı (tahta ve madde sayfası) yansıtır. Tüm zamanlar `now`a göredir.
 
@@ -223,7 +223,7 @@ export function demoRecords(now: Date): Map<string, DemoRecordState> {
         { field: 'next_step', before: 'MR onayı', after: "PM onayı; ardından UAT'ye geçiş." },
       ] },
       { id: 2, key: 'HOT-38017', at: at(26 * 60 - 20), source: 'user', summary: 'Açık konular güncellendi', changes: [{ field: 'open_points', before: '', after: '- Stage testi 2. tur: Wegsuite ödeme sayfası proxy 502 yüzünden kaldı' }] },
-      { id: 1, key: 'HOT-38017', at: at(3 * 24 * 60), source: 'import', summary: 'Başlık, Durum, Sıradaki, Ayrıntılar, Linkler güncellendi', changes: [
+      { id: 1, key: 'HOT-38017', at: at(3 * 24 * 60), session_id: CHAT1, source: 'agent', summary: 'Başlık, Durum, Sıradaki, Ayrıntılar, Linkler güncellendi', changes: [
         { field: 'title', before: '', after: 'Yatak tipi ve adedi' }, { field: 'status_note', before: '', after: "Code Review'da, MR !7840 açık." }, { field: 'refs', before: '0 link', after: '4 link' },
       ] },
     ],
@@ -277,10 +277,3 @@ export function demoUpdateEntries(updates: WorkUpdate[], sessions: DemoSession[]
     return { type: 'update', id: `u:${String(update.id).padStart(20, '0')}`, at: update.at, session: session ? { id: session.id, title: session.title, color: session.color } : null, source: update.source, summary: update.summary, changes: update.changes }
   })
 }
-
-// Notlardan içe aktarma önizlemesi (demo): üç not, biri uyarılı.
-export const demoNoteImport: ImportNoteItem[] = [
-  { key: 'HOT-41171', title: 'OTS (Otel Takip Sistemi) için MCP', fields: ['title', 'status_note', 'details', 'refs'], refs: 2, warnings: [] },
-  { key: 'HOT-40505', title: "Hotel DB'ye kolon talepleri", fields: ['title', 'status_note', 'next_step', 'details', 'refs'], refs: 4, warnings: ['Linki olmayan satır atlandı: DEV-21413 · snippet 9512', 'Linki olmayan satır atlandı: Jira HOT-40799'] },
-  { key: 'HOT-39251', title: 'Nerede Kalınır manuel bölge seçimi', fields: ['title', 'details'], refs: 0, warnings: [] },
-]

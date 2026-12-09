@@ -1,5 +1,5 @@
 import type { AgentShellApi } from './client'
-import type { AgentEvent, AgentEventKind, AgentSession, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, ComposeInspectInput, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, ImportNoteItem, ImportNotesResult, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, WorkItemPatch, WorkspaceSettings } from '../types'
+import type { AgentEvent, AgentEventKind, AgentSession, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, ComposeInspectInput, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, WorkItemPatch, WorkspaceSettings } from '../types'
 import { httpCollectionVars, interpolateTemplate } from '../httpInterpolate'
 import { exportPostmanCollectionDocument, parseHTTPCollectionDocument } from '../httpCollectionTransfer'
 import { importPostmanEnvironmentDocument, postmanEnvironmentDocument } from '../environmentTransfer'
@@ -7,7 +7,7 @@ import { parseCurl, rewriteURLWithVars } from '../parseCurl'
 import { assertionLine, evaluateAssertions } from '../checkAssertions'
 import { diffJSONBodies } from '../compareDiff'
 import { effectiveAgentState } from '../agents'
-import { applyDemoPatch, demoBoard, demoDetail, demoItemTimeline, demoNoteImport, demoRecords, demoTimeline38017, demoUpdateEntries, demoWorkItems, demoWorkLinks, demoWorkSessions, emptyRecord, pageTimeline } from './demoWork'
+import { applyDemoPatch, demoBoard, demoDetail, demoItemTimeline, demoRecords, demoTimeline38017, demoUpdateEntries, demoWorkItems, demoWorkLinks, demoWorkSessions, emptyRecord, pageTimeline } from './demoWork'
 import type { DemoRecordState, DemoWorkItem } from './demoWork'
 
 const now = Date.now()
@@ -184,9 +184,8 @@ export class DemoApi implements AgentShellApi {
   private workLinks = demoWorkLinks()
   private stubItems: DemoWorkItem[] = []
   private itemPatches = new Map<string, WorkItemPatch>()
-  // Madde kaydı (alanlar, linkler, güncelleme satırları) ve notlardan içe aktarma bayrağı.
+  // Madde kaydı (alanlar, linkler, güncelleme satırları).
   private records = demoRecords(new Date())
-  private notesImported = false
   private nextUpdateID = 100
   mode = 'demo' as const
   private listeners = new Set<() => void>()
@@ -635,7 +634,7 @@ export class DemoApi implements AgentShellApi {
   }
   private workSessions() { return [...demoAgentSessions.filter(agent => !this.untrackedAgents.has(agent.id)), ...demoWorkSessions] }
   async listWorkItems(projectID?: string): Promise<WorkBoard> {
-    const board = { ...demoBoard(this.workItems(), this.workSessions(), this.workLinks, new Date()), notes_imported: this.notesImported }
+    const board = { ...demoBoard(this.workItems(), this.workSessions(), this.workLinks, new Date()) }
     if (!projectID) return structuredClone(board)
     // Çalışma alanı süzgeci: yalnız kökü proje içinde olan bir konuşması bulunan kartlar ve maddesiz konuşmalar kalır.
     const project = projects.find(item => item.id === projectID)
@@ -684,19 +683,6 @@ export class DemoApi implements AgentShellApi {
     this.recordOf(clean).updates.unshift({ id: ++this.nextUpdateID, key: clean, at: new Date().toISOString(), source: 'user', summary: 'Başlık güncellendi', changes: [{ field: 'title', before: '', after: title.trim() }] })
     this.emit()
     return this.getWorkItem(clean)
-  }
-  async previewNoteImport(): Promise<ImportNoteItem[]> {
-    return structuredClone(demoNoteImport.filter(note => !this.workItems().some(entry => entry.key === note.key)))
-  }
-  async importNotes(): Promise<ImportNotesResult> {
-    const imported = demoNoteImport.map(note => ({ ...note, changed: !this.workItems().some(entry => entry.key === note.key) }))
-    for (const note of imported.filter(entry => entry.changed)) {
-      this.stubItems.push({ key: note.key, title: note.title, status: '', phase: 'unknown' })
-      this.recordOf(note.key).updates.unshift({ id: ++this.nextUpdateID, key: note.key, at: new Date().toISOString(), source: 'import', summary: 'Başlık güncellendi', changes: [{ field: 'title', before: '', after: note.title }] })
-    }
-    this.notesImported = true
-    this.emit()
-    return structuredClone({ imported, done: true })
   }
   async setAgentWorkItem(id: string, key: string): Promise<WorkAgent> {
     const session = demoAgentSessions.find(agent => agent.id === id)

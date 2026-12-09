@@ -29,7 +29,6 @@ import (
 	runtimepkg "github.com/agentshell/agentshell/internal/runtime"
 	"github.com/agentshell/agentshell/internal/runtimeinstance"
 	"github.com/agentshell/agentshell/internal/store"
-	"github.com/agentshell/agentshell/internal/workitems"
 	webassets "github.com/agentshell/agentshell/web"
 )
 
@@ -158,11 +157,6 @@ func serverCommand(args []string) error {
 			return fmt.Errorf("load embedded dashboard: %w", e)
 		}
 	}
-	// Not klasörü yoklayıcısı: work_notes_dir altındaki "<ANAHTAR> ....md" dosyalarını iş maddesi olarak işler (60 sn'de bir, klasör
-	// değişince). Kapanışta iptal edilir.
-	notesCtx, stopNotes := context.WithCancel(context.Background())
-	defer stopNotes()
-	go (&workitems.Scanner{Store: st, Dir: st.WorkNotesDir}).Run(notesCtx)
 	apiOptions := []httpapi.Option{httpapi.WithRuntime(runtimeLifecycle), httpapi.WithListenAddr(listenAddress)}
 	// Claude Code eklentisi: komutlar görünür görev Run'ları olarak çalışır; onarım ayarı açıksa settings.json
 	// yeniden yazılıp eklenti girdisi silindiğinde eklenti yeniden etkinleştirilir (varsayılan kapalı).

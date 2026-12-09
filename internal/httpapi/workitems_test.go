@@ -2,12 +2,9 @@ package httpapi
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -17,9 +14,8 @@ import (
 	"github.com/agentshell/agentshell/internal/store"
 )
 
-// seededNotes her manager için not üyesi yapılan maddelerdir: SetWorkItemNotes listede olmayanların üyeliğini kapattığı için birikimli yazılır.
-var seededNotes = map[*runtimepkg.Manager]map[string]string{}
-
+// seedItem maddeyi yazar; Source verilmezse Jira gözlemi (observed) olur ve panoya ancak aktif bir bağla girer. Panoda görünmesi gereken maddeler
+// Source: domain.WorkItemSourceManual ile yazılır.
 func seedItem(t *testing.T, m *runtimepkg.Manager, item domain.WorkItem) {
 	t.Helper()
 	if item.Title == "" {
@@ -27,16 +23,6 @@ func seedItem(t *testing.T, m *runtimepkg.Manager, item domain.WorkItem) {
 	}
 	if err := m.Store().UpsertWorkItem(context.Background(), &item); err != nil {
 		t.Fatal(err)
-	}
-	if item.InNotes {
-		// UpsertWorkItem not üyeliğini yazmaz; notlar tarayıcısının yaptığı gibi SetWorkItemNotes ile açılır.
-		if seededNotes[m] == nil {
-			seededNotes[m] = map[string]string{}
-		}
-		seededNotes[m][item.Key] = item.Key + " notu"
-		if err := m.Store().SetWorkItemNotes(context.Background(), seededNotes[m]); err != nil {
-			t.Fatal(err)
-		}
 	}
 }
 
@@ -95,8 +81,7 @@ type boardView struct {
 			RepoRoot string `json:"repo_root"`
 		} `json:"repos"`
 	} `json:"unlinked"`
-	WaitingCount  int  `json:"waiting_count"`
-	NotesImported bool `json:"notes_imported"`
+	WaitingCount int `json:"waiting_count"`
 }
 
 func (b boardView) keys(group string) []string {
@@ -115,18 +100,18 @@ func (b boardView) keys(group string) []string {
 func TestBoardGroupsAndRollUp(t *testing.T) {
 	srv, m := testServer(t)
 	now := time.Now().UTC()
-	seedItem(t, m, domain.WorkItem{Key: "HOT-1", Title: "Epik", Status: "In Development", StatusCategory: "in_progress", InNotes: true})
+	seedItem(t, m, domain.WorkItem{Key: "HOT-1", Title: "Epik", Status: "In Development", StatusCategory: "in_progress", Source: domain.WorkItemSourceManual})
 	seedItem(t, m, domain.WorkItem{Key: "HOT-2", Title: "Alt iş", Status: "Testing", ParentKey: "HOT-1"}) // notlarda değil: üstün altına girer
-	seedItem(t, m, domain.WorkItem{Key: "HOT-3", Title: "Test", Status: "Testing", InNotes: true})
-	seedItem(t, m, domain.WorkItem{Key: "HOT-4", Title: "UAT", Status: "UAT", InNotes: true})
-	seedItem(t, m, domain.WorkItem{Key: "HOT-5", Title: "Yapılacak", Status: "To Do", StatusCategory: "todo", InNotes: true})
-	seedItem(t, m, domain.WorkItem{Key: "HOT-6", Title: "Bitti", Status: "Done", StatusCategory: "done", InNotes: true, StatusChangedAt: now.Add(-24 * time.Hour)})
-	seedItem(t, m, domain.WorkItem{Key: "HOT-7", Title: "Bloklu", Status: "Testing", Blocked: true, BlockedReason: "SQL Request bekliyor", InNotes: true})
-	seedItem(t, m, domain.WorkItem{Key: "HOT-8", Title: "Gizli", Status: "Testing", Hidden: true, InNotes: true})
-	seedItem(t, m, domain.WorkItem{Key: "HOT-9", Title: "Eski", Status: "Done", StatusCategory: "done", InNotes: true, StatusChangedAt: now.Add(-40 * 24 * time.Hour)})
+	seedItem(t, m, domain.WorkItem{Key: "HOT-3", Title: "Test", Status: "Testing", Source: domain.WorkItemSourceManual})
+	seedItem(t, m, domain.WorkItem{Key: "HOT-4", Title: "UAT", Status: "UAT", Source: domain.WorkItemSourceManual})
+	seedItem(t, m, domain.WorkItem{Key: "HOT-5", Title: "Yapılacak", Status: "To Do", StatusCategory: "todo", Source: domain.WorkItemSourceManual})
+	seedItem(t, m, domain.WorkItem{Key: "HOT-6", Title: "Bitti", Status: "Done", StatusCategory: "done", Source: domain.WorkItemSourceManual, StatusChangedAt: now.Add(-24 * time.Hour)})
+	seedItem(t, m, domain.WorkItem{Key: "HOT-7", Title: "Bloklu", Status: "Testing", Blocked: true, BlockedReason: "SQL Request bekliyor", Source: domain.WorkItemSourceManual})
+	seedItem(t, m, domain.WorkItem{Key: "HOT-8", Title: "Gizli", Status: "Testing", Hidden: true, Source: domain.WorkItemSourceManual})
+	seedItem(t, m, domain.WorkItem{Key: "HOT-9", Title: "Eski", Status: "Done", StatusCategory: "done", Source: domain.WorkItemSourceManual, StatusChangedAt: now.Add(-40 * 24 * time.Hour)})
 	seedItem(t, m, domain.WorkItem{Key: "HOT-10", Title: "Konuşmasız ama aktif bağlı", Status: "In Progress", StatusCategory: "in_progress"})
 	// Durumu hiç öğrenilmemiş madde (Jira okunmadı) "Yapılacak"a değil "Durum bilinmiyor"a düşer.
-	seedItem(t, m, domain.WorkItem{Key: "HOT-11", Title: "Durumu bilinmeyen", InNotes: true})
+	seedItem(t, m, domain.WorkItem{Key: "HOT-11", Title: "Durumu bilinmeyen", Source: domain.WorkItemSourceManual})
 	// HOT-4 (UAT) notlardan, HOT-10 yalnız aktif bağdan tahtaya girer.
 	seedLinked(t, m, "s1-aaaaaaaa", domain.AgentWorking, "HOT-1", now.Add(-10*time.Minute), "/work/a")
 	seedLinked(t, m, "s2-bbbbbbbb", domain.AgentNeedsApproval, "HOT-2", now.Add(-5*time.Minute), "/work/b")
@@ -215,9 +200,9 @@ func TestBoardWorkspaceFilter(t *testing.T) {
 	if err := m.Store().SaveProject(context.Background(), &domain.Project{ID: "p1", Name: "Proje", RootPath: "/work/proj", Kind: "product", CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
-	seedItem(t, m, domain.WorkItem{Key: "HOT-1", Status: "Testing", InNotes: true})
-	seedItem(t, m, domain.WorkItem{Key: "HOT-2", Status: "Testing", InNotes: true})
-	seedItem(t, m, domain.WorkItem{Key: "HOT-3", Status: "Testing", InNotes: true}) // konuşmasız: yalnız Tüm Çalışma Alanları'nda
+	seedItem(t, m, domain.WorkItem{Key: "HOT-1", Status: "Testing", Source: domain.WorkItemSourceManual})
+	seedItem(t, m, domain.WorkItem{Key: "HOT-2", Status: "Testing", Source: domain.WorkItemSourceManual})
+	seedItem(t, m, domain.WorkItem{Key: "HOT-3", Status: "Testing", Source: domain.WorkItemSourceManual}) // konuşmasız: yalnız Tüm Çalışma Alanları'nda
 	seedLinked(t, m, "in-proj", domain.AgentWorking, "HOT-1", now, "/work/proj/service")
 	seedLinked(t, m, "elsewhere", domain.AgentWorking, "HOT-2", now, "/other/repo")
 	seedLinked(t, m, "loose-in", domain.AgentWorking, "", now, "/work/proj")
@@ -248,7 +233,7 @@ func TestBoardQueryCount(t *testing.T) {
 	now := time.Now().UTC()
 	for i := 0; i < 100; i++ {
 		key := fmt.Sprintf("HOT-%d", 100+i)
-		seedItem(t, m, domain.WorkItem{Key: key, Status: "Testing", InNotes: true})
+		seedItem(t, m, domain.WorkItem{Key: key, Status: "Testing", Source: domain.WorkItemSourceManual})
 		seedLinked(t, m, fmt.Sprintf("session-%03d", i), domain.AgentWorking, key, now.Add(-time.Duration(i)*time.Second), "/work/a")
 		seedEvent(t, m, domain.AgentEvent{ID: fmt.Sprintf("ev-%03d", i), SessionID: fmt.Sprintf("session-%03d", i), At: now.Add(-time.Minute), Kind: domain.EventKindTestRun, OK: i%2 == 0, WorkItem: key})
 	}
@@ -273,12 +258,12 @@ func TestBoardQueryCount(t *testing.T) {
 func TestWaitingReasons(t *testing.T) {
 	srv, m := testServer(t)
 	now := time.Now().UTC()
-	seedItem(t, m, domain.WorkItem{Key: "HOT-1", Status: "Testing", InNotes: true})                                                            // son test düştü
-	seedItem(t, m, domain.WorkItem{Key: "HOT-2", Status: "Testing", InNotes: true})                                                            // son deploy düştü
-	seedItem(t, m, domain.WorkItem{Key: "HOT-3", Status: "Testing", InNotes: true})                                                            // eski test düştü ama son test geçti
-	seedItem(t, m, domain.WorkItem{Key: "HOT-4", Status: "Testing", InNotes: true})                                                            // 2 gündür sessiz
-	seedItem(t, m, domain.WorkItem{Key: "HOT-5", Status: "Testing", InNotes: true})                                                            // çalışıyor: bekleme yok
-	seedItem(t, m, domain.WorkItem{Key: "HOT-6", Status: "Done", StatusCategory: "done", InNotes: true, StatusChangedAt: now.Add(-time.Hour)}) // biten hiç beklemez
+	seedItem(t, m, domain.WorkItem{Key: "HOT-1", Status: "Testing", Source: domain.WorkItemSourceManual})                                                            // son test düştü
+	seedItem(t, m, domain.WorkItem{Key: "HOT-2", Status: "Testing", Source: domain.WorkItemSourceManual})                                                            // son deploy düştü
+	seedItem(t, m, domain.WorkItem{Key: "HOT-3", Status: "Testing", Source: domain.WorkItemSourceManual})                                                            // eski test düştü ama son test geçti
+	seedItem(t, m, domain.WorkItem{Key: "HOT-4", Status: "Testing", Source: domain.WorkItemSourceManual})                                                            // 2 gündür sessiz
+	seedItem(t, m, domain.WorkItem{Key: "HOT-5", Status: "Testing", Source: domain.WorkItemSourceManual})                                                            // çalışıyor: bekleme yok
+	seedItem(t, m, domain.WorkItem{Key: "HOT-6", Status: "Done", StatusCategory: "done", Source: domain.WorkItemSourceManual, StatusChangedAt: now.Add(-time.Hour)}) // biten hiç beklemez
 	old := now.Add(-72 * time.Hour)
 	seedLinked(t, m, "c1", domain.AgentWorking, "HOT-1", now, "/w/a")
 	seedLinked(t, m, "c2", domain.AgentWorking, "HOT-2", now, "/w/a")
@@ -321,7 +306,7 @@ func TestWorkItemDetailShowsConversationsAndPhaseDurations(t *testing.T) {
 	srv, m := testServer(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
-	seedItem(t, m, domain.WorkItem{Key: "HOT-1", Title: "Epik", Status: "Testing", InNotes: true})
+	seedItem(t, m, domain.WorkItem{Key: "HOT-1", Title: "Epik", Status: "Testing", Source: domain.WorkItemSourceManual})
 	seedItem(t, m, domain.WorkItem{Key: "HOT-2", Title: "Alt", Status: "Testing", ParentKey: "HOT-1"})
 	seedLinked(t, m, "own-chat", domain.AgentWorking, "HOT-1", now, "/w/a")
 	seedLinked(t, m, "child-chat", domain.AgentWorking, "HOT-2", now, "/w/a")
@@ -465,9 +450,9 @@ func TestTimelineMergesTransitionsAndPages(t *testing.T) {
 	srv, m := testServer(t)
 	ctx := context.Background()
 	base := time.Now().UTC().Add(-3 * time.Hour)
-	seedItem(t, m, domain.WorkItem{Key: "HOT-1", Status: "Testing", InNotes: true})
+	seedItem(t, m, domain.WorkItem{Key: "HOT-1", Status: "Testing", Source: domain.WorkItemSourceManual})
 	seedItem(t, m, domain.WorkItem{Key: "HOT-2", Status: "Testing", ParentKey: "HOT-1"})
-	seedItem(t, m, domain.WorkItem{Key: "HOT-3", Status: "Testing", InNotes: true})
+	seedItem(t, m, domain.WorkItem{Key: "HOT-3", Status: "Testing", Source: domain.WorkItemSourceManual})
 	seedLinked(t, m, "chat-a", domain.AgentWorking, "HOT-1", base, "/w/a")
 	// 120 olay (uzun ömürlü madde): her 4.'sü çocuğa, her 3.'sü activity; 5 geçiş araya serpilir.
 	for i := 0; i < 120; i++ {
@@ -574,7 +559,7 @@ func TestTimelineSessionFilter(t *testing.T) {
 	srv, m := testServer(t)
 	ctx := context.Background()
 	base := time.Now().UTC().Add(-time.Hour)
-	seedItem(t, m, domain.WorkItem{Key: "HOT-1", Status: "Testing", InNotes: true})
+	seedItem(t, m, domain.WorkItem{Key: "HOT-1", Status: "Testing", Source: domain.WorkItemSourceManual})
 	seedLinked(t, m, "chat-aaaaaaaa", domain.AgentWorking, "HOT-1", base, "/w/a")
 	seedLinked(t, m, "chat-bbbbbbbb", domain.AgentWorking, "", base, "/w/a")
 	seedEvent(t, m, domain.AgentEvent{ID: "a1", SessionID: "chat-aaaaaaaa", At: base.Add(time.Minute), Kind: domain.EventKindCommit, OK: true, WorkItem: "HOT-1"})
@@ -673,7 +658,7 @@ func TestExplicitLinkEndpoint(t *testing.T) {
 func TestWorkItemPatchEndpoint(t *testing.T) {
 	srv, m := testServer(t)
 	ctx := context.Background()
-	seedItem(t, m, domain.WorkItem{Key: "HOT-1", Title: "Jira başlığı", TitleSource: domain.WorkItemTitleObserved, Status: "Testing", InNotes: true})
+	seedItem(t, m, domain.WorkItem{Key: "HOT-1", Title: "Jira başlığı", TitleSource: domain.WorkItemTitleObserved, Status: "Testing", Source: domain.WorkItemSourceManual})
 	var detail struct {
 		Item struct {
 			Title         string `json:"title"`
@@ -724,7 +709,7 @@ func TestWorkItemPatchEndpoint(t *testing.T) {
 
 func TestWorkItemURLTemplateSetting(t *testing.T) {
 	srv, m := testServer(t)
-	seedItem(t, m, domain.WorkItem{Key: "HOT-1", Status: "Testing", InNotes: true})
+	seedItem(t, m, domain.WorkItem{Key: "HOT-1", Status: "Testing", Source: domain.WorkItemSourceManual})
 	var settings map[string]any
 	if status := request(t, srv.Client(), "PUT", srv.URL+"/api/settings", map[string]any{"work_item_url_template": "https://jira.example.com/browse/{key}"}, &settings); status != http.StatusOK || settings["work_item_url_template"] != "https://jira.example.com/browse/{key}" {
 		t.Fatalf("ayar: %d %v", status, settings)
@@ -751,7 +736,7 @@ func TestTimelineKeepsPastEventsOfUntrackedConversations(t *testing.T) {
 	srv, m := testServer(t)
 	ctx := context.Background()
 	base := time.Now().UTC().Add(-time.Hour)
-	seedItem(t, m, domain.WorkItem{Key: "HOT-1", Status: "Testing", InNotes: true})
+	seedItem(t, m, domain.WorkItem{Key: "HOT-1", Status: "Testing", Source: domain.WorkItemSourceManual})
 	seedLinked(t, m, "old-chat", domain.AgentEnded, "HOT-1", base, "/w/a")
 	seedEvent(t, m, domain.AgentEvent{ID: "past", SessionID: "old-chat", At: base.Add(time.Minute), Kind: domain.EventKindCommit, OK: true, WorkItem: "HOT-1"})
 	if err := m.Store().SetAgentTracking(ctx, "old-chat", false, base.Add(time.Hour)); err != nil {
@@ -766,8 +751,8 @@ func TestTimelineKeepsPastEventsOfUntrackedConversations(t *testing.T) {
 
 func TestWorkItemWithoutStatusIsUnknownNotTodo(t *testing.T) {
 	srv, m := testServer(t)
-	seedItem(t, m, domain.WorkItem{Key: "HOT-1", Title: "Durumsuz", InNotes: true})
-	seedItem(t, m, domain.WorkItem{Key: "HOT-2", Title: "Gerçekten yapılacak", Status: "To Do", StatusCategory: "todo", InNotes: true})
+	seedItem(t, m, domain.WorkItem{Key: "HOT-1", Title: "Durumsuz", Source: domain.WorkItemSourceManual})
+	seedItem(t, m, domain.WorkItem{Key: "HOT-2", Title: "Gerçekten yapılacak", Status: "To Do", StatusCategory: "todo", Source: domain.WorkItemSourceManual})
 	var detail struct {
 		Item struct {
 			Phase      string `json:"phase"`
@@ -819,7 +804,7 @@ type recordDetail struct {
 
 func TestPutRecordWritesUserUpdate(t *testing.T) {
 	srv, m := testServer(t)
-	seedItem(t, m, domain.WorkItem{Key: "HOT-1", Title: "Jira başlığı", TitleSource: domain.WorkItemTitleObserved, Status: "Testing", InNotes: true})
+	seedItem(t, m, domain.WorkItem{Key: "HOT-1", Title: "Jira başlığı", TitleSource: domain.WorkItemTitleObserved, Status: "Testing", Source: domain.WorkItemSourceManual})
 	var detail recordDetail
 	status := request(t, srv.Client(), "PUT", srv.URL+"/api/work-items/HOT-1", map[string]any{
 		"title": "Benim başlığım", "status_note": "Stage'de test ediliyor", "next_step": "PM onayı", "blocked_by": "DEV-21407", "open_points": "- SQL Request\n- UAT", "details": "## Ortam\nstage",
@@ -954,7 +939,7 @@ func TestTimelineMergesUpdates(t *testing.T) {
 	srv, m := testServer(t)
 	ctx := context.Background()
 	base := time.Now().UTC().Add(-time.Hour)
-	seedItem(t, m, domain.WorkItem{Key: "HOT-1", Status: "Testing", InNotes: true})
+	seedItem(t, m, domain.WorkItem{Key: "HOT-1", Status: "Testing", Source: domain.WorkItemSourceManual})
 	seedLinked(t, m, "chat-aaaaaaaa", domain.AgentWorking, "HOT-1", base, "/w/a")
 	seedEvent(t, m, domain.AgentEvent{ID: "ev1", SessionID: "chat-aaaaaaaa", At: base.Add(time.Minute), Kind: domain.EventKindCommit, OK: true, WorkItem: "HOT-1"})
 	write := func(at time.Time, session, source, text string) {
@@ -965,7 +950,6 @@ func TestTimelineMergesUpdates(t *testing.T) {
 	}
 	write(base.Add(2*time.Minute), "chat-aaaaaaaa", domain.UpdateSourceAgent, "Konuşmanın yazdığı")
 	write(base.Add(3*time.Minute), "", domain.UpdateSourceUser, "Kullanıcının yazdığı")
-	write(base.Add(4*time.Minute), "", domain.UpdateSourceImport, "İçe aktarılan") // dolu alanı ezmez, satır bırakmaz
 	var page struct {
 		Entries []map[string]any `json:"entries"`
 	}
@@ -1013,223 +997,33 @@ func TestTimelineMergesUpdates(t *testing.T) {
 	}
 }
 
-func writeNote(t *testing.T, dir, name, body string) {
-	t.Helper()
-	if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
-		t.Fatal(err)
-	}
-}
-
-const noteOne = `---
-tags: [takip]
----
-# HOT-1 · Birinci madde
-
-**Durum (2026-12-07):** Canlıda.
-**Sıradaki:** PM onayı bekleniyor.
-**Claude oturumu:** yok
-
-## Linkler
-| Link | Ne işe yarıyor |
-|---|---|
-| [Jira HOT-1](https://jira.example.com/browse/HOT-1) | Epik |
-| [hotel !1](https://git.example.com/hotel/-/merge_requests/1) | Kod |
-| düz metin | linksiz |
-
-## Açık konular
-- bir şey
-
-## Gelişmeler
-- **2026-12-07:** bitti
-
-İlgili: [[Takip Panosu]]
-`
-
-func importFixture(t *testing.T, m *runtimepkg.Manager) string {
-	t.Helper()
-	dir := t.TempDir()
-	writeNote(t, dir, "HOT-1 Birinci.md", noteOne)
-	writeNote(t, dir, "HOT-2 Ikinci.md", "# HOT-2 · İkinci madde\n\n**Durum:** Notlardaki durum\n")
-	writeNote(t, dir, "Stage Tagleri.md", "# etiket\n")
-	if err := m.Store().SetWorkNotesDir(context.Background(), dir); err != nil {
-		t.Fatal(err)
-	}
-	return dir
-}
-
-type importPreview []struct {
-	Key      string   `json:"key"`
-	Title    string   `json:"title"`
-	Fields   []string `json:"fields"`
-	Refs     int      `json:"refs"`
-	Warnings []string `json:"warnings"`
-}
-
-func TestDryRunWritesNothing(t *testing.T) {
+// TestBoardMembershipAndCardRecordFields: pano yalnız kayıt maddelerini (manual) ve aktif bağlı maddeleri gösterir (eski "note" kaynaklı satırlar girmez);
+// kart Durum'un ilk satırını, Bloklu kartı Kim blokluyor alanını taşır.
+func TestBoardMembershipAndCardRecordFields(t *testing.T) {
 	srv, m := testServer(t)
 	ctx := context.Background()
-	dir := importFixture(t, m)
-	before, _ := os.ReadFile(filepath.Join(dir, "HOT-1 Birinci.md"))
-	var preview importPreview
-	if status := request(t, srv.Client(), "POST", srv.URL+"/api/work-items/import-notes", map[string]any{"dry_run": true}, &preview); status != http.StatusOK {
-		t.Fatalf("status %d", status)
+	seedItem(t, m, domain.WorkItem{Key: "HOT-1", Title: "Kayıt maddesi", Status: "Testing", Source: domain.WorkItemSourceManual})
+	seedItem(t, m, domain.WorkItem{Key: "HOT-2", Title: "Yalnız gözlenen", Status: "Testing", Source: domain.WorkItemSourceObserved})
+	seedItem(t, m, domain.WorkItem{Key: "HOT-9", Title: "Eski not satırı", Status: "Testing", Source: "note"})
+	seedItem(t, m, domain.WorkItem{Key: "HOT-3", Title: "Gizli", Status: "Testing", Source: domain.WorkItemSourceManual, Hidden: true})
+	var board boardView
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-items", nil, &board)
+	if got := strings.Join(board.keys("testing"), ","); got != "HOT-1" {
+		t.Fatalf("üyeler: %s", got)
 	}
-	if len(preview) != 2 || preview[0].Key != "HOT-1" || preview[0].Title != "Birinci madde" || preview[0].Refs != 2 || preview[1].Key != "HOT-2" {
-		t.Fatalf("preview = %+v", preview)
-	}
-	if got := strings.Join(preview[0].Fields, ","); got != "title,status_note,next_step,open_points,details,refs" {
-		t.Errorf("fields = %s", got)
-	}
-	if len(preview[0].Warnings) != 1 || !strings.Contains(preview[0].Warnings[0], "Linki olmayan satır atlandı: düz metin") {
-		t.Errorf("warnings = %v", preview[0].Warnings)
-	}
-	// Hiçbir şey yazılmadı: madde yok, güncelleme yok, bayrak yok, notlar aynı.
-	if _, err := m.Store().WorkItem(ctx, "HOT-1"); !errors.Is(err, store.ErrNotFound) {
-		t.Errorf("önizleme madde oluşturmamalı: %v", err)
-	}
-	if m.Store().WorkNotesImportDone(ctx) {
-		t.Error("önizleme bayrağı yazmamalı")
-	}
-	after, _ := os.ReadFile(filepath.Join(dir, "HOT-1 Birinci.md"))
-	if string(before) != string(after) {
-		t.Error("notlar değişmemeli")
-	}
-	// Dolu alan önizlemede dolduruluyor görünmez.
-	statusNote := "Benim durumum"
-	if _, _, err := m.Store().ApplyWorkItemRecord(ctx, "HOT-2", domain.WorkItemRecordPatch{StatusNote: &statusNote}, domain.UpdateSourceUser, "", time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	request(t, srv.Client(), "POST", srv.URL+"/api/work-items/import-notes", map[string]any{"dry_run": true}, &preview)
-	if got := strings.Join(preview[1].Fields, ","); got != "title" {
-		t.Errorf("HOT-2 dolu durumu ezmez: %s", got)
-	}
-}
-
-func TestImportTwiceNoChange(t *testing.T) {
-	srv, m := testServer(t)
-	ctx := context.Background()
-	dir := importFixture(t, m)
-	var first struct {
-		Done     bool `json:"done"`
-		Imported []struct {
-			Key     string `json:"key"`
-			Changed *bool  `json:"changed"`
-		} `json:"imported"`
-	}
-	if status := request(t, srv.Client(), "POST", srv.URL+"/api/work-items/import-notes", map[string]any{"confirm": true}, &first); status != http.StatusOK {
-		t.Fatalf("status %d", status)
-	}
-	if !first.Done || len(first.Imported) != 2 || first.Imported[0].Changed == nil || !*first.Imported[0].Changed {
-		t.Fatalf("first = %+v", first)
-	}
-	item, err := m.Store().WorkItem(ctx, "HOT-1")
-	if err != nil || item.Source != domain.WorkItemSourceImported || item.Title != "Birinci madde" || item.TitleSource != domain.WorkItemTitleNote ||
-		item.StatusNote != "(2026-12-07) Canlıda." || item.NextStep != "PM onayı bekleniyor." || item.OpenPoints != "- bir şey" ||
-		!strings.HasPrefix(item.Details, "**Claude oturumu:** yok\n\n## Linkler (içe aktarılamayan satırlar)\n| düz metin | linksiz |\n\n## Gelişmeler") || strings.Contains(item.Details, "İlgili:") {
-		t.Fatalf("item = %+v err=%v", item, err)
-	}
-	refs, _ := m.Store().WorkItemRefs(ctx, "HOT-1")
-	if len(refs) != 2 || refs[0].Kind != "jira" || refs[1].Kind != "mr" || refs[0].Note != "Epik" {
-		t.Fatalf("refs = %+v", refs)
-	}
-	updates, _ := m.Store().WorkItemUpdates(ctx, "HOT-1", time.Time{}, 10)
-	if len(updates) != 1 || updates[0].Source != domain.UpdateSourceImport || updates[0].SessionID != "" ||
-		updates[0].Summary != "Başlık, Durum, Sıradaki, Açık konular, Ayrıntılar, Linkler güncellendi" {
-		t.Fatalf("updates = %+v", updates)
-	}
-	if !m.Store().WorkNotesImportDone(ctx) {
-		t.Error("onaydan sonra work_notes_import_done yazılmalı")
-	}
-	// İkinci çalıştırma hiçbir değişiklik üretmez; kullanıcı düzenlemesi ve notlar da bozulmaz.
-	next := "Kullanıcının sıradaki"
-	if _, _, err = m.Store().ApplyWorkItemRecord(ctx, "HOT-1", domain.WorkItemRecordPatch{NextStep: &next}, domain.UpdateSourceUser, "", time.Now().Add(time.Second)); err != nil {
-		t.Fatal(err)
-	}
-	var second struct {
-		Imported []struct {
-			Changed *bool `json:"changed"`
-		} `json:"imported"`
-	}
-	request(t, srv.Client(), "POST", srv.URL+"/api/work-items/import-notes", map[string]any{"confirm": true}, &second)
-	for _, it := range second.Imported {
-		if it.Changed == nil || *it.Changed {
-			t.Fatalf("ikinci çalıştırma değişiklik üretmemeli: %+v", second)
-		}
-	}
-	updates, _ = m.Store().WorkItemUpdates(ctx, "HOT-1", time.Time{}, 10)
-	if len(updates) != 2 || updates[0].Source != domain.UpdateSourceUser {
-		t.Fatalf("ikinci çalıştırma satır eklememeli: %+v", updates)
-	}
-	if item, _ = m.Store().WorkItem(ctx, "HOT-1"); item.NextStep != "Kullanıcının sıradaki" {
-		t.Errorf("kullanıcı düzenlemesi ezilmemeli: %q", item.NextStep)
-	}
-	if body, _ := os.ReadFile(filepath.Join(dir, "HOT-1 Birinci.md")); string(body) != noteOne {
-		t.Error("notlar değişmemeli")
-	}
-}
-
-func TestImportErrors(t *testing.T) {
-	srv, m := testServer(t)
-	if err := m.Store().SetWorkNotesDir(context.Background(), filepath.Join(t.TempDir(), "yok")); err != nil {
-		t.Fatal(err)
-	}
-	for _, body := range []map[string]any{{"dry_run": true}, {"confirm": true}} {
-		var failure map[string]string
-		if status := request(t, srv.Client(), "POST", srv.URL+"/api/work-items/import-notes", body, &failure); status != http.StatusConflict || !strings.HasPrefix(failure["error"], "Notlar klasörü bulunamadı") {
-			t.Errorf("%v: %d %v", body, status, failure)
-		}
-	}
-	if m.Store().WorkNotesImportDone(context.Background()) {
-		t.Error("hatalı içe aktarma bayrağı yazmamalı")
-	}
-	for _, body := range []map[string]any{{}, {"dry_run": true, "confirm": true}, {"bilinmeyen": 1}} {
-		if status := request(t, srv.Client(), "POST", srv.URL+"/api/work-items/import-notes", body, nil); status != http.StatusBadRequest {
-			t.Errorf("%v: %d", body, status)
-		}
-	}
-	if status := request(t, srv.Client(), "GET", srv.URL+"/api/work-items/import-notes", nil, nil); status != http.StatusMethodNotAllowed {
-		t.Errorf("GET: %d", status)
-	}
-}
-
-func TestBoardAfterImportIgnoresNotes(t *testing.T) {
-	srv, m := testServer(t)
-	ctx := context.Background()
-	dir := importFixture(t, m)
-	// HOT-1 ve HOT-2 notlardan gelip tarayıcıyla "note" kaynaklı satır olmuştu; HOT-9 yalnız eski bir not üyeliğidir (dosyası yok).
-	seedItem(t, m, domain.WorkItem{Key: "HOT-1", Title: "Birinci madde", Status: "Testing", Source: domain.WorkItemSourceNote, InNotes: true})
-	seedItem(t, m, domain.WorkItem{Key: "HOT-2", Title: "İkinci madde", Status: "Testing", Source: domain.WorkItemSourceNote, InNotes: true})
-	seedItem(t, m, domain.WorkItem{Key: "HOT-9", Title: "Dosyası yok", Status: "Testing", Source: domain.WorkItemSourceNote, InNotes: true})
-	var before boardView
-	request(t, srv.Client(), "GET", srv.URL+"/api/work-items", nil, &before)
-	if got := strings.Join(before.keys("testing"), ","); got != "HOT-1,HOT-2,HOT-9" {
-		t.Fatalf("içe aktarmadan önce notlar üyelik verir: %s", got)
-	}
-	request(t, srv.Client(), "POST", srv.URL+"/api/work-items/import-notes", map[string]any{"confirm": true}, nil)
-	for _, key := range []string{"HOT-1", "HOT-2"} {
-		if item, _ := m.Store().WorkItem(ctx, key); item.Source != domain.WorkItemSourceImported {
-			t.Errorf("%s kaynağı imported olmalı: %q", key, item.Source)
-		}
-	}
-	if before.NotesImported {
-		t.Error("içe aktarmadan önce notes_imported false olmalı")
-	}
-	// Kullanıcı bir maddeyi elle ekler; notlar artık tahtayı belirlemez (HOT-9 düşer), içe aktarılanlar ve elle eklenen kalır.
+	// Elle eklenen madde panoya girer; bir sohbetin yazdığı kayıt gözlenen maddeyi de kayıt maddesi yapar.
 	request(t, srv.Client(), "POST", srv.URL+"/api/work-items", map[string]string{"key": "HOT-50", "title": "Elle eklendi"}, nil)
-	writeNote(t, dir, "HOT-60 Sonradan Yazilan Not.md", "# HOT-60 · Sonradan notlara yazıldı\n")
-	var after boardView
-	request(t, srv.Client(), "GET", srv.URL+"/api/work-items", nil, &after)
-	if !after.NotesImported {
-		t.Error("içe aktarmadan sonra notes_imported true olmalı")
+	text := "Durum yazıldı"
+	if _, _, err := m.Store().ApplyWorkItemRecord(ctx, "HOT-2", domain.WorkItemRecordPatch{StatusNote: &text}, domain.UpdateSourceAgent, "", time.Now()); err != nil {
+		t.Fatal(err)
 	}
-	todo := strings.Join(after.keys("unknown"), ",")
-	if todo != "HOT-50" {
-		t.Errorf("elle eklenen madde durumsuz gruptadır: %q", todo)
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-items", nil, &board)
+	if got := strings.Join(board.keys("testing"), ","); got != "HOT-1,HOT-2" {
+		t.Errorf("testing: %s", got)
 	}
-	if got := strings.Join(after.keys("testing"), ","); got != "HOT-1,HOT-2" {
-		t.Errorf("içe aktarmadan sonra yalnız kayıt maddeleri kalır: %s", got)
+	if got := strings.Join(board.keys("unknown"), ","); got != "HOT-50" {
+		t.Errorf("elle eklenen madde durumsuz gruptadır: %q", got)
 	}
-	// Kart: Durum'un ilk satırı ve Kim blokluyor (Bloklu grubunda).
 	multi := "İlk satır\nİkinci satır"
 	by := "DEV-21407"
 	if _, _, err := m.Store().ApplyWorkItemRecord(ctx, "HOT-1", domain.WorkItemRecordPatch{StatusNote: &multi, BlockedBy: &by}, domain.UpdateSourceUser, "", time.Now()); err != nil {
@@ -1259,5 +1053,8 @@ func TestBoardAfterImportIgnoresNotes(t *testing.T) {
 	}
 	if !found {
 		t.Error("HOT-1 kartı yok")
+	}
+	if status := request(t, srv.Client(), "POST", srv.URL+"/api/work-items/import-notes", map[string]any{"confirm": true}, nil); status != http.StatusNotFound && status != http.StatusBadRequest && status != http.StatusMethodNotAllowed {
+		t.Errorf("içe aktarma ucu kalmamalı: %d", status)
 	}
 }

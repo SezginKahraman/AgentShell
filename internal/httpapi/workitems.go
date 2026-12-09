@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -90,8 +89,6 @@ type boardResponse struct {
 	Unlinked []workItemAgentView `json:"unlinked"`
 	// WaitingCount kenar çubuğu rozetidir: bekleme nedeni olan kart sayısı.
 	WaitingCount int `json:"waiting_count"`
-	// NotesImported notlardan içe aktarma tamamlandıysa true'dur (arayüz "Notlardan içe al" düğmesini gizler).
-	NotesImported bool `json:"notes_imported"`
 }
 
 // workItemURL şablondaki {key}'i değiştirir; şablon boşsa boş döner.
@@ -125,12 +122,6 @@ func (s *Server) workItemsAPI(w http.ResponseWriter, r *http.Request, rest []str
 			return
 		}
 		s.workItemBoard(w, r)
-	case len(rest) == 1 && rest[0] == "import-notes":
-		if r.Method != http.MethodPost {
-			method(w)
-			return
-		}
-		s.workItemImportNotes(w, r)
 	case len(rest) == 2 && rest[1] == "agent-update":
 		if r.Method != http.MethodPost {
 			method(w)
@@ -191,7 +182,7 @@ func (s *Server) workItemBoard(w http.ResponseWriter, r *http.Request) {
 		sessionsByKey[link.Key] = append(sessionsByKey[link.Key], session)
 	}
 
-	entries := workitems.BoardFor(now, snap.Items, snap.Active, !snap.NotesImported)
+	entries := workitems.Board(now, snap.Items, snap.Active)
 	top, childKeys, _ := workitems.RollUp(entries)
 	groups := make([]boardGroup, len(workitems.Groups))
 	groupIndex := map[string]int{}
@@ -271,7 +262,7 @@ func (s *Server) workItemBoard(w http.ResponseWriter, r *http.Request) {
 		}
 		unlinked = append(unlinked, newWorkItemAgentView(session, now))
 	}
-	writeJSON(w, http.StatusOK, boardResponse{Groups: groups, Unlinked: unlinked, WaitingCount: waitingCount, NotesImported: snap.NotesImported})
+	writeJSON(w, http.StatusOK, boardResponse{Groups: groups, Unlinked: unlinked, WaitingCount: waitingCount})
 }
 
 func boolRef(v bool) *bool { return &v }
@@ -463,7 +454,7 @@ type timelineSession struct {
 	Color int    `json:"color"`
 }
 
-// timelineUpdateEntry madde kaydı güncellemesinin zaman çizelgesi satırıdır; session konuşma yoksa (kullanıcı, içe aktarma, bilinmeyen sohbet) null'dır.
+// timelineUpdateEntry madde kaydı güncellemesinin zaman çizelgesi satırıdır; session konuşma yoksa (kullanıcı, bilinmeyen sohbet) null'dır.
 type timelineUpdateEntry struct {
 	Type    string                       `json:"type"`
 	ID      string                       `json:"id"`
@@ -693,111 +684,4 @@ func (s *Server) agentWorkItem(w http.ResponseWriter, r *http.Request, id string
 		return
 	}
 	writeJSON(w, http.StatusOK, newWorkItemAgentView(session, time.Now()))
-}
-
-// importItem içe aktarma önizlemesinin ve sonucunun bir maddesidir. Fields içe aktarmanın dolduracağı alanlardır (dolu alanlar ezilmez).
-type importItem struct {
-	Key      string   `json:"key"`
-	Title    string   `json:"title"`
-	Fields   []string `json:"fields"`
-	Refs     int      `json:"refs"`
-	Warnings []string `json:"warnings"`
-	// Changed yalnız onaylı içe aktarmada dolar: madde için bir güncelleme satırı yazıldı mı.
-	Changed *bool `json:"changed,omitempty"`
-}
-
-// importFields yamadan hangi alanların depodaki duruma göre doldurulacağını ve kaç yeni link ekleneceğini hesaplar (ApplyWorkItemRecord'un içe aktarma kuralı).
-func (s *Server) importFields(ctx context.Context, key string, patch domain.WorkItemRecordPatch) ([]string, int, error) {
-	current, err := s.store.WorkItem(ctx, key)
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		return nil, 0, err
-	}
-	fields := []string{}
-	fill := func(name string, value *string, stored string) {
-		if value != nil && strings.TrimSpace(*value) != "" && strings.TrimSpace(stored) == "" {
-			fields = append(fields, name)
-		}
-	}
-	fill("title", patch.Title, current.Title)
-	fill("status_note", patch.StatusNote, current.StatusNote)
-	fill("next_step", patch.NextStep, current.NextStep)
-	fill("open_points", patch.OpenPoints, current.OpenPoints)
-	fill("details", patch.Details, current.Details)
-	refs, err := s.store.WorkItemRefs(ctx, key)
-	if err != nil {
-		return nil, 0, err
-	}
-	known := map[string]bool{}
-	for _, ref := range refs {
-		known[ref.URL] = true
-	}
-	added := 0
-	for _, ref := range patch.AddRefs {
-		if !known[ref.URL] {
-			added++
-		}
-	}
-	if added > 0 {
-		fields = append(fields, "refs")
-	}
-	return fields, added, nil
-}
-
-// workItemImportNotes POST /api/work-items/import-notes: not klasöründeki takip notlarını madde kaydına aktarır. {"dry_run": true} yalnız ne aktarılacağını listeler;
-// {"confirm": true} kaynak "import" ile uygular (dolu alanlar ezilmez, yeniden çalıştırmak değişiklik üretmez) ve work_notes_import_done ayarını yazar.
-// Notlara hiçbir şey yazılmaz. Not klasörü (work_notes_dir ayarı) yoksa 409.
-func (s *Server) workItemImportNotes(w http.ResponseWriter, r *http.Request) {
-	var input struct {
-		DryRun  bool `json:"dry_run"`
-		Confirm bool `json:"confirm"`
-	}
-	if !decode(w, r, &input) {
-		return
-	}
-	if input.DryRun == input.Confirm {
-		writeError(w, http.StatusBadRequest, "dry_run ya da confirm'den tam biri verilmeli")
-		return
-	}
-	ctx := r.Context()
-	dir := s.store.WorkNotesDir(ctx)
-	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-		writeError(w, http.StatusConflict, "Notlar klasörü bulunamadı: "+dir)
-		return
-	}
-	records, err := workitems.ReadNoteRecords(dir)
-	if err != nil {
-		fail(w, err)
-		return
-	}
-	items := make([]importItem, 0, len(records))
-	for _, record := range records {
-		fields, added, fieldsErr := s.importFields(ctx, record.Key, record.Patch)
-		if fieldsErr != nil {
-			fail(w, fieldsErr)
-			return
-		}
-		item := importItem{Key: record.Key, Fields: fields, Refs: added, Warnings: append([]string{}, record.Warnings...)}
-		if record.Patch.Title != nil {
-			item.Title = *record.Patch.Title
-		}
-		if input.Confirm {
-			_, changed, applyErr := s.store.ApplyWorkItemRecord(ctx, record.Key, record.Patch, domain.UpdateSourceImport, "", time.Now())
-			if applyErr != nil {
-				fail(w, applyErr)
-				return
-			}
-			item.Changed = &changed
-		}
-		items = append(items, item)
-	}
-	if !input.Confirm {
-		writeJSON(w, http.StatusOK, items)
-		return
-	}
-	if err = s.store.SetWorkNotesImportDone(ctx, true); err != nil {
-		fail(w, err)
-		return
-	}
-	s.bus.Publish(events.Event{Type: "agent", Data: map[string]any{"session_ids": []string{}}})
-	writeJSON(w, http.StatusOK, map[string]any{"imported": items, "done": true})
 }

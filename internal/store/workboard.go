@@ -24,12 +24,10 @@ type WorkBoardSnapshot struct {
 	LastResults map[string]map[string]domain.AgentEvent
 	// URLTemplate work_item_url_template ayarıdır (boş olabilir).
 	URLTemplate string
-	// NotesImported notlardan içe aktarma tamamlandıysa true'dur: notlar artık tahta üyeliğini belirlemez.
-	NotesImported bool
 }
 
-// WorkBoardSnapshot tahta verisini dokuz sorguyla okur: maddeler, aktif anahtarlar, oturumlar, oturum repoları, açık bağlar,
-// son milestone'lar, son deploy/test sonuçları, bağlantı şablonu ve içe aktarma bayrağı. Madde ya da oturum başına sorgu yoktur.
+// WorkBoardSnapshot tahta verisini sekiz sorguyla okur: maddeler, aktif anahtarlar, oturumlar, oturum repoları, açık bağlar,
+// son milestone'lar, son deploy/test sonuçları ve bağlantı şablonu. Madde ya da oturum başına sorgu yoktur.
 func (s *Store) WorkBoardSnapshot(ctx context.Context, now time.Time) (WorkBoardSnapshot, error) {
 	var snap WorkBoardSnapshot
 	var err error
@@ -52,7 +50,6 @@ func (s *Store) WorkBoardSnapshot(ctx context.Context, now time.Time) (WorkBoard
 		return snap, err
 	}
 	snap.URLTemplate = s.WorkItemURLTemplate(ctx)
-	snap.NotesImported = s.WorkNotesImportDone(ctx)
 	return snap, nil
 }
 

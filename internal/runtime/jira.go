@@ -113,7 +113,8 @@ func (a *agentIngest) upsertObserved(ctx context.Context, key, summary, status, 
 		return
 	}
 	previousStatus := item.Status
-	if summary != "" && (item.Title == "" || item.TitleSource == "" || item.TitleSource == domain.WorkItemTitleObserved) {
+	// Başlık önceliği: elle > gözlenen. Gözlenen başlık, elle yazılmamış her başlığın (boş, gözlenen ya da eski veritabanından kalan not başlığı) yerine geçer.
+	if summary != "" && item.TitleSource != domain.WorkItemTitleManual {
 		item.Title, item.TitleSource = summary, domain.WorkItemTitleObserved
 	}
 	if issueType != "" {

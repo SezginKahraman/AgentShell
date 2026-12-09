@@ -130,9 +130,8 @@ test('the item page shows the record, and editing Durum adds an update row to th
   await expect(record.getByTestId('record-details')).toContainText('Stage çıkışı')
   await expect(record.getByTestId('record-details').locator('table')).toBeVisible()
 
-  // Seed güncelleme satırları (konuşma, Sen, Notlardan alındı) sayfada; Durum'u düzenleyince yeni bir "Sen" satırı gelir.
+  // Seed güncelleme satırları (konuşma, Sen) sayfada; Durum'u düzenleyince yeni bir "Sen" satırı gelir.
   await expect(item.getByTestId('timeline-update').first()).toContainText('Durum, Sıradaki güncellendi')
-  await expect(item.getByTestId('timeline-update').filter({ hasText: 'Notlardan alındı' })).toHaveCount(0) // ilk sayfada değil (3 gün önce)
   await record.getByTestId('record-status-edit').click()
   await record.getByTestId('record-status-input').fill('UAT onayı alındı.')
   await record.getByTestId('record-status-save').click()
@@ -183,20 +182,11 @@ test('the board shows the Durum line and Kim blokluyor, and "+ Madde" adds an it
   await expect(page.getByTestId('work-row-HOT-777')).toBeVisible()
 })
 
-test('Notlardan içe al lists the notes in a dry run, imports on confirmation and then disappears', async ({ page }) => {
+test('the board has no notes import', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Work items', exact: true }).click()
-  await page.getByTestId('work-import-open').click()
-  const dialog = page.getByTestId('import-dialog')
-  await expect(dialog.getByTestId('import-count')).toHaveText('3 madde içe alınacak')
-  await expect(dialog.getByTestId('import-item-HOT-40505')).toContainText('4 link')
-  await expect(dialog.getByTestId('import-item-HOT-40505').getByTestId('import-warnings')).toContainText('Linki olmayan satır atlandı: DEV-21413')
-  await expect(dialog.getByTestId('import-item-HOT-41171')).toContainText('Durum')
-  // Önizleme hiçbir şey yazmaz: tahtada henüz yok.
-  await expect(page.getByTestId('work-row-HOT-41171')).toHaveCount(0)
-  await dialog.getByTestId('import-confirm').click()
-  await expect(dialog).toBeHidden()
+  await expect(page.getByTestId('work-board')).toBeVisible()
+  await expect(page.getByTestId('work-create-open')).toBeVisible()
   await expect(page.getByTestId('work-import-open')).toHaveCount(0)
-  await expect(page.getByTestId('work-group-unknown').getByTestId('work-row-HOT-41171')).toBeVisible()
-  await expect(page.getByTestId('work-group-unknown').getByTestId('work-row-HOT-40505')).toBeVisible()
+  await expect(page.getByText('Notlardan içe al')).toHaveCount(0)
 })

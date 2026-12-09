@@ -60,7 +60,7 @@ func TestApplyRecordCreatesItemAndUpdate(t *testing.T) {
 	if _, _, err = s.ApplyWorkItemRecord(ctx, "HOT-2", domain.WorkItemRecordPatch{Title: sp("Benim")}, domain.UpdateSourceUser, "", at); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ = s.WorkItem(ctx, "HOT-2"); got.Title != "Benim" || got.TitleSource != domain.WorkItemTitleManual || got.Source != domain.WorkItemSourceObserved {
+	if got, _ = s.WorkItem(ctx, "HOT-2"); got.Title != "Benim" || got.TitleSource != domain.WorkItemTitleManual || got.Source != domain.WorkItemSourceManual {
 		t.Fatalf("item = %+v", got)
 	}
 }
@@ -180,50 +180,6 @@ func TestApplyRecordRefsUpsertAndRemove(t *testing.T) {
 	}
 }
 
-func TestImportSourceFillsOnlyEmpty(t *testing.T) {
-	s := agentStore(t)
-	ctx := context.Background()
-	if _, _, err := s.ApplyWorkItemRecord(ctx, "HOT-1", domain.WorkItemRecordPatch{StatusNote: sp("Benim durumum"), AddRefs: []domain.WorkItemRef{{URL: "https://a", Label: "Benim", Note: "benim notum", Kind: "doc"}}}, "user", "", workNow); err != nil {
-		t.Fatal(err)
-	}
-	update, changed, err := s.ApplyWorkItemRecord(ctx, "HOT-1", domain.WorkItemRecordPatch{
-		Title: sp("Notlardan başlık"), StatusNote: sp("Notlardaki durum"), NextStep: sp("Notlardan sıradaki"), Details: sp("Ayrıntı"),
-		AddRefs:    []domain.WorkItemRef{{URL: "https://a", Label: "Notlar", Note: "ezmesin", Kind: "mr"}, {URL: "https://yeni", Label: "Yeni"}},
-		RemoveRefs: []string{"https://a"},
-	}, domain.UpdateSourceImport, "", workNow.Add(time.Hour))
-	if err != nil || !changed || update.Source != "import" {
-		t.Fatalf("update = %+v changed=%v err=%v", update, changed, err)
-	}
-	got, _ := s.WorkItem(ctx, "HOT-1")
-	if got.StatusNote != "Benim durumum" || got.NextStep != "Notlardan sıradaki" || got.Title != "Notlardan başlık" || got.TitleSource != domain.WorkItemTitleNote || got.Details != "Ayrıntı" {
-		t.Fatalf("item = %+v", got)
-	}
-	refs, _ := s.WorkItemRefs(ctx, "HOT-1")
-	if len(refs) != 2 {
-		t.Fatalf("refs = %+v", refs)
-	}
-	for _, r := range refs {
-		if r.URL == "https://a" && (r.Label != "Benim" || r.Note != "benim notum" || r.Kind != "doc") {
-			t.Errorf("var olan link ezildi: %+v", r)
-		}
-	}
-	for _, c := range update.Changes {
-		if c.Field == "status_note" {
-			t.Errorf("dolu alan değişmemeli: %+v", c)
-		}
-	}
-	// Tekrar içe aktarma değişiklik üretmez; yeni madde imported olarak oluşur.
-	if _, changed, _ = s.ApplyWorkItemRecord(ctx, "HOT-1", domain.WorkItemRecordPatch{NextStep: sp("Başka"), StatusNote: sp("x")}, domain.UpdateSourceImport, "", workNow); changed {
-		t.Error("dolu alanlar içe aktarmada değişmez")
-	}
-	if _, _, err = s.ApplyWorkItemRecord(ctx, "HOT-5", domain.WorkItemRecordPatch{Title: sp("T")}, domain.UpdateSourceImport, "", workNow); err != nil {
-		t.Fatal(err)
-	}
-	if item, _ := s.WorkItem(ctx, "HOT-5"); item.Source != domain.WorkItemSourceImported {
-		t.Fatalf("source = %q", item.Source)
-	}
-}
-
 func TestBlockedByImpliesBlocked(t *testing.T) {
 	s := agentStore(t)
 	ctx := context.Background()
@@ -273,10 +229,6 @@ func TestUnblockClearsBlockedBy(t *testing.T) {
 	}
 	if got, _ := s.WorkItem(ctx, "HOT-1"); !got.Blocked || got.BlockedBy != "DEV-3" {
 		t.Fatalf("item = %+v", got)
-	}
-	// İçe aktarma blokajı kaldırmaz.
-	if _, changed, _ = s.ApplyWorkItemRecord(ctx, "HOT-1", domain.WorkItemRecordPatch{Blocked: bp(false)}, "import", "", workNow); changed {
-		t.Error("içe aktarma blokajı kaldırmamalı")
 	}
 }
 
@@ -433,30 +385,26 @@ func TestTimelineMergesUpdates(t *testing.T) {
 	}
 }
 
-func TestImportPromotesNoteItemsToImported(t *testing.T) {
+// TestRecordWritePromotesObservedItemsToManual: yalnız Jira gözleminden gelen madde, bir sohbet ya da kullanıcı kaydı yazınca kayıt maddesi (manual) olur;
+// değişiklik olmayan yazım kaynağı değiştirmez, yeni madde manual oluşur.
+func TestRecordWritePromotesObservedItemsToManual(t *testing.T) {
 	s := agentStore(t)
 	ctx := context.Background()
-	for _, item := range []domain.WorkItem{
-		{Key: "N-1", Source: domain.WorkItemSourceNote},
-		{Key: "O-1", Source: domain.WorkItemSourceObserved},
-		{Key: "O-2", Source: domain.WorkItemSourceObserved},
-		{Key: "M-1", Source: domain.WorkItemSourceManual},
-	} {
-		item := item
-		if err := s.UpsertWorkItem(ctx, &item); err != nil {
+	for _, key := range []string{"O-1", "O-2"} {
+		if err := s.UpsertWorkItem(ctx, &domain.WorkItem{Key: key, Title: "Jira başlığı", TitleSource: domain.WorkItemTitleObserved, Source: domain.WorkItemSourceObserved}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := s.SetWorkItemNotes(ctx, map[string]string{"O-2": "O-2 not"}); err != nil {
+	if _, changed, err := s.ApplyWorkItemRecord(ctx, "O-1", domain.WorkItemRecordPatch{StatusNote: sp("Durum")}, domain.UpdateSourceAgent, "s1", workNow); err != nil || !changed {
+		t.Fatalf("changed=%v err=%v", changed, err)
+	}
+	if _, changed, err := s.ApplyWorkItemRecord(ctx, "O-2", domain.WorkItemRecordPatch{}, domain.UpdateSourceUser, "", workNow); err != nil || changed {
+		t.Fatalf("changed=%v err=%v", changed, err)
+	}
+	if _, _, err := s.ApplyWorkItemRecord(ctx, "N-1", domain.WorkItemRecordPatch{Title: sp("Yeni")}, domain.UpdateSourceUser, "", workNow); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"N-1", "O-1", "O-2", "M-1"} {
-		// Değişiklik olmasa da (boş yama) içe aktarma, notlar yüzünden tahtada olan maddeyi kayıt maddesi yapar.
-		if _, changed, err := s.ApplyWorkItemRecord(ctx, key, domain.WorkItemRecordPatch{}, domain.UpdateSourceImport, "", workNow); err != nil || changed {
-			t.Fatalf("%s: changed=%v err=%v", key, changed, err)
-		}
-	}
-	want := map[string]string{"N-1": domain.WorkItemSourceImported, "O-1": domain.WorkItemSourceObserved, "O-2": domain.WorkItemSourceImported, "M-1": domain.WorkItemSourceManual}
+	want := map[string]string{"O-1": domain.WorkItemSourceManual, "O-2": domain.WorkItemSourceObserved, "N-1": domain.WorkItemSourceManual}
 	for key, source := range want {
 		if got, _ := s.WorkItem(ctx, key); got.Source != source {
 			t.Errorf("%s kaynağı %q, beklenen %q", key, got.Source, source)
