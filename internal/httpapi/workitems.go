@@ -20,6 +20,8 @@ import (
 const (
 	timelineDefault = 50
 	timelineMax     = 200
+	// detailUpdates madde sayfasının döndüğü son güncelleme sayısıdır; daha eskisi zaman çizelgesinden okunur.
+	detailUpdates = 20
 )
 
 // workItemAgentView bir konuşmayı kısa kimliğiyle birlikte sunar (panel kısa kimliği satırda gösterir).
@@ -106,15 +108,23 @@ func (s *Server) projectRoot(ctx context.Context, projectID string) (string, err
 	return filepath.Clean(project.RootPath), nil
 }
 
-// workItemsAPI /api/work-items yollarını sunar: pano, tek madde, zaman çizelgesi ve elle düzenleme.
+// workItemsAPI /api/work-items yollarını sunar: pano, madde oluşturma, tek madde, zaman çizelgesi, elle düzenleme ve MCP köprüsünün ajan güncellemesi.
 func (s *Server) workItemsAPI(w http.ResponseWriter, r *http.Request, rest []string) {
 	switch {
+	case len(rest) == 0 && r.Method == http.MethodPost:
+		s.workItemCreate(w, r)
 	case len(rest) == 0:
 		if r.Method != http.MethodGet {
 			method(w)
 			return
 		}
 		s.workItemBoard(w, r)
+	case len(rest) == 2 && rest[1] == "agent-update":
+		if r.Method != http.MethodPost {
+			method(w)
+			return
+		}
+		s.workItemAgentUpdate(w, r, rest[0])
 	case len(rest) == 1 && r.Method == http.MethodPut:
 		s.workItemPatch(w, r, rest[0])
 	case len(rest) == 1:
@@ -276,6 +286,11 @@ type itemConversationView struct {
 
 // workItemDetail GET /api/work-items/{key}: madde, çocukları, maddeye hiç bağlanmış her konuşma (alt ajanlar ve dalla; bitmiş ve takipsizler dahil) ve faz süreleri.
 func (s *Server) workItemDetail(w http.ResponseWriter, r *http.Request, key string) {
+	s.writeWorkItemDetail(w, r, key, http.StatusOK)
+}
+
+// writeWorkItemDetail maddenin sayfa verisini verilen durum koduyla yazar (oluşturmada 201).
+func (s *Server) writeWorkItemDetail(w http.ResponseWriter, r *http.Request, key string, status int) {
 	ctx := r.Context()
 	now := time.Now()
 	item, err := s.store.WorkItem(ctx, key)
@@ -360,14 +375,25 @@ func (s *Server) workItemDetail(w http.ResponseWriter, r *http.Request, key stri
 		Now: now, Completed: phase == workitems.PhaseLive, Blocked: item.Blocked, BlockedReason: item.BlockedReason,
 		Conversations: facts, LastDeployOK: lastDeploy, LastTestOK: lastTest,
 	})
+	refs, err := s.store.WorkItemRefs(ctx, key)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	updates, err := s.store.WorkItemUpdates(ctx, key, time.Time{}, detailUpdates)
+	if err != nil {
+		fail(w, err)
+		return
+	}
 	response := map[string]any{
 		"item":     workItemView{WorkItem: item, Phase: string(phase), PhaseLabel: phase.Label(), URL: workItemURL(s.store.WorkItemURLTemplate(ctx), key)},
 		"children": children, "conversations": conversations, "phase_durations": durations, "waiting_reason": wait.Reason,
+		"record": recordOf(item), "refs": refs, "updates": updates,
 	}
 	if !wait.QuietSince.IsZero() {
 		response["quiet_since"] = wait.QuietSince
 	}
-	writeJSON(w, http.StatusOK, response)
+	writeJSON(w, status, response)
 }
 
 // workItemTimeline GET /api/work-items/{key}/timeline: maddenin ve çocuklarının olayları ile geçişleri, yeniden eskiye, imleçli sayfalar.
@@ -404,31 +430,207 @@ func (s *Server) workItemTimeline(w http.ResponseWriter, r *http.Request, key st
 		fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"entries": entries, "next_cursor": next})
+	writeJSON(w, http.StatusOK, map[string]any{"entries": s.timelineEntries(ctx, entries), "next_cursor": next})
 }
 
-// workItemPatch PUT /api/work-items/{key}: blocked, blocked_reason, hidden ve title'ı elle günceller (title, title_source'u manual yapar).
+// timelineSession bir güncelleme satırını yazan konuşmanın kimliği, başlığı ve rengidir.
+type timelineSession struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	Color int    `json:"color"`
+}
+
+// timelineUpdateEntry madde kaydı güncellemesinin zaman çizelgesi satırıdır; session konuşma yoksa (kullanıcı, içe aktarma, bilinmeyen sohbet) null'dır.
+type timelineUpdateEntry struct {
+	Type    string                       `json:"type"`
+	ID      string                       `json:"id"`
+	At      time.Time                    `json:"at"`
+	Session *timelineSession             `json:"session"`
+	Source  string                       `json:"source"`
+	Summary string                       `json:"summary"`
+	Changes []domain.WorkItemFieldChange `json:"changes"`
+}
+
+// timelineEntries olay ve geçiş satırlarını olduğu gibi, güncelleme satırlarını konuşma bilgisiyle (başlık, renk) sunar.
+func (s *Server) timelineEntries(ctx context.Context, entries []store.TimelineEntry) []any {
+	titles := map[string]*timelineSession{}
+	out := make([]any, 0, len(entries))
+	for _, entry := range entries {
+		if entry.Type != store.TimelineUpdate || entry.Update == nil {
+			out = append(out, entry)
+			continue
+		}
+		update := entry.Update
+		var session *timelineSession
+		if update.SessionID != "" {
+			var ok bool
+			if session, ok = titles[update.SessionID]; !ok {
+				session = &timelineSession{ID: update.SessionID, Color: agentColor(update.SessionID)}
+				if loaded, err := s.store.AgentSession(ctx, update.SessionID); err == nil {
+					session.Title = loaded.Title
+				}
+				titles[update.SessionID] = session
+			}
+		}
+		out = append(out, timelineUpdateEntry{Type: store.TimelineUpdate, ID: entry.ID, At: entry.At, Session: session, Source: update.Source, Summary: update.Summary, Changes: update.Changes})
+	}
+	return out
+}
+
+// recordRef bir linkin istekteki biçimidir; session_id istekle verilemez (konuşmayı sunucu yazar).
+type recordRef struct {
+	URL   string `json:"url"`
+	Label string `json:"label"`
+	Kind  string `json:"kind"`
+	Note  string `json:"note"`
+}
+
+// recordFields madde kaydını değiştiren istek alanlarıdır; nil alana dokunulmaz, boş metin alanı temizler.
+type recordFields struct {
+	Title         *string     `json:"title"`
+	StatusNote    *string     `json:"status_note"`
+	NextStep      *string     `json:"next_step"`
+	Blocked       *bool       `json:"blocked"`
+	BlockedReason *string     `json:"blocked_reason"`
+	BlockedBy     *string     `json:"blocked_by"`
+	OpenPoints    *string     `json:"open_points"`
+	Details       *string     `json:"details"`
+	AddRefs       []recordRef `json:"add_refs"`
+	RemoveRefs    []string    `json:"remove_refs"`
+}
+
+func (f recordFields) patch() domain.WorkItemRecordPatch {
+	patch := domain.WorkItemRecordPatch{
+		Title: f.Title, StatusNote: f.StatusNote, NextStep: f.NextStep, Blocked: f.Blocked, BlockedReason: f.BlockedReason,
+		BlockedBy: f.BlockedBy, OpenPoints: f.OpenPoints, Details: f.Details, RemoveRefs: f.RemoveRefs,
+	}
+	for _, ref := range f.AddRefs {
+		patch.AddRefs = append(patch.AddRefs, domain.WorkItemRef{URL: ref.URL, Label: ref.Label, Kind: ref.Kind, Note: ref.Note})
+	}
+	return patch
+}
+
+// recordOf maddenin kayıt alanlarını (Durum, Sıradaki, Kim blokluyor, Açık konular, Ayrıntılar) boş olsalar da sunar.
+func recordOf(item domain.WorkItem) map[string]string {
+	return map[string]string{"status_note": item.StatusNote, "next_step": item.NextStep, "blocked_by": item.BlockedBy, "open_points": item.OpenPoints, "details": item.Details}
+}
+
+func (s *Server) publishWorkItem(key string) {
+	s.bus.Publish(events.Event{Type: "agent", Data: map[string]any{"session_ids": []string{}, "work_items": []string{key}}})
+}
+
+// workItemPatch PUT /api/work-items/{key}: kullanıcının madde kaydını (başlık, durum, sıradaki, blokaj, açık konular, ayrıntılar, linkler) ve
+// gizleme bayrağını düzenler. Yazım kaynağı her zaman "user"dır ve konuşma kimliği alınmaz. Başlık verilirse title_source manual olur; boş başlık 400.
 func (s *Server) workItemPatch(w http.ResponseWriter, r *http.Request, key string) {
 	var input struct {
-		Blocked       *bool   `json:"blocked"`
-		BlockedReason *string `json:"blocked_reason"`
-		Hidden        *bool   `json:"hidden"`
-		Title         *string `json:"title"`
+		recordFields
+		Hidden *bool `json:"hidden"`
 	}
 	if !decode(w, r, &input) {
 		return
 	}
-	err := s.store.PatchWorkItem(r.Context(), key, store.WorkItemPatch{Blocked: input.Blocked, BlockedReason: input.BlockedReason, Hidden: input.Hidden, Title: input.Title})
-	if errors.Is(err, store.ErrInvalidWorkItemPatch) {
+	ctx := r.Context()
+	if _, err := s.store.WorkItem(ctx, key); err != nil {
+		fail(w, err)
+		return
+	}
+	if input.Title != nil && strings.TrimSpace(*input.Title) == "" {
 		writeError(w, http.StatusBadRequest, "başlık boş olamaz")
 		return
 	}
+	if input.Hidden != nil {
+		if err := s.store.PatchWorkItem(ctx, key, store.WorkItemPatch{Hidden: input.Hidden}); err != nil {
+			fail(w, err)
+			return
+		}
+	}
+	if _, _, err := s.store.ApplyWorkItemRecord(ctx, key, input.patch(), domain.UpdateSourceUser, "", time.Now()); err != nil {
+		fail(w, err)
+		return
+	}
+	s.publishWorkItem(key)
+	s.workItemDetail(w, r, key)
+}
+
+// workItemAgentUpdate POST /api/work-items/{key}/agent-update: MCP köprüsünün update_work_item çağrısı için ayrı uçtur (PUT kullanıcıya aittir).
+// Kaynak "agent", konuşma boştur (sahibi, aynı çağrının PostToolUse olayından çalışma zamanı yazar). Madde yoksa oluşur. Yanıt güncel kaydı,
+// linkleri ve update_id'yi (değişiklik olmadıysa 0) taşır.
+func (s *Server) workItemAgentUpdate(w http.ResponseWriter, r *http.Request, key string) {
+	if !runtimepkg.ValidWorkItemKey(key) {
+		writeError(w, http.StatusBadRequest, "madde anahtarı HOT-123 biçiminde olmalı")
+		return
+	}
+	var input recordFields
+	if !decode(w, r, &input) {
+		return
+	}
+	ctx := r.Context()
+	update, changed, err := s.store.ApplyWorkItemRecord(ctx, key, input.patch(), domain.UpdateSourceAgent, "", time.Now())
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	s.bus.Publish(events.Event{Type: "agent", Data: map[string]any{"session_ids": []string{}, "work_items": []string{key}}})
-	s.workItemDetail(w, r, key)
+	item, err := s.store.WorkItem(ctx, key)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	refs, err := s.store.WorkItemRefs(ctx, key)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	if changed {
+		s.publishWorkItem(key)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"key": key, "title": item.Title, "blocked": item.Blocked, "blocked_reason": item.BlockedReason, "record": recordOf(item), "refs": refs,
+		"update_id": update.ID, "summary": update.Summary,
+	})
+}
+
+// workItemCreate POST /api/work-items {key, title}: elle madde oluşturur (kaynak manual). Madde zaten varsa ve gizli değilse 409, gizliyse gizlemeyi kaldırır (200).
+func (s *Server) workItemCreate(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Key   string `json:"key"`
+		Title string `json:"title"`
+	}
+	if !decode(w, r, &input) {
+		return
+	}
+	key, title := strings.TrimSpace(input.Key), strings.TrimSpace(input.Title)
+	if !runtimepkg.ValidWorkItemKey(key) {
+		writeError(w, http.StatusBadRequest, "madde anahtarı HOT-123 biçiminde olmalı")
+		return
+	}
+	if title == "" {
+		writeError(w, http.StatusBadRequest, "başlık boş olamaz")
+		return
+	}
+	ctx := r.Context()
+	existing, err := s.store.WorkItem(ctx, key)
+	switch {
+	case err == nil && !existing.Hidden:
+		writeError(w, http.StatusConflict, "madde zaten var")
+		return
+	case err == nil:
+		if err = s.store.PatchWorkItem(ctx, key, store.WorkItemPatch{Hidden: boolRef(false)}); err != nil {
+			fail(w, err)
+			return
+		}
+		s.publishWorkItem(key)
+		s.workItemDetail(w, r, key)
+		return
+	case !errors.Is(err, store.ErrNotFound):
+		fail(w, err)
+		return
+	}
+	if _, _, err = s.store.ApplyWorkItemRecord(ctx, key, domain.WorkItemRecordPatch{Title: &title}, domain.UpdateSourceUser, "", time.Now()); err != nil {
+		fail(w, err)
+		return
+	}
+	s.publishWorkItem(key)
+	s.writeWorkItemDetail(w, r, key, http.StatusCreated)
 }
 
 // agentWorkItem PUT /api/agents/{id}/work-item: konuşmayı bir maddeye açıkça bağlar; key boşsa açık bağı temizler.

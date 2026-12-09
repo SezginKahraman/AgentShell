@@ -20,6 +20,9 @@ var ErrInvalidWorkItemKey = errors.New("work item key must look like HOT-123")
 
 var explicitKeyPattern = regexp.MustCompile(`^[A-Z][A-Z0-9]+-\d+$`)
 
+// ValidWorkItemKey anahtarın Jira biçiminde (HOT-123) olup olmadığını söyler; API ve MCP aracı aynı kalıbı kullanır.
+func ValidWorkItemKey(key string) bool { return explicitKeyPattern.MatchString(key) }
+
 // mentionWindow Jira okumalarının "mention" bağı için sayıldığı süredir.
 const mentionWindow = time.Hour
 
@@ -213,6 +216,34 @@ func (a *agentIngest) linkFromTool(ctx context.Context, session *domain.AgentSes
 		session.WorkItem = full.WorkItem
 	}
 	a.touched[session.ID] = true
+}
+
+// attributeItemUpdate takipteki bir konuşmanın başarılı update_work_item çağrısını sahiplenir: çağrının yazdığı güncelleme satırının konuşmasını
+// (boşsa) yazar ve konuşmanın maddesi yoksa onu güncellenen anahtara açıkça bağlar. update_id ve anahtar sınıflandırıcıdan gelir (yanıt üç biçimde
+// çözülür). Olayın kendisi güncellenen maddeye yazılsın diye anahtar döner; tanınmazsa boştur. Yalnız işçi goroutine'inden çağrılır.
+func (a *agentIngest) attributeItemUpdate(ctx context.Context, session *domain.AgentSession, h agents.HookInput, cls agents.Classification) string {
+	if h.HookEventName != "PostToolUse" || cls.Kind != domain.EventKindItemUpdate || !a.isTracked(session.ID) {
+		return ""
+	}
+	id, _ := cls.Refs["update_id"].(int64)
+	if id > 0 {
+		_ = a.m.store.SetWorkItemUpdateSession(ctx, id, session.ID)
+	}
+	var input struct {
+		Key string `json:"key"`
+	}
+	_ = json.Unmarshal(h.ToolInput, &input)
+	key := strings.TrimSpace(input.Key)
+	if !explicitKeyPattern.MatchString(key) {
+		return ""
+	}
+	if session.WorkItem == "" && a.m.SetExplicitWorkItem(ctx, session.ID, key) == nil {
+		if full, err := a.m.store.AgentSession(ctx, session.ID); err == nil {
+			session.WorkItem = full.WorkItem
+		}
+	}
+	a.touched[session.ID] = true
+	return key
 }
 
 // SetExplicitWorkItem konuşmayı bir iş maddesine açıkça bağlar: açık bir bağ açılır ve oturumun iş maddesi boş olan olayları o maddeye

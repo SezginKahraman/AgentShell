@@ -26,6 +26,7 @@ const (
 	EventKindTag            = "tag"
 	EventKindDeploy         = "deploy"
 	EventKindJiraTransition = "jira_transition"
+	EventKindItemUpdate     = "item_update"
 )
 
 const (

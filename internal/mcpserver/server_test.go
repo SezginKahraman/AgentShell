@@ -79,10 +79,10 @@ func TestMCPServerPublishesAllToolsAndForwardsRun(t *testing.T) {
 			t.Errorf("tool %s should tell agents to add a named body template instead of save_http_request a duplicate", tool.Name)
 		}
 	}
-	if len(names) != 64 {
+	if len(names) != 65 {
 		t.Fatalf("published %d tools: %v", len(names), names)
 	}
-	for _, name := range []string{"get_runtime", "list_ports", "shutdown_runtime", "run", "list_runs", "inspect_run", "get_logs", "stop_run", "restart_run", "get_workspace_context", "inspect_project", "list_projects", "save_project", "update_project", "delete_project", "list_collections", "save_collection", "update_collection", "delete_collection", "promote_run", "apply_catalog", "save_command", "start_command", "save_stack", "restart_stack", "list_environments", "update_environments", "list_checks", "save_check", "update_check", "delete_check", "run_check", "run_checks", "list_http_collections", "save_http_collection", "update_http_collection", "delete_http_collection", "save_http_request", "update_http_request", "delete_http_request", "run_http_request", "compare_http_request", "import_http_request", "import_http_collection", "import_postman_environment", "inspect_compose", "convert_command_to_docker", "recreate_command", "list_http_history", "list_agents", "list_work_items", "get_work_item", "get_work_item_timeline", "link_work_item"} {
+	for _, name := range []string{"get_runtime", "list_ports", "shutdown_runtime", "run", "list_runs", "inspect_run", "get_logs", "stop_run", "restart_run", "get_workspace_context", "inspect_project", "list_projects", "save_project", "update_project", "delete_project", "list_collections", "save_collection", "update_collection", "delete_collection", "promote_run", "apply_catalog", "save_command", "start_command", "save_stack", "restart_stack", "list_environments", "update_environments", "list_checks", "save_check", "update_check", "delete_check", "run_check", "run_checks", "list_http_collections", "save_http_collection", "update_http_collection", "delete_http_collection", "save_http_request", "update_http_request", "delete_http_request", "run_http_request", "compare_http_request", "import_http_request", "import_http_collection", "import_postman_environment", "inspect_compose", "convert_command_to_docker", "recreate_command", "list_http_history", "list_agents", "list_work_items", "get_work_item", "get_work_item_timeline", "link_work_item", "update_work_item"} {
 		if !names[name] {
 			t.Errorf("missing tool %q", name)
 		}
@@ -565,5 +565,95 @@ func TestLinkWorkItemOnlyAcknowledges(t *testing.T) {
 	}
 	if len(requests) != 0 {
 		t.Fatalf("link_work_item hiçbir daemon ucunu çağırmamalı: %v", requests)
+	}
+}
+
+func TestMCPUpdateWorkItemReturnsUpdateID(t *testing.T) {
+	var requests []string
+	var bodies []map[string]any
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		var body map[string]any
+		_ = json.Unmarshal(raw, &body)
+		requests = append(requests, r.Method+" "+r.URL.Path)
+		bodies = append(bodies, body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"key":"HOT-38017","update_id":42,"summary":"Durum güncellendi","record":{"status_note":"Testte","next_step":"","blocked_by":"","open_points":"","details":""},"refs":[]}`)
+	}))
+	t.Cleanup(daemon.Close)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	server, err := NewServer(Config{BaseURL: daemon.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	go func() { _ = server.Run(ctx, serverTransport) }()
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "test"}, nil).Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+
+	result := callTool(t, session, "update_work_item", map[string]any{
+		"key": "HOT-38017", "status_note": "Testte", "next_step": "", "blocked": false,
+		"add_refs": []any{map[string]any{"url": "https://jira/HOT-38017", "label": "Jira", "kind": "jira"}}, "remove_refs": []any{"https://eski"},
+	})
+	if result.IsError {
+		t.Fatalf("update_work_item: %#v", result.Content)
+	}
+	structured, _ := json.Marshal(result.StructuredContent)
+	if !strings.Contains(string(structured), `"update_id":42`) || !strings.Contains(string(structured), "Testte") {
+		t.Fatalf("yanıt update_id ve kaydı taşımalı: %s", structured)
+	}
+	// Claude Code'un gördüğü içerik bloğu da aynı JSON'u taşır (çalışma zamanı update_id'yi buradan okur).
+	var text string
+	for _, c := range result.Content {
+		if tc, ok := c.(*mcp.TextContent); ok {
+			text += tc.Text
+		}
+	}
+	if !strings.Contains(text, `"update_id":42`) {
+		t.Fatalf("içerik bloğu: %q", text)
+	}
+	if len(requests) != 1 || requests[0] != "POST /api/work-items/HOT-38017/agent-update" {
+		t.Fatalf("istek = %v", requests)
+	}
+	body := bodies[0]
+	// Verilen alanlar gider (boş metin ve false dahil), verilmeyenler gitmez, konuşma kimliği yoktur.
+	if body["status_note"] != "Testte" || body["next_step"] != "" || body["blocked"] != false {
+		t.Errorf("gövde = %v", body)
+	}
+	for _, absent := range []string{"title", "details", "open_points", "blocked_by", "blocked_reason", "session_id", "key"} {
+		if _, has := body[absent]; has {
+			t.Errorf("%s gönderilmemeli: %v", absent, body)
+		}
+	}
+	refs, _ := body["add_refs"].([]any)
+	if len(refs) != 1 || refs[0].(map[string]any)["url"] != "https://jira/HOT-38017" || body["remove_refs"] == nil {
+		t.Errorf("linkler = %v", body)
+	}
+	// Geçersiz girdi daemon'a gitmeden reddedilir.
+	requests = nil
+	for _, args := range []map[string]any{
+		{"key": "bozuk"}, {"key": "HOT-1", "add_refs": []any{map[string]any{"url": " "}}},
+		{"key": "HOT-1", "add_refs": []any{map[string]any{"url": "u", "kind": "başka"}}}, {"key": "HOT-1", "details": strings.Repeat("x", 50001)},
+	} {
+		if bad := callTool(t, session, "update_work_item", args); !bad.IsError {
+			t.Errorf("%v reddedilmeli", args)
+		}
+	}
+	if len(requests) != 0 {
+		t.Errorf("geçersiz girdi daemon'a gitti: %v", requests)
+	}
+	tools := toolDescriptions(t, session)
+	if desc := tools["update_work_item"]; !strings.Contains(desc, "get_work_item") || !strings.Contains(desc, "Türkçe") {
+		t.Errorf("açıklama: %q", desc)
+	}
+	// update_work_item salt okunur değil.
+	for tool := range session.Tools(context.Background(), nil) {
+		if tool.Name == "update_work_item" && (tool.Annotations == nil || tool.Annotations.ReadOnlyHint) {
+			t.Errorf("update_work_item salt okunur olmamalı")
+		}
 	}
 }

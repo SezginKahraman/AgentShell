@@ -407,19 +407,22 @@ func (s *Store) PatchWorkItem(ctx context.Context, key string, p WorkItemPatch) 
 const (
 	TimelineEvent      = "event"
 	TimelineTransition = "transition"
+	TimelineUpdate     = "update"
 )
 
-// TimelineEntry zaman çizelgesinin bir satırıdır: ya bir olay ya da bir durum geçişi.
+// TimelineEntry zaman çizelgesinin bir satırıdır: bir olay, bir durum geçişi ya da madde kaydı güncellemesi.
 type TimelineEntry struct {
 	Type       string                     `json:"type"`
 	ID         string                     `json:"id"`
 	At         time.Time                  `json:"at"`
 	Event      *domain.AgentEvent         `json:"event,omitempty"`
 	Transition *domain.WorkItemTransition `json:"transition,omitempty"`
+	Update     *domain.WorkItemUpdate     `json:"update,omitempty"`
 }
 
-// TimelineQuery zaman çizelgesi sorgusudur. Keys madde ve çocuklarının anahtarlarıdır; SessionID doluysa yalnız o konuşmanın olayları
-// ve onun yaptığı geçişler (actor = kısa kimlik) gelir; MilestonesOnly activity olaylarını eler. Cursor önceki sayfanın next değeridir.
+// TimelineQuery zaman çizelgesi sorgusudur. Keys madde ve çocuklarının anahtarlarıdır; SessionID doluysa yalnız o konuşmanın olayları,
+// onun yaptığı geçişler (actor = kısa kimlik) ve onun yazdığı güncellemeler gelir; MilestonesOnly activity olaylarını eler (geçişler ve
+// güncellemeler her zaman kalır). Cursor önceki sayfanın next değeridir.
 type TimelineQuery struct {
 	Keys           []string
 	SessionID      string
@@ -428,11 +431,45 @@ type TimelineQuery struct {
 	Limit          int
 }
 
-func transitionSortID(id int64) string { return "t:" + fmt.Sprintf("%020d", id) }
+// Satır kimliği öneki kaynağı belirler; aynı anda olan satırlar önek sırasıyla (e < t < u) ve kaynak içinde kimlikle sıralanır.
+const (
+	eventPrefix      = "e:"
+	transitionPrefix = "t:"
+	updatePrefix     = "u:"
+)
 
-// WorkItemTimeline maddenin zaman çizelgesini yeniden eskiye döner: anahtarların olayları (takip bayrağı yalnız kaydı kapatır, geçmişi gizlemez: takipten çıkmış konuşmanın kayıtlı olayları da gelir; başarılı jira_transition
-// olayları geçiş satırıyla tekrarlanmasın diye çıkarılır) ile geçişleri zamana göre birleştirir. İmleç (zaman, satır kimliği) çiftidir; her anahtar için
-// ayrı ve sınırlı bir sorgu çalışır, sorgu sayısı olay sayısından bağımsızdır. Dönen ikinci değer sonraki sayfanın imleci, yoksa boştur.
+func numericSortID(prefix string, id int64) string { return prefix + fmt.Sprintf("%020d", id) }
+func transitionSortID(id int64) string             { return numericSortID(transitionPrefix, id) }
+func updateSortID(id int64) string                 { return numericSortID(updatePrefix, id) }
+
+// cursorClause imleçten sonraki (daha eski) satırları seçen koşulu kurar. Kaynağın öneki imleçle aynıysa (zaman, kimlik) çifti karşılaştırılır;
+// kaynak imleçten önce geliyorsa ("e" < "t" < "u") aynı zamanlı bütün satırlar imleçten sonradır (at<=), sonra geliyorsa hiçbiri değildir (at<).
+func cursorClause(prefix, cursorAt, cursorID string, numeric bool) (string, []any, error) {
+	if cursorAt == "" {
+		return "", nil, nil
+	}
+	cursorPrefix := cursorID[:2]
+	switch {
+	case cursorPrefix == prefix:
+		raw := strings.TrimPrefix(cursorID, prefix)
+		if numeric {
+			id, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil {
+				return "", nil, ErrInvalidCursor
+			}
+			return ` AND (at<? OR (at=? AND id<?))`, []any{cursorAt, cursorAt, id}, nil
+		}
+		return ` AND (at<? OR (at=? AND id<?))`, []any{cursorAt, cursorAt, raw}, nil
+	case prefix < cursorPrefix:
+		return ` AND at<=?`, []any{cursorAt}, nil
+	}
+	return ` AND at<?`, []any{cursorAt}, nil
+}
+
+// WorkItemTimeline maddenin zaman çizelgesini yeniden eskiye döner: anahtarların olayları (takip bayrağı yalnız kaydı kapatır, geçmişi gizlemez:
+// takipten çıkmış konuşmanın kayıtlı olayları da gelir; başarılı jira_transition ve item_update olayları kendi satırlarıyla tekrarlanmasın diye
+// çıkarılır), geçişleri ve madde kaydı güncellemeleri zamana göre birleşir. İmleç (zaman, satır kimliği) çiftidir; her anahtar için ayrı ve
+// sınırlı sorgular çalışır, sorgu sayısı satır sayısından bağımsızdır. Dönen ikinci değer sonraki sayfanın imleci, yoksa boştur.
 func (s *Store) WorkItemTimeline(ctx context.Context, q TimelineQuery) ([]TimelineEntry, string, error) {
 	limit := q.Limit
 	if limit <= 0 {
@@ -441,7 +478,8 @@ func (s *Store) WorkItemTimeline(ctx context.Context, q TimelineQuery) ([]Timeli
 	var cursorAt, cursorID string
 	if q.Cursor != "" {
 		var ok bool
-		if cursorAt, cursorID, ok = strings.Cut(q.Cursor, "|"); !ok || cursorAt == "" || (!strings.HasPrefix(cursorID, "e:") && !strings.HasPrefix(cursorID, "t:")) {
+		if cursorAt, cursorID, ok = strings.Cut(q.Cursor, "|"); !ok || cursorAt == "" || len(cursorID) < 2 ||
+			(cursorID[:2] != eventPrefix && cursorID[:2] != transitionPrefix && cursorID[:2] != updatePrefix) {
 			return nil, "", ErrInvalidCursor
 		}
 	}
@@ -457,6 +495,11 @@ func (s *Store) WorkItemTimeline(ctx context.Context, q TimelineQuery) ([]Timeli
 			return nil, "", err
 		}
 		all = append(all, transitions...)
+		updates, err := s.timelineUpdates(ctx, key, q, cursorAt, cursorID, limit+1)
+		if err != nil {
+			return nil, "", err
+		}
+		all = append(all, updates...)
 	}
 	sort.Slice(all, func(i, j int) bool {
 		if !all[i].At.Equal(all[j].At) {
@@ -477,7 +520,7 @@ func (s *Store) WorkItemTimeline(ctx context.Context, q TimelineQuery) ([]Timeli
 }
 
 func (s *Store) timelineEvents(ctx context.Context, key string, q TimelineQuery, cursorAt, cursorID string, limit int) ([]TimelineEntry, error) {
-	query := `SELECT ` + agentEventCols + ` FROM agent_events WHERE work_item=? AND NOT (kind='` + domain.EventKindJiraTransition + `' AND ok=1)`
+	query := `SELECT ` + agentEventCols + ` FROM agent_events WHERE work_item=? AND NOT (ok=1 AND kind IN ('` + domain.EventKindJiraTransition + `','` + domain.EventKindItemUpdate + `'))`
 	args := []any{key}
 	if q.SessionID != "" {
 		query += ` AND session_id=?`
@@ -486,17 +529,11 @@ func (s *Store) timelineEvents(ctx context.Context, key string, q TimelineQuery,
 	if q.MilestonesOnly {
 		query += ` AND kind<>'` + domain.EventKindActivity + `'`
 	}
-	switch {
-	case cursorAt == "":
-	case strings.HasPrefix(cursorID, "e:"):
-		query += ` AND (at<? OR (at=? AND id<?))`
-		args = append(args, cursorAt, cursorAt, strings.TrimPrefix(cursorID, "e:"))
-	default:
-		// Aynı anda bir geçiş imleçse ("t:" > "e:") aynı zamanlı bütün olaylar imleçten sonradır.
-		query += ` AND at<=?`
-		args = append(args, cursorAt)
+	clause, clauseArgs, err := cursorClause(eventPrefix, cursorAt, cursorID, false)
+	if err != nil {
+		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, query+` ORDER BY at DESC, id DESC LIMIT ?`, append(args, limit)...)
+	rows, err := s.db.QueryContext(ctx, query+clause+` ORDER BY at DESC, id DESC LIMIT ?`, append(append(args, clauseArgs...), limit)...)
 	if err != nil {
 		return nil, err
 	}
@@ -507,7 +544,7 @@ func (s *Store) timelineEvents(ctx context.Context, key string, q TimelineQuery,
 		if scanErr != nil {
 			return nil, scanErr
 		}
-		out = append(out, TimelineEntry{Type: TimelineEvent, ID: "e:" + e.ID, At: e.At, Event: &e})
+		out = append(out, TimelineEntry{Type: TimelineEvent, ID: eventPrefix + e.ID, At: e.At, Event: &e})
 	}
 	return out, rows.Err()
 }
@@ -523,21 +560,11 @@ func (s *Store) timelineTransitions(ctx context.Context, key string, q TimelineQ
 		query += ` AND actor=?`
 		args = append(args, actor)
 	}
-	switch {
-	case cursorAt == "":
-	case strings.HasPrefix(cursorID, "t:"):
-		id, err := strconv.ParseInt(strings.TrimPrefix(cursorID, "t:"), 10, 64)
-		if err != nil {
-			return nil, ErrInvalidCursor
-		}
-		query += ` AND (at<? OR (at=? AND id<?))`
-		args = append(args, cursorAt, cursorAt, id)
-	default:
-		// İmleç bir olaysa ("e:" < "t:") aynı zamanlı geçişler imleçten öncedir.
-		query += ` AND at<?`
-		args = append(args, cursorAt)
+	clause, clauseArgs, err := cursorClause(transitionPrefix, cursorAt, cursorID, true)
+	if err != nil {
+		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, query+` ORDER BY at DESC, id DESC LIMIT ?`, append(args, limit)...)
+	rows, err := s.db.QueryContext(ctx, query+clause+` ORDER BY at DESC, id DESC LIMIT ?`, append(append(args, clauseArgs...), limit)...)
 	if err != nil {
 		return nil, err
 	}
@@ -551,6 +578,33 @@ func (s *Store) timelineTransitions(ctx context.Context, key string, q TimelineQ
 		}
 		t.At = parseTime(at)
 		out = append(out, TimelineEntry{Type: TimelineTransition, ID: transitionSortID(t.ID), At: t.At, Transition: &t})
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) timelineUpdates(ctx context.Context, key string, q TimelineQuery, cursorAt, cursorID string, limit int) ([]TimelineEntry, error) {
+	query := `SELECT id,key,at,session_id,source,changes,summary FROM work_item_updates WHERE key=?`
+	args := []any{key}
+	if q.SessionID != "" {
+		query += ` AND session_id=?`
+		args = append(args, q.SessionID)
+	}
+	clause, clauseArgs, err := cursorClause(updatePrefix, cursorAt, cursorID, true)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, query+clause+` ORDER BY at DESC, id DESC LIMIT ?`, append(append(args, clauseArgs...), limit)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []TimelineEntry
+	for rows.Next() {
+		u, scanErr := scanWorkItemUpdate(rows)
+		if scanErr != nil {
+			return nil, scanErr
+		}
+		out = append(out, TimelineEntry{Type: TimelineUpdate, ID: updateSortID(u.ID), At: u.At, Update: &u})
 	}
 	return out, rows.Err()
 }

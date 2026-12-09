@@ -75,7 +75,7 @@ type recordState struct {
 // Değişiklikler saklı değerlere göre hesaplanır; yalnız bir şey değiştiyse tek bir güncelleme satırı yazılır ve changed true döner
 // (satır bilinmeyen alanları atlar; yeni oluşan madde için de ayarlanan alanlar listelenir). source "import" yalnız boş alanları doldurur ve
 // yalnız henüz olmayan URL'li linkleri ekler; silmez, etiket/notu ezmez. blocked_by dolu verilirse (ve aynı yazımda blocked açıkça verilmediyse)
-// madde bloklu olur. Başlık değişirse title_source manual olur (içe aktarmada note). Boş metin alanı temizler.
+// madde bloklu olur; açık blocked=false ise (aynı yazımda verilmediyse) blocked_by ve blocked_reason temizlenir. Başlık değişirse title_source manual olur (içe aktarmada note). Boş metin alanı temizler.
 func (s *Store) ApplyWorkItemRecord(ctx context.Context, key string, patch domain.WorkItemRecordPatch, source, sessionID string, at time.Time) (domain.WorkItemUpdate, bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -118,7 +118,13 @@ func (s *Store) ApplyWorkItemRecord(ctx context.Context, key string, patch domai
 	text("title", cur.title, patch.Title, func(v string) { next.title = v })
 	text("status_note", cur.statusNote, patch.StatusNote, func(v string) { next.statusNote = v })
 	text("next_step", cur.nextStep, patch.NextStep, func(v string) { next.nextStep = v })
-	text("blocked_by", cur.blockedBy, patch.BlockedBy, func(v string) { next.blockedBy = v })
+	// Açık blocked=false aynı yazımda verilmediyse blocked_by'ı da temizler (kullanıcı artık kimsenin bloklamadığını söylüyor).
+	blockedBy := patch.BlockedBy
+	if blockedBy == nil && !importing && patch.Blocked != nil && !*patch.Blocked && cur.blockedBy != "" {
+		empty := ""
+		blockedBy = &empty
+	}
+	text("blocked_by", cur.blockedBy, blockedBy, func(v string) { next.blockedBy = v })
 	text("open_points", cur.openPoints, patch.OpenPoints, func(v string) { next.openPoints = v })
 	text("details", cur.details, patch.Details, func(v string) { next.details = v })
 
@@ -282,18 +288,26 @@ func (s *Store) WorkItemUpdates(ctx context.Context, key string, before time.Tim
 	defer rows.Close()
 	out := []domain.WorkItemUpdate{}
 	for rows.Next() {
-		var u domain.WorkItemUpdate
-		var at, changes string
-		if err = rows.Scan(&u.ID, &u.Key, &at, &u.SessionID, &u.Source, &changes, &u.Summary); err != nil {
-			return nil, err
-		}
-		u.At = parseTime(at)
-		if json.Unmarshal([]byte(changes), &u.Changes) != nil || u.Changes == nil {
-			u.Changes = []domain.WorkItemFieldChange{}
+		u, scanErr := scanWorkItemUpdate(rows)
+		if scanErr != nil {
+			return nil, scanErr
 		}
 		out = append(out, u)
 	}
 	return out, rows.Err()
+}
+
+func scanWorkItemUpdate(row scanner) (domain.WorkItemUpdate, error) {
+	var u domain.WorkItemUpdate
+	var at, changes string
+	if err := row.Scan(&u.ID, &u.Key, &at, &u.SessionID, &u.Source, &changes, &u.Summary); err != nil {
+		return u, err
+	}
+	u.At = parseTime(at)
+	if json.Unmarshal([]byte(changes), &u.Changes) != nil || u.Changes == nil {
+		u.Changes = []domain.WorkItemFieldChange{}
+	}
+	return u, nil
 }
 
 // SetWorkItemUpdateSession güncelleme satırının konuşmasını yazar; yalnız satırın konuşması boşsa (ilk yazan kazanır). Satır yoksa ErrNotFound döner.

@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/agentshell/agentshell/internal/domain"
 )
 
 // Classification bir araç çağrısının zaman çizelgesindeki karşılığıdır.
@@ -77,6 +79,7 @@ var classifyRules = []classifyRule{
 	{isPipeline, buildPipeline},
 	{isDeploy, buildDeploy},
 	{func(c *toolCall) bool { return strings.Contains(c.name, "transition_issue") }, buildJiraTransition},
+	{isItemUpdate, buildItemUpdate},
 }
 
 func newToolCall(h HookInput) *toolCall {
@@ -858,6 +861,49 @@ func buildJiraTransition(c *toolCall) Classification {
 		summary = "Jira: " + key + " → " + to
 	}
 	return Classification{Kind: "jira_transition", Summary: summary, Refs: refs, OK: !responseFailed(c)}
+}
+
+// ---- update_work_item ----
+
+// itemUpdateObject update_work_item yanıtını bir nesne olarak okur: doğrudan nesne, içerik blokları ya da JSON metni (string) kabul edilir.
+func itemUpdateObject(c *toolCall) map[string]any {
+	if c.response != nil {
+		return c.response
+	}
+	text := strings.TrimSpace(c.output)
+	if !strings.HasPrefix(text, "{") {
+		return nil
+	}
+	var obj map[string]any
+	if json.Unmarshal([]byte(text), &obj) != nil {
+		return nil
+	}
+	return obj
+}
+
+// itemUpdateID yanıttaki update_id'yi döner; yoksa ya da sıfırsa (değişiklik olmadı) 0.
+func itemUpdateID(c *toolCall) int64 {
+	switch v := itemUpdateObject(c)["update_id"].(type) {
+	case float64:
+		return int64(v)
+	case string:
+		id, _ := strconv.ParseInt(v, 10, 64)
+		return id
+	}
+	return 0
+}
+
+// isItemUpdate AgentShell'in update_work_item çağrısının bir güncelleme satırı yazdığı (update_id > 0) durumdur; değişiklik olmayan çağrı activity kalır.
+func isItemUpdate(c *toolCall) bool {
+	return c.isAgentShell() && c.suffix == "update_work_item" && !c.failed && !responseFailed(c) && itemUpdateID(c) > 0
+}
+
+// buildItemUpdate milestone'u kurar: özet güncellemenin kendi özeti ("Durum, Sıradaki güncellendi"), refs maddenin anahtarı ve update_id.
+func buildItemUpdate(c *toolCall) Classification {
+	obj := itemUpdateObject(c)
+	key := firstNonEmpty(str(c.input, "key"), str(obj, "key"))
+	summary := firstNonEmpty(str(obj, "summary"), "Madde kaydı güncellendi")
+	return Classification{Kind: domain.EventKindItemUpdate, Summary: key + ": " + summary, Refs: map[string]any{"key": key, "update_id": itemUpdateID(c)}, OK: true}
 }
 
 // gitWritePattern depoyu değiştiren git alt komutlarını bir komut bölümünün başında arar (ortam atamaları ve -C/-c seçenekleri atlanır).

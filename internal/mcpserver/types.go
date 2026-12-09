@@ -163,6 +163,74 @@ func (in WorkItemTimelineInput) validate() error {
 	return bounded("limit", in.Limit, 1, 200)
 }
 
+// WorkItemRefInput bir maddenin linkidir; url yerel dosya yolu da olabilir.
+type WorkItemRefInput struct {
+	URL   string `json:"url" jsonschema:"Link address, or a local file path (shown as text)"`
+	Label string `json:"label,omitempty" jsonschema:"Short link text"`
+	Kind  string `json:"kind,omitempty" jsonschema:"One of jira, mr, build, env, snippet, doc, other; defaults to other"`
+	Note  string `json:"note,omitempty" jsonschema:"What the link is useful for, in one short Turkish sentence"`
+}
+
+const maxRecordText = 50000
+
+// UpdateWorkItemInput madde kaydını yazar; verilmeyen alana dokunulmaz, boş metin alanı temizler.
+type UpdateWorkItemInput struct {
+	Key           string             `json:"key" jsonschema:"Jira issue key of the work item, such as HOT-123; a new key creates the item"`
+	Title         *string            `json:"title,omitempty" jsonschema:"Item title"`
+	StatusNote    *string            `json:"status_note,omitempty" jsonschema:"Durum: one or two Turkish sentences on where the item stands"`
+	NextStep      *string            `json:"next_step,omitempty" jsonschema:"Sıradaki: what happens next, in Turkish"`
+	Blocked       *bool              `json:"blocked,omitempty" jsonschema:"Mark the item blocked or unblocked; false also clears blocked_by and blocked_reason unless they are sent too"`
+	BlockedReason *string            `json:"blocked_reason,omitempty" jsonschema:"Why the item is blocked"`
+	BlockedBy     *string            `json:"blocked_by,omitempty" jsonschema:"Kim blokluyor: an issue key, a role or a team; non-empty also blocks the item"`
+	OpenPoints    *string            `json:"open_points,omitempty" jsonschema:"Açık konular: a Markdown list"`
+	Details       *string            `json:"details,omitempty" jsonschema:"Ayrıntılar: free Markdown for anything else"`
+	AddRefs       []WorkItemRefInput `json:"add_refs,omitempty" jsonschema:"Links to add; the same url updates its label, kind and note"`
+	RemoveRefs    []string           `json:"remove_refs,omitempty" jsonschema:"URLs of links to remove"`
+}
+
+func (in UpdateWorkItemInput) validate() error {
+	if err := workItemKey("key", in.Key, false); err != nil {
+		return err
+	}
+	for name, value := range map[string]*string{"title": in.Title, "status_note": in.StatusNote, "next_step": in.NextStep, "blocked_reason": in.BlockedReason, "blocked_by": in.BlockedBy, "open_points": in.OpenPoints, "details": in.Details} {
+		if value != nil && len(*value) > maxRecordText {
+			return fmt.Errorf("%s is too long (at most %d bytes)", name, maxRecordText)
+		}
+	}
+	if len(in.AddRefs) > 50 || len(in.RemoveRefs) > 50 {
+		return fmt.Errorf("add_refs and remove_refs take at most 50 entries")
+	}
+	for _, ref := range in.AddRefs {
+		if strings.TrimSpace(ref.URL) == "" || len(ref.URL) > 2000 || len(ref.Label) > 500 || len(ref.Note) > 2000 {
+			return fmt.Errorf("every add_refs entry needs a url (at most 2000 characters) and a short label and note")
+		}
+		if err := oneOf("add_refs kind", ref.Kind, "", "jira", "mr", "build", "env", "snippet", "doc", "other"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// payload yalnız verilen alanları daemon'a taşır (nil alan "dokunma", boş metin "temizle" anlamındadır).
+func (in UpdateWorkItemInput) payload() map[string]any {
+	out := map[string]any{}
+	for name, value := range map[string]*string{"title": in.Title, "status_note": in.StatusNote, "next_step": in.NextStep, "blocked_reason": in.BlockedReason, "blocked_by": in.BlockedBy, "open_points": in.OpenPoints, "details": in.Details} {
+		if value != nil {
+			out[name] = *value
+		}
+	}
+	if in.Blocked != nil {
+		out["blocked"] = *in.Blocked
+	}
+	if len(in.AddRefs) > 0 {
+		out["add_refs"] = in.AddRefs
+	}
+	if len(in.RemoveRefs) > 0 {
+		out["remove_refs"] = in.RemoveRefs
+	}
+	return out
+}
+
 type LinkWorkItemInput struct {
 	Key string `json:"key,omitempty" jsonschema:"Jira issue key to link this conversation to, such as HOT-123; empty clears the explicit link"`
 }

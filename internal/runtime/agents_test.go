@@ -1873,3 +1873,134 @@ func TestRetrackLinksTitleKeyAtOnce(t *testing.T) {
 		t.Fatalf("aynı bağ sürmeli: %+v != %+v", link2, link)
 	}
 }
+
+// updateHook update_work_item'ın PostToolUse olayıdır; yanıt verilen biçimde gelir.
+func updateHook(session, key string, updateID int64, response any) agents.HookInput {
+	if response == nil {
+		response = map[string]any{"key": key, "update_id": updateID, "summary": "Durum güncellendi"}
+	}
+	return toolHook(session, "mcp__agentshell__update_work_item", map[string]any{"key": key, "status_note": "x"}, response)
+}
+
+func writeUpdateRow(t *testing.T, s *store.Store, key string) int64 {
+	t.Helper()
+	text := "Testte"
+	update, changed, err := s.ApplyWorkItemRecord(context.Background(), key, domain.WorkItemRecordPatch{StatusNote: &text}, domain.UpdateSourceAgent, "", time.Now())
+	if err != nil || !changed {
+		t.Fatalf("güncelleme satırı: %v %v", changed, err)
+	}
+	return update.ID
+}
+
+func updateRowSession(t *testing.T, s *store.Store, key string, id int64) string {
+	t.Helper()
+	rows, err := s.WorkItemUpdates(context.Background(), key, time.Time{}, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rows {
+		if r.ID == id {
+			return r.SessionID
+		}
+	}
+	t.Fatalf("satır yok: %d", id)
+	return ""
+}
+
+func TestUpdateEventAttributesSession(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{})
+	id := writeUpdateRow(t, s, "HOT-77")
+	_, _ = m.IngestAgentEvent("claude", toolHook("s1", "Read", map[string]any{"file_path": "/x/a"}, nil)) // satırı oluşturur
+	eventually(t, "oturum satırı", func() bool { _, err := s.AgentSession(context.Background(), "s1"); return err == nil })
+	if err := m.SetExplicitWorkItem(context.Background(), "s1", "HOT-10"); err != nil { // konuşmanın zaten bir maddesi var: bağ değişmez
+		t.Fatal(err)
+	}
+	_, _ = m.IngestAgentEvent("claude", updateHook("s1", "HOT-77", id, nil))
+	eventually(t, "satırın konuşması yazıldı", func() bool { return updateRowSession(t, s, "HOT-77", id) == "s1" })
+	eventually(t, "olay yazıldı", func() bool { return len(sessionEvents(t, s, "s1")) == 2 })
+	var event domain.AgentEvent
+	for _, e := range sessionEvents(t, s, "s1") {
+		if e.Kind == domain.EventKindItemUpdate {
+			event = e
+		}
+	}
+	if event.Kind != domain.EventKindItemUpdate || event.WorkItem != "HOT-77" || !strings.Contains(event.Summary, "Durum güncellendi") {
+		t.Fatalf("event = %+v", event)
+	}
+	if link, _ := currentLink(t, s, "s1"); link.Key != "HOT-10" {
+		t.Fatalf("maddesi olan konuşma yeniden bağlanmamalı: %+v", link)
+	}
+	// İkinci çağrı ilk yazanı değiştirmez (başka konuşmadan gelen aynı id).
+	m.agent.markTracked("s2")
+	_, _ = m.IngestAgentEvent("claude", updateHook("s2", "HOT-77", id, nil))
+	eventually(t, "s2 olayı", func() bool { return len(sessionEvents(t, s, "s2")) == 1 })
+	if got := updateRowSession(t, s, "HOT-77", id); got != "s1" {
+		t.Fatalf("ilk yazan kalmalı: %q", got)
+	}
+}
+
+func TestUpdateEventLinksUnlinkedSession(t *testing.T) {
+	for name, response := range map[string]func(id int64) any{
+		"object": func(id int64) any {
+			return map[string]any{"key": "HOT-77", "update_id": id, "summary": "Durum güncellendi"}
+		},
+		"string": func(id int64) any {
+			return fmt.Sprintf(`{"key":"HOT-77","update_id":%d,"summary":"Durum güncellendi"}`, id)
+		},
+		"blocks": func(id int64) any {
+			return []map[string]string{{"type": "text", "text": fmt.Sprintf(`{"key":"HOT-77","update_id":%d,"summary":"Durum güncellendi"}`, id)}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, s, _ := agentTestManager(t, Config{})
+			id := writeUpdateRow(t, s, "HOT-77")
+			if sessionWorkItem(s, "s1") != "" {
+				t.Fatal("başlangıçta maddesiz")
+			}
+			_, _ = m.IngestAgentEvent("claude", updateHook("s1", "HOT-77", id, response(id)))
+			eventually(t, "açık bağ", func() bool { link, ok := currentLink(t, s, "s1"); return ok && link.Key == "HOT-77" })
+			if link, _ := currentLink(t, s, "s1"); link.Source != domain.LinkSourceExplicit || sessionWorkItem(s, "s1") != "HOT-77" {
+				t.Fatalf("link = %+v", link)
+			}
+			eventually(t, "konuşma yazıldı", func() bool { return updateRowSession(t, s, "HOT-77", id) == "s1" })
+		})
+	}
+	// Geçersiz anahtar bağ kurmaz ama satırın konuşmasını yine yazar.
+	m, s, _ := agentTestManager(t, Config{})
+	id := writeUpdateRow(t, s, "HOT-77")
+	h := updateHook("s1", "HOT-77", id, nil)
+	h.ToolInput = json.RawMessage(`{"key":"bozuk anahtar"}`)
+	_, _ = m.IngestAgentEvent("claude", h)
+	eventually(t, "olay", func() bool { return len(sessionEvents(t, s, "s1")) == 1 })
+	if _, ok := currentLink(t, s, "s1"); ok {
+		t.Error("geçersiz anahtar bağ kurmamalı")
+	}
+}
+
+func TestUpdateEventUntrackedIgnored(t *testing.T) {
+	m, s, _ := agentGateManager(t, Config{}) // hiçbir oturum takipte değil
+	id := writeUpdateRow(t, s, "HOT-77")
+	_, _ = m.IngestAgentEvent("claude", updateHook("s9", "HOT-77", id, nil))
+	time.Sleep(250 * time.Millisecond)
+	if got := updateRowSession(t, s, "HOT-77", id); got != "" {
+		t.Errorf("takipsiz konuşma satırı sahiplenmemeli: %q", got)
+	}
+	if _, ok := currentLink(t, s, "s9"); ok {
+		t.Error("takipsiz konuşma bağlanmamalı")
+	}
+	if _, err := s.AgentSession(context.Background(), "s9"); err == nil {
+		t.Error("takipsiz konuşma satır oluşturmamalı")
+	}
+}
+
+func TestUpdateEventWithoutChangeOwnsNothing(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{})
+	_, _ = m.IngestAgentEvent("claude", updateHook("s1", "HOT-77", 0, nil))
+	eventually(t, "olay", func() bool { return len(sessionEvents(t, s, "s1")) == 1 })
+	if e := sessionEvents(t, s, "s1")[0]; e.Kind != domain.EventKindActivity {
+		t.Errorf("değişiklik olmayan çağrı milestone değil: %+v", e)
+	}
+	if _, ok := currentLink(t, s, "s1"); ok {
+		t.Error("değişiklik olmayan çağrı bağ kurmaz")
+	}
+}

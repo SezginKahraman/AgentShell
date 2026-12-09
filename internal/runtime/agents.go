@@ -542,7 +542,13 @@ func (a *agentIngest) process(it agentItem) {
 		return
 	}
 	a.linkRuns(session.ID, h)
-	a.recordEvent(session, h, at, cls)
+	eventSession := session
+	if key := a.attributeItemUpdate(ctx, &session, h, cls); key != "" {
+		// Güncelleme olayı konuşmanın maddesine değil güncellenen maddeye aittir.
+		eventSession = session
+		eventSession.WorkItem = key
+	}
+	a.recordEvent(eventSession, h, at, cls)
 }
 
 // capTitle başlığı 200 karakterle sınırlar.

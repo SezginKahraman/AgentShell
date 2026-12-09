@@ -260,7 +260,7 @@ func registerRuntimeTools(server *mcp.Server, client *daemonClient) {
 			return client.do(ctx, http.MethodGet, "/api/work-items", nil, nil)
 		})
 
-	addTool(server, "get_work_item", "Get work item", toolIntent+"Read one work item by Jira key: status and phase, children, every conversation linked to it (with subagents and branch), and how long it spent in each phase. Conversations that are not tracked are not included.", readOnly("Get work item"), WorkItemKeyInput.validate,
+	addTool(server, "get_work_item", "Get work item", toolIntent+"Read one work item by Jira key: its record (status_note, next_step, blocked_by, open_points, details), its links (refs), the latest updates, status and phase, children, every conversation linked to it (with subagents and branch), and how long it spent in each phase. Conversations that are not tracked are not included.", readOnly("Get work item"), WorkItemKeyInput.validate,
 		func(ctx context.Context, input WorkItemKeyInput) (map[string]any, error) {
 			return client.do(ctx, http.MethodGet, "/api/work-items/"+url.PathEscape(input.Key), nil, nil)
 		})
@@ -272,6 +272,11 @@ func registerRuntimeTools(server *mcp.Server, client *daemonClient) {
 				query.Set("limit", strconv.Itoa(*input.Limit))
 			}
 			return client.do(ctx, http.MethodGet, "/api/work-items/"+url.PathEscape(input.Key)+"/timeline", query, nil)
+		})
+
+	addTool(server, "update_work_item", "Update work item", toolIntent+"Madde kaydını yazar (Durum, Sıradaki, Kim blokluyor, Açık konular, Ayrıntılar, linkler); kayıt AgentShell'in madde sayfasında görünür ve kullanıcı oradan düzenler. Önce get_work_item çağırıp mevcut kaydı oku, sonra yalnız değişen alanları gönder: verilmeyen alana dokunulmaz, boş metin alanı temizler. Metinleri kısa ve Türkçe yaz (Durum bir iki cümle, Açık konular Markdown liste); Jira'dan okunabilen bilgiyi tekrar yazma. Yeni bir anahtar maddeyi oluşturur. Her değişiklik zaman çizelgesine bir satır olarak düşer; değişiklik yoksa update_id 0 döner. Yanıt güncel kaydı, linkleri ve update_id'yi taşır. Konuşma takipteyse ve henüz bir maddesi yoksa bu maddeye açıkça bağlanır.", mutating("Update work item", false, true), UpdateWorkItemInput.validate,
+		func(ctx context.Context, input UpdateWorkItemInput) (map[string]any, error) {
+			return client.do(ctx, http.MethodPost, "/api/work-items/"+url.PathEscape(input.Key)+"/agent-update", nil, input.payload())
 		})
 
 	addTool(server, "link_work_item", "Link conversation to work item", toolIntent+"Link this conversation to a Jira work item (explicit link, stays until changed); an empty key clears the explicit link. The bridge does not know which conversation is calling, so this call only acknowledges the request: AgentShell links the conversation from the same call's PostToolUse hook event, and only when the conversation is tracked (/agentshell:track).", mutating("Link conversation to work item", false, true), LinkWorkItemInput.validate,

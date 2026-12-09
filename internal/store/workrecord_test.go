@@ -243,15 +243,40 @@ func TestBlockedByImpliesBlocked(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ = s.WorkItem(ctx, "HOT-1")
-	if got.Blocked || got.BlockedReason != "" || got.BlockedBy != "DEV-21407" {
-		t.Fatalf("item = %+v", got)
+	if got.Blocked || got.BlockedReason != "" || got.BlockedBy != "" {
+		t.Fatalf("açık blocked=false neden ve blocked_by'ı da temizler: %+v", got)
 	}
-	// blocked_by temizlenirken blocked kendiliğinden kapanmaz; açık blocked verilirse o geçerlidir.
-	if _, _, err = s.ApplyWorkItemRecord(ctx, "HOT-1", domain.WorkItemRecordPatch{BlockedBy: sp("")}, "agent", "", workNow); err != nil {
+}
+
+func TestUnblockClearsBlockedBy(t *testing.T) {
+	s := agentStore(t)
+	ctx := context.Background()
+	if _, _, err := s.ApplyWorkItemRecord(ctx, "HOT-1", domain.WorkItemRecordPatch{BlockedBy: sp("DEV-1"), BlockedReason: sp("SQL")}, "agent", "", workNow); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ = s.WorkItem(ctx, "HOT-1"); got.BlockedBy != "" || got.Blocked {
+	update, changed, err := s.ApplyWorkItemRecord(ctx, "HOT-1", domain.WorkItemRecordPatch{Blocked: bp(false)}, "user", "", workNow)
+	if err != nil || !changed || update.Summary != "Blokaj, Kim blokluyor güncellendi" {
+		t.Fatalf("update = %+v changed=%v err=%v", update, changed, err)
+	}
+	if got, _ := s.WorkItem(ctx, "HOT-1"); got.Blocked || got.BlockedBy != "" || got.BlockedReason != "" {
 		t.Fatalf("item = %+v", got)
+	}
+	// Aynı yazımda verilen alanlar korunur; blocked verilmezse dolu blocked_by bloklu yapar.
+	if _, _, err = s.ApplyWorkItemRecord(ctx, "HOT-1", domain.WorkItemRecordPatch{Blocked: bp(false), BlockedBy: sp("DEV-2")}, "user", "", workNow); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.WorkItem(ctx, "HOT-1"); got.Blocked || got.BlockedBy != "DEV-2" {
+		t.Fatalf("aynı yazımda verilen blocked_by kalır: %+v", got)
+	}
+	if _, _, err = s.ApplyWorkItemRecord(ctx, "HOT-1", domain.WorkItemRecordPatch{BlockedBy: sp("DEV-3")}, "agent", "", workNow); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.WorkItem(ctx, "HOT-1"); !got.Blocked || got.BlockedBy != "DEV-3" {
+		t.Fatalf("item = %+v", got)
+	}
+	// İçe aktarma blokajı kaldırmaz.
+	if _, changed, _ = s.ApplyWorkItemRecord(ctx, "HOT-1", domain.WorkItemRecordPatch{Blocked: bp(false)}, "import", "", workNow); changed {
+		t.Error("içe aktarma blokajı kaldırmamalı")
 	}
 }
 
@@ -305,5 +330,105 @@ func TestRecordFieldsSurviveJiraUpserts(t *testing.T) {
 	list, _ := s.WorkItems(ctx, WorkItemFilter{})
 	if len(list) != 1 || list[0].StatusNote != "Benim durumum" {
 		t.Fatalf("liste: %+v", list)
+	}
+}
+
+func TestTimelineMergesUpdates(t *testing.T) {
+	s := agentStore(t)
+	ctx := context.Background()
+	seedBoard(t, s, 1) // HOT-1000 için takipteki session-0 ve üç olay
+	base := time.Now().UTC().Add(-time.Hour)
+	// Aynı anda bir olay, bir geçiş ve iki güncelleme: sıra (zaman, önek, kimlik) ile belirlenir ve sayfalar arasında kaybolmaz.
+	tie := base.Add(5 * time.Minute)
+	if err := s.InsertAgentEvents(ctx, []domain.AgentEvent{{ID: "tie-ev", SessionID: "session-0", At: tie, Kind: domain.EventKindCommit, OK: true, WorkItem: "HOT-1000"},
+		{ID: "ev-upd", SessionID: "session-0", At: tie, Kind: domain.EventKindItemUpdate, OK: true, WorkItem: "HOT-1000"}}); err != nil {
+		t.Fatal(err)
+	}
+	tr := domain.WorkItemTransition{Key: "HOT-1000", At: tie, ToStatus: "Testing"}
+	if err := s.InsertWorkItemTransition(ctx, &tr); err != nil {
+		t.Fatal(err)
+	}
+	for i, session := range []string{"session-0", "", ""} {
+		if _, _, err := s.ApplyWorkItemRecord(ctx, "HOT-1000", domain.WorkItemRecordPatch{NextStep: sp(strings.Repeat("a", i+1))}, domain.UpdateSourceAgent, session, tie); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keys := []string{"HOT-1000"}
+	whole, next, err := s.WorkItemTimeline(ctx, TimelineQuery{Keys: keys, Limit: 200})
+	if err != nil || next != "" {
+		t.Fatal(err, next)
+	}
+	var updates int
+	for _, e := range whole {
+		if e.Type == TimelineUpdate {
+			updates++
+			if e.Update == nil || e.Update.Summary != "Sıradaki güncellendi" || e.ID != updateSortID(e.Update.ID) {
+				t.Errorf("update satırı: %+v", e)
+			}
+		}
+		if e.Event != nil && e.Event.ID == "ev-upd" {
+			t.Error("item_update olayı güncelleme satırıyla tekrarlanmamalı")
+		}
+	}
+	if updates != 3 {
+		t.Fatalf("3 güncelleme olmalı: %d", updates)
+	}
+	// Aynı zamandaki satırlar: güncellemeler (u) geçişten (t), geçiş olaydan (e) önce gelir.
+	var order []string
+	for _, e := range whole {
+		if e.At.Equal(tie) {
+			order = append(order, e.ID[:2])
+		}
+	}
+	if strings.Join(order, "") != "u:u:u:t:e:" {
+		t.Fatalf("eşit zamanda sıra: %v", order)
+	}
+	// 2'şerli sayfalar aynı sırayı ve satırların hepsini verir.
+	var paged []string
+	cursor := ""
+	for i := 0; i < 20; i++ {
+		page, nx, err := s.WorkItemTimeline(ctx, TimelineQuery{Keys: keys, Limit: 2, Cursor: cursor})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range page {
+			paged = append(paged, e.ID)
+		}
+		if nx == "" {
+			break
+		}
+		cursor = nx
+	}
+	if len(paged) != len(whole) {
+		t.Fatalf("sayfalı %d != %d", len(paged), len(whole))
+	}
+	for i := range whole {
+		if paged[i] != whole[i].ID {
+			t.Fatalf("sıra farklı %d: %s != %s", i, paged[i], whole[i].ID)
+		}
+	}
+	// Konuşma süzgeci: yalnız o konuşmanın güncellemesi; milestone süzgeci güncellemeleri tutar.
+	only, _, _ := s.WorkItemTimeline(ctx, TimelineQuery{Keys: keys, SessionID: "session-0", Limit: 200})
+	var own int
+	for _, e := range only {
+		if e.Type == TimelineUpdate {
+			own++
+			if e.Update.SessionID != "session-0" {
+				t.Errorf("başka konuşmanın güncellemesi: %+v", e.Update)
+			}
+		}
+	}
+	if own != 1 {
+		t.Fatalf("session-0'ın tek güncellemesi: %d", own)
+	}
+	milestones, _, _ := s.WorkItemTimeline(ctx, TimelineQuery{Keys: keys, MilestonesOnly: true, Limit: 200})
+	var kept int
+	for _, e := range milestones {
+		if e.Type == TimelineUpdate {
+			kept++
+		}
+	}
+	if kept != 3 {
+		t.Errorf("milestone görünümünde güncellemeler kalır: %d", kept)
 	}
 }

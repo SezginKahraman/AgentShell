@@ -11,6 +11,7 @@ import (
 
 	"github.com/agentshell/agentshell/internal/domain"
 	runtimepkg "github.com/agentshell/agentshell/internal/runtime"
+	"github.com/agentshell/agentshell/internal/store"
 )
 
 // seededNotes her manager için not üyesi yapılan maddelerdir: SetWorkItemNotes listede olmayanların üyeliğini kapattığı için birikimli yazılır.
@@ -780,5 +781,230 @@ func TestWorkItemWithoutStatusIsUnknownNotTodo(t *testing.T) {
 	}
 	if got := strings.Join(board.keys("todo"), ","); got != "HOT-2" {
 		t.Errorf("todo = %q", got)
+	}
+}
+
+type recordDetail struct {
+	Item struct {
+		Key         string `json:"key"`
+		Title       string `json:"title"`
+		TitleSource string `json:"title_source"`
+		Blocked     bool   `json:"blocked"`
+		BlockedBy   string `json:"blocked_by"`
+	} `json:"item"`
+	Record map[string]string `json:"record"`
+	Refs   []struct {
+		URL       string `json:"url"`
+		Label     string `json:"label"`
+		Kind      string `json:"kind"`
+		Note      string `json:"note"`
+		SessionID string `json:"session_id"`
+	} `json:"refs"`
+	Updates []struct {
+		ID        int64  `json:"id"`
+		SessionID string `json:"session_id"`
+		Source    string `json:"source"`
+		Summary   string `json:"summary"`
+		Changes   []struct {
+			Field  string `json:"field"`
+			Before string `json:"before"`
+			After  string `json:"after"`
+		} `json:"changes"`
+	} `json:"updates"`
+}
+
+func TestPutRecordWritesUserUpdate(t *testing.T) {
+	srv, m := testServer(t)
+	seedItem(t, m, domain.WorkItem{Key: "HOT-1", Title: "Jira başlığı", TitleSource: domain.WorkItemTitleObserved, Status: "Testing", InNotes: true})
+	var detail recordDetail
+	status := request(t, srv.Client(), "PUT", srv.URL+"/api/work-items/HOT-1", map[string]any{
+		"title": "Benim başlığım", "status_note": "Stage'de test ediliyor", "next_step": "PM onayı", "blocked_by": "DEV-21407", "open_points": "- SQL Request\n- UAT", "details": "## Ortam\nstage",
+		"add_refs": []map[string]string{{"url": "https://jira.example.com/browse/HOT-1", "label": "Jira", "kind": "jira", "note": "ana bilet"}},
+	}, &detail)
+	if status != http.StatusOK {
+		t.Fatalf("status %d", status)
+	}
+	if detail.Item.Title != "Benim başlığım" || detail.Item.TitleSource != domain.WorkItemTitleManual || !detail.Item.Blocked || detail.Item.BlockedBy != "DEV-21407" {
+		t.Fatalf("item = %+v", detail.Item)
+	}
+	if detail.Record["status_note"] != "Stage'de test ediliyor" || detail.Record["next_step"] != "PM onayı" || detail.Record["open_points"] != "- SQL Request\n- UAT" || detail.Record["details"] != "## Ortam\nstage" || detail.Record["blocked_by"] != "DEV-21407" {
+		t.Fatalf("record = %+v", detail.Record)
+	}
+	if len(detail.Refs) != 1 || detail.Refs[0].Label != "Jira" || detail.Refs[0].Kind != "jira" || detail.Refs[0].Note != "ana bilet" || detail.Refs[0].SessionID != "" {
+		t.Fatalf("refs = %+v", detail.Refs)
+	}
+	// Kullanıcı yazımı kaynak "user", konuşmasız bir güncelleme satırı bırakır.
+	if len(detail.Updates) != 1 || detail.Updates[0].Source != "user" || detail.Updates[0].SessionID != "" ||
+		detail.Updates[0].Summary != "Başlık, Durum, Sıradaki, Blokaj, Kim blokluyor, Açık konular, Ayrıntılar, Linkler güncellendi" {
+		t.Fatalf("updates = %+v", detail.Updates)
+	}
+	// Aynı yazım satır eklemez; temizleme boş metinle olur; link kaldırma URL ile.
+	var again recordDetail
+	request(t, srv.Client(), "PUT", srv.URL+"/api/work-items/HOT-1", map[string]any{"next_step": "PM onayı"}, &again)
+	if len(again.Updates) != 1 {
+		t.Errorf("değişiklik yoksa satır yok: %d", len(again.Updates))
+	}
+	var cleared recordDetail
+	request(t, srv.Client(), "PUT", srv.URL+"/api/work-items/HOT-1", map[string]any{"next_step": "", "remove_refs": []string{"https://jira.example.com/browse/HOT-1"}}, &cleared)
+	if cleared.Record["next_step"] != "" || len(cleared.Refs) != 0 || len(cleared.Updates) != 2 || cleared.Updates[0].Summary != "Sıradaki, Linkler güncellendi" {
+		t.Fatalf("cleared = %+v", cleared)
+	}
+	// Açık blocked=false blokajı kaldırır, blocked_by'ı da temizler.
+	var unblocked recordDetail
+	request(t, srv.Client(), "PUT", srv.URL+"/api/work-items/HOT-1", map[string]any{"blocked": false}, &unblocked)
+	if unblocked.Item.Blocked || unblocked.Record["blocked_by"] != "" {
+		t.Fatalf("unblocked = %+v", unblocked)
+	}
+	// İstek bir konuşma kimliği iddia edemez; bilinmeyen alan reddedilir.
+	for _, body := range []map[string]any{{"session_id": "s1", "next_step": "x"}, {"source": "agent"}, {"updates": []int{}}} {
+		if status := request(t, srv.Client(), "PUT", srv.URL+"/api/work-items/HOT-1", body, nil); status != http.StatusBadRequest {
+			t.Errorf("%v: %d", body, status)
+		}
+	}
+	if status := request(t, srv.Client(), "PUT", srv.URL+"/api/work-items/NOPE-1", map[string]any{"next_step": "x"}, nil); status != http.StatusNotFound {
+		t.Errorf("olmayan madde: %d", status)
+	}
+}
+
+func TestPostWorkItemCreates(t *testing.T) {
+	srv, m := testServer(t)
+	ctx := context.Background()
+	var created recordDetail
+	if status := request(t, srv.Client(), "POST", srv.URL+"/api/work-items", map[string]string{"key": "HOT-500", "title": "Yeni madde"}, &created); status != http.StatusCreated {
+		t.Fatalf("status %d", status)
+	}
+	if created.Item.Key != "HOT-500" || created.Item.Title != "Yeni madde" || created.Item.TitleSource != domain.WorkItemTitleManual {
+		t.Fatalf("created = %+v", created)
+	}
+	item, err := m.Store().WorkItem(ctx, "HOT-500")
+	if err != nil || item.Source != domain.WorkItemSourceManual {
+		t.Fatalf("item = %+v %v", item, err)
+	}
+	// Var olan görünür madde 409; gizli madde gizlemesi kaldırılarak 200 döner; geçersiz anahtar ve boş başlık 400.
+	if status := request(t, srv.Client(), "POST", srv.URL+"/api/work-items", map[string]string{"key": "HOT-500", "title": "Tekrar"}, nil); status != http.StatusConflict {
+		t.Errorf("var olan: %d", status)
+	}
+	hidden := true
+	if err = m.Store().PatchWorkItem(ctx, "HOT-500", store.WorkItemPatch{Hidden: &hidden}); err != nil {
+		t.Fatal(err)
+	}
+	if status := request(t, srv.Client(), "POST", srv.URL+"/api/work-items", map[string]string{"key": "HOT-500", "title": "Tekrar"}, nil); status != http.StatusOK {
+		t.Errorf("gizli madde: %d", status)
+	}
+	if item, _ = m.Store().WorkItem(ctx, "HOT-500"); item.Hidden || item.Title != "Yeni madde" {
+		t.Errorf("gizleme kalkmalı, başlık korunmalı: %+v", item)
+	}
+	for _, body := range []map[string]string{{"key": "hot-1", "title": "x"}, {"key": "HOT-501", "title": "  "}, {"key": "", "title": "x"}} {
+		if status := request(t, srv.Client(), "POST", srv.URL+"/api/work-items", body, nil); status != http.StatusBadRequest {
+			t.Errorf("%v: %d", body, status)
+		}
+	}
+	if status := request(t, srv.Client(), "DELETE", srv.URL+"/api/work-items", nil, nil); status != http.StatusMethodNotAllowed {
+		t.Errorf("DELETE: %d", status)
+	}
+}
+
+func TestAgentUpdateEndpointWritesAgentSourceWithoutSession(t *testing.T) {
+	srv, _ := testServer(t)
+	var out struct {
+		Key      string            `json:"key"`
+		UpdateID int64             `json:"update_id"`
+		Summary  string            `json:"summary"`
+		Record   map[string]string `json:"record"`
+		Refs     []struct {
+			URL string `json:"url"`
+		} `json:"refs"`
+	}
+	body := map[string]any{"status_note": "Testte", "add_refs": []map[string]string{{"url": "https://mr/1", "kind": "mr"}}}
+	if status := request(t, srv.Client(), "POST", srv.URL+"/api/work-items/HOT-77/agent-update", body, &out); status != http.StatusOK {
+		t.Fatalf("status %d", status)
+	}
+	if out.Key != "HOT-77" || out.UpdateID == 0 || out.Summary != "Durum, Linkler güncellendi" || out.Record["status_note"] != "Testte" || len(out.Refs) != 1 {
+		t.Fatalf("out = %+v", out)
+	}
+	var detail recordDetail
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-items/HOT-77", nil, &detail)
+	if len(detail.Updates) != 1 || detail.Updates[0].Source != "agent" || detail.Updates[0].SessionID != "" || detail.Updates[0].ID != out.UpdateID {
+		t.Fatalf("updates = %+v", detail.Updates)
+	}
+	// Değişiklik olmayan çağrı update_id 0 döner; geçersiz anahtar 400; konuşma kimliği iddiası reddedilir.
+	var again struct {
+		UpdateID int64 `json:"update_id"`
+	}
+	request(t, srv.Client(), "POST", srv.URL+"/api/work-items/HOT-77/agent-update", map[string]any{"status_note": "Testte"}, &again)
+	if again.UpdateID != 0 {
+		t.Errorf("update_id = %d", again.UpdateID)
+	}
+	if status := request(t, srv.Client(), "POST", srv.URL+"/api/work-items/bozuk/agent-update", map[string]any{}, nil); status != http.StatusBadRequest {
+		t.Errorf("bozuk anahtar: %d", status)
+	}
+	if status := request(t, srv.Client(), "POST", srv.URL+"/api/work-items/HOT-77/agent-update", map[string]any{"session_id": "s1"}, nil); status != http.StatusBadRequest {
+		t.Errorf("session_id: %d", status)
+	}
+	if status := request(t, srv.Client(), "GET", srv.URL+"/api/work-items/HOT-77/agent-update", nil, nil); status != http.StatusMethodNotAllowed {
+		t.Errorf("GET: %d", status)
+	}
+}
+
+func TestTimelineMergesUpdates(t *testing.T) {
+	srv, m := testServer(t)
+	ctx := context.Background()
+	base := time.Now().UTC().Add(-time.Hour)
+	seedItem(t, m, domain.WorkItem{Key: "HOT-1", Status: "Testing", InNotes: true})
+	seedLinked(t, m, "chat-aaaaaaaa", domain.AgentWorking, "HOT-1", base, "/w/a")
+	seedEvent(t, m, domain.AgentEvent{ID: "ev1", SessionID: "chat-aaaaaaaa", At: base.Add(time.Minute), Kind: domain.EventKindCommit, OK: true, WorkItem: "HOT-1"})
+	write := func(at time.Time, session, source, text string) {
+		t.Helper()
+		if _, _, err := m.Store().ApplyWorkItemRecord(ctx, "HOT-1", domain.WorkItemRecordPatch{StatusNote: &text}, source, session, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(base.Add(2*time.Minute), "chat-aaaaaaaa", domain.UpdateSourceAgent, "Konuşmanın yazdığı")
+	write(base.Add(3*time.Minute), "", domain.UpdateSourceUser, "Kullanıcının yazdığı")
+	write(base.Add(4*time.Minute), "", domain.UpdateSourceImport, "İçe aktarılan") // dolu alanı ezmez, satır bırakmaz
+	var page struct {
+		Entries []map[string]any `json:"entries"`
+	}
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-items/HOT-1/timeline", nil, &page)
+	var types []string
+	var withSession, withoutSession map[string]any
+	for _, e := range page.Entries {
+		types = append(types, e["type"].(string))
+		if e["type"] == "update" {
+			if e["session"] == nil {
+				withoutSession = e
+			} else {
+				withSession = e
+			}
+		}
+	}
+	if strings.Join(types, ",") != "update,update,event" {
+		t.Fatalf("sıra yeniden eskiye olmalı: %v", types)
+	}
+	session := withSession["session"].(map[string]any)
+	if session["id"] != "chat-aaaaaaaa" || session["title"] != "Konuşma chat-aaaaaaaa" || session["color"] == nil || withSession["source"] != "agent" || withSession["summary"] != "Durum güncellendi" {
+		t.Fatalf("konuşmalı satır: %+v", withSession)
+	}
+	changes := withSession["changes"].([]any)[0].(map[string]any)
+	if changes["field"] != "status_note" || changes["after"] != "Konuşmanın yazdığı" {
+		t.Errorf("changes = %+v", changes)
+	}
+	if v, present := withoutSession["session"]; !present || v != nil || withoutSession["source"] != "user" {
+		t.Errorf("konuşmasız satırda session null olmalı: %+v", withoutSession)
+	}
+	// Konuşma süzgeci yalnız o konuşmanın güncellemesini ve olaylarını verir; milestone görünümü güncellemeleri tutar.
+	var only struct {
+		Entries []map[string]any `json:"entries"`
+	}
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-items/HOT-1/timeline?session=chat-aaaaaaaa", nil, &only)
+	if len(only.Entries) != 2 {
+		t.Errorf("süzgeçli satırlar: %+v", only.Entries)
+	}
+	var milestones struct {
+		Entries []map[string]any `json:"entries"`
+	}
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-items/HOT-1/timeline?milestones=1", nil, &milestones)
+	if len(milestones.Entries) != 3 {
+		t.Errorf("milestone görünümü: %d", len(milestones.Entries))
 	}
 }

@@ -401,3 +401,40 @@ func TestJiraTransitionFromTheRealFixtureAndItsFailures(t *testing.T) {
 		}
 	}
 }
+
+func TestItemUpdateClassifiedInEveryResponseShape(t *testing.T) {
+	body := map[string]any{"key": "HOT-38017", "update_id": 42, "summary": "Durum, Sıradaki güncellendi"}
+	raw, _ := json.Marshal(body)
+	shapes := map[string]any{
+		"object":  body,
+		"string":  string(raw),
+		"blocks":  mcpText(body),
+		"wrapper": map[string]any{"content": mcpText(body)},
+	}
+	for name, response := range shapes {
+		h := call(t, "mcp__agentshell__update_work_item", map[string]any{"key": "HOT-38017", "status_note": "x"}, response)
+		got := Classify(h)
+		if got.Kind != "item_update" || got.Summary != "HOT-38017: Durum, Sıradaki güncellendi" || !got.OK || got.Refs["update_id"] != int64(42) || got.Refs["key"] != "HOT-38017" {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+	// Plugin önekli AgentShell sunucu adı da kabul edilir; başka sunucu, değişiklik olmayan (update_id 0), hatalı ve başarısız çağrı activity kalır.
+	if got := Classify(call(t, "mcp__plugin_agentshell_agentshell__update_work_item", map[string]any{"key": "HOT-1"}, body)); got.Kind != "item_update" {
+		t.Errorf("plugin öneki: %+v", got)
+	}
+	for name, h := range map[string]HookInput{
+		"other server":    call(t, "mcp__other__update_work_item", map[string]any{"key": "HOT-1"}, body),
+		"nothing changed": call(t, "mcp__agentshell__update_work_item", map[string]any{"key": "HOT-1"}, map[string]any{"key": "HOT-1", "update_id": 0}),
+		"error body":      call(t, "mcp__agentshell__update_work_item", map[string]any{"key": "HOT-1"}, map[string]any{"error": "x", "update_id": 3}),
+		"plain text":      call(t, "mcp__agentshell__update_work_item", map[string]any{"key": "HOT-1"}, "tamam"),
+	} {
+		if got := Classify(h); got.Kind != "activity" {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+	failed := call(t, "mcp__agentshell__update_work_item", map[string]any{"key": "HOT-1"}, body)
+	failed.HookEventName = "PostToolUseFailure"
+	if got := Classify(failed); got.Kind == "item_update" {
+		t.Errorf("başarısız çağrı milestone olmamalı: %+v", got)
+	}
+}
