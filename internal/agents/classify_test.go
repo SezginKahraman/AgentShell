@@ -75,7 +75,7 @@ ek satır"`, "[feature/x abc123] HOT-38017 yatak tipi"), "commit", "Commit: HOT-
 		{"jira transition", call(t, "mcp__weg-jira__jira_transition_issue", map[string]any{"issue_key": "HOT-38017", "transition_id": "71"}, nil),
 			"jira_transition", "Jira: HOT-38017", "key", "HOT-38017"},
 		{"activity read", call(t, "Read", map[string]any{"file_path": "internal/x.go"}, nil), "activity", "Read · internal/x.go", "", nil},
-		{"activity bash", bash(t, "GITLAB_TOKEN=abc ls -la /tmp", ""), "activity", "Bash · ls -la /tmp", "", nil},
+		{"activity bash", bash(t, "GITLAB_TOKEN=abc ls -la /tmp", ""), "activity", "Bash · ls", "", nil},
 		{"activity mcp", call(t, "mcp__jenkins__getJob", map[string]any{"jobFullName": "x"}, nil), "activity", "getJob", "", nil},
 	}
 	for _, c := range cases {
@@ -182,5 +182,45 @@ func TestClassifyFailedPipelineIsNotOK(t *testing.T) {
 	running := Classify(call(t, "mcp__gitlab__get_pipeline", nil, mcpText(map[string]any{"status": "running"})))
 	if running.Kind != "activity" {
 		t.Fatalf("süren pipeline activity olmalı: %+v", running)
+	}
+}
+
+func TestActivitySummaryNeverEchoesToolInput(t *testing.T) {
+	run := func(command string) HookInput {
+		return call(t, "mcp__agentshell__run", map[string]any{"command": command, "cwd": "/repo"}, mcpText(map[string]any{"id": "r1", "status": "running"}))
+	}
+	cases := []struct {
+		name  string
+		in    HookInput
+		leaks []string
+		want  string // Summary'nin tam değeri; boşsa yalnız sızıntı denetlenir
+	}{
+		{"agentshell run curl -u", run("curl -u admin:hunter2 https://x"), []string{"admin", "hunter2"}, "run · curl"},
+		{"agentshell run env assignment", run("DB_PASS=abc ./migrate"), []string{"abc", "DB_PASS"}, "run · ./migrate"},
+		{"agentshell run sshpass", run("sshpass -p secret ssh h"), []string{"secret"}, "run · sshpass"},
+		{"bash env prefix", bash(t, "env DB_PASS=abc mysql", ""), []string{"abc", "DB_PASS"}, "Bash · env"},
+		{"bash vault login", bash(t, "vault login s.AbC123xyz", ""), []string{"AbC123"}, "Bash · vault login"},
+		{"bash second word url", bash(t, "curl https://user:pw@host/x", ""), []string{"user", "pw@"}, "Bash · curl"},
+		{"bash git status", bash(t, "git status --short", ""), nil, "Bash · git status"},
+		{"read keeps the path", call(t, "Read", map[string]any{"file_path": "/a/b.go"}, nil), nil, "Read · /a/b.go"},
+		{"grep keeps the path, not the pattern", call(t, "Grep", map[string]any{"path": "/src", "pattern": "password=hunter2"}, nil), []string{"hunter2"}, "Grep · /src"},
+		{"hot admin query", call(t, "mcp__hot-admin__hot_admin_find_booking", map[string]any{"query": "ayse@example.com", "name": "Ayşe Yılmaz"}, nil), []string{"ayse@example.com", "Ayşe", "Yılmaz"}, "hot_admin_find_booking"},
+		{"jira comment body", call(t, "mcp__weg-jira__jira_add_comment", map[string]any{"issue_key": "HOT-1", "comment": "müşteri 5551234567 aradı"}, nil), []string{"5551234567", "müşteri"}, "jira_add_comment"},
+		{"web fetch", call(t, "WebFetch", map[string]any{"url": "https://x/y?token=abc123"}, nil), []string{"abc123"}, "WebFetch"},
+		{"browser type", call(t, "mcp__plugin_playwright_playwright__browser_type", map[string]any{"text": "p4ssw0rd!"}, nil), []string{"p4ssw0rd"}, ""},
+	}
+	for _, c := range cases {
+		got := Classify(c.in)
+		if c.name != "browser type" && got.Kind != "activity" {
+			t.Errorf("%s: kind %q", c.name, got.Kind)
+		}
+		for _, leak := range c.leaks {
+			if strings.Contains(got.Summary, leak) {
+				t.Errorf("%s: %q summary'de: %q", c.name, leak, got.Summary)
+			}
+		}
+		if c.want != "" && got.Summary != c.want {
+			t.Errorf("%s: summary %q, want %q", c.name, got.Summary, c.want)
+		}
 	}
 }

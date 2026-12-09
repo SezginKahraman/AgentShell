@@ -261,9 +261,21 @@ func (s *Store) AgentEvents(ctx context.Context, sessionID, cursor string, limit
 	return out, next, nil
 }
 
-// LinkRunToAgentSession run'ı onu başlatan ajan oturumuna bağlar.
+// LinkRunToAgentSession run'ı onu başlatan ajan oturumuna bağlar. İlk başlatan kazanır: zaten bağlı bir
+// run'ın bağı değişmez ve bu hata sayılmaz. Run yoksa ErrNotFound döner.
 func (s *Store) LinkRunToAgentSession(ctx context.Context, runID, sessionID string) error {
-	return affected(s.db.ExecContext(ctx, `UPDATE runs SET agent_session_id=? WHERE id=?`, sessionID, runID))
+	res, err := s.db.ExecContext(ctx, `UPDATE runs SET agent_session_id=? WHERE id=? AND agent_session_id=''`, sessionID, runID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		return nil
+	}
+	var exists int
+	if err = s.db.QueryRowContext(ctx, `SELECT 1 FROM runs WHERE id=?`, runID).Scan(&exists); errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	return err
 }
 
 // PruneAgentEvents verilen andan önceki olayları siler ve silinen sayıyı döner.

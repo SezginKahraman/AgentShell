@@ -61,8 +61,8 @@ export interface AgentShellApi {
   listAgents(includeEnded: boolean, projectID?: string): Promise<AgentSession[]>
   agentEvents(id: string, cursor?: string, limit?: number): Promise<AgentEventPage>
   claudeCodeIntegration(): Promise<ClaudeCodeIntegration>
-  installClaudeCodeHooks(dryRun: boolean): Promise<ClaudeCodeChange>
-  uninstallClaudeCodeHooks(dryRun: boolean): Promise<ClaudeCodeChange>
+  installClaudeCodeHooks(dryRun: boolean, expectedSHA256?: string): Promise<ClaudeCodeChange>
+  uninstallClaudeCodeHooks(dryRun: boolean, expectedSHA256?: string): Promise<ClaudeCodeChange>
   subscribe(onChange: (event?: string) => void): () => void
 }
 
@@ -186,8 +186,8 @@ export class HttpApi implements AgentShellApi {
     return { events: page?.events ?? [], next_cursor: page?.next_cursor ?? '' }
   }
   claudeCodeIntegration() { return request<ClaudeCodeIntegration>('/api/integrations/claude-code') }
-  installClaudeCodeHooks(dryRun: boolean) { return request<ClaudeCodeChange>('/api/integrations/claude-code/install', { method: 'POST', body: JSON.stringify({ dry_run: dryRun }) }) }
-  uninstallClaudeCodeHooks(dryRun: boolean) { return request<ClaudeCodeChange>('/api/integrations/claude-code/uninstall', { method: 'POST', body: JSON.stringify({ dry_run: dryRun }) }) }
+  installClaudeCodeHooks(dryRun: boolean, expectedSHA256?: string) { return request<ClaudeCodeChange>('/api/integrations/claude-code/install', { method: 'POST', body: JSON.stringify({ dry_run: dryRun, ...(expectedSHA256 ? { expected_sha256: expectedSHA256 } : {}) }) }) }
+  uninstallClaudeCodeHooks(dryRun: boolean, expectedSHA256?: string) { return request<ClaudeCodeChange>('/api/integrations/claude-code/uninstall', { method: 'POST', body: JSON.stringify({ dry_run: dryRun, ...(expectedSHA256 ? { expected_sha256: expectedSHA256 } : {}) }) }) }
   subscribe(onChange: (event?: string) => void) {
     const source = new EventSource('/api/events')
     const handler = (event: Event) => onChange(event.type)

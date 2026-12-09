@@ -170,7 +170,7 @@ describe('ClaudeCodeSettings', () => {
   })
   const apiWith = (installed: boolean, outdated = false) => ({
     claudeCodeIntegration: vi.fn().mockResolvedValue(integration(installed, outdated)),
-    installClaudeCodeHooks: vi.fn().mockImplementation((dryRun: boolean) => Promise.resolve(dryRun ? { before: '{\n  "theme": "dark"\n}\n', after: '{\n  "theme": "dark",\n  "hooks": {}\n}\n' } : { backup: '/home/me/.claude/settings.json.bak' })),
+    installClaudeCodeHooks: vi.fn().mockImplementation((dryRun: boolean) => Promise.resolve(dryRun ? { before: '{\n  "theme": "dark"\n}\n', after: '{\n  "theme": "dark",\n  "hooks": {}\n}\n', after_sha256: 'hash-from-preview' } : { backup: '/home/me/.claude/settings.json.bak' })),
     uninstallClaudeCodeHooks: vi.fn().mockResolvedValue({ before: 'a\n', after: 'b\n' }),
   })
 
@@ -180,6 +180,22 @@ describe('ClaudeCodeSettings', () => {
     expect(screen.getByTestId('claude-code-settings')).toHaveTextContent('/home/me/.claude/settings.json')
     expect(screen.getByTestId('claude-code-settings')).toHaveTextContent('http://127.0.0.1:4242/api/agent-events/claude-code')
     expect(screen.getByTestId('claude-code-settings')).toHaveTextContent('12')
+  })
+
+  it('says there are no events yet instead of inventing a time when none was received', async () => {
+    const api = apiWith(false)
+    api.claudeCodeIntegration.mockResolvedValue({ ...integration(false), stats: { received: 0, dropped: 0 } })
+    render(<ClaudeCodeSettings api={api as never} />)
+    await screen.findByTestId('claude-code-status')
+    expect(screen.getByTestId('claude-code-settings')).toHaveTextContent('henüz olay yok')
+    expect(screen.getByTestId('claude-code-settings')).not.toHaveTextContent('önce')
+  })
+
+  it('shows when the last event arrived once there is one', async () => {
+    render(<ClaudeCodeSettings api={apiWith(false) as never} />)
+    await screen.findByTestId('claude-code-status')
+    expect(screen.getByTestId('claude-code-settings')).toHaveTextContent('last az önce')
+    expect(screen.getByTestId('claude-code-settings')).not.toHaveTextContent('henüz olay yok')
   })
 
   it('labels outdated hooks', async () => {
@@ -201,7 +217,7 @@ describe('ClaudeCodeSettings', () => {
     fireEvent.click(screen.getByTestId('claude-code-install'))
     await screen.findByTestId('claude-code-diff')
     fireEvent.click(screen.getByTestId('claude-code-diff-confirm'))
-    await vi.waitFor(() => expect(api.installClaudeCodeHooks).toHaveBeenLastCalledWith(false))
+    await vi.waitFor(() => expect(api.installClaudeCodeHooks).toHaveBeenLastCalledWith(false, 'hash-from-preview'))
     expect(await screen.findByTestId('claude-code-backup')).toHaveTextContent('settings.json.bak')
   })
 })

@@ -282,7 +282,7 @@ const statusOf = (info: ClaudeCodeIntegration) =>
 export function ClaudeCodeSettings({ api }: { api: SettingsApi }) {
   const [info, setInfo] = useState<ClaudeCodeIntegration>()
   const [error, setError] = useState('')
-  const [dialog, setDialog] = useState<{ mode: 'install' | 'uninstall'; before: string; after: string } | null>(null)
+  const [dialog, setDialog] = useState<{ mode: 'install' | 'uninstall'; before: string; after: string; sha256: string } | null>(null)
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState('')
   const load = useCallback(() => api.claudeCodeIntegration().then(value => { setInfo(value); setError('') }).catch((e: unknown) => setError(e instanceof Error ? e.message : 'Unable to read the hook status')), [api])
@@ -291,14 +291,15 @@ export function ClaudeCodeSettings({ api }: { api: SettingsApi }) {
     setBusy(true); setResult('')
     try {
       const diff = await (mode === 'install' ? api.installClaudeCodeHooks(true) : api.uninstallClaudeCodeHooks(true))
-      setDialog({ mode, before: diff.before ?? '', after: diff.after ?? '' })
+      setDialog({ mode, before: diff.before ?? '', after: diff.after ?? '', sha256: diff.after_sha256 ?? '' })
     } catch (e) { setError(e instanceof Error ? e.message : 'Unable to prepare the change') } finally { setBusy(false) }
   }
   const confirm = async () => {
     if (!dialog) return
     setBusy(true)
     try {
-      const applied = await (dialog.mode === 'install' ? api.installClaudeCodeHooks(false) : api.uninstallClaudeCodeHooks(false))
+      // Onay, gösterilen önizlemenin özetiyle gider: dosya o arada değiştiyse sunucu 409 ile reddeder.
+      const applied = await (dialog.mode === 'install' ? api.installClaudeCodeHooks(false, dialog.sha256) : api.uninstallClaudeCodeHooks(false, dialog.sha256))
       setDialog(null)
       setResult(applied.backup ? `Backup saved: ${applied.backup}` : 'Done. No backup was needed.')
       await load()
@@ -320,7 +321,7 @@ export function ClaudeCodeSettings({ api }: { api: SettingsApi }) {
       <dl className="m-0 [&>div]:mb-3 [&>div]:grid [&>div]:grid-cols-[120px_1fr] [&_dd]:m-0 [&_dd]:font-mono [&_dd]:text-[12px] [&_dd]:[overflow-wrap:anywhere] [&_dt]:text-[12px] [&_dt]:text-muted">
         <div><dt>Settings file</dt><dd>{info.settings_path}</dd></div>
         <div><dt>Hook URL</dt><dd>{info.hook_url}</dd></div>
-        <div><dt>Events received</dt><dd>{info.stats.received}{info.stats.dropped ? ` (${info.stats.dropped} dropped)` : ''}{last ? ` · last ${agoText(last, new Date())}` : ''}</dd></div>
+        <div><dt>Events received</dt><dd>{info.stats.received}{info.stats.dropped ? ` (${info.stats.dropped} dropped)` : ''}{last ? ` · last ${agoText(last, new Date())}` : ' · henüz olay yok'}</dd></div>
       </dl>
       {result && <div className="mt-2 rounded-md border border-green-border bg-green-soft p-2 text-[12px] text-green-strong" data-testid="claude-code-backup">{result}</div>}
     </>}

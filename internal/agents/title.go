@@ -23,13 +23,17 @@ func ReadTitle(transcriptPath string) (title, source string) {
 	if transcriptPath == "" {
 		return "", ""
 	}
+	// Yol hook gövdesinden gelir: FIFO ya da aygıt açılırsa tek işçi takılırdı, bu yüzden açmadan önce düz dosya denetlenir.
+	if info, err := os.Stat(transcriptPath); err != nil || !info.Mode().IsRegular() {
+		return "", ""
+	}
 	f, err := os.Open(transcriptPath)
 	if err != nil {
 		return "", ""
 	}
 	defer f.Close()
 	info, err := f.Stat()
-	if err != nil {
+	if err != nil || !info.Mode().IsRegular() {
 		return "", ""
 	}
 	return readTitleFrom(f, info.Size())

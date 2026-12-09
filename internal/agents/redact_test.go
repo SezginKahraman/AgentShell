@@ -108,3 +108,31 @@ func TestRedactSummaryPasswordShortFlagOnlyForMySQLClients(t *testing.T) {
 		}
 	}
 }
+
+func TestRedactSummaryExtraSecretShapes(t *testing.T) {
+	cases := map[string]string{
+		"curl -u admin:hunter2 https://x":        "hunter2",
+		"curl --user admin:hunter2 https://x":    "hunter2",
+		"curl --user=admin:hunter2 https://x":    "hunter2",
+		"DB_PASS=abc ./migrate":                  "abc",
+		"DB_PWD=abc ./migrate":                   "abc",
+		"AWS_CREDENTIALS=abc run":                "abc",
+		"X_AUTH=abc run":                         "abc",
+		"SESSION_COOKIE=abc run":                 "abc",
+		"sshpass -p secret ssh h":                "secret",
+		"mongosh -u root -p secret db":           "secret",
+		"mongo -p secret":                        "secret",
+		`{"db_pass":"abc","session_cookie":"c"}`: "abc",
+	}
+	for in, leaked := range cases {
+		if out := RedactSummary(in, nil); strings.Contains(out, leaked) {
+			t.Errorf("%q: %q sızdı: %s", in, leaked, out)
+		}
+	}
+	// Kullanıcı adı gibi iki noktasız -u ve komut dışındaki -p değişmez.
+	for _, plain := range []string{"mysql -u root", "go test -parallel 4", "docker run -p 8080:80 nginx", "ssh -u me host"} {
+		if out := RedactSummary(plain, nil); out != plain {
+			t.Errorf("%q değişti: %s", plain, out)
+		}
+	}
+}

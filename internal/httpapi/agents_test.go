@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -344,23 +345,37 @@ func TestClaudeCodeIntegrationDryRunThenApply(t *testing.T) {
 	if code := request(t, client, "GET", base, nil, &status); code != 200 || status.Status.Installed || status.SettingsPath != settings || status.Stats == nil {
 		t.Fatalf("durum: %d %+v", code, status)
 	}
+	if _, has := status.Stats["last_event_at"]; has {
+		t.Fatalf("ilk olaydan önce last_event_at olmamalı: %v", status.Stats)
+	}
 	if status.HookURL != "http://127.0.0.1:4242/api/agent-events/claude-code" {
 		t.Fatalf("0.0.0.0 için 127.0.0.1 beklenirdi: %s", status.HookURL)
 	}
 
-	var diff struct{ Before, After string }
+	type preview struct {
+		Before      string `json:"before"`
+		After       string `json:"after"`
+		AfterSHA256 string `json:"after_sha256"`
+	}
+	var diff preview
 	// Gövdesiz ve dry_run vermeyen istek de kuru çalıştırmadır: yanlışlıkla yazılmaz.
-	if code := request(t, client, "POST", base+"/install", map[string]any{}, &diff); code != 200 || diff.Before != original || !strings.Contains(diff.After, "agent-events/claude-code") {
+	if code := request(t, client, "POST", base+"/install", map[string]any{}, &diff); code != 200 || diff.Before != original || !strings.Contains(diff.After, "agent-events/claude-code") || len(diff.AfterSHA256) != 64 {
 		t.Fatalf("dry run: %d %+v", code, diff)
 	}
-	diff = struct{ Before, After string }{}
+	diff = preview{}
 	request(t, client, "POST", base+"/install", map[string]any{"dry_run": true}, &diff)
 	if got, _ := os.ReadFile(settings); string(got) != original {
 		t.Fatal("dry run dosyayı değiştirdi")
 	}
 
 	var applied struct{ Backup string }
-	if code := request(t, client, "POST", base+"/install", map[string]any{"dry_run": false}, &applied); code != 200 || applied.Backup == "" {
+	if code := request(t, client, "POST", base+"/install", map[string]any{"dry_run": false}, nil); code != http.StatusBadRequest {
+		t.Fatalf("özetsiz uygulama 400 olmalı: %d", code)
+	}
+	if got, _ := os.ReadFile(settings); string(got) != original {
+		t.Fatal("özetsiz uygulama dosyayı değiştirdi")
+	}
+	if code := request(t, client, "POST", base+"/install", map[string]any{"dry_run": false, "expected_sha256": diff.AfterSHA256}, &applied); code != 200 || applied.Backup == "" {
 		t.Fatalf("uygula: %d %+v", code, applied)
 	}
 	if got, _ := os.ReadFile(applied.Backup); string(got) != original {
@@ -374,12 +389,12 @@ func TestClaudeCodeIntegrationDryRunThenApply(t *testing.T) {
 		t.Fatalf("kurulumdan sonra: %+v", status.Status)
 	}
 
-	var undo struct{ Before, After string }
+	var undo preview
 	request(t, client, "POST", base+"/uninstall", map[string]any{"dry_run": true}, &undo)
 	if strings.Contains(undo.After, "agent-events/claude-code") || undo.Before != diff.After {
 		t.Fatalf("uninstall dry run: %+v", undo)
 	}
-	if code := request(t, client, "POST", base+"/uninstall", map[string]any{"dry_run": false}, &applied); code != 200 {
+	if code := request(t, client, "POST", base+"/uninstall", map[string]any{"dry_run": false, "expected_sha256": undo.AfterSHA256}, &applied); code != 200 {
 		t.Fatalf("uninstall: %d", code)
 	}
 	request(t, client, "GET", base, nil, &status)
@@ -395,7 +410,7 @@ func TestClaudeCodeIntegrationErrors(t *testing.T) {
 	}
 	srv := integrationServer(t, bad, "127.0.0.1:4242")
 	base := srv.URL + "/api/integrations/claude-code"
-	if code := request(t, srv.Client(), "POST", base+"/install", map[string]any{"dry_run": false}, nil); code != http.StatusUnprocessableEntity {
+	if code := request(t, srv.Client(), "POST", base+"/install", map[string]any{"dry_run": false, "expected_sha256": "x"}, nil); code != http.StatusUnprocessableEntity {
 		t.Errorf("bozuk ayar dosyası: %d", code)
 	}
 	if got, _ := os.ReadFile(bad); string(got) != "{bozuk" {
@@ -472,5 +487,154 @@ func TestAgentEventEndpointToleratesWrongTypes(t *testing.T) {
 	// Zorunlu alan yanlış türdeyse 400 (olay tanımlanamaz).
 	if status := postRaw(t, url, `{"session_id":7,"hook_event_name":"Stop"}`); status != http.StatusBadRequest {
 		t.Errorf("sayısal session_id: %d", status)
+	}
+}
+
+func TestIntegrationPreviewMasksSecretsButTheWrittenFileStaysRaw(t *testing.T) {
+	settings := filepath.Join(t.TempDir(), "settings.json")
+	original := "{\n  \"env\": {\"API_TOKEN\": \"sk-live-abc\"},\n  \"mcpServers\": {\"x\": {\"env\": {\"K\": \"mcp-secret\"}, \"headers\": {\"Authorization\": \"Bearer zzz\"}}},\n  \"theme\": \"dark\"\n}\n"
+	if err := os.WriteFile(settings, []byte(original), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv := integrationServer(t, settings, "127.0.0.1:4242")
+	base := srv.URL + "/api/integrations/claude-code"
+	for _, action := range []string{"install", "uninstall"} {
+		var diff struct {
+			Before      string `json:"before"`
+			After       string `json:"after"`
+			AfterSHA256 string `json:"after_sha256"`
+		}
+		if code := request(t, srv.Client(), "POST", base+"/"+action, map[string]any{"dry_run": true}, &diff); code != 200 {
+			t.Fatalf("%s: %d", action, code)
+		}
+		for _, leaked := range []string{"sk-live-abc", "mcp-secret", "Bearer zzz"} {
+			if strings.Contains(diff.Before, leaked) || strings.Contains(diff.After, leaked) {
+				t.Errorf("%s: %q önizlemeye sızdı", action, leaked)
+			}
+		}
+		if !strings.Contains(diff.Before, `"theme": "dark"`) || !strings.Contains(diff.Before, `"***"`) {
+			t.Errorf("%s: gizli olmayan alan korunmalı, gizli olan *** olmalı:\n%s", action, diff.Before)
+		}
+		if action == "install" && len(diff.AfterSHA256) != 64 {
+			t.Errorf("install özeti: %q", diff.AfterSHA256)
+		}
+	}
+	// Dosyaya yazılan içerik ham kalır: önizleme maskeli olsa da özet ham içeriğe aittir.
+	var diff struct {
+		AfterSHA256 string `json:"after_sha256"`
+	}
+	request(t, srv.Client(), "POST", base+"/install", map[string]any{"dry_run": true}, &diff)
+	if code := request(t, srv.Client(), "POST", base+"/install", map[string]any{"dry_run": false, "expected_sha256": diff.AfterSHA256}, nil); code != 200 {
+		t.Fatalf("uygula: %d", code)
+	}
+	written, _ := os.ReadFile(settings)
+	if !strings.Contains(string(written), "sk-live-abc") || !strings.Contains(string(written), "mcp-secret") || !strings.Contains(string(written), "Bearer zzz") {
+		t.Fatalf("yazılan dosya ham kalmalı:\n%s", written)
+	}
+}
+
+func TestIntegrationApplyRefusesWhenTheFileChangedAfterThePreview(t *testing.T) {
+	settings := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(settings, []byte("{\"theme\": \"dark\"}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv := integrationServer(t, settings, "127.0.0.1:4242")
+	base := srv.URL + "/api/integrations/claude-code"
+	var diff struct {
+		AfterSHA256 string `json:"after_sha256"`
+	}
+	request(t, srv.Client(), "POST", base+"/install", map[string]any{"dry_run": true}, &diff)
+	changed := "{\"theme\": \"light\"}\n"
+	if err := os.WriteFile(settings, []byte(changed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var failure struct {
+		Error string `json:"error"`
+	}
+	code := request(t, srv.Client(), "POST", base+"/install", map[string]any{"dry_run": false, "expected_sha256": diff.AfterSHA256}, &failure)
+	if code != http.StatusConflict || !strings.Contains(failure.Error, "önizleme") {
+		t.Fatalf("409 ve Türkçe hata beklenirdi: %d %q", code, failure.Error)
+	}
+	if got, _ := os.ReadFile(settings); string(got) != changed {
+		t.Fatal("reddedilen uygulama dosyayı değiştirdi")
+	}
+	entries, _ := os.ReadDir(filepath.Dir(settings))
+	if len(entries) != 1 {
+		t.Fatalf("yedek ya da geçici dosya kaldı: %v", entries)
+	}
+}
+
+func TestAgentScreenshotResolvesRelativeNamesAgainstTheSessionCwd(t *testing.T) {
+	srv, m := testServer(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	png := append([]byte("\x89PNG\r\n\x1a\n"), []byte("relative body")...)
+	if err := os.WriteFile(filepath.Join(dir, "shot.png"), png, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	seedAgent(t, m, domain.AgentSession{ID: "withcwd", Cwd: dir})
+	seedAgent(t, m, domain.AgentSession{ID: "nocwd"})
+	at := time.Now().UTC()
+	events := []domain.AgentEvent{
+		{ID: "rel", SessionID: "withcwd", At: at, Kind: domain.EventKindBrowserTest, Refs: map[string]any{"screenshot": "shot.png"}},
+		{ID: "relmissing", SessionID: "withcwd", At: at, Kind: domain.EventKindBrowserTest, Refs: map[string]any{"screenshot": "absent.png"}},
+		{ID: "rel", SessionID: "nocwd", At: at, Kind: domain.EventKindBrowserTest, Refs: map[string]any{"screenshot": "shot.png"}},
+	}
+	if err := m.Store().InsertAgentEvents(ctx, events[:2]); err != nil {
+		t.Fatal(err)
+	}
+	// Aynı olay kimliği başka oturumda ayrı eklenemez (birincil anahtar); cwd'siz oturum için ayrı kimlik kullanılır.
+	events[2].ID = "relnocwd"
+	if err := m.Store().InsertAgentEvents(ctx, events[2:]); err != nil {
+		t.Fatal(err)
+	}
+	get := func(path string) (*http.Response, []byte) {
+		resp, err := http.Get(srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		return resp, body
+	}
+	if resp, body := get("/api/agents/withcwd/events/rel/screenshot"); resp.StatusCode != 200 || !bytes.Equal(body, png) {
+		t.Fatalf("göreli ad cwd'ye göre çözülmeli: %d", resp.StatusCode)
+	}
+	if resp, _ := get("/api/agents/withcwd/events/relmissing/screenshot"); resp.StatusCode != 404 {
+		t.Errorf("olmayan dosya: %d", resp.StatusCode)
+	}
+	if resp, _ := get("/api/agents/nocwd/events/relnocwd/screenshot"); resp.StatusCode != 404 {
+		t.Errorf("cwd'siz oturumda göreli ad: %d", resp.StatusCode)
+	}
+}
+
+func TestAgentScreenshotDoesNotOpenNonRegularFiles(t *testing.T) {
+	srv, m := testServer(t)
+	dir := t.TempDir()
+	fifo := filepath.Join(dir, "pipe.png")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Skip("mkfifo yok")
+	}
+	seedAgent(t, m, domain.AgentSession{ID: "s1"})
+	if err := m.Store().InsertAgentEvents(context.Background(), []domain.AgentEvent{{ID: "fifo", SessionID: "s1", At: time.Now().UTC(), Kind: domain.EventKindBrowserTest, Refs: map[string]any{"screenshot": fifo}}}); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan int, 1)
+	go func() {
+		resp, err := http.Get(srv.URL + "/api/agents/s1/events/fifo/screenshot")
+		if err != nil {
+			done <- -1
+			return
+		}
+		resp.Body.Close()
+		done <- resp.StatusCode
+	}()
+	select {
+	case code := <-done:
+		if code != 404 {
+			t.Fatalf("FIFO için 404 beklenirdi: %d", code)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("FIFO açılırken istek takıldı")
 	}
 }

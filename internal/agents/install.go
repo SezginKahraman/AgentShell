@@ -2,6 +2,8 @@ package agents
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +11,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
 	"time"
 )
 
@@ -21,6 +26,18 @@ const (
 	// hookTimeoutSeconds hook isteğinin zaman aşımıdır; hook Claude Code'u yavaşlatmamalı.
 	hookTimeoutSeconds = 2
 )
+
+// ErrSettingsChanged ayar dosyası önizlemeden sonra değiştiği için uygulamanın reddedildiğini bildirir.
+var ErrSettingsChanged = errors.New("settings changed since the preview")
+
+// applyMu uygulama ve kaldırmayı sırayla çalıştırır: çift tıklama ya da eşzamanlı istek yedeği ve dosyayı karıştırmasın.
+var applyMu sync.Mutex
+
+// SettingsSHA256 yazılacak içeriğin özetidir; önizleme bunu döner, uygulama bunu geri ister.
+func SettingsSHA256(content []byte) string {
+	sum := sha256.Sum256(content)
+	return hex.EncodeToString(sum[:])
+}
 
 // HookStatus Claude Code ayar dosyasındaki AgentShell hook'larının durumudur.
 // Outdated, AgentShell yolunu taşıyan ama beklenen girdiden (host, port, tür ya da zaman aşımı) farklı girdiler varsa true olur.
@@ -84,12 +101,23 @@ func PlanUninstall(settingsPath, hookURL string) (before, after []byte, err erro
 // ApplyInstall hook'ları kurar. Dosya değişecekse önce yanındaki bir yedeğe kopyalanır (yedek yolu döner);
 // zaten kuruluysa hiçbir şey yazılmaz ve yedek yolu boştur.
 func ApplyInstall(settingsPath, hookURL string, now time.Time) (backupPath string, err error) {
-	return apply(settingsPath, now, func(root, hooks *jsonObject) (bool, error) { return installInto(root, hooks, hookURL) })
+	return ApplyInstallChecked(settingsPath, hookURL, now, "")
+}
+
+// ApplyInstallChecked ApplyInstall gibidir; expectedSHA256 doluysa yazılacak içeriğin özeti ona eşit olmalıdır,
+// değilse (dosya önizlemeden sonra değişti) ErrSettingsChanged döner ve hiçbir şey yazılmaz.
+func ApplyInstallChecked(settingsPath, hookURL string, now time.Time, expectedSHA256 string) (backupPath string, err error) {
+	return apply(settingsPath, now, expectedSHA256, func(root, hooks *jsonObject) (bool, error) { return installInto(root, hooks, hookURL) })
 }
 
 // ApplyUninstall AgentShell yolunu taşıyan bütün hook girdilerini ve onların boşalttığı grupları kaldırır.
 func ApplyUninstall(settingsPath, hookURL string, now time.Time) (backupPath string, err error) {
-	return apply(settingsPath, now, uninstallFrom)
+	return ApplyUninstallChecked(settingsPath, hookURL, now, "")
+}
+
+// ApplyUninstallChecked ApplyUninstall'ın özet denetimli hâlidir (bkz. ApplyInstallChecked).
+func ApplyUninstallChecked(settingsPath, hookURL string, now time.Time, expectedSHA256 string) (backupPath string, err error) {
+	return apply(settingsPath, now, expectedSHA256, uninstallFrom)
 }
 
 type edit func(root, hooks *jsonObject) (changed bool, err error)
@@ -103,7 +131,9 @@ func plan(settingsPath string, fn edit) (before, after []byte, err error) {
 	return before, after, err
 }
 
-func apply(settingsPath string, now time.Time, fn edit) (string, error) {
+func apply(settingsPath string, now time.Time, expectedSHA256 string, fn edit) (string, error) {
+	applyMu.Lock()
+	defer applyMu.Unlock()
 	target := resolveTarget(settingsPath)
 	before, exists, err := readSettings(target)
 	if err != nil {
@@ -112,6 +142,9 @@ func apply(settingsPath string, now time.Time, fn edit) (string, error) {
 	after, err := rewrite(before, fn)
 	if err != nil {
 		return "", err
+	}
+	if expectedSHA256 != "" && SettingsSHA256(after) != expectedSHA256 {
+		return "", ErrSettingsChanged
 	}
 	if bytes.Equal(before, after) {
 		return "", nil
@@ -124,7 +157,7 @@ func apply(settingsPath string, now time.Time, fn edit) (string, error) {
 			return "", statErr
 		}
 		perm = info.Mode().Perm()
-		backupPath = target + ".agentshell-backup-" + now.Format("20060102-150405")
+		backupPath = freeBackupPath(target + ".agentshell-backup-" + now.Format("20060102-150405"))
 		if err = writeFile(backupPath, before, perm); err != nil {
 			return "", fmt.Errorf("backup settings: %w", err)
 		}
@@ -135,6 +168,74 @@ func apply(settingsPath string, now time.Time, fn edit) (string, error) {
 		return "", err
 	}
 	return backupPath, nil
+}
+
+// freeBackupPath aynı saniyede alınan yedeklerin birbirini ezmemesi için var olan bir adın sonuna sayaç ekler.
+func freeBackupPath(base string) string {
+	path := base
+	for n := 2; ; n++ {
+		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+			return path
+		}
+		path = base + "-" + strconv.Itoa(n)
+	}
+}
+
+// MaskSettingsSecrets ayar metnini önizlemede göstermek için gizli değerlerden arındırır: "env" nesnelerinin
+// (mcpServers.*.env dahil) ve adında "header" geçen anahtarların altındaki bütün metin değerleri "***" olur.
+// Metin 2 boşluk girintiyle yeniden yazılır; önce ve sonra aynı biçimde olduğundan fark yalnız gerçek değişikliği
+// gösterir. Dosyaya yazılan içerik maskelenmez. Çözülemeyen girdi olduğu gibi döner.
+func MaskSettingsSecrets(raw []byte) []byte {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return raw
+	}
+	masked, err := maskValue(bytes.TrimSpace(raw), false)
+	if err != nil {
+		return raw
+	}
+	var out bytes.Buffer
+	if json.Indent(&out, masked, "", "  ") != nil {
+		return raw
+	}
+	out.WriteByte('\n')
+	return out.Bytes()
+}
+
+func maskValue(raw json.RawMessage, hidden bool) (json.RawMessage, error) {
+	switch raw[0] {
+	case '{':
+		obj, err := parseObject(raw)
+		if err != nil {
+			return nil, err
+		}
+		for _, key := range obj.keys {
+			lower := strings.ToLower(key)
+			child, err := maskValue(obj.values[key], hidden || lower == "env" || strings.Contains(lower, "header"))
+			if err != nil {
+				return nil, err
+			}
+			obj.values[key] = child
+		}
+		return obj.bytes(), nil
+	case '[':
+		var items []json.RawMessage
+		if err := json.Unmarshal(raw, &items); err != nil {
+			return nil, err
+		}
+		for i, item := range items {
+			child, err := maskValue(bytes.TrimSpace(item), hidden)
+			if err != nil {
+				return nil, err
+			}
+			items[i] = child
+		}
+		return joinArray(items), nil
+	case '"':
+		if hidden {
+			return json.RawMessage(`"***"`), nil
+		}
+	}
+	return raw, nil
 }
 
 // rewrite ayarı çözer, fn ile düzenler ve değişiklik varsa 2 boşluk girintili, sonda satır sonlu hâlini döner.

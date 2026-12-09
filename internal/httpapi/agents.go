@@ -185,7 +185,8 @@ func (s *Server) agentEventList(w http.ResponseWriter, r *http.Request, id strin
 }
 
 // agentScreenshot olayın refs.screenshot alanındaki dosyayı sunar. Başka hiçbir yol kabul edilmez:
-// sorgu parametresi yoktur, yol mutlak olmalı, uzantı görüntü olmalı ve dosya düz bir dosya olmalıdır.
+// sorgu parametresi yoktur, uzantı görüntü olmalı ve dosya düz bir dosya olmalıdır. Göreli bir ad
+// (Playwright çoğu zaman yalnız dosya adı yazar) oturumun çalışma klasörüne göre çözülür.
 func (s *Server) agentScreenshot(w http.ResponseWriter, r *http.Request, sessionID, eventID string) {
 	if r.URL.RawQuery != "" {
 		writeError(w, http.StatusNotFound, "not found")
@@ -198,7 +199,20 @@ func (s *Server) agentScreenshot(w http.ResponseWriter, r *http.Request, session
 	}
 	path, _ := event.Refs["screenshot"].(string)
 	contentType, ok := screenshotTypes[strings.ToLower(filepath.Ext(path))]
-	if !ok || !filepath.IsAbs(path) {
+	if !ok {
+		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	if !filepath.IsAbs(path) {
+		session, sessionErr := s.store.AgentSession(r.Context(), sessionID)
+		if sessionErr != nil || !filepath.IsAbs(session.Cwd) {
+			writeError(w, http.StatusNotFound, "not found")
+			return
+		}
+		path = filepath.Join(session.Cwd, path)
+	}
+	// FIFO ya da aygıt açılırsa istek takılır: açmadan önce düz dosya olduğu denetlenir.
+	if info, statErr := os.Stat(path); statErr != nil || !info.Mode().IsRegular() {
 		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
@@ -245,7 +259,8 @@ func (s *Server) claudeSettings(w http.ResponseWriter) (path, hookURL string, ok
 }
 
 // integrationsAPI /api/integrations/claude-code: hook durumu, kurulum ve kaldırma (yalnız panel içindir, MCP'de yoktur).
-// Kurulum ve kaldırma varsayılan olarak kuru çalışır; dosyayı yalnız {"dry_run": false} değiştirir.
+// Kurulum ve kaldırma varsayılan olarak kuru çalışır; dosyayı yalnız {"dry_run": false, "expected_sha256": <önizlemenin after_sha256 değeri>}
+// değiştirir. Dosya önizlemeden sonra değiştiyse 409 döner.
 func (s *Server) integrationsAPI(w http.ResponseWriter, r *http.Request, rest []string) {
 	if len(rest) == 0 || rest[0] != "claude-code" || len(rest) > 2 {
 		writeError(w, http.StatusNotFound, "not found")
@@ -273,7 +288,8 @@ func (s *Server) integrationsAPI(w http.ResponseWriter, r *http.Request, rest []
 			return
 		}
 		var input struct {
-			DryRun *bool `json:"dry_run"`
+			DryRun         *bool  `json:"dry_run"`
+			ExpectedSHA256 string `json:"expected_sha256"`
 		}
 		if !decodeOptional(w, r, &input) {
 			return
@@ -289,14 +305,25 @@ func (s *Server) integrationsAPI(w http.ResponseWriter, r *http.Request, rest []
 				writeError(w, http.StatusUnprocessableEntity, err.Error())
 				return
 			}
-			writeJSON(w, http.StatusOK, map[string]string{"before": string(before), "after": string(after)})
+			// Önizleme gizli değerleri maskeler (env, header); özet ise yazılacak ham içeriğe aittir.
+			writeJSON(w, http.StatusOK, map[string]string{
+				"before": string(agents.MaskSettingsSecrets(before)), "after": string(agents.MaskSettingsSecrets(after)), "after_sha256": agents.SettingsSHA256(after),
+			})
 			return
 		}
-		apply := agents.ApplyUninstall
-		if install {
-			apply = agents.ApplyInstall
+		if input.ExpectedSHA256 == "" {
+			writeError(w, http.StatusBadRequest, "expected_sha256 gerekli: önce önizleme alın ve onay verirken önizlemenin özetini gönderin")
+			return
 		}
-		backup, err := apply(path, hookURL, time.Now())
+		apply := agents.ApplyUninstallChecked
+		if install {
+			apply = agents.ApplyInstallChecked
+		}
+		backup, err := apply(path, hookURL, time.Now(), input.ExpectedSHA256)
+		if errors.Is(err, agents.ErrSettingsChanged) {
+			writeError(w, http.StatusConflict, "Ayar dosyası önizlemeden sonra değişti. Önizlemeyi yenileyip değişikliği yeniden onaylayın.")
+			return
+		}
 		if err != nil {
 			writeError(w, http.StatusUnprocessableEntity, err.Error())
 			return

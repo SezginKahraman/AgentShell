@@ -5,7 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func writeTranscript(t *testing.T, lines ...string) string {
@@ -93,5 +95,23 @@ func TestReadTitleIgnoresTitleOutsideTail(t *testing.T) {
 	}
 	if title, source := readTitleFrom(bytes.NewReader(buf.Bytes()), int64(buf.Len())); title != "" || source != "" {
 		t.Fatalf("title=%q source=%q", title, source)
+	}
+}
+
+func TestReadTitleSkipsNonRegularFiles(t *testing.T) {
+	dir := t.TempDir()
+	if title, source := ReadTitle(dir); title != "" || source != "" {
+		t.Fatalf("dizin: %q %q", title, source)
+	}
+	fifo := filepath.Join(dir, "pipe.jsonl")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Skip("mkfifo yok")
+	}
+	done := make(chan struct{})
+	go func() { ReadTitle(fifo); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("FIFO okuması takıldı")
 	}
 }

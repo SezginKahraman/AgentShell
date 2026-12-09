@@ -196,7 +196,7 @@ func firstNonEmpty(values ...string) string {
 
 var envAssignmentPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 
-// Activity özeti araç adını ve en çok ilk argümanı taşır; Bash'te ortam atamaları atılır, ilk üç sözcük kalır.
+// Activity özeti araç adını ve (yalnız güvenli ise) tek bir argümanı taşır; bkz. firstArgument.
 func activityClassification(c *toolCall) Classification {
 	summary := c.suffix
 	if arg := firstArgument(c); arg != "" {
@@ -205,34 +205,40 @@ func activityClassification(c *toolCall) Classification {
 	return Classification{Kind: "activity", Summary: summary, OK: true}
 }
 
+// pathArgumentTools dosya yolu gösteren yerleşik araçlardır: özetlerine yalnız yol girer.
+var pathArgumentTools = map[string]bool{"Read": true, "Edit": true, "Write": true, "Glob": true, "Grep": true}
+
+// firstArgument activity özetine girecek tek güvenli argümanı döner. Girdi serbest metin ve sır taşıyabilir
+// (komut satırı, arama sorgusu, yorum gövdesi), bu yüzden yalnız şunlar yazılır: dosya aracında yol;
+// Bash ve AgentShell run'da komutun ilk sözcüğü, ikincisi de yalnız bayrak, atama ya da adres değilse;
+// diğer bütün araçlarda hiçbir şey.
 func firstArgument(c *toolCall) string {
-	if c.name == "Bash" {
-		var words []string
-		for _, w := range strings.Fields(firstLine(c.command)) {
-			if len(words) == 0 && envAssignmentPattern.MatchString(w) {
-				continue
-			}
-			words = append(words, w)
-			if len(words) == 3 {
-				break
-			}
-		}
-		return strings.Join(words, " ")
+	if c.server == "" && pathArgumentTools[c.name] {
+		return firstLine(str(c.input, "file_path", "path"))
 	}
-	if s := str(c.input, "file_path", "path", "pattern", "command", "url", "query", "name", "id"); s != "" {
-		return firstLine(s)
-	}
-	keys := make([]string, 0, len(c.input))
-	for k := range c.input {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
-		if s, ok := c.input[k].(string); ok && s != "" {
-			return firstLine(s)
-		}
+	if c.command != "" {
+		return commandHead(c.command)
 	}
 	return ""
+}
+
+// commandHead komut satırının başındaki ortam atamalarını atar ve ilk sözcüğü, uygunsa ikincisini döner.
+// İkinci sözcük "-" ile başlıyorsa ya da "=" veya ":" içeriyorsa (bayrak, atama, kullanıcı:parola, adres) yazılmaz.
+func commandHead(command string) string {
+	var words []string
+	for _, w := range strings.Fields(firstLine(command)) {
+		if len(words) == 0 && envAssignmentPattern.MatchString(w) {
+			continue
+		}
+		words = append(words, w)
+		if len(words) == 2 {
+			break
+		}
+	}
+	if len(words) == 2 && (strings.HasPrefix(words[1], "-") || strings.ContainsAny(words[1], "=:")) {
+		words = words[:1]
+	}
+	return strings.Join(words, " ")
 }
 
 // ---- env_up ----

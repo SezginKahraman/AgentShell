@@ -227,3 +227,29 @@ func TestAgentEventLookupIsScopedToTheSession(t *testing.T) {
 		t.Fatalf("olmayan olay: %v", err)
 	}
 }
+
+func TestLinkRunToAgentSessionFirstStarterWins(t *testing.T) {
+	s := agentStore(t)
+	ctx := context.Background()
+	run := domain.Run{ID: "r1", Label: "x", Command: "true", Cwd: "/", Kind: "task", Source: "test", Status: domain.RunStatus("running"), CreatedAt: time.Now().UTC()}
+	if err := s.SaveRun(ctx, &run); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.LinkRunToAgentSession(ctx, "r1", "s1"); err != nil {
+		t.Fatal(err)
+	}
+	// İkinci oturum ilk bağı ezemez; hata da değildir (run var, yalnız zaten bağlı).
+	if err := s.LinkRunToAgentSession(ctx, "r1", "s2"); err != nil {
+		t.Fatalf("zaten bağlı run hata vermemeli: %v", err)
+	}
+	if got, _ := s.Run(ctx, "r1"); got.AgentSessionID != "s1" {
+		t.Fatalf("ilk bağ ezildi: %q", got.AgentSessionID)
+	}
+	// Aynı oturum yeniden bağlarsa değişiklik yok, hata yok.
+	if err := s.LinkRunToAgentSession(ctx, "r1", "s1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.LinkRunToAgentSession(ctx, "missing", "s1"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("olmayan run: %v", err)
+	}
+}

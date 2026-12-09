@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -19,13 +20,17 @@ import (
 
 // fakeAgentGit yalnız /repo dizinini feature/HOT-38017-x dalında bir depo olarak tanır.
 func fakeAgentGit(dir string, args ...string) (string, error) {
-	if dir != "/repo" {
+	// /other anahtarsız bir depodur (dal master, klasör adında iş anahtarı yok).
+	if dir != "/repo" && dir != "/other" {
 		return "", errors.New("fatal: not a git repository")
 	}
 	switch strings.Join(args, " ") {
 	case "rev-parse --show-toplevel":
-		return "/repo", nil
+		return dir, nil
 	case "rev-parse --abbrev-ref HEAD":
+		if dir == "/other" {
+			return "master", nil
+		}
 		return "feature/HOT-38017-x", nil
 	case "rev-parse --git-common-dir":
 		return ".git", nil
@@ -126,7 +131,7 @@ func TestIngestLifecycle(t *testing.T) {
 	if evs[0].Kind != domain.EventKindTestRun || evs[0].WorkItem != "HOT-38017" || !evs[0].OK || evs[0].ToolName != "Bash" {
 		t.Fatalf("event = %+v", evs[0])
 	}
-	if stats := m.AgentStats(); stats.Received != 4 || stats.Dropped != 0 || stats.LastEventAt.IsZero() {
+	if stats := m.AgentStats(); stats.Received != 4 || stats.Dropped != 0 || stats.LastEventAt == nil {
 		t.Fatalf("stats = %+v", stats)
 	}
 	// Yayın: en az bir "agent" olayı, oturum kimliğiyle.
@@ -364,5 +369,110 @@ func TestIngestDropsHugePayloads(t *testing.T) {
 		if len(e.Summary) > 300 {
 			t.Errorf("özet uzun: %d", len(e.Summary))
 		}
+	}
+}
+
+func TestIngestLinksOnlyStartingToolsAndFirstStarterWins(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{})
+	ctx := context.Background()
+	mk := func(id string) {
+		run := domain.Run{ID: id, Label: "x", Command: "true", Cwd: "/", Kind: "task", Source: "test", Status: "running", CreatedAt: time.Now().UTC()}
+		if err := s.SaveRun(ctx, &run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	listed, started, other := "run_aaaaaaaaaaaaaaaaaaaa", "run_bbbbbbbbbbbbbbbbbbbb", "run_cccccccccccccccccccc"
+	mk(listed)
+	mk(started)
+	mk(other)
+	text := func(ids ...string) []map[string]string {
+		raw, _ := json.Marshal(map[string]any{"runs": ids})
+		return []map[string]string{{"type": "text", "text": string(raw)}}
+	}
+	// Okuma araçlarının yanıtındaki run kimlikleri başkasına ait olabilir: hiçbiri bağlanmaz.
+	for _, tool := range []string{"list_runs", "list_commands", "list_stacks", "get_logs", "inspect_run", "stop_run", "promote_run"} {
+		_ = m.IngestAgentEvent("claude", toolHook("s1", "mcp__agentshell__"+tool, map[string]any{}, text(listed)))
+	}
+	// Başlatan araçlar bağlar.
+	_ = m.IngestAgentEvent("claude", toolHook("s1", "mcp__agentshell__start_stack", map[string]any{"id": "st"}, text(started)))
+	_ = m.IngestAgentEvent("claude", toolHook("s1", "mcp__plugin_x_agentshell__run_check", map[string]any{"id": "c"}, text(other)))
+	eventually(t, "başlatılan run'lar bağlandı", func() bool {
+		a, _ := s.Run(ctx, started)
+		b, _ := s.Run(ctx, other)
+		return a.AgentSessionID == "s1" && b.AgentSessionID == "s1"
+	})
+	if r, _ := s.Run(ctx, listed); r.AgentSessionID != "" {
+		t.Fatalf("okuma araçları run bağladı: %q", r.AgentSessionID)
+	}
+	// İkinci oturum, ilk başlatanın bağını ezemez.
+	_ = m.IngestAgentEvent("claude", toolHook("s2", "mcp__agentshell__restart_run", map[string]any{"id": "x"}, text(started)))
+	eventually(t, "ikinci olay işlendi", func() bool { g, err := s.AgentSession(ctx, "s2"); return err == nil && g.State == domain.AgentWorking })
+	time.Sleep(300 * time.Millisecond)
+	if r, _ := s.Run(ctx, started); r.AgentSessionID != "s1" {
+		t.Fatalf("ilk başlatanın bağı ezildi: %q", r.AgentSessionID)
+	}
+}
+
+func TestIngestKeepsTheWorkItemWhenTheLastRepoHasNoKey(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{})
+	ctx := context.Background()
+	_ = m.IngestAgentEvent("claude", toolHook("s1", "Read", map[string]any{"file_path": "/repo/a.go"}, nil))
+	eventually(t, "anahtarlı depo okundu", func() bool { g, err := s.AgentSession(ctx, "s1"); return err == nil && g.WorkItem == "HOT-38017" })
+	_ = m.IngestAgentEvent("claude", toolHook("s1", "Read", map[string]any{"file_path": "/other/notes.md"}, nil))
+	eventually(t, "anahtarsız depo okundu", func() bool { g, _ := s.AgentSession(ctx, "s1"); return g.RepoRoot == "/other" })
+	g, _ := s.AgentSession(ctx, "s1")
+	if g.WorkItem != "HOT-38017" || g.Branch != "master" {
+		t.Fatalf("iş anahtarı korunmalı, repo/dal son repoyu izlemeli: %+v", g)
+	}
+	eventually(t, "iki olay yazıldı", func() bool { return len(sessionEvents(t, s, "s1")) == 2 })
+	for _, e := range sessionEvents(t, s, "s1") {
+		if e.WorkItem != "HOT-38017" {
+			t.Errorf("olay iş anahtarını yitirdi: %+v", e)
+		}
+	}
+}
+
+func TestAgentStatsHasNoLastEventBeforeTheFirstEvent(t *testing.T) {
+	m, _, _ := agentTestManager(t, Config{})
+	stats := m.AgentStats()
+	if stats.LastEventAt != nil || stats.Received != 0 {
+		t.Fatalf("stats = %+v", stats)
+	}
+	raw, _ := json.Marshal(stats)
+	if strings.Contains(string(raw), "last_event_at") {
+		t.Fatalf("ilk olaydan önce last_event_at yazılmamalı: %s", raw)
+	}
+}
+
+func TestIngestRetriesTheTitleQuicklyWhileItIsMissingAndCapsIt(t *testing.T) {
+	old := agentTitleRetry
+	agentTitleRetry = 50 * time.Millisecond
+	defer func() { agentTitleRetry = old }()
+	m, s, _ := agentTestManager(t, Config{})
+	ctx := context.Background()
+	transcript := filepath.Join(t.TempDir(), "t.jsonl")
+	if err := os.WriteFile(transcript, []byte(`{"type":"user"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	withTranscript := func() agents.HookInput {
+		h := toolHook("s1", "Read", map[string]any{"file_path": "/a/b"}, nil)
+		h.TranscriptPath = transcript
+		return h
+	}
+	_ = m.IngestAgentEvent("claude", withTranscript())
+	eventually(t, "oturum yazıldı", func() bool { _, err := s.AgentSession(ctx, "s1"); return err == nil })
+	if g, _ := s.AgentSession(ctx, "s1"); g.Title != "" {
+		t.Fatalf("başlık henüz yok: %q", g.Title)
+	}
+	long := strings.Repeat("ş", 500)
+	if err := os.WriteFile(transcript, []byte(`{"type":"ai-title","aiTitle":"`+long+`"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(120 * time.Millisecond)
+	_ = m.IngestAgentEvent("claude", withTranscript())
+	eventually(t, "başlık okundu", func() bool { g, _ := s.AgentSession(ctx, "s1"); return g.Title != "" })
+	g, _ := s.AgentSession(ctx, "s1")
+	if n := len([]rune(g.Title)); n != 200 || g.TitleSource != "ai" {
+		t.Fatalf("başlık 200 karakterle sınırlanmalı: %d karakter, kaynak %q", n, g.TitleSource)
 	}
 }

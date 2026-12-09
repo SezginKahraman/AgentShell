@@ -348,5 +348,5 @@ export interface ClaudeCodeIntegration {
   hook_url: string
   stats: { received: number; dropped: number; last_event_at?: string }
 }
-// Kurulum ve kaldırma: dry_run true iken before/after, false iken backup dolu gelir.
-export interface ClaudeCodeChange { before?: string; after?: string; backup?: string }
+// Kurulum ve kaldırma: dry_run true iken before/after (gizli değerler maskeli) ve after_sha256, false iken backup dolu gelir.
+export interface ClaudeCodeChange { before?: string; after?: string; after_sha256?: string; backup?: string }

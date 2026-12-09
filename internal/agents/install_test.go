@@ -2,12 +2,14 @@ package agents
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -352,5 +354,124 @@ func TestHookStatusOldTimeoutIsOutdatedAndReinstallUpdatesIt(t *testing.T) {
 	}
 	if st, _ = HookStatusOf(path, testHookURL); !st.Installed || st.Outdated {
 		t.Fatalf("yeniden kurulumdan sonra: %+v", st)
+	}
+}
+
+func TestMaskSettingsSecrets(t *testing.T) {
+	raw := `{
+  "theme": "dark",
+  "env": {"API_TOKEN": "sk-live-abc", "N": "1"},
+  "apiHeaders": {"Authorization": "Bearer zzz"},
+  "mcpServers": {"x": {"command": "npx", "env": {"K": "v1"}, "httpHeaders": ["a: b"], "headers": {"X": {"deep": "hdr-secret"}}}},
+  "hooks": {"Stop": [{"hooks": [{"type": "http", "url": "http://127.0.0.1:4242/api/agent-events/claude-code", "headers": {"Authorization": "Bearer hook-secret"}}]}]},
+  "permissions": {"allow": ["Bash(ls:*)"]}
+}
+`
+	out := string(MaskSettingsSecrets([]byte(raw)))
+	for _, leaked := range []string{"sk-live-abc", "Bearer zzz", "v1", "a: b", "hdr-secret", "hook-secret"} {
+		if strings.Contains(out, leaked) {
+			t.Errorf("%q maskelenmedi:\n%s", leaked, out)
+		}
+	}
+	for _, kept := range []string{`"theme": "dark"`, `"command": "npx"`, `Bash(ls:*)`, `"type": "http"`, `agent-events/claude-code`, `"API_TOKEN"`} {
+		if !strings.Contains(out, kept) {
+			t.Errorf("%q korunmalıydı:\n%s", kept, out)
+		}
+	}
+	if parseJSON(t, out)["env"].(map[string]any)["API_TOKEN"] != "***" {
+		t.Errorf("çıktı geçerli JSON ve değer *** olmalı:\n%s", out)
+	}
+	// Çözülemeyen ya da boş girdi olduğu gibi döner.
+	if string(MaskSettingsSecrets([]byte("{bozuk"))) != "{bozuk" || len(MaskSettingsSecrets(nil)) != 0 {
+		t.Error("geçersiz girdi değişmemeli")
+	}
+	// Önce ve sonra aynı biçimde yazıldığı için fark yalnız gerçek değişikliği gösterir.
+	if string(MaskSettingsSecrets([]byte(out))) != out {
+		t.Error("maskeleme tekrar uygulanınca değişmemeli")
+	}
+}
+
+func TestApplyChecksTheExpectedHash(t *testing.T) {
+	path := writeSettings(t, userSettings)
+	_, after, err := PlanInstall(path, testHookURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := SettingsSHA256(after)
+	if len(hash) != 64 {
+		t.Fatalf("sha256 hex 64 karakter olmalı: %q", hash)
+	}
+	// Önizlemeden sonra dosya değişirse uygulama reddedilir ve dosyaya dokunulmaz.
+	changed := strings.Replace(userSettings, `"theme": "dark"`, `"theme": "light"`, 1)
+	if err = os.WriteFile(path, []byte(changed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = ApplyInstallChecked(path, testHookURL, installNow, hash); !errors.Is(err, ErrSettingsChanged) {
+		t.Fatalf("beklenen ErrSettingsChanged, gelen %v", err)
+	}
+	if readFile(t, path) != changed {
+		t.Fatal("reddedilen uygulama dosyayı değiştirdi")
+	}
+	if entries, _ := os.ReadDir(filepath.Dir(path)); len(entries) != 1 {
+		t.Fatalf("reddedilen uygulama yedek bıraktı: %v", entries)
+	}
+	// Doğru özetle uygulanır; kaldırma da aynı denetimi yapar.
+	_, after, _ = PlanInstall(path, testHookURL)
+	if _, err = ApplyInstallChecked(path, testHookURL, installNow, SettingsSHA256(after)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = ApplyUninstallChecked(path, testHookURL, installNow, "yanlis"); !errors.Is(err, ErrSettingsChanged) {
+		t.Fatalf("uninstall: %v", err)
+	}
+}
+
+func TestBackupsInTheSameSecondDoNotOverwriteEachOther(t *testing.T) {
+	path := writeSettings(t, userSettings)
+	first, err := ApplyInstall(path, testHookURL, installNow)
+	if err != nil || first == "" {
+		t.Fatalf("install: %q %v", first, err)
+	}
+	second, err := ApplyUninstall(path, testHookURL, installNow)
+	if err != nil || second == "" {
+		t.Fatalf("uninstall: %q %v", second, err)
+	}
+	if first == second {
+		t.Fatalf("aynı saniyede aynı yedek adı: %s", first)
+	}
+	if readFile(t, first) != userSettings {
+		t.Error("ilk yedek özgün içeriği taşımalı ve ezilmemeli")
+	}
+	if !strings.Contains(readFile(t, second), testHookURL) {
+		t.Error("ikinci yedek kurulu hâli taşımalı")
+	}
+}
+
+func TestConcurrentAppliesAreSerialized(t *testing.T) {
+	path := writeSettings(t, userSettings)
+	var wg sync.WaitGroup
+	backups := make(chan string, 8)
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if backup, err := ApplyInstall(path, testHookURL, installNow); err != nil {
+				t.Error(err)
+			} else if backup != "" {
+				backups <- backup
+			}
+		}()
+	}
+	wg.Wait()
+	close(backups)
+	n := 0
+	for range backups {
+		n++
+	}
+	// Seri çalışınca yalnız ilk uygulama değişiklik yapar ve yedek alır; diğerleri "değişiklik yok" der.
+	if n != 1 {
+		t.Fatalf("%d yedek alındı, beklenen 1", n)
+	}
+	if countOurHooks(t, parseJSON(t, readFile(t, path)), testHookURL) != len(HookEvents) {
+		t.Fatal("dosya bozuldu")
 	}
 }

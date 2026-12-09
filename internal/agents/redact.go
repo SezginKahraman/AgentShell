@@ -13,10 +13,13 @@ var (
 	bearerPattern     = regexp.MustCompile(`(?i)\bbearer\s+[A-Za-z0-9._~+/=-]+`)
 	passwordPattern   = regexp.MustCompile(`(?i)--password(?:=|\s+)(?:"[^"]*"|'[^']*'|\S+)`)
 	urlUserinfo       = regexp.MustCompile(`(://)[^/\s@"']*@`)
-	jsonSecretPattern = regexp.MustCompile(`(?i)("[^"]*(?:token|key|secret|password)[^"]*"\s*:\s*)"[^"]*"`)
+	jsonSecretPattern = regexp.MustCompile(`(?i)("[^"]*(?:token|key|secret|password|pass|pwd|cred|auth|cookie)[^"]*"\s*:\s*)"[^"]*"`)
+	userPassPattern   = regexp.MustCompile(`(\s)(-u|--user)(\s+|=)[^\s:]*:\S*`)
+	spacedPassClient  = regexp.MustCompile(`\b(?:sshpass|mongo|mongosh)\b`)
+	spacedPassFlag    = regexp.MustCompile(`(^|\s)-p\s+\S+`)
 	mysqlClient       = regexp.MustCompile(`\b(?:mysql|mysqldump|mariadb|mysqladmin)\b`)
 	mysqlPassPattern  = regexp.MustCompile(`(^|\s)-p\S+`)
-	secretEnvPattern  = regexp.MustCompile(`(?i)\b([A-Za-z0-9_]*(?:TOKEN|KEY|SECRET|PASSWORD)[A-Za-z0-9_]*)=("[^"]*"|'[^']*'|\S+)`)
+	secretEnvPattern  = regexp.MustCompile(`(?i)\b([A-Za-z0-9_]*(?:TOKEN|KEY|SECRET|PASSWORD|PASS|PWD|CRED|AUTH|COOKIE)[A-Za-z0-9_]*)=("[^"]*"|'[^']*'|\S+)`)
 	longBase64Pattern = regexp.MustCompile(`[A-Za-z0-9+/_-]{40,}={0,2}`)
 )
 
@@ -24,6 +27,7 @@ var (
 // başlığı, Bearer belirteci, -p<parola>, --password, adında TOKEN/KEY/SECRET/PASSWORD geçen
 // değişken atamaları, URL içindeki kullanıcı:parola bilgisi, JSON'daki gizli alanlar ve 40+ karakterlik
 // base64 benzeri diziler "***" olur. Sonuç 300 karakterle sınırlanır.
+// "-u kullanıcı:parola" (curl) ve sshpass/mongo/mongosh için "-p <parola>" da maskelenir.
 // "-p<parola>" yalnız komutta bir mysql istemcisi (mysql, mysqldump, mariadb, mysqladmin) geçiyorsa
 // ve onun ardındaki kısımda maskelenir; "go test -parallel" ya da "docker run -p8080:80" bozulmaz.
 func RedactSummary(text string, secretValues []string) string {
@@ -37,6 +41,15 @@ func RedactSummary(text string, secretValues []string) string {
 	text = authHeaderPattern.ReplaceAllString(text, "Authorization: ***")
 	text = bearerPattern.ReplaceAllString(text, "Bearer ***")
 	text = passwordPattern.ReplaceAllString(text, "--password ***")
+	text = userPassPattern.ReplaceAllStringFunc(text, func(match string) string {
+		if strings.Contains(match, "://") {
+			return match // adres kullanıcı bilgisi urlUserinfo ile zaten maskelendi
+		}
+		return userPassPattern.ReplaceAllString(match, "${1}${2}${3}***")
+	})
+	if loc := spacedPassClient.FindStringIndex(text); loc != nil {
+		text = text[:loc[0]] + spacedPassFlag.ReplaceAllString(text[loc[0]:], "${1}-p ***")
+	}
 	if loc := mysqlClient.FindStringIndex(text); loc != nil {
 		text = text[:loc[0]] + mysqlPassPattern.ReplaceAllString(text[loc[0]:], "${1}-p***")
 	}

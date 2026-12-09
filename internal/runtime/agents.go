@@ -24,6 +24,7 @@ const (
 	agentFlushEvery    = 200 * time.Millisecond
 	agentFlushBatch    = 100
 	agentTitleEvery    = 10 * time.Minute
+	agentTitleMaxRunes = 200
 	agentPruneEvery    = time.Hour
 	agentSecretsEvery  = time.Minute
 	agentGitTTL        = 60 * time.Second
@@ -33,13 +34,25 @@ const (
 	agentMaxPayload = 1 << 20
 )
 
+// agentTitleRetry başlık henüz bulunamadıysa konuşma dosyasının yeniden okunma aralığıdır (ai-title ilk istemden sonra yazılır).
+// Değişken olması testlerin kısaltabilmesi içindir.
+var agentTitleRetry = 30 * time.Second
+
+// agentStartingTools run başlatan AgentShell araçlarıdır; yalnız bunların yanıtındaki run kimlikleri oturuma bağlanır.
+// Listeleme ve okuma araçlarının yanıtı başkasının run'larını da içerir.
+var agentStartingTools = map[string]bool{
+	"run": true, "start_command": true, "start_stack": true, "restart_command": true, "restart_run": true,
+	"restart_stack": true, "run_check": true, "run_checks": true,
+}
+
 var agentRunIDPattern = regexp.MustCompile(`run_[0-9a-f]{20}`)
 
 // AgentStats hook alımının sayaçlarıdır (Ayarlar paneli okur).
 type AgentStats struct {
-	Received    int64     `json:"received"`
-	Dropped     int64     `json:"dropped"`
-	LastEventAt time.Time `json:"last_event_at"`
+	Received int64 `json:"received"`
+	Dropped  int64 `json:"dropped"`
+	// LastEventAt ilk olaya kadar nil'dir ve JSON'da hiç yazılmaz.
+	LastEventAt *time.Time `json:"last_event_at,omitempty"`
 }
 
 type agentItem struct {
@@ -132,7 +145,8 @@ func (m *Manager) IngestAgentEvent(client string, h agents.HookInput) error {
 func (m *Manager) AgentStats() AgentStats {
 	stats := AgentStats{Received: m.agent.received.Load(), Dropped: m.agent.dropped.Load()}
 	if n := m.agent.lastNano.Load(); n != 0 {
-		stats.LastEventAt = time.Unix(0, n).UTC()
+		last := time.Unix(0, n).UTC()
+		stats.LastEventAt = &last
 	}
 	return stats
 }
@@ -293,7 +307,7 @@ func (a *agentIngest) process(it agentItem) {
 		session.TranscriptPath = h.TranscriptPath
 	}
 	if h.SessionTitle != "" {
-		session.Title, session.TitleSource = h.SessionTitle, "custom"
+		session.Title, session.TitleSource = capTitle(h.SessionTitle), "custom"
 	} else {
 		a.refreshTitle(&session, isNew, at)
 	}
@@ -325,7 +339,10 @@ func (a *agentIngest) process(it agentItem) {
 		}
 		if focus != nil {
 			session.RepoRoot, session.Branch, session.Worktree = focus.RepoRoot, focus.Branch, focus.Worktree
-			session.WorkItem = workItemFor(*focus)
+			// Anahtarsız bir repoya bakmak oturumun iş anahtarını silmez; en son anahtarlı repo geçerli kalır.
+			if key := workItemFor(*focus); key != "" {
+				session.WorkItem = key
+			}
 		}
 	}
 	if err = st.UpsertAgentSession(ctx, &session); err != nil {
@@ -347,18 +364,31 @@ func (a *agentIngest) process(it agentItem) {
 	a.recordEvent(session, h, at)
 }
 
+// capTitle başlığı 200 karakterle sınırlar.
+func capTitle(title string) string {
+	if runes := []rune(title); len(runes) > agentTitleMaxRunes {
+		return string(runes[:agentTitleMaxRunes])
+	}
+	return title
+}
+
 // refreshTitle yeni oturumda ve son okumadan 10 dakika sonra, başlık elle verilmemişse konuşma dosyasından başlığı okur.
 func (a *agentIngest) refreshTitle(s *domain.AgentSession, isNew bool, at time.Time) {
 	if s.TitleSource == "custom" || s.TranscriptPath == "" {
 		return
 	}
+	// Başlık bulunamadıysa kısa aralıkla yeniden denenir; bulunduktan sonra 10 dakikada bir tazelenir.
+	interval := agentTitleEvery
+	if s.Title == "" {
+		interval = agentTitleRetry
+	}
 	last, seen := a.titleReadAt[s.ID]
-	if !isNew && seen && at.Sub(last) < agentTitleEvery {
+	if !isNew && seen && at.Sub(last) < interval {
 		return
 	}
 	a.titleReadAt[s.ID] = at
 	if title, source := agents.ReadTitle(s.TranscriptPath); title != "" {
-		s.Title, s.TitleSource = title, source
+		s.Title, s.TitleSource = capTitle(title), source
 	}
 }
 
@@ -424,6 +454,9 @@ func (a *agentIngest) trackSubagent(session domain.AgentSession, h agents.HookIn
 // linkRuns AgentShell araçlarının yanıtındaki run kimliklerini oturuma bağlar.
 func (a *agentIngest) linkRuns(sessionID string, h agents.HookInput) {
 	if !strings.HasPrefix(h.ToolName, "mcp__") || !strings.Contains(h.ToolName, "agentshell") {
+		return
+	}
+	if i := strings.LastIndex(h.ToolName, "__"); i < 0 || !agentStartingTools[h.ToolName[i+2:]] {
 		return
 	}
 	seen := map[string]bool{}

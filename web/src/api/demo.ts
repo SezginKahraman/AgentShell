@@ -566,12 +566,12 @@ export class DemoApi implements AgentShellApi {
   async claudeCodeIntegration(): Promise<ClaudeCodeIntegration> {
     return { status: { installed: this.claudeHooksInstalled, outdated: false, events: this.claudeHooksInstalled ? [...demoHookEvents] : [] }, settings_path: '~/.claude/settings.json', hook_url: demoHookURL, stats: { received: 148, dropped: 0, last_event_at: iso(1) } }
   }
-  async installClaudeCodeHooks(dryRun: boolean): Promise<ClaudeCodeChange> { return this.changeClaudeHooks(true, dryRun) }
-  async uninstallClaudeCodeHooks(dryRun: boolean): Promise<ClaudeCodeChange> { return this.changeClaudeHooks(false, dryRun) }
+  async installClaudeCodeHooks(dryRun: boolean, _expectedSHA256?: string): Promise<ClaudeCodeChange> { return this.changeClaudeHooks(true, dryRun) }
+  async uninstallClaudeCodeHooks(dryRun: boolean, _expectedSHA256?: string): Promise<ClaudeCodeChange> { return this.changeClaudeHooks(false, dryRun) }
   private changeClaudeHooks(install: boolean, dryRun: boolean): ClaudeCodeChange {
     const before = demoSettingsAfter(!install)
     const after = demoSettingsAfter(install)
-    if (dryRun) return { before, after }
+    if (dryRun) return { before, after, after_sha256: 'demo' }
     // Demo yalnız bellekteki durumu değiştirir; hiçbir dosyaya yazılmaz.
     this.claudeHooksInstalled = install
     return { backup: before === after ? '' : '~/.claude/settings.json.agentshell-backup-demo' }
