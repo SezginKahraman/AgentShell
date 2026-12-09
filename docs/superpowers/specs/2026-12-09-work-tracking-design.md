@@ -24,7 +24,7 @@ MARKETPLACE   Apps · MCP servers
 
 ## Goals
 
-1. Every agent conversation is a first-class record: its real title (the one in the Claude Code session list), short id, client, folder, git branch and worktree, subagents, and a live state.
+1. Every conversation the user chooses to track (`/agentshell:track`) is a first-class record: its real title (the one in the Claude Code session list), short id, client, folder, git branch and worktree, subagents, and a live state.
 2. Every tool call a conversation makes, including other MCP servers, becomes an event. Important events are milestones; the rest is summarized activity.
 3. Conversations and events are linked to work items (Jira keys) automatically, with an explicit override.
 4. Each work item has a timeline page in the agreed design (below), and a Work items board lists all items by phase.
@@ -53,6 +53,14 @@ How AgentShell learns what each conversation does:
 - **B. MCP gateway.** AgentShell proxies the other MCP servers. It sees only calls routed through it and misses Bash, edits and servers installed directly. It comes later as the Marketplace "MCP servers" shelf and adds control, not visibility.
 - **C. Reading transcripts.** Richest, but it means reading whole conversations, and the file format is internal. Used only for the AI-generated title, which hooks do not send.
 
+How the hooks reach Claude Code (decided in the Phase 1 live test, 2026-12-09):
+
+- **Hooks written into `~/.claude/settings.json` (dropped).** Worked, but minutes after install the file was rewritten byte-identical to its pre-install content while long-running conversations were open, and every hook was gone.
+- **macOS managed settings, `/Library/Application Support/ClaudeCode/` (rejected).** Claude Code never writes there, but the folder holds the company's IT security policy (`managed-settings.json` with deny rules and guardrail hooks). Adding a file next to it could change how managed sources combine, and every teammate has the same file.
+- **Claude Code plugin plus repair (chosen by the user).** AgentShell ships a plugin with the hooks and the `/agentshell:track` command, installed with Claude Code's own `claude plugin` CLI. A rewrite of `settings.json` can drop the plugin's `enabledPlugins` entry too; AgentShell restores it with `claude plugin enable` when the user turned repair on.
+
+Which conversations are recorded (user decision, 2026-12-09): only the ones the user tracks with `/agentshell:track`. Recording every conversation was noise.
+
 How Jira and GitLab state reaches the board (builder decision, see Phase 3):
 
 - **Observed:** statuses seen in agents' own Jira and GitLab tool responses. Free, but transitions made by people or automation (Jirauto) are missed when no conversation looks.
@@ -73,6 +81,11 @@ Observed on this machine:
 
 - Transcripts `~/.claude/projects/<dir>/<session_id>.jsonl` contain lines `{"type":"custom-title","customTitle":...}` and `{"type":"ai-title","aiTitle":...}`, rewritten over time, plus `pr-link` lines. The last value wins.
 - Each conversation is its own `claude` process, and the AgentShell MCP bridge is its child.
+- `~/.claude/settings.json` can be rewritten to an older copy while conversations started before a change are open (seen at 11:15 on 2026-12-09 with Claude Code 2.1.227). The cause is not documented.
+- Plugin hooks accept `type: "http"` with the same shape as settings hooks. Plugin enablement lives in `settings.json` `enabledPlugins`; installs live in `~/.claude/plugins/installed_plugins.json` and `known_marketplaces.json`, which the rewrite does not touch.
+- A conversation started while the `enabledPlugins` entry is missing does not load the plugin. `claude plugin enable agentshell@agentshell-local --scope user` puts the entry back without touching other keys, and conversations started afterwards load the plugin. Conversations already open do not pick up a newly enabled plugin in 2.1.227.
+- `${CLAUDE_SESSION_ID}` is substituted in plugin command text. A shell step in a plugin command is not executed directly (see Tracking a conversation).
+- `SessionStart` in this build has no `model` field (observed payloads: `session_id`, `transcript_path`, `cwd`, `scratchpad_dir`, `hook_event_name`, `source`, and on resume `session_title` and cost hints). The model is read from the transcript tail together with the title: the `model` of the last assistant message. Redacted real payloads are the test fixtures.
 
 ## Model
 
@@ -84,6 +97,9 @@ New tables. All timestamps UTC.
 - `cwd`, `repo_root`, `branch`, `worktree` (true when `repo_root` is a linked worktree)
 - `model`, `state`, `state_since`, `started_at`, `last_event_at`, `ended_at`, `end_reason`
 - `transcript_path` (kept only to re-read titles)
+- `tracked` (bool), `tracked_at`, `untracked_at`
+
+A row is created only when the user tracks the conversation. Sessions recorded before opt-in existed stay as they are, marked tracked.
 
 State machine:
 
@@ -123,6 +139,7 @@ Raw `tool_input` and `tool_response` are never stored. The classifier reads them
 
 `POST /api/agent-events/claude-code` accepts one hook input. It:
 
+0. drops the event at once, before any queueing, git or title work, when its `session_id` has no row or the row is not `tracked`. Nothing about untracked conversations is stored or logged; only the received and ignored counters move. Subagent events carry the parent's `session_id` and follow its tracking.
 1. upserts the session (cwd, model, title from `session_title`),
 2. resolves git facts for a new or changed `cwd` (`git rev-parse --show-toplevel`, `--abbrev-ref HEAD`, `--git-common-dir`), cached per cwd for 60 s,
 3. updates the state machine and subagents,
@@ -183,7 +200,9 @@ A conversation with no key is listed under "Maddesiz chat'ler" on the board.
 
 ## Phases
 
-**Phase 1: Agents.** Hook ingest, sessions, subagents, events, classifier, run linking, hook installer, Agents page. The board does not exist yet; events already carry `work_item` from branch and worktree.
+**Phase 1: Agents.** Hook ingest, sessions, subagents, events, classifier, run linking, Agents page. The board does not exist yet; events already carry `work_item` from branch and worktree.
+
+**Phase 1b: Opt-in tracking and the plugin.** `/agentshell:track` and `/agentshell:untrack`, the tracking gate in the ingest, the embedded plugin with install, repair and uninstall, removal of the `settings.json` hook installer, and the gaps found in the Phase 1 live test (model missing on `SessionStart`, a test runner matched inside quoted text, browser calls to a local API counted as `browser_test`).
 
 **Phase 2: Work items and timeline.** `work_items`, links, transitions (observed only), the item page and the board, MCP tools. Item status comes from what agents observed plus manual edits.
 
@@ -199,7 +218,8 @@ Each phase ships on its own and is useful alone.
 - `GET /api/agents`, `GET /api/agents/{id}`, `GET /api/agents/{id}/events?cursor=`
 - `GET /api/work-items`, `GET /api/work-items/{key}`, `GET /api/work-items/{key}/timeline?cursor=`
 - `PUT /api/agents/{id}/work-item {key}` (explicit link), `PUT /api/work-items/{key}` (manual fields)
-- `GET /api/integrations/claude-code`, `POST .../install`, `POST .../uninstall`
+- `GET /api/integrations/claude-code` (plugin status), `POST .../install`, `POST .../uninstall`, `PUT .../repair {enabled}`
+- `POST /api/agents/{id}/track`, `POST /api/agents/{id}/untrack` (used by the track mechanism and by the Agents page to untrack)
 
 **MCP** (for agents)
 
@@ -213,7 +233,7 @@ Each phase ships on its own and is useful alone.
 - **Agents page.** One row per conversation: color dot, title, client, short id, folder and branch, state, last activity, linked item; subagents nested. Filters: active, waiting for you, ended.
 - **Work items board.** Agreed mockup `sidebar.html`: groups Bloklu, Geliştirme · Code Review, Testing, UAT · Canlıda, Maddesiz chat'ler. Each row: key and title, last milestone, phase bar, conversation dots with state, "waiting for you" text. The sidebar badge counts items waiting for the user.
 - **Item page.** Agreed mockup `timeline-v4.html`: header with Jira status, assignee and due; phase bar with time in each phase; one row per conversation (title, client, short id, branch, state); the timeline grouped by day, newest first. A conversation's rows have its color bar and show its title only when the speaker changes. Jira and GitLab transitions are blue with a dotted bar. Clicking a conversation filters the timeline to it.
-- **Settings › Claude Code.** Hook status (installed, events received in the last hour), Install and Uninstall.
+- **Settings › Claude Code.** Plugin status (see Claude Code plugin), Install, Uninstall, the repair toggle and its log.
 
 "Waiting for you" in v1: a linked conversation in `needs_approval`; a failed `deploy` or `test_run` that is the item's latest milestone of its kind; a blocked item (below); an open item whose conversations have all been `dormant` for 2 days. The mockups' domain texts ("SQL Request açılmadı", "Done'u PM çekecek") are illustration only; v1 shows the generic reason.
 
@@ -228,24 +248,38 @@ Each phase ships on its own and is useful alone.
 
 **Observed Jira data (Phase 2).** Only two things are parsed from agents' Jira tool calls: the target status in transition tool inputs, and `key`, `summary`, `status`, `parent` from issue reads when those fields are present as JSON. Fixtures are recorded from the `weg-jira` server on this machine. Anything else waits for the Phase 3 connector. (Builder decision.)
 
-## Hook installer
+## Tracking a conversation
 
-Install merges one entry per event into `~/.claude/settings.json` and never rewrites other keys:
+- `/agentshell:track` in a conversation tracks it from that moment; `/agentshell:untrack` stops. Earlier history of the conversation is not backfilled. Untracking keeps the recorded history; tracking again resumes on the same row.
+- Registration does not depend on the model. Typing the command fires `UserPromptSubmit` with `prompt` equal to `/agentshell:track` (or `/agentshell:untrack`) and the conversation's `session_id` (observed 2026-12-09). The ingest compares the trimmed prompt with these two strings, and with them followed by a space and arguments, before the tracking gate; any other prompt is neither read further nor stored.
+- Rejected: a shell step in the command file (`!` followed by a command in backticks). In plugin commands Claude Code turns it into an instruction for the model ("run this first") instead of running it, so registration would depend on the model.
+- Tracking creates the row from that same event (`cwd`, `transcript_path`, `session_title`), so the conversation shows on the Agents page before its next tool call. The hook's response tells the conversation the result, if Claude Code adds an `http` hook response to the context for `UserPromptSubmit` (builder checks): "AgentShell: bu sohbet takibe alındı · <short id>". The command file asks the model to repeat AgentShell's note in one line and, when there is none, to say AgentShell could not be reached.
+- The Agents page empty state tells the user to type `/agentshell:track` in a conversation. There is no list of untracked conversations.
 
-```json
-{"type": "http", "url": "http://127.0.0.1:4242/api/agent-events/claude-code", "timeout": 2}
-```
+## Claude Code plugin
 
-for `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure`, `Notification`, `Stop`, `SubagentStart`, `SubagentStop` and `SessionEnd`, with no matcher. Before writing, the installer saves `settings.json.agentshell-backup-<timestamp>` and shows the diff in the dashboard; the user confirms. Uninstall removes exactly the entries whose URL is AgentShell's. Agents can read the hook status over MCP but cannot install or uninstall.
+AgentShell embeds a plugin and writes it, as a local marketplace, to `~/.agentshell/claude-plugin/`:
 
-The port comes from the runtime config. If it changes, Settings shows the hook as outdated with a reinstall button.
+- marketplace `agentshell-local` with one plugin `agentshell`, version equal to the AgentShell version;
+- `hooks/hooks.json`: for `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure`, `Notification`, `Stop`, `SubagentStart`, `SubagentStop` and `SessionEnd`, with no matcher, `{"type": "http", "url": "http://127.0.0.1:<port>/api/agent-events/claude-code", "timeout": 2}`; the port comes from the runtime config;
+- `commands/track.md` and `commands/untrack.md`.
+
+**Install** (Settings › Claude Code, after the user confirms a summary of what changes): AgentShell writes the plugin folder, then runs `claude plugin marketplace add <dir>` and `claude plugin install agentshell@agentshell-local --scope user` as visible AgentShell runs. AgentShell never writes `~/.claude/settings.json` itself; Claude Code's CLI does. If old AgentShell hook entries from the earlier installer are still in `settings.json`, Settings shows them with the existing diff and removal (confirm first), so events are not doubled.
+
+**Repair** (a toggle the user turns on, offered at install, default off until confirmed): AgentShell watches `~/.claude/settings.json`. When the `enabledPlugins` entry `agentshell@agentshell-local` is missing while the plugin is installed, it runs `claude plugin enable agentshell@agentshell-local --scope user` after a 2 s debounce, at most once a minute, and records each repair in Settings (time, result). An entry that is present and `false` means the user disabled the plugin on purpose and is never repaired. Known gap: a conversation started between a rewrite and the repair runs without the plugin until it is restarted.
+
+**Uninstall**: `claude plugin uninstall agentshell@agentshell-local` and `claude plugin marketplace remove agentshell-local`, and repair turns off. **Port change**: the plugin folder is rewritten with a higher version and Settings offers `claude plugin update`.
+
+**Status** in Settings: CLI found (and version), plugin installed, enabled, outdated, repair on, last repair, events received in the last hour, conversations tracked. When the `claude` CLI is not on PATH, Settings says so and offers nothing else. Agents can read the status over MCP but cannot install, uninstall or change repair.
 
 ## Errors
 
 | Situation | Behavior |
 |---|---|
 | AgentShell down | Hooks fail open; the conversation is not slowed beyond a refused connection. Events of that period are lost; the session resumes on the next event. |
-| Event for an unknown session | Session created from that event. |
+| Event for an untracked session | Dropped before any work; counted only. |
+| `settings.json` rewritten, plugin entry gone | Repair re-enables it if the user turned repair on; otherwise Settings shows "disabled" with an enable button. |
+| `claude` CLI missing | Settings explains; install, repair and uninstall are unavailable. |
 | Transcript missing or unreadable | Title stays empty; UI shows short id and folder. |
 | Transcript format changed | Same as missing; logged once per session. |
 | `cwd` is not a git repo | No branch, worktree or commit linking; explicit links still work. |
@@ -255,7 +289,9 @@ The port comes from the runtime config. If it changes, Settings shows the hook a
 ## Verification
 
 - Go tests with recorded hook payloads (fixtures from this machine, redacted): session lifecycle, subagents, each classifier rule, redaction, linking precedence, run linking, retention.
-- Installer tests on a temporary `HOME`: merge, idempotent reinstall, uninstall, backup.
+- Plugin tests on a temporary `HOME` with a fake `claude` CLI: plugin folder content and port, install and uninstall command lines, repair fires on a missing entry and not on `false`, debounce and rate limit.
+- Tracking tests: events of an untracked session store nothing; track, untrack and track again; subagent events follow the parent.
+- Live (Phase 1b): install from Settings, track one conversation and leave another untracked, overwrite `settings.json` with an older copy, confirm the repair and that a conversation opened afterwards loads the plugin.
 - Playwright on the demo data: Agents page, board groups, item page filtering by conversation.
 - Live: install the hook, run two conversations on different items, bring up a stack, run tests and a Playwright session, open an MR on a scratch branch, and compare the timeline with what happened.
 

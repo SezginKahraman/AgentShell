@@ -296,6 +296,75 @@
 - [ ] **Step 4:** Stop the server for 30 seconds while a conversation works; confirm the conversation is not slowed and the session resumes afterwards.
 - [ ] **Step 5:** Report results; record redacted fixtures for any classifier gap found.
 
+Result (2026-12-09): hooks, titles, run linking, subagents and fail-open passed. Hooks written into `settings.json` were lost when the file was rewritten to an older copy, which led to Phase 1b. Gaps: no `model` on `SessionStart`, `test_run` matched inside quoted text, browser calls to a local API counted as `browser_test`.
+
+---
+
+# Phase 1b: Opt-in tracking and the plugin
+
+Spec sections: "Tracking a conversation", "Claude Code plugin", and the plugin facts under "Facts this design relies on".
+
+**Global constraints added for 1b**
+
+- AgentShell never writes `~/.claude/settings.json` to install anything. Plugin install, enable, update and uninstall go through the `claude plugin` CLI. The only remaining write is removing old AgentShell hook entries, after the user confirms a shown diff (existing `PlanUninstall`/`ApplyUninstall`).
+- Untracked conversations: nothing stored, nothing logged, no git or transcript reads. The `prompt` field is decoded only to compare it with the two commands and is dropped right after.
+- No new Go or npm dependencies (no fsnotify: poll file mtime).
+- Real redacted payloads to use as fixtures: `.superpowers/sdd/2026-12-09-work-tracking/fixtures/` (`session_start_startup.json`, `session_start_resume.json`, `user_prompt_submit_track.json`); copy them into `internal/agents/testdata/`.
+
+### Task 12: Tracking gate, track and untrack
+
+**Files:** `internal/store/store.go`, `internal/store/agents.go` (+ tests), `internal/domain/agents.go`, `internal/agents/hook.go`, `internal/agents/title.go`, `internal/runtime/agents.go` (+ tests), `internal/httpapi/agents.go` (+ tests)
+
+**Interfaces:**
+- Store: `agent_sessions` gains `tracked INTEGER NOT NULL DEFAULT 1`, `tracked_at`, `untracked_at` (existing rows stay tracked). `SetAgentTracking(ctx, sessionID string, tracked bool, at time.Time) error`, `TrackedAgentSessionIDs(ctx) ([]string, error)`.
+- `agents.TrackCommand(prompt string) (action string, ok bool)`: `"track"` or `"untrack"` when the trimmed prompt is `/agentshell:track` or `/agentshell:untrack`, alone or followed by a space.
+- Runtime: an in-memory tracked set loaded at start. `IngestAgentEvent` first handles a track command (set updated at once, row created or updated from the same event), then drops events of untracked sessions before queueing (counter `ignored`). Returns the text for the hook response.
+- HTTP: the hook endpoint answers a track or untrack command with `200` and `{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"AgentShell: bu sohbet takibe alındı · <short id>"}}` (untrack: "takipten çıkarıldı"); everything else keeps `204`. Check the Claude Code hooks docs for the exact `http` response format before coding. `POST /api/agents/{id}/track` and `/untrack` for known rows.
+- `agents.ReadTranscriptFacts(path) (title, source, model string)` replaces `ReadTitle`; model is the `message.model` of the last assistant line in the tail.
+- `AgentStats` adds `Ignored` and `Tracked`.
+
+- [ ] **Step 1: Failing tests:** `TestTrackCommand` (exact, with arguments, other text, leading spaces); `TestUntrackedEventsStoreNothing` (tool events of an unknown session: no session row, no event, `ignored` counts); `TestTrackThenUntrackThenTrack` (history kept, events between untrack and track dropped); `TestSubagentFollowsParentTracking`; `TestTrackResponseBody` (httpapi: 200 and the JSON above for the real fixture, 204 otherwise); `TestReadTranscriptFactsModel`; `TestPromptNeverStored` (a tracked session's normal prompt appears nowhere in the DB).
+- [ ] **Step 2: Run** `go test ./internal/... -count=1`. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** again. Expected: PASS.
+
+### Task 13: Embedded plugin, install, repair, uninstall
+
+**Files:** create `internal/claudeplugin/` (`plugin.go`, `cli.go`, `repair.go`, templates under `internal/claudeplugin/template/` with `//go:embed`, tests); modify `internal/agents/install.go` (keep only status and removal of old hook entries), `cmd/agentshell/main.go`.
+
+**Interfaces:**
+- `WritePlugin(dir, hookURL, version string) error`: marketplace `agentshell-local` with plugin `agentshell`; `hooks/hooks.json` with the nine events and the hook entry; `commands/track.md` and `commands/untrack.md` (Turkish descriptions; body asks the model to repeat AgentShell's note in one line, or to say AgentShell could not be reached when there is none, and to do nothing else).
+- `type CLI interface { Run(ctx context.Context, args ...string) (output string, err error) }` with an exec implementation that finds `claude` through the user's login shell and records each call as a visible AgentShell task Run; a fake for tests.
+- `Install`, `Uninstall`, `Enable`, `Update` issue exactly: `plugin marketplace add <dir>` then `plugin install agentshell@agentshell-local --scope user`; `plugin uninstall agentshell@agentshell-local --scope user` then `plugin marketplace remove agentshell-local`; `plugin enable agentshell@agentshell-local --scope user`; `plugin marketplace update agentshell-local` then `plugin update agentshell@agentshell-local --scope user`.
+- `Status(home string) PluginStatus`: CLI found and version, installed (from `~/.claude/plugins/installed_plugins.json`), enabled (`settings.json` `enabledPlugins`: missing, true or false), installed version vs AgentShell version (outdated), old hook entries present.
+- Repair: a setting `claude_plugin_repair` (default off). A goroutine polls `settings.json` mtime every 2 s; on change, when installed and the entry is missing (not `false`), it calls `Enable` after a 2 s debounce, at most once a minute, and keeps the last 20 results in memory (time, ok, message).
+
+- [ ] **Step 1: Failing tests** on a temporary `HOME` with the fake CLI: `TestWritePluginContent` (port in hook URL, nine events, version), `TestInstallCommandLines`, `TestUninstallCommandLines`, `TestRepairOnMissingEntry`, `TestNoRepairWhenFalse`, `TestRepairDebounceAndRateLimit`, `TestRepairOffByDefault`, `TestStatusOutdated`, `TestStatusCLIMissing`.
+- [ ] **Step 2: Run** `go test ./internal/claudeplugin -count=1`. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** again. Expected: PASS.
+
+### Task 14: Settings, Agents page and classifier fixes
+
+**Files:** `internal/httpapi/agents.go` (+ tests), `internal/agents/classify.go` (+ tests), `internal/mcpserver` (status tool text only if it mentions hooks), `web/src/agents.tsx`, `web/src/agents.test.tsx`, `web/src/api/*`, `web/src/types.ts`, `web/e2e/agents.spec.ts`, `web/dist`.
+
+**Interfaces:**
+- `GET /api/integrations/claude-code` → `{plugin: PluginStatus, repair: {enabled, recent}, stats}`; `POST .../install` and `.../uninstall` take `{"confirm": true}` (without it they return the list of actions that would run); `PUT .../repair {"enabled": bool}`; `POST .../remove-old-hooks` keeps the dry-run and sha256 confirm of today's uninstall.
+- Settings › Claude Code: status lines, Install (shows the actions, confirm), Uninstall, the repair toggle with the last repairs, and when old hook entries exist a "Eski kancaları kaldır" button with the diff. Agents page: empty state "Takip etmek istediğin sohbete `/agentshell:track` yaz"; in the drawer a "Takibi bırak" button.
+- Classifier: test runners match only at the start of a command or after `&&`, `||`, `;`, `|`, not inside quotes; browser calls whose URL host is `127.0.0.1` or `localhost` are `activity`.
+
+- [ ] **Step 1: Failing tests:** Go for the endpoints and the two classifier rules (`printf "... go test ..."` is activity; `cd x && go test ./...` is `test_run`; `browser_navigate` to `http://127.0.0.1:4242/api/agents` is activity); Vitest for the empty state, install confirm and repair toggle; Playwright for Settings install confirm in demo.
+- [ ] **Step 2: Run** the Go, Vitest and Playwright suites. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** `go vet ./...`, `go test ./... -count=1`, `npm run build`, `npm test`, Playwright. Expected: PASS except the two known failures.
+
+### Task 15: Live verification 1b
+
+- [ ] **Step 1:** Rebuild and restart when no other session's Run is active. Uninstall the hand-made test plugin (`agentshell@agentshell-local` 0.0.x) through the new Uninstall, then Install from Settings after the user's yes.
+- [ ] **Step 2:** In a new conversation type `/agentshell:track`: the reply shows AgentShell's note; the conversation appears with title and model. Another new conversation without the command stays invisible and `ignored` grows.
+- [ ] **Step 3:** With repair on (user's yes), overwrite `settings.json` with the pre-install backup; confirm the repair log entry and that a conversation opened afterwards loads the plugin.
+- [ ] **Step 4:** `/agentshell:untrack` stops recording; history stays.
+
 ---
 
 # Phase 2: Work items and timeline (task level)
