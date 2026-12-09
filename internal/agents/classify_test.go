@@ -224,3 +224,67 @@ func TestActivitySummaryNeverEchoesToolInput(t *testing.T) {
 		}
 	}
 }
+
+func TestTestRunnersMatchOnlyAtTheStartOfACommand(t *testing.T) {
+	cases := []struct {
+		command string
+		kind    string
+	}{
+		{`cd x && go test ./...`, "test_run"},
+		{`go test ./...`, "test_run"},
+		{`cd /repo; npm test`, "test_run"},
+		{`make build || go test ./internal/...`, "test_run"},
+		{`cat out.txt | pytest -q`, "test_run"},
+		{`GOFLAGS=-count=1 go test ./...`, "test_run"},
+		{`./node_modules/.bin/vitest run`, "test_run"},
+		{`npx playwright test --reporter=line`, "test_run"},
+		{`python3 -m pytest tests`, "test_run"},
+		{`printf "... go test ..."`, "activity"},
+		{`echo "run go test now" && ls`, "activity"},
+		{`echo 'a && go test ./...'`, "activity"},
+		{`grep -rn "go test" docs/`, "activity"},
+		{`cat notes.md # go test`, "activity"},
+		{`git commit -F - <<'EOF'` + "\n" + `go test notları` + "\nEOF", "commit"},
+		{`cargo test`, "activity"},
+		{`ls go test`, "activity"},
+	}
+	for _, c := range cases {
+		got := Classify(bash(t, c.command, ""))
+		if got.Kind != c.kind {
+			t.Errorf("%q: kind %q, want %q (%s)", c.command, got.Kind, c.kind, got.Summary)
+		}
+	}
+	// AgentShell run aynı kuralı kullanır.
+	run := call(t, "mcp__agentshell__run", map[string]any{"command": `printf "go test"`, "cwd": "/repo"}, mcpText(map[string]any{"id": "r", "status": "completed"}))
+	if got := Classify(run); got.Kind != "activity" {
+		t.Errorf("agentshell run printf: %q", got.Kind)
+	}
+}
+
+func TestBrowserCallsToLocalAddressesAreActivity(t *testing.T) {
+	cases := []struct {
+		tool string
+		url  string
+		kind string
+	}{
+		{"mcp__plugin_playwright_playwright__browser_navigate", "http://127.0.0.1:4242/api/agents", "activity"},
+		{"mcp__plugin_playwright_playwright__browser_navigate", "http://localhost:3000/", "activity"},
+		{"mcp__plugin_playwright_playwright__browser_navigate", "http://LOCALHOST/x", "activity"},
+		{"mcp__plugin_playwright_playwright__browser_navigate", "http://[::1]:8080/", "activity"},
+		{"mcp__claude-in-chrome__navigate", "http://127.0.0.1:5173", "activity"},
+		{"mcp__plugin_chrome-devtools-mcp_chrome-devtools__navigate_page", "http://localhost:4173/#/x", "activity"},
+		{"mcp__plugin_playwright_playwright__browser_navigate", "https://stage.example.com/otel", "browser_test"},
+		{"mcp__plugin_playwright_playwright__browser_navigate", "https://localhost.example.com/", "browser_test"},
+		{"mcp__plugin_playwright_playwright__browser_navigate", "https://notlocalhost/", "browser_test"},
+	}
+	for _, c := range cases {
+		got := Classify(call(t, c.tool, map[string]any{"url": c.url}, nil))
+		if got.Kind != c.kind {
+			t.Errorf("%s %s: kind %q, want %q", c.tool, c.url, got.Kind, c.kind)
+		}
+	}
+	// URL taşımayan tarayıcı çağrıları (tıklama, anlık görüntü) tarayıcı testi olarak kalır.
+	if got := Classify(call(t, "mcp__plugin_playwright_playwright__browser_click", map[string]any{"ref": "e5"}, nil)); got.Kind != "browser_test" {
+		t.Errorf("URL'siz çağrı: %q", got.Kind)
+	}
+}

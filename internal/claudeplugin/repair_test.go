@@ -198,3 +198,32 @@ func TestRepairRunStopsWithTheContext(t *testing.T) {
 	}
 	_ = filepath.Join
 }
+
+func TestRepairEvaluatesOnceAtStart(t *testing.T) {
+	svc, cli, home := newService(t)
+	writeClaudeFile(t, home, "plugins/installed_plugins.json", strings.NewReplacer("%s", "0.2.0").Replace(installedJSON))
+	// AgentShell kapalıyken settings.json yeniden yazıldı ve girdi kayboldu.
+	writeSettings(t, home, wiped, 1)
+	r := &Repair{Service: svc, Enabled: func() bool { return true }}
+	ctx := context.Background()
+	r.Tick(ctx, epoch) // temel kaydedilir, bekleme başlar
+	r.Tick(ctx, epoch.Add(time.Second))
+	if len(cli.lines()) != 0 {
+		t.Fatalf("bekleme dolmadan onarım: %v", cli.lines())
+	}
+	r.Tick(ctx, epoch.Add(2*time.Second))
+	if got := cli.lines(); len(got) != 1 || got[0] != "plugin enable agentshell@agentshell-local --scope user" {
+		t.Fatalf("açılışta onarım yapılmalıydı: %v", got)
+	}
+	// Girdi varsa ya da false ise açılışta da dokunulmaz.
+	svc2, cli2, home2 := newService(t)
+	writeClaudeFile(t, home2, "plugins/installed_plugins.json", strings.NewReplacer("%s", "0.2.0").Replace(installedJSON))
+	writeSettings(t, home2, `{"enabledPlugins": {"agentshell@agentshell-local": false}}`, 1)
+	r2 := &Repair{Service: svc2, Enabled: func() bool { return true }}
+	for i := 0; i <= 6; i++ {
+		r2.Tick(ctx, epoch.Add(time.Duration(i)*time.Second))
+	}
+	if len(cli2.lines()) != 0 {
+		t.Fatalf("false girdi açılışta onarıldı: %v", cli2.lines())
+	}
+}

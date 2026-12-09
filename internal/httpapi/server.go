@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/agentshell/agentshell/internal/claudeplugin"
 	"github.com/agentshell/agentshell/internal/domain"
 	"github.com/agentshell/agentshell/internal/events"
 	"github.com/agentshell/agentshell/internal/lifecycle"
@@ -31,6 +32,9 @@ type Server struct {
 	listenAddr string
 	// claudeSettingsPath hook kurulumunun yazdığı Claude Code ayar dosyasıdır (~/.claude/settings.json).
 	claudeSettingsPath string
+	// plugin ve repair Claude Code eklentisinin kurulum ve onarım örnekleridir; main ve uçlar aynı örnekleri kullanır.
+	plugin *claudeplugin.Service
+	repair *claudeplugin.Repair
 }
 
 type Option func(*Server)
@@ -47,6 +51,11 @@ func WithListenAddr(addr string) Option {
 // WithClaudeSettingsPath hook kurulumunun okuyup yazacağı Claude Code ayar dosyasını belirler.
 func WithClaudeSettingsPath(path string) Option {
 	return func(server *Server) { server.claudeSettingsPath = path }
+}
+
+// WithClaudePlugin eklenti kurulum servisini ve onarım döngüsünü uçlara bağlar (onarım nil olabilir).
+func WithClaudePlugin(plugin *claudeplugin.Service, repair *claudeplugin.Repair) Option {
+	return func(server *Server) { server.plugin, server.repair = plugin, repair }
 }
 
 func New(m *runtimepkg.Manager, web fs.FS, options ...Option) http.Handler {

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Bot, FileDiff, RefreshCw, Trash2 } from 'lucide-react'
+import { Bot, FileDiff, Power, Puzzle, RefreshCw, Trash2 } from 'lucide-react'
 import type { AgentShellApi } from './api/client'
 import { diffLines } from './lineDiff'
 import { ModalClose } from './modalClose'
@@ -128,7 +128,12 @@ export function AgentsPage({ agents, onOpen, now = new Date() }: { agents: Agent
     </header>
     {shown.length
       ? shown.map(agent => <AgentRow key={agent.id} agent={agent} onOpen={onOpen} now={now} />)
-      : <div className="flex min-h-40 flex-col items-center justify-center gap-1.5 text-faint [&_svg]:size-5" data-testid="agents-empty"><Bot /><strong className="text-[12px] text-ink">{agents.length ? 'No conversations in this filter' : 'No agent conversations yet'}</strong><span className="text-[12px]">{agents.length ? 'Pick another filter.' : 'Install the Claude Code hooks in Settings to see your conversations here.'}</span></div>}
+      : <div className="flex min-h-40 flex-col items-center justify-center gap-1.5 text-faint [&_svg]:size-5" data-testid="agents-empty"><Bot />
+          <strong className="text-[12px] text-ink">{agents.length ? 'Bu süzgeçte sohbet yok' : 'Henüz takip edilen sohbet yok'}</strong>
+          {agents.length
+            ? <span className="text-[12px]">Başka bir süzgeç seç.</span>
+            : <span className="text-[12px]" data-testid="agents-empty-hint">Takip etmek istediğin sohbete <code className="rounded bg-inset px-1 py-0.5 font-mono text-ink">/agentshell:track</code> yaz.</span>}
+        </div>}
   </section>
 }
 
@@ -240,7 +245,7 @@ export function AgentDetail({ agent, events, now = new Date(), screenshotHref = 
   </div>
 }
 
-// ---- Settings > Claude Code ----
+// ---- Ayarlar > Claude Code ----
 
 const modalScrim = 'modal-scrim fixed inset-0 z-[49] border-0 bg-overlay-strong'
 const modalShell = 'fixed top-1/2 left-1/2 z-50 max-h-[86vh] w-[min(760px,calc(100vw-28px))] -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-[10px] border border-line-strong bg-raised p-[25px] shadow-[0_24px_80px_var(--shadow-color-strong)]'
@@ -257,74 +262,136 @@ function diffView(before: string, after: string) {
   return out
 }
 
-export function HookDiffDialog({ mode, before, after, busy, onCancel, onConfirm }: { mode: 'install' | 'uninstall'; before: string; after: string; busy: boolean; onCancel: () => void; onConfirm: () => void }) {
+// HookDiffDialog önceki kurulumdan kalan kanca girdilerinin kaldırılmasının farkını gösterir; yazma yalnız onayla yapılır.
+export function HookDiffDialog({ before, after, busy, onCancel, onConfirm }: { before: string; after: string; busy: boolean; onCancel: () => void; onConfirm: () => void }) {
   const unchanged = before === after
   const lines = diffView(before, after)
-  return <><button className={modalScrim} aria-label="Cancel" onClick={onCancel} /><section className={modalShell} role="dialog" aria-modal="true" aria-labelledby="claude-code-diff-title" data-testid="claude-code-diff"><ModalClose />
-    <span className="flex size-[42px] items-center justify-center rounded-lg border border-green-border bg-green-soft text-green [&_svg]:h-5 [&_svg]:w-auto"><FileDiff /></span>
-    <h2 className="mt-[18px] mb-2 text-[18px]" id="claude-code-diff-title">{mode === 'install' ? 'Install Claude Code hooks?' : 'Remove Claude Code hooks?'}</h2>
-    <p className="m-0 text-[11px] leading-[1.6] text-muted">{unchanged ? 'Nothing would change.' : 'This is the change AgentShell will write to your Claude Code settings. A timestamped backup is saved next to the file first.'}</p>
+  return <><button className={modalScrim} aria-label="Vazgeç" onClick={onCancel} /><section className={modalShell} role="dialog" aria-modal="true" aria-labelledby="claude-code-diff-title" data-testid="claude-code-diff"><ModalClose />
+    <span className="flex size-[42px] items-center justify-center rounded-lg border border-amber-border bg-amber-soft text-amber-text [&_svg]:h-5 [&_svg]:w-auto"><FileDiff /></span>
+    <h2 className="mt-[18px] mb-2 text-[18px]" id="claude-code-diff-title">Eski kancalar kaldırılsın mı?</h2>
+    <p className="m-0 text-[11px] leading-[1.6] text-muted">{unchanged ? 'Değişecek bir şey yok.' : 'AgentShell Claude Code ayar dosyanıza yalnızca bu değişikliği yazacak: önceki kurulumdan kalan AgentShell kancaları silinir, diğer ayarlar olduğu gibi kalır. Yazmadan önce dosyanın zaman damgalı bir yedeği alınır. Gizli değerler maskelenmiştir.'}</p>
     <pre className="mt-4 max-h-[46vh] overflow-auto rounded-md border border-line bg-inset p-3 font-mono text-[12px] leading-[1.6]" data-testid="claude-code-diff-lines">{lines.map((line, index) => <span key={index} className={cn('block whitespace-pre-wrap', line.kind === 'added' && 'bg-green-soft text-green-strong', line.kind === 'removed' && 'bg-red-soft text-red-text', line.kind === 'gap' && 'text-faint')}>{line.kind === 'added' ? '+ ' : line.kind === 'removed' ? '- ' : '  '}{line.text || ' '}</span>)}</pre>
-    <footer className="mt-[22px] flex justify-end gap-2"><button className={button} data-testid="claude-code-diff-cancel" onClick={onCancel} disabled={busy}>Cancel</button><button className={cn(button, mode === 'install' ? buttonPrimary : buttonDanger)} data-testid="claude-code-diff-confirm" onClick={onConfirm} disabled={busy || unchanged}>{mode === 'install' ? 'Install' : 'Remove'}</button></footer>
+    <footer className="mt-[22px] flex justify-end gap-2"><button className={button} data-testid="claude-code-diff-cancel" onClick={onCancel} disabled={busy}>Vazgeç</button><button className={cn(button, buttonDanger)} data-testid="claude-code-diff-confirm" onClick={onConfirm} disabled={busy || unchanged}>Kaldır</button></footer>
   </section></>
 }
 
-type SettingsApi = Pick<AgentShellApi, 'claudeCodeIntegration' | 'installClaudeCodeHooks' | 'uninstallClaudeCodeHooks'>
+// ActionsDialog kurulum ya da kaldırmanın çalıştıracağı komutları gösterir; çalıştırma yalnız onayla yapılır.
+export function ActionsDialog({ mode, actions, busy, onCancel, onConfirm }: { mode: 'install' | 'update' | 'uninstall' | 'enable'; actions: string[]; busy: boolean; onCancel: () => void; onConfirm: () => void }) {
+  const title = mode === 'uninstall' ? 'Eklenti kaldırılsın mı?' : mode === 'enable' ? 'Eklenti etkinleştirilsin mi?' : mode === 'update' ? 'Eklenti güncellensin mi?' : 'Eklenti kurulsun mu?'
+  const confirm = mode === 'uninstall' ? 'Kaldır' : mode === 'enable' ? 'Etkinleştir' : mode === 'update' ? 'Güncelle' : 'Kur'
+  return <><button className={modalScrim} aria-label="Vazgeç" onClick={onCancel} /><section className={modalShell} role="dialog" aria-modal="true" aria-labelledby="claude-code-actions-title" data-testid="claude-code-actions"><ModalClose />
+    <span className="flex size-[42px] items-center justify-center rounded-lg border border-green-border bg-green-soft text-green [&_svg]:h-5 [&_svg]:w-auto"><Puzzle /></span>
+    <h2 className="mt-[18px] mb-2 text-[18px]" id="claude-code-actions-title">{title}</h2>
+    <p className="m-0 text-[11px] leading-[1.6] text-muted">AgentShell şu işleri sırayla yapacak. Komutlar görünür birer AgentShell görevi olarak çalışır. Ayar dosyana (settings.json) AgentShell kendisi yazmaz, eklentiyi Claude Code'un kendi komutları kurar.</p>
+    <ol className="mt-4 mb-0 list-none rounded-md border border-line bg-inset p-3 font-mono text-[12px] leading-[1.7]" data-testid="claude-code-actions-list">{actions.map(action => <li key={action} className="[overflow-wrap:anywhere]">{action}</li>)}</ol>
+    <footer className="mt-[22px] flex justify-end gap-2"><button className={button} data-testid="claude-code-actions-cancel" onClick={onCancel} disabled={busy}>Vazgeç</button><button className={cn(button, mode === 'uninstall' ? buttonDanger : buttonPrimary)} data-testid="claude-code-actions-confirm" onClick={onConfirm} disabled={busy}>{confirm}</button></footer>
+  </section></>
+}
 
-const statusOf = (info: ClaudeCodeIntegration) =>
-  info.status.outdated ? { label: 'Outdated', tone: 'text-amber-text' }
-  : info.status.installed ? { label: 'Installed', tone: 'text-green' }
-  : info.status.events.length ? { label: 'Partially installed', tone: 'text-amber-text' }
-  : { label: 'Not installed', tone: 'text-muted' }
+type SettingsApi = Pick<AgentShellApi, 'claudeCodeIntegration' | 'installClaudeCodePlugin' | 'uninstallClaudeCodePlugin' | 'enableClaudeCodePlugin' | 'setClaudeCodeRepair' | 'removeOldClaudeCodeHooks'>
 
-// ClaudeCodeSettings hook kurulumunu gösterir. Kurulum ve kaldırma her zaman önce kuru çalışır;
-// dosyaya yalnız fark gösterildikten sonra onaylanırsa yazılır.
+const pluginStatusLabel = (info: ClaudeCodeIntegration) => {
+  const plugin = info.plugin
+  if (!plugin.installed) return { label: 'Kurulu değil', tone: 'text-muted' }
+  if (plugin.outdated) return { label: 'Güncelleme var', tone: 'text-amber-text' }
+  if (plugin.enabled === 'false') return { label: 'Kapalı', tone: 'text-amber-text' }
+  if (plugin.enabled === 'missing') return { label: 'Etkin değil', tone: 'text-amber-text' }
+  return { label: 'Kurulu ve etkin', tone: 'text-green' }
+}
+
+type Dialog = { kind: 'install' | 'update' | 'uninstall' | 'enable'; actions: string[] } | { kind: 'old-hooks'; before: string; after: string; sha256: string }
+
+// ClaudeCodeSettings Claude Code eklentisinin durumunu gösterir ve kurulum, kaldırma, onarım ve eski kancaların
+// temizliğini sunar. Kurulum ve kaldırma önce komutları listeler, eski kancalar önce farkı gösterir; hiçbiri onaysız çalışmaz.
 export function ClaudeCodeSettings({ api }: { api: SettingsApi }) {
   const [info, setInfo] = useState<ClaudeCodeIntegration>()
   const [error, setError] = useState('')
-  const [dialog, setDialog] = useState<{ mode: 'install' | 'uninstall'; before: string; after: string; sha256: string } | null>(null)
+  const [dialog, setDialog] = useState<Dialog | null>(null)
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState('')
-  const load = useCallback(() => api.claudeCodeIntegration().then(value => { setInfo(value); setError('') }).catch((e: unknown) => setError(e instanceof Error ? e.message : 'Unable to read the hook status')), [api])
+  const load = useCallback(() => api.claudeCodeIntegration().then(value => { setInfo(value); setError('') }).catch((e: unknown) => setError(e instanceof Error ? e.message : 'Durum okunamadı')), [api])
   useEffect(() => { void load() }, [load])
-  const preview = async (mode: 'install' | 'uninstall') => {
+  const fail = (e: unknown, fallback: string) => setError(e instanceof Error ? e.message : fallback)
+
+  const previewPlugin = async (kind: 'install' | 'update' | 'uninstall' | 'enable') => {
     setBusy(true); setResult('')
     try {
-      const diff = await (mode === 'install' ? api.installClaudeCodeHooks(true) : api.uninstallClaudeCodeHooks(true))
-      setDialog({ mode, before: diff.before ?? '', after: diff.after ?? '', sha256: diff.after_sha256 ?? '' })
-    } catch (e) { setError(e instanceof Error ? e.message : 'Unable to prepare the change') } finally { setBusy(false) }
+      const preview = await (kind === 'uninstall' ? api.uninstallClaudeCodePlugin(false) : kind === 'enable' ? api.enableClaudeCodePlugin(false) : api.installClaudeCodePlugin(false))
+      setDialog({ kind, actions: preview.actions })
+    } catch (e) { fail(e, 'Yapılacaklar hazırlanamadı') } finally { setBusy(false) }
+  }
+  const previewOldHooks = async () => {
+    setBusy(true); setResult('')
+    try {
+      const diff = await api.removeOldClaudeCodeHooks(true)
+      setDialog({ kind: 'old-hooks', before: diff.before ?? '', after: diff.after ?? '', sha256: diff.after_sha256 ?? '' })
+    } catch (e) { fail(e, 'Fark hazırlanamadı') } finally { setBusy(false) }
   }
   const confirm = async () => {
     if (!dialog) return
     setBusy(true)
     try {
-      // Onay, gösterilen önizlemenin özetiyle gider: dosya o arada değiştiyse sunucu 409 ile reddeder.
-      const applied = await (dialog.mode === 'install' ? api.installClaudeCodeHooks(false, dialog.sha256) : api.uninstallClaudeCodeHooks(false, dialog.sha256))
+      if (dialog.kind === 'old-hooks') {
+        // Onay, gösterilen önizlemenin özetiyle gider: dosya o arada değiştiyse sunucu 409 ile reddeder.
+        const applied = await api.removeOldClaudeCodeHooks(false, dialog.sha256)
+        setResult(applied.backup ? `Yedek alındı: ${applied.backup}` : 'Tamamlandı. Yedeğe gerek kalmadı.')
+      } else {
+        await (dialog.kind === 'uninstall' ? api.uninstallClaudeCodePlugin(true) : dialog.kind === 'enable' ? api.enableClaudeCodePlugin(true) : api.installClaudeCodePlugin(true))
+        setResult('Tamamlandı.')
+      }
       setDialog(null)
-      setResult(applied.backup ? `Backup saved: ${applied.backup}` : 'Done. No backup was needed.')
       await load()
-    } catch (e) { setError(e instanceof Error ? e.message : 'Unable to write the settings'); setDialog(null) } finally { setBusy(false) }
+    } catch (e) { fail(e, 'İşlem tamamlanamadı'); setDialog(null) } finally { setBusy(false) }
   }
-  const status = info ? statusOf(info) : undefined
+  const toggleRepair = async () => {
+    if (!info) return
+    setBusy(true)
+    try {
+      const repair = await api.setClaudeCodeRepair(!info.repair.enabled)
+      setInfo({ ...info, repair })
+    } catch (e) { fail(e, 'Ayar kaydedilemedi') } finally { setBusy(false) }
+  }
+
+  const plugin = info?.plugin
+  const status = info ? pluginStatusLabel(info) : undefined
   const last = info?.stats.last_event_at
   return <div className="p-4" data-testid="claude-code-settings">
     {error && <div className="mb-3 rounded-md border border-red-border bg-red-soft p-2 text-[12px] text-red-text" role="alert">{error}</div>}
-    {!info && !error && <div className="text-[12px] text-muted">Loading…</div>}
-    {info && status && <>
+    {!info && !error && <div className="text-[12px] text-muted">Yükleniyor…</div>}
+    {info && plugin && status && <>
       <div className="mb-4 flex items-center justify-between gap-3 border-b border-line pb-4">
-        <div className="flex items-center gap-3"><span className="inline-flex items-center gap-1.5 text-[13px] font-medium" data-testid="claude-code-status"><i className={cn('size-1.5 rounded-full bg-current', status.tone)} /><span className={status.tone}>{status.label}</span></span><span className="text-[12px] text-muted">{info.status.events.length}/9 hook events</span></div>
-        <div className="flex gap-2">
-          <button className={cn(button, buttonPrimary)} data-testid="claude-code-install" onClick={() => void preview('install')} disabled={busy || (info.status.installed && !info.status.outdated)}><RefreshCw /> {info.status.outdated || info.status.events.length ? 'Update' : 'Install'}</button>
-          <button className={cn(button)} data-testid="claude-code-uninstall" onClick={() => void preview('uninstall')} disabled={busy || (!info.status.installed && !info.status.outdated && !info.status.events.length)}><Trash2 /> Uninstall</button>
-        </div>
+        <span className="inline-flex items-center gap-1.5 text-[13px] font-medium" data-testid="claude-code-status"><i className={cn('size-1.5 rounded-full bg-current', status.tone)} /><span className={status.tone}>{status.label}</span></span>
+        {plugin.cli_found && <div className="flex gap-2">
+          {plugin.installed && plugin.enabled !== 'true' && <button className={cn(button, buttonPrimary)} data-testid="claude-code-enable" onClick={() => void previewPlugin('enable')} disabled={busy}><Power /> Etkinleştir</button>}
+          <button className={cn(button, buttonPrimary)} data-testid="claude-code-install" onClick={() => void previewPlugin(plugin.installed ? 'update' : 'install')} disabled={busy || (plugin.installed && !plugin.outdated)}><RefreshCw /> {plugin.installed ? 'Güncelle' : 'Kur'}</button>
+          <button className={button} data-testid="claude-code-uninstall" onClick={() => void previewPlugin('uninstall')} disabled={busy || !plugin.installed}><Trash2 /> Kaldır</button>
+        </div>}
       </div>
-      <dl className="m-0 [&>div]:mb-3 [&>div]:grid [&>div]:grid-cols-[120px_1fr] [&_dd]:m-0 [&_dd]:font-mono [&_dd]:text-[12px] [&_dd]:[overflow-wrap:anywhere] [&_dt]:text-[12px] [&_dt]:text-muted">
-        <div><dt>Settings file</dt><dd>{info.settings_path}</dd></div>
-        <div><dt>Hook URL</dt><dd>{info.hook_url}</dd></div>
-        <div><dt>Events received</dt><dd>{info.stats.received}{info.stats.dropped ? ` (${info.stats.dropped} dropped)` : ''}{last ? ` · last ${agoText(last, new Date())}` : ' · henüz olay yok'}</dd></div>
+      <dl className="m-0 [&>div]:mb-3 [&>div]:grid [&>div]:grid-cols-[150px_1fr] [&_dd]:m-0 [&_dd]:font-mono [&_dd]:text-[12px] [&_dd]:[overflow-wrap:anywhere] [&_dt]:text-[12px] [&_dt]:text-muted">
+        <div><dt>claude komutu</dt><dd>{plugin.cli_found ? `bulundu · ${plugin.cli_version ?? ''}` : 'bulunamadı'}</dd></div>
+        <div><dt>Eklenti</dt><dd>{plugin.installed ? `kurulu · ${plugin.installed_version ?? ''}${plugin.outdated ? ' · güncelleme var' : ''}` : 'kurulu değil'}</dd></div>
+        <div><dt>Etkin</dt><dd>{plugin.enabled === 'true' ? 'evet' : plugin.enabled === 'false' ? 'hayır (kapatılmış)' : 'girdi yok'}</dd></div>
+        <div><dt>Takipteki sohbetler</dt><dd>{info.stats.tracked ?? 0}</dd></div>
+        <div><dt>Alınan olaylar</dt><dd>{info.stats.received}{info.stats.dropped ? ` (${info.stats.dropped} düştü)` : ''}{info.stats.ignored ? ` · ${info.stats.ignored} yok sayıldı` : ''}{last ? ` · son ${agoText(last, new Date())}` : ' · henüz olay yok'}</dd></div>
+        <div><dt>Kanca adresi</dt><dd>{info.hook_url}</dd></div>
       </dl>
-      {result && <div className="mt-2 rounded-md border border-green-border bg-green-soft p-2 text-[12px] text-green-strong" data-testid="claude-code-backup">{result}</div>}
+      {!plugin.cli_found && <div className="mt-2 rounded-md border border-amber-border bg-amber-soft p-2 text-[12px] text-amber-text" data-testid="claude-code-no-cli">claude komutu bulunamadı. Claude Code kurulu ve oturum açılan kabukta `claude` çalışıyor olmalı; o zamana kadar bu panel başka bir işlem sunmaz.</div>}
+      {plugin.cli_found && <>
+        <label className="mt-3 flex cursor-pointer items-start gap-2 text-[12px]"><input type="checkbox" data-testid="claude-code-repair" className="mt-0.5" checked={info.repair.enabled} onChange={() => void toggleRepair()} disabled={busy} /><span><strong className="font-medium text-strong">Eklenti girdisi silinirse yeniden etkinleştir</strong><span className="block text-[11px] text-muted">Claude Code ayar dosyası başka bir süreç tarafından yeniden yazılıp eklenti girdisi kaybolursa AgentShell eklentiyi `claude plugin enable` ile açar (dakikada en çok bir kez). Bilerek kapattığın eklentiye dokunulmaz.</span></span></label>
+        <div className="mt-2 text-[12px]" data-testid="claude-code-repair-recent">
+          {info.repair.recent.length
+            ? <ul className="m-0 list-none p-0">{info.repair.recent.map((item, index) => <li key={`${item.at}-${index}`} className={cn('py-0.5', item.ok ? 'text-muted' : 'text-red-text')}><span className="font-mono">{clock(item.at)}</span> · {item.ok ? '✓' : '✗'} {item.message}</li>)}</ul>
+            : <span className="text-muted">Henüz onarım yapılmadı</span>}
+        </div>
+      </>}
+      {plugin.old_hooks && <div className="mt-4 rounded-md border border-amber-border bg-amber-soft p-3" data-testid="claude-code-old-hooks">
+        <strong className="text-[12px] text-amber-text">Eski kancalar</strong>
+        <p className="mt-1 mb-2 text-[11px] leading-[1.5] text-muted">Ayar dosyanda önceki kurulumdan kalan AgentShell kancaları var; eklentiyle birlikte olaylar ikilenir. Önce farkı göster, onaylarsan kaldırılır.</p>
+        <button className={button} data-testid="claude-code-remove-old" onClick={() => void previewOldHooks()} disabled={busy}><FileDiff /> Eski kancaları kaldır</button>
+      </div>}
+      {result && <div className="mt-3 rounded-md border border-green-border bg-green-soft p-2 text-[12px] text-green-strong" data-testid="claude-code-result"><span data-testid="claude-code-backup">{result}</span></div>}
     </>}
-    {dialog && <HookDiffDialog mode={dialog.mode} before={dialog.before} after={dialog.after} busy={busy} onCancel={() => setDialog(null)} onConfirm={() => void confirm()} />}
+    {dialog && dialog.kind !== 'old-hooks' && <ActionsDialog mode={dialog.kind} actions={dialog.actions} busy={busy} onCancel={() => setDialog(null)} onConfirm={() => void confirm()} />}
+    {dialog && dialog.kind === 'old-hooks' && <HookDiffDialog before={dialog.before} after={dialog.after} busy={busy} onCancel={() => setDialog(null)} onConfirm={() => void confirm()} />}
   </div>
 }

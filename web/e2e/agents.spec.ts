@@ -36,26 +36,65 @@ test('opening a conversation shows its milestones, collapsed activity and screen
   await expect(drawer).toBeHidden()
 })
 
-test('Settings shows the Claude Code hooks and Install only previews until it is confirmed', async ({ page }) => {
+test('Takibi bırak removes the conversation from the list and the nav count', async ({ page }) => {
+  await page.goto('/')
+  const nav = page.getByRole('navigation', { name: 'Main navigation' })
+  await nav.getByRole('button', { name: 'Agents', exact: true }).click()
+  await expect(page.locator('[data-testid^="agent-row-"]')).toHaveCount(2)
+  await page.locator('[data-testid^="agent-row-3f9c21ab"]').click()
+  await page.getByTestId('agent-untrack').click()
+  await expect(page.getByTestId('agent-detail-drawer')).toBeHidden()
+  await expect(page.locator('[data-testid^="agent-row-"]')).toHaveCount(1)
+  await expect(nav.getByRole('button', { name: 'Agents', exact: true }).getByTestId('agents-count')).toHaveText('1')
+})
+
+test('Settings installs the Claude Code plugin only after the listed commands are confirmed', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   const panel = page.getByTestId('claude-code-settings')
-  await expect(panel.getByTestId('claude-code-status')).toContainText('Not installed')
-  await expect(panel).toContainText('~/.claude/settings.json')
+  await expect(panel.getByTestId('claude-code-status')).toContainText('Kurulu değil')
+  await expect(panel).toContainText('2.1.227')
   await expect(panel).toContainText('http://127.0.0.1:4242/api/agent-events/claude-code')
 
   await page.getByTestId('claude-code-install').click()
+  const actions = page.getByTestId('claude-code-actions')
+  await expect(actions).toBeVisible()
+  await expect(actions).toContainText('claude plugin marketplace add')
+  await expect(actions).toContainText('claude plugin install agentshell@agentshell-local --scope user')
+  await page.getByTestId('claude-code-actions-cancel').click()
+  await expect(actions).toBeHidden()
+  // Vazgeç hiçbir şey çalıştırmaz: durum hâlâ "Kurulu değil".
+  await expect(panel.getByTestId('claude-code-status')).toContainText('Kurulu değil')
+
+  await page.getByTestId('claude-code-install').click()
+  await page.getByTestId('claude-code-actions-confirm').click()
+  await expect(panel.getByTestId('claude-code-status')).toContainText('Kurulu ve etkin')
+  await expect(panel.getByTestId('claude-code-result')).toContainText('Tamamlandı')
+
+  // Onarım anahtarı kalıcı olarak açılır.
+  const repair = panel.getByTestId('claude-code-repair')
+  await expect(repair).not.toBeChecked()
+  await repair.check()
+  await expect(repair).toBeChecked()
+  await expect(panel.getByTestId('claude-code-repair-recent')).toContainText('Eklenti yeniden etkinleştirildi')
+})
+
+test('Settings shows the old hooks diff and removes them only after the confirmation', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const panel = page.getByTestId('claude-code-settings')
+  await expect(panel.getByTestId('claude-code-old-hooks')).toBeVisible()
+  await page.getByTestId('claude-code-remove-old').click()
   const diff = page.getByTestId('claude-code-diff')
   await expect(diff).toBeVisible()
   await expect(diff).toContainText('"hooks"')
   await expect(diff).toContainText('agent-events/claude-code')
   await page.getByTestId('claude-code-diff-cancel').click()
   await expect(diff).toBeHidden()
-  // Cancel hiçbir şey yazmaz: durum hâlâ "Not installed".
-  await expect(panel.getByTestId('claude-code-status')).toContainText('Not installed')
+  await expect(panel.getByTestId('claude-code-old-hooks')).toBeVisible()
 
-  await page.getByTestId('claude-code-install').click()
+  await page.getByTestId('claude-code-remove-old').click()
   await page.getByTestId('claude-code-diff-confirm').click()
-  await expect(panel.getByTestId('claude-code-status')).toContainText('Installed')
-  await expect(panel.getByTestId('claude-code-backup')).toBeVisible()
+  await expect(panel.getByTestId('claude-code-backup')).toContainText('Yedek alındı')
+  await expect(panel.getByTestId('claude-code-old-hooks')).toBeHidden()
 })

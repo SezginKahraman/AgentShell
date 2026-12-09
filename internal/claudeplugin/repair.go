@@ -80,7 +80,7 @@ func (r *Repair) fileSignature() string {
 	return info.ModTime().UTC().Format(time.RFC3339Nano) + "/" + time.Duration(info.Size()).String()
 }
 
-// Tick tek bir yoklama adımıdır (testler zamanı kendisi verir). İlk yoklama yalnız temel değişim zamanını kaydeder.
+// Tick tek bir yoklama adımıdır (testler zamanı kendisi verir). İlk yoklama temel değişim zamanını kaydeder ve bir değerlendirme planlar.
 // Değişiklik görülünce sessizlik süresi (Debounce) beklenir; sonra onarım gerekiyorsa ve son onarımdan en az MinGap
 // geçmişse Enable çalışır, geçmediyse onarım beklemeye alınır ve sonraki adımlarda yeniden denenir.
 func (r *Repair) Tick(ctx context.Context, now time.Time) {
@@ -88,7 +88,9 @@ func (r *Repair) Tick(ctx context.Context, now time.Time) {
 	defer r.mu.Unlock()
 	signature := r.fileSignature()
 	if !r.started {
-		r.started, r.signature = true, signature
+		// İlk yoklama temel değişim zamanını kaydeder ve değerlendirmeyi de başlatır: AgentShell kapalıyken
+		// settings.json yeniden yazıldıysa sessizlik süresinden sonra onarım gerekip gerekmediğine bakılır.
+		r.started, r.signature, r.dirtyAt = true, signature, now
 		return
 	}
 	if signature != r.signature {

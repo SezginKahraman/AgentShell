@@ -1422,8 +1422,10 @@ function Definition({ rows, className }: { rows: DefinitionRow[]; className?: st
 }
 function Metric({ label, value, percent }: { label: string; value: string; percent: number }) { return <div className="mb-[13px] grid grid-cols-[55px_60px_1fr] items-center gap-2.5 text-[12px]"><span className="text-muted">{label}</span><strong className="font-normal">{value}</strong><i className="h-[7px] overflow-hidden rounded-[3px] bg-inset"><b className="block h-full bg-muted" style={{ width: `${Math.min(100, percent)}%` }} /></i></div> }
 
-function AgentDrawer({ agent, api, close }: { agent: AgentSession; api: AgentShellApi; close: () => void }) {
+function AgentDrawer({ agent, api, close, untrack }: { agent: AgentSession; api: AgentShellApi; close: () => void; untrack: () => Promise<void> }) {
   const [events, setEvents] = useState<AgentEvent[]>([])
+  const [untracking, setUntracking] = useState(false)
+  const [untrackError, setUntrackError] = useState('')
   const [next, setNext] = useState('')
   // Konuşmada yeni olay gelince (last_event_at değişir) ilk sayfa yeniden okunur.
   useEffect(() => {
@@ -1432,7 +1434,7 @@ function AgentDrawer({ agent, api, close }: { agent: AgentSession; api: AgentShe
     return () => { cancelled = true }
   }, [api, agent.id, agent.last_event_at])
   const more = () => api.agentEvents(agent.id, next).then(page => { setEvents(current => [...current, ...page.events]); setNext(page.next_cursor) }).catch(() => undefined)
-  return <><button className={drawerScrim} aria-label="Close conversation details" onClick={close} /><aside className={drawerShell} data-testid="agent-detail-drawer" aria-label="Conversation details"><header className={drawerHead}><AgentHeading agent={agent} /><IconButton label="Close conversation details" onClick={close}><X /></IconButton></header><div className={drawerBody}><AgentDetail agent={agent} events={events} hasMore={!!next} onMore={() => void more()} screenshotHref={api.mode === 'demo' ? demoScreenshotHref : undefined} /></div></aside></>
+  return <><button className={drawerScrim} aria-label="Close conversation details" onClick={close} /><aside className={drawerShell} data-testid="agent-detail-drawer" aria-label="Conversation details"><header className={drawerHead}><AgentHeading agent={agent} /><IconButton label="Close conversation details" onClick={close}><X /></IconButton></header><div className={drawerBody}><AgentDetail agent={agent} events={events} hasMore={!!next} onMore={() => void more()} screenshotHref={api.mode === 'demo' ? demoScreenshotHref : undefined} />{untrackError && <div className="mt-3 rounded-md border border-red-border bg-red-soft p-2 text-[12px] text-red-text" role="alert">{untrackError}</div>}</div><footer className={drawerActions}><button className={cn(button, buttonDangerSubtle)} data-testid="agent-untrack" disabled={untracking} onClick={() => { setUntracking(true); setUntrackError(''); untrack().catch((e: unknown) => { setUntrackError(e instanceof Error ? e.message : 'Takipten çıkarılamadı'); setUntracking(false) }) }}>Takibi bırak</button></footer></aside></>
 }
 
 function SettingsPage({ runtime, mode, api, onShutdown }: { runtime?: RuntimeInfo; mode: AgentShellApi['mode']; api: AgentShellApi; onShutdown: () => void }) {
@@ -1916,7 +1918,7 @@ export default function App() {
 		</>}
       </div>
     </main>
-    {selectedAgent && api && <AgentDrawer agent={selectedAgent} api={api} close={() => setSelectedAgentID('')} />}
+    {selectedAgent && api && <AgentDrawer agent={selectedAgent} api={api} close={() => setSelectedAgentID('')} untrack={async () => { await api.untrackAgent(selectedAgent.id); setSelectedAgentID(''); await reloadAgents() }} />}
     {selected && api && <DetailDrawer run={selected} tab={tab} setTab={setTab} close={() => { setSelected(null); setCheckReturnID('') }} back={checkBack} checks={data.checks.filter(check => check.owner_type === 'run' && check.owner_id === selected.id)} commands={data.commands} api={api} action={a => runAction(selected, a)} runCheck={checkAction} busy={busy === selected.id} globalBusy={busy} accepting={accepting} refresh={reload} />}
 	{selectedCheck && api && <TestDrawer check={selectedCheck} ownerLabel={checkOwnerLabel(selectedCheck, checkCatalog)} commands={data.commands} httpRequests={flattenHTTPRequests(data.http_collections)} api={api} close={() => setSelectedCheckID('')} openOwner={() => openCheckOwner(selectedCheck)} runCheck={checkAction} busy={busy} accepting={accepting} refresh={reload} initialView={testView} />}
 	{selectedCommand && api && <CommandDrawer command={selectedCommand} project={data.projects.find(project => project.id === selectedCommand.project_id)} projects={data.projects} workspaceID={workspaceID} collection={data.collections.find(collection => collection.id === selectedCommand.collection_id)} checks={data.checks.filter(check => check.owner_type === 'command' && check.owner_id === selectedCommand.id)} commands={data.commands} api={api} close={() => { closeCommand(); setCheckReturnID('') }} back={commandParentStack ? { label: commandParentStack.name, action: backToParentStack } : checkBack} action={action => commandAction(selectedCommand, action)} recreate={() => recreateCommand(selectedCommand)} runCheck={checkAction} remove={() => setDeleteTarget({ type: 'command', item: selectedCommand })} save={input => saveCommand(selectedCommand, input)} busy={busy === selectedCommand.id} globalBusy={busy} accepting={accepting} refresh={reload} />}

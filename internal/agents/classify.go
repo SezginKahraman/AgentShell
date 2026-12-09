@@ -3,6 +3,7 @@ package agents
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"regexp"
 	"sort"
 	"strconv"
@@ -332,9 +333,70 @@ type testRunner struct {
 }
 
 func newRunner(needle, name, label string) testRunner {
-	// "cargo test" içindeki "go test" gibi yan eşleşmeleri önlemek için başta sözcük sınırı aranır.
-	expr := `(?:^|[\s;&|(/])` + strings.ReplaceAll(regexp.QuoteMeta(needle), ` `, `\s+`) + `\b`
+	return newRunnerExpr(strings.ReplaceAll(regexp.QuoteMeta(needle), ` `, `\s+`), name, label)
+}
+
+// newRunnerExpr newRunner'ın hazır bir düzenli ifade parçasıyla çalışan hâlidir.
+func newRunnerExpr(needleExpr, name, label string) testRunner {
+	// Eşleşme yalnız komut bölümünün başında aranır: baştaki ortam atamaları, sudo/time/env/exec/npx ve yol öneki atlanır.
+	// Böylece "printf \"... go test ...\"", "ls go test" ya da "cargo test" test çalıştırması sayılmaz.
+	expr := `^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:(?:sudo|time|env|exec|npx|bunx)\s+)*(?:\S*/)?` + needleExpr + `\b`
 	return testRunner{name: name, label: label, pattern: regexp.MustCompile(expr)}
+}
+
+// commandSegments komutu &&, ||, ;, | ve satır sonlarında böler. Tırnak içindeki ayırıcılar bölmez; "#" ile başlayan yorumdan
+// ve heredoc'tan ("<<") sonrası komut sayılmaz.
+func commandSegments(command string) []string {
+	var segments []string
+	var cur strings.Builder
+	flush := func() {
+		if text := strings.TrimSpace(cur.String()); text != "" {
+			segments = append(segments, text)
+		}
+		cur.Reset()
+	}
+	runes := []rune(command)
+	inSingle, inDouble := false, false
+scan:
+	for i := 0; i < len(runes); i++ {
+		c := runes[i]
+		switch {
+		case inSingle:
+			cur.WriteRune(c)
+			inSingle = c != '\''
+		case inDouble:
+			cur.WriteRune(c)
+			if c == '\\' && i+1 < len(runes) {
+				i++
+				cur.WriteRune(runes[i])
+			} else if c == '"' {
+				inDouble = false
+			}
+		case c == '\'':
+			inSingle = true
+			cur.WriteRune(c)
+		case c == '"':
+			inDouble = true
+			cur.WriteRune(c)
+		case c == '\\' && i+1 < len(runes):
+			cur.WriteRune(c)
+			i++
+			cur.WriteRune(runes[i])
+		case c == '#' && (cur.Len() == 0 || strings.HasSuffix(cur.String(), " ") || strings.HasSuffix(cur.String(), "\t")):
+			break scan
+		case c == '<' && i+1 < len(runes) && runes[i+1] == '<':
+			break scan
+		case (c == '&' || c == '|') && i+1 < len(runes) && runes[i+1] == c:
+			flush()
+			i++
+		case c == ';' || c == '|' || c == '\n' || c == '&':
+			flush()
+		default:
+			cur.WriteRune(c)
+		}
+	}
+	flush()
+	return segments
 }
 
 var testRunners = []testRunner{
@@ -345,12 +407,15 @@ var testRunners = []testRunner{
 	newRunner("playwright test", "playwright test", "E2E testler"),
 	newRunner("phpunit", "phpunit", "Unit testler"),
 	newRunner("pytest", "pytest", "Unit testler"),
+	newRunnerExpr(`python3?\s+-m\s+pytest`, "pytest", "Unit testler"),
 }
 
 func runnerFor(command string) (testRunner, bool) {
-	for _, r := range testRunners {
-		if r.pattern.MatchString(command) {
-			return r, true
+	for _, segment := range commandSegments(command) {
+		for _, r := range testRunners {
+			if r.pattern.MatchString(segment) {
+				return r, true
+			}
 		}
 	}
 	return testRunner{}, false
@@ -430,7 +495,23 @@ func buildTestRun(c *toolCall) Classification {
 
 var screenshotPathPattern = regexp.MustCompile(`\S+\.(?:png|jpe?g)\b`)
 
+// localHosts tarayıcının AgentShell'in kendi paneline ya da yerel geliştirme sunucusuna gittiği adreslerdir.
+var localHosts = map[string]bool{"127.0.0.1": true, "localhost": true, "::1": true}
+
+// isLocalBrowserTarget çağrının url girdisi yerel bir adresi gösteriyorsa true döner; bu çağrılar test değil faaliyettir.
+func isLocalBrowserTarget(c *toolCall) bool {
+	raw := str(c.input, "url")
+	if raw == "" {
+		return false
+	}
+	u, err := url.Parse(raw)
+	return err == nil && localHosts[strings.ToLower(u.Hostname())]
+}
+
 func isBrowserTest(c *toolCall) bool {
+	if isLocalBrowserTarget(c) {
+		return false
+	}
 	return strings.HasPrefix(c.name, "mcp__plugin_playwright_") || strings.HasPrefix(c.name, "mcp__claude-in-chrome__") ||
 		(strings.HasPrefix(c.name, "mcp__") && strings.Contains(c.name, "chrome-devtools"))
 }

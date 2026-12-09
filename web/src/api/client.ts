@@ -1,4 +1,4 @@
-import type { AgentEventPage, AgentSession, CheckDefinition, ClaudeCodeChange, ClaudeCodeIntegration, CheckInput, Collection, CollectionInput, CommandInput, CommandSource, ComposeInspectInput, ComposeProject, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPFolder, HTTPCompareResult, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, LogResponse, NeededStack, Project, ProjectInput, PromoteRunInput, PromoteRunResult, Run, RuntimeInfo, SavedCommand, ShutdownResult, Snapshot, Stack, StackInput, Summary, Listener, WorkspaceSettings } from '../types'
+import type { AgentEventPage, AgentSession, CheckDefinition, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckInput, Collection, CollectionInput, CommandInput, CommandSource, ComposeInspectInput, ComposeProject, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPFolder, HTTPCompareResult, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, LogResponse, NeededStack, Project, ProjectInput, PromoteRunInput, PromoteRunResult, Run, RuntimeInfo, SavedCommand, ShutdownResult, Snapshot, Stack, StackInput, Summary, Listener, WorkspaceSettings } from '../types'
 import type { PostmanCollectionDocument } from '../httpCollectionTransfer'
 import type { PostmanEnvironmentDocument } from '../environmentTransfer'
 
@@ -61,8 +61,12 @@ export interface AgentShellApi {
   listAgents(includeEnded: boolean, projectID?: string): Promise<AgentSession[]>
   agentEvents(id: string, cursor?: string, limit?: number): Promise<AgentEventPage>
   claudeCodeIntegration(): Promise<ClaudeCodeIntegration>
-  installClaudeCodeHooks(dryRun: boolean, expectedSHA256?: string): Promise<ClaudeCodeChange>
-  uninstallClaudeCodeHooks(dryRun: boolean, expectedSHA256?: string): Promise<ClaudeCodeChange>
+  installClaudeCodePlugin(confirm: boolean): Promise<ClaudeCodeActions>
+  uninstallClaudeCodePlugin(confirm: boolean): Promise<ClaudeCodeActions>
+  enableClaudeCodePlugin(confirm: boolean): Promise<ClaudeCodeActions>
+  setClaudeCodeRepair(enabled: boolean): Promise<ClaudeRepairState>
+  removeOldClaudeCodeHooks(dryRun: boolean, expectedSHA256?: string): Promise<ClaudeCodeChange>
+  untrackAgent(id: string): Promise<AgentSession>
   subscribe(onChange: (event?: string) => void): () => void
 }
 
@@ -186,8 +190,12 @@ export class HttpApi implements AgentShellApi {
     return { events: page?.events ?? [], next_cursor: page?.next_cursor ?? '' }
   }
   claudeCodeIntegration() { return request<ClaudeCodeIntegration>('/api/integrations/claude-code') }
-  installClaudeCodeHooks(dryRun: boolean, expectedSHA256?: string) { return request<ClaudeCodeChange>('/api/integrations/claude-code/install', { method: 'POST', body: JSON.stringify({ dry_run: dryRun, ...(expectedSHA256 ? { expected_sha256: expectedSHA256 } : {}) }) }) }
-  uninstallClaudeCodeHooks(dryRun: boolean, expectedSHA256?: string) { return request<ClaudeCodeChange>('/api/integrations/claude-code/uninstall', { method: 'POST', body: JSON.stringify({ dry_run: dryRun, ...(expectedSHA256 ? { expected_sha256: expectedSHA256 } : {}) }) }) }
+  installClaudeCodePlugin(confirm: boolean) { return request<ClaudeCodeActions>('/api/integrations/claude-code/install', { method: 'POST', body: JSON.stringify({ confirm }) }) }
+  uninstallClaudeCodePlugin(confirm: boolean) { return request<ClaudeCodeActions>('/api/integrations/claude-code/uninstall', { method: 'POST', body: JSON.stringify({ confirm }) }) }
+  enableClaudeCodePlugin(confirm: boolean) { return request<ClaudeCodeActions>('/api/integrations/claude-code/enable', { method: 'POST', body: JSON.stringify({ confirm }) }) }
+  setClaudeCodeRepair(enabled: boolean) { return request<ClaudeRepairState>('/api/integrations/claude-code/repair', { method: 'PUT', body: JSON.stringify({ enabled }) }) }
+  removeOldClaudeCodeHooks(dryRun: boolean, expectedSHA256?: string) { return request<ClaudeCodeChange>('/api/integrations/claude-code/remove-old-hooks', { method: 'POST', body: JSON.stringify({ dry_run: dryRun, ...(expectedSHA256 ? { expected_sha256: expectedSHA256 } : {}) }) }) }
+  untrackAgent(id: string) { return request<AgentSession>(`/api/agents/${encodeURIComponent(id)}/untrack`, { method: 'POST' }) }
   subscribe(onChange: (event?: string) => void) {
     const source = new EventSource('/api/events')
     const handler = (event: Event) => onChange(event.type)

@@ -158,18 +158,18 @@ func serverCommand(args []string) error {
 		}
 	}
 	apiOptions := []httpapi.Option{httpapi.WithRuntime(runtimeLifecycle), httpapi.WithListenAddr(listenAddress)}
-	if home, homeErr := os.UserHomeDir(); homeErr == nil {
-		apiOptions = append(apiOptions, httpapi.WithClaudeSettingsPath(filepath.Join(home, ".claude", "settings.json")))
-	}
 	// Claude Code eklentisi: komutlar görünür görev Run'ları olarak çalışır; onarım ayarı açıksa settings.json
 	// yeniden yazılıp eklenti girdisi silindiğinde eklenti yeniden etkinleştirilir (varsayılan kapalı).
+	// Uçlar ve onarım döngüsü aynı Service ve Repair örneklerini kullanır.
 	if home, homeErr := os.UserHomeDir(); homeErr == nil {
+		apiOptions = append(apiOptions, httpapi.WithClaudeSettingsPath(filepath.Join(home, ".claude", "settings.json")))
 		if hookURL, urlErr := agents.HookURLFor(listenAddress); urlErr == nil {
 			plugin := &claudeplugin.Service{Home: home, Version: version, HookURL: hookURL, CLI: claudeplugin.ExecCLI{Tasks: manager}, Probe: claudeplugin.ProbeCLI}
 			repair := &claudeplugin.Repair{Service: plugin, Enabled: func() bool { return st.ClaudePluginRepair(context.Background()) }}
 			repairCtx, stopRepair := context.WithCancel(context.Background())
 			defer stopRepair()
 			go repair.Run(repairCtx)
+			apiOptions = append(apiOptions, httpapi.WithClaudePlugin(plugin, repair))
 		}
 	}
 	srv := &http.Server{Addr: listenAddress, Handler: httpapi.New(manager, webFS, apiOptions...), ReadHeaderTimeout: 5 * time.Second}

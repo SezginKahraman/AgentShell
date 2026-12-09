@@ -4,18 +4,22 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/agentshell/agentshell/internal/agents"
+	"github.com/agentshell/agentshell/internal/claudeplugin"
 	"github.com/agentshell/agentshell/internal/domain"
 	"github.com/agentshell/agentshell/internal/events"
 	runtimepkg "github.com/agentshell/agentshell/internal/runtime"
@@ -330,7 +334,40 @@ func TestAgentScreenshotOnlyServesRecordedPath(t *testing.T) {
 	}
 }
 
-func integrationServer(t *testing.T, settingsPath, listenAddr string) *httptest.Server {
+// httpFakeCLI eklenti komutlarını kaydeder; failOn doluysa o komut hata verir.
+type httpFakeCLI struct {
+	mu     sync.Mutex
+	calls  []string
+	failOn string
+}
+
+func (f *httpFakeCLI) Run(_ context.Context, args ...string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	line := strings.Join(args, " ")
+	f.calls = append(f.calls, line)
+	if f.failOn != "" && strings.Contains(line, f.failOn) {
+		return "komut çıktısı", errors.New("exit 1")
+	}
+	return "ok", nil
+}
+
+func (f *httpFakeCLI) lines() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.calls...)
+}
+
+type integrationEnv struct {
+	srv      *httptest.Server
+	cli      *httpFakeCLI
+	m        *runtimepkg.Manager
+	home     string
+	settings string
+	repair   *claudeplugin.Repair
+}
+
+func newIntegration(t *testing.T, settingsPath, listenAddr string, withPlugin bool) *integrationEnv {
 	t.Helper()
 	dir := t.TempDir()
 	st, err := store.Open(filepath.Join(dir, "test.db"))
@@ -338,9 +375,30 @@ func integrationServer(t *testing.T, settingsPath, listenAddr string) *httptest.
 		t.Fatal(err)
 	}
 	m := runtimepkg.NewManager(st, events.New(), runtimepkg.Config{DataDir: dir, StopGrace: 100 * time.Millisecond, PollInterval: time.Hour})
-	srv := httptest.NewServer(New(m, nil, WithListenAddr(listenAddr), WithClaudeSettingsPath(settingsPath)))
-	t.Cleanup(func() { srv.Close(); m.Close(); st.Close() })
-	return srv
+	env := &integrationEnv{cli: &httpFakeCLI{}, m: m, home: t.TempDir()}
+	// "@home": ayar dosyası eklenti servisinin okuduğu ~/.claude/settings.json ile aynı yerde olsun.
+	if settingsPath == "@home" {
+		settingsPath = filepath.Join(env.home, ".claude", "settings.json")
+		if err = os.MkdirAll(filepath.Dir(settingsPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env.settings = settingsPath
+	options := []Option{WithListenAddr(listenAddr), WithClaudeSettingsPath(settingsPath)}
+	if withPlugin {
+		hookURL, _ := agents.HookURLFor(listenAddr)
+		service := &claudeplugin.Service{Home: env.home, Version: "0.2.0", HookURL: hookURL, CLI: env.cli,
+			Probe: func(context.Context) (string, bool) { return "2.1.227 (Claude Code)", true }}
+		env.repair = &claudeplugin.Repair{Service: service, Enabled: func() bool { return st.ClaudePluginRepair(context.Background()) }}
+		options = append(options, WithClaudePlugin(service, env.repair))
+	}
+	env.srv = httptest.NewServer(New(m, nil, options...))
+	t.Cleanup(func() { env.srv.Close(); m.Close(); st.Close() })
+	return env
+}
+
+func integrationServer(t *testing.T, settingsPath, listenAddr string) *httptest.Server {
+	return newIntegration(t, settingsPath, listenAddr, true).srv
 }
 
 // legacySettings önceki kurulumun yazdığı biçimde dokuz AgentShell girdisi olan, kullanıcının diğer ayarlarını da taşıyan
@@ -354,23 +412,24 @@ func legacySettings(url, extra string) string {
 }
 
 func TestClaudeCodeIntegrationRemovesOldHooksAfterAShownDiff(t *testing.T) {
-	settings := filepath.Join(t.TempDir(), "settings.json")
 	const hookURL = "http://127.0.0.1:4242/api/agent-events/claude-code"
+	env := newIntegration(t, "@home", "0.0.0.0:4242", true)
+	settings := env.settings
 	original := legacySettings(hookURL, "  \"theme\": \"dark\",\n")
 	if err := os.WriteFile(settings, []byte(original), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	srv := integrationServer(t, settings, "0.0.0.0:4242")
+	srv := env.srv
 	base := srv.URL + "/api/integrations/claude-code"
 	client := srv.Client()
 
 	var status struct {
-		Status       agents.HookStatus `json:"status"`
-		SettingsPath string            `json:"settings_path"`
-		HookURL      string            `json:"hook_url"`
-		Stats        map[string]any    `json:"stats"`
+		Plugin       claudeplugin.PluginStatus `json:"plugin"`
+		SettingsPath string                    `json:"settings_path"`
+		HookURL      string                    `json:"hook_url"`
+		Stats        map[string]any            `json:"stats"`
 	}
-	if code := request(t, client, "GET", base, nil, &status); code != 200 || !status.Status.Installed || status.SettingsPath != settings || status.Stats == nil {
+	if code := request(t, client, "GET", base, nil, &status); code != 200 || !status.Plugin.OldHooks || status.SettingsPath != settings || status.Stats == nil {
 		t.Fatalf("durum: %d %+v", code, status)
 	}
 	if _, has := status.Stats["last_event_at"]; has {
@@ -387,17 +446,17 @@ func TestClaudeCodeIntegrationRemovesOldHooksAfterAShownDiff(t *testing.T) {
 	}
 	var diff preview
 	// Gövdesiz ve dry_run vermeyen istek de kuru çalıştırmadır: yanlışlıkla yazılmaz.
-	if code := request(t, client, "POST", base+"/uninstall", map[string]any{}, &diff); code != 200 || !strings.Contains(diff.Before, "agent-events/claude-code") || strings.Contains(diff.After, "agent-events/claude-code") || len(diff.AfterSHA256) != 64 {
+	if code := request(t, client, "POST", base+"/remove-old-hooks", map[string]any{}, &diff); code != 200 || !strings.Contains(diff.Before, "agent-events/claude-code") || strings.Contains(diff.After, "agent-events/claude-code") || len(diff.AfterSHA256) != 64 {
 		t.Fatalf("dry run: %d %+v", code, diff)
 	}
 	if got, _ := os.ReadFile(settings); string(got) != original {
 		t.Fatal("dry run dosyayı değiştirdi")
 	}
 	var applied struct{ Backup string }
-	if code := request(t, client, "POST", base+"/uninstall", map[string]any{"dry_run": false}, nil); code != http.StatusBadRequest {
+	if code := request(t, client, "POST", base+"/remove-old-hooks", map[string]any{"dry_run": false}, nil); code != http.StatusBadRequest {
 		t.Fatalf("özetsiz uygulama 400 olmalı: %d", code)
 	}
-	if code := request(t, client, "POST", base+"/uninstall", map[string]any{"dry_run": false, "expected_sha256": diff.AfterSHA256}, &applied); code != 200 || applied.Backup == "" {
+	if code := request(t, client, "POST", base+"/remove-old-hooks", map[string]any{"dry_run": false, "expected_sha256": diff.AfterSHA256}, &applied); code != 200 || applied.Backup == "" {
 		t.Fatalf("uygula: %d %+v", code, applied)
 	}
 	if got, _ := os.ReadFile(applied.Backup); string(got) != original {
@@ -408,15 +467,8 @@ func TestClaudeCodeIntegrationRemovesOldHooksAfterAShownDiff(t *testing.T) {
 		t.Fatalf("yazılan içerik:\n%s", written)
 	}
 	request(t, client, "GET", base, nil, &status)
-	if status.Status.Installed || status.Status.Outdated {
-		t.Fatalf("kaldırmadan sonra: %+v", status.Status)
-	}
-	// Kurulum ucu kaldırıldı: AgentShell settings.json'a kanca yazmaz.
-	if code := request(t, client, "POST", base+"/install", map[string]any{"dry_run": false, "expected_sha256": "x"}, nil); code != http.StatusGone {
-		t.Fatalf("install 410 olmalı: %d", code)
-	}
-	if got, _ := os.ReadFile(settings); string(got) != string(written) {
-		t.Fatal("install ucu dosyayı değiştirdi")
+	if status.Plugin.OldHooks {
+		t.Fatalf("kaldırmadan sonra eski kanca kalmamalı: %+v", status.Plugin)
 	}
 }
 
@@ -427,24 +479,191 @@ func TestClaudeCodeIntegrationErrors(t *testing.T) {
 	}
 	srv := integrationServer(t, bad, "127.0.0.1:4242")
 	base := srv.URL + "/api/integrations/claude-code"
-	if code := request(t, srv.Client(), "POST", base+"/uninstall", map[string]any{"dry_run": false, "expected_sha256": "x"}, nil); code != http.StatusUnprocessableEntity {
+	if code := request(t, srv.Client(), "POST", base+"/remove-old-hooks", map[string]any{"dry_run": false, "expected_sha256": "x"}, nil); code != http.StatusUnprocessableEntity {
 		t.Errorf("bozuk ayar dosyası: %d", code)
 	}
 	if got, _ := os.ReadFile(bad); string(got) != "{bozuk" {
 		t.Error("bozuk dosya değişti")
 	}
-	if code := request(t, srv.Client(), "GET", base, nil, nil); code != http.StatusUnprocessableEntity {
-		t.Errorf("durum, bozuk dosya: %d", code)
+	// Eklenti durumu bozuk ayar dosyasına dayanıklıdır: hata vermez, girdi yok sayılır.
+	var status struct {
+		Plugin claudeplugin.PluginStatus `json:"plugin"`
+	}
+	if code := request(t, srv.Client(), "GET", base, nil, &status); code != 200 || status.Plugin.Enabled != claudeplugin.EnabledMissing || status.Plugin.OldHooks {
+		t.Errorf("durum, bozuk dosya: %d %+v", code, status.Plugin)
 	}
 	if code := request(t, srv.Client(), "GET", srv.URL+"/api/integrations/other", nil, nil); code != 404 {
 		t.Errorf("bilinmeyen entegrasyon: %d", code)
 	}
-	if code := request(t, srv.Client(), "PUT", base+"/uninstall", nil, nil); code != http.StatusMethodNotAllowed {
-		t.Errorf("PUT: %d", code)
+	for _, path := range []string{"/remove-old-hooks", "/install", "/uninstall"} {
+		if code := request(t, srv.Client(), "GET", base+path, nil, nil); code != http.StatusMethodNotAllowed {
+			t.Errorf("GET %s: %d", path, code)
+		}
 	}
-	unset := integrationServer(t, "", "127.0.0.1:4242")
-	if code := request(t, unset.Client(), "GET", unset.URL+"/api/integrations/claude-code", nil, nil); code != http.StatusServiceUnavailable {
+	if code := request(t, srv.Client(), "POST", base+"/repair", map[string]any{"enabled": true}, nil); code != http.StatusMethodNotAllowed {
+		t.Errorf("POST repair: %d", code)
+	}
+	if code := request(t, srv.Client(), "GET", base+"/nope", nil, nil); code != 404 {
+		t.Errorf("bilinmeyen alt yol: %d", code)
+	}
+	// Eklenti servisi bağlı değilse uçlar 503 döner.
+	unset := newIntegration(t, bad, "127.0.0.1:4242", false)
+	if code := request(t, unset.srv.Client(), "GET", unset.srv.URL+"/api/integrations/claude-code", nil, nil); code != http.StatusServiceUnavailable {
+		t.Errorf("eklenti servisi tanımsız: %d", code)
+	}
+	// Ayar yolu tanımsızsa yalnız eski kanca kaldırma çalışmaz.
+	noPath := newIntegration(t, "", "127.0.0.1:4242", true)
+	if code := request(t, noPath.srv.Client(), "POST", noPath.srv.URL+"/api/integrations/claude-code/remove-old-hooks", map[string]any{}, nil); code != http.StatusServiceUnavailable {
 		t.Errorf("ayar yolu tanımsız: %d", code)
+	}
+	if code := request(t, noPath.srv.Client(), "GET", noPath.srv.URL+"/api/integrations/claude-code", nil, nil); code != 200 {
+		t.Errorf("durum ayar yolu olmadan da okunmalı: %d", code)
+	}
+}
+
+func TestClaudeCodeIntegrationStatusShape(t *testing.T) {
+	settings := filepath.Join(t.TempDir(), "settings.json")
+	env := newIntegration(t, settings, "0.0.0.0:4242", true)
+	base := env.srv.URL + "/api/integrations/claude-code"
+	var got struct {
+		Plugin claudeplugin.PluginStatus `json:"plugin"`
+		Repair struct {
+			Enabled bool                        `json:"enabled"`
+			Recent  []claudeplugin.RepairResult `json:"recent"`
+		} `json:"repair"`
+		Stats   map[string]any `json:"stats"`
+		HookURL string         `json:"hook_url"`
+	}
+	if code := request(t, env.srv.Client(), "GET", base, nil, &got); code != 200 {
+		t.Fatalf("durum: %d", code)
+	}
+	if !got.Plugin.CLIFound || got.Plugin.CLIVersion != "2.1.227 (Claude Code)" || got.Plugin.Installed || got.Plugin.Enabled != "missing" || got.Plugin.OldHooks {
+		t.Fatalf("plugin = %+v", got.Plugin)
+	}
+	if got.Repair.Enabled || got.Repair.Recent == nil || len(got.Repair.Recent) != 0 {
+		t.Fatalf("repair = %+v (recent boş dizi olmalı, null değil)", got.Repair)
+	}
+	if got.HookURL != "http://127.0.0.1:4242/api/agent-events/claude-code" || got.Stats["tracked"] == nil {
+		t.Fatalf("hook_url=%q stats=%v", got.HookURL, got.Stats)
+	}
+	if _, has := got.Stats["last_event_at"]; has {
+		t.Fatalf("ilk olaydan önce last_event_at olmamalı: %v", got.Stats)
+	}
+}
+
+func TestClaudeCodeInstallAndUninstallListTheActionsAndRunThemOnlyAfterConfirm(t *testing.T) {
+	settings := filepath.Join(t.TempDir(), "settings.json")
+	env := newIntegration(t, settings, "127.0.0.1:4242", true)
+	base := env.srv.URL + "/api/integrations/claude-code"
+	client := env.srv.Client()
+	dir := filepath.Join(env.home, ".agentshell", "claude-plugin")
+
+	var preview struct {
+		ConfirmRequired bool     `json:"confirm_required"`
+		Actions         []string `json:"actions"`
+	}
+	// Onaysız istek (gövdesiz ya da confirm:false) yalnız yapılacakları listeler.
+	for _, body := range []any{nil, map[string]any{}, map[string]any{"confirm": false}} {
+		preview.Actions = nil
+		if code := request(t, client, "POST", base+"/install", body, &preview); code != 200 || !preview.ConfirmRequired {
+			t.Fatalf("önizleme: %d %+v", code, preview)
+		}
+	}
+	wantActions := []string{"Eklenti klasörü yazılır: " + dir, "claude plugin marketplace add " + dir, "claude plugin install agentshell@agentshell-local --scope user"}
+	if !reflect.DeepEqual(preview.Actions, wantActions) {
+		t.Fatalf("actions = %v", preview.Actions)
+	}
+	if len(env.cli.lines()) != 0 {
+		t.Fatalf("onaydan önce komut çalıştı: %v", env.cli.lines())
+	}
+	if _, err := os.Stat(filepath.Join(dir, "agentshell")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("onaydan önce eklenti klasörü yazıldı")
+	}
+
+	var done struct {
+		OK      bool     `json:"ok"`
+		Actions []string `json:"actions"`
+	}
+	if code := request(t, client, "POST", base+"/install", map[string]any{"confirm": true}, &done); code != 200 || !done.OK || !reflect.DeepEqual(done.Actions, wantActions) {
+		t.Fatalf("kurulum: %d %+v", code, done)
+	}
+	if !reflect.DeepEqual(env.cli.lines(), []string{"plugin marketplace add " + dir, "plugin install agentshell@agentshell-local --scope user"}) {
+		t.Fatalf("calls = %v", env.cli.lines())
+	}
+	if _, err := os.Stat(filepath.Join(dir, "agentshell", "hooks", "hooks.json")); err != nil {
+		t.Fatalf("eklenti klasörü yazılmalıydı: %v", err)
+	}
+	if _, err := os.Stat(settings); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("kurulum settings.json yazdı")
+	}
+
+	preview.Actions = nil
+	if code := request(t, client, "POST", base+"/uninstall", nil, &preview); code != 200 || !preview.ConfirmRequired ||
+		!reflect.DeepEqual(preview.Actions, []string{"claude plugin uninstall agentshell@agentshell-local --scope user", "claude plugin marketplace remove agentshell-local"}) {
+		t.Fatalf("kaldırma önizlemesi: %+v", preview)
+	}
+	before := len(env.cli.lines())
+	if code := request(t, client, "POST", base+"/uninstall", map[string]any{"confirm": true}, &done); code != 200 || !done.OK {
+		t.Fatalf("kaldırma: %d %+v", code, done)
+	}
+	if got := env.cli.lines()[before:]; !reflect.DeepEqual(got, []string{"plugin uninstall agentshell@agentshell-local --scope user", "plugin marketplace remove agentshell-local"}) {
+		t.Fatalf("kaldırma komutları = %v", got)
+	}
+}
+
+func TestClaudeCodeInstallFailureReturns502WithTheCLIOutput(t *testing.T) {
+	env := newIntegration(t, filepath.Join(t.TempDir(), "settings.json"), "127.0.0.1:4242", true)
+	env.cli.failOn = "plugin install"
+	var failure struct {
+		Error string `json:"error"`
+	}
+	if code := request(t, env.srv.Client(), "POST", env.srv.URL+"/api/integrations/claude-code/install", map[string]any{"confirm": true}, &failure); code != http.StatusBadGateway || !strings.Contains(failure.Error, "komut çıktısı") {
+		t.Fatalf("%d %q", code, failure.Error)
+	}
+}
+
+func TestClaudeCodeRepairToggleIsPersistedAndShownWithRecentResults(t *testing.T) {
+	env := newIntegration(t, filepath.Join(t.TempDir(), "settings.json"), "127.0.0.1:4242", true)
+	base := env.srv.URL + "/api/integrations/claude-code"
+	client := env.srv.Client()
+	var state struct {
+		Enabled bool                        `json:"enabled"`
+		Recent  []claudeplugin.RepairResult `json:"recent"`
+	}
+	if code := request(t, client, "PUT", base+"/repair", map[string]any{"enabled": true}, &state); code != 200 || !state.Enabled {
+		t.Fatalf("aç: %d %+v", code, state)
+	}
+	if !env.m.Store().ClaudePluginRepair(context.Background()) {
+		t.Fatal("ayar kalıcı yazılmadı")
+	}
+	// Onarım döngüsü açıkken bir onarım yapar ve sonuç GET'te görünür.
+	home := env.home
+	if err := os.MkdirAll(filepath.Join(home, ".claude", "plugins"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".claude", "plugins", "installed_plugins.json"), []byte(`{"plugins": {"agentshell@agentshell-local": [{"scope": "user", "version": "0.2.0"}]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".claude", "settings.json"), []byte(`{"theme": "dark"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env.repair.Tick(context.Background(), time.Now())
+	env.repair.Tick(context.Background(), time.Now().Add(3*time.Second))
+	var got struct {
+		Repair struct {
+			Enabled bool                        `json:"enabled"`
+			Recent  []claudeplugin.RepairResult `json:"recent"`
+		} `json:"repair"`
+	}
+	request(t, client, "GET", base, nil, &got)
+	if !got.Repair.Enabled || len(got.Repair.Recent) != 1 || !got.Repair.Recent[0].OK {
+		t.Fatalf("repair = %+v", got.Repair)
+	}
+	if code := request(t, client, "PUT", base+"/repair", map[string]any{"enabled": false}, &state); code != 200 || state.Enabled || env.m.Store().ClaudePluginRepair(context.Background()) {
+		t.Fatalf("kapat: %d %+v", code, state)
+	}
+	if code := request(t, client, "PUT", base+"/repair", map[string]any{"enabled": "evet"}, nil); code != http.StatusBadRequest {
+		t.Fatalf("geçersiz gövde: %d", code)
 	}
 }
 
@@ -521,7 +740,7 @@ func TestIntegrationPreviewMasksSecretsButTheWrittenFileStaysRaw(t *testing.T) {
 		After       string `json:"after"`
 		AfterSHA256 string `json:"after_sha256"`
 	}
-	if code := request(t, srv.Client(), "POST", base+"/uninstall", map[string]any{"dry_run": true}, &diff); code != 200 {
+	if code := request(t, srv.Client(), "POST", base+"/remove-old-hooks", map[string]any{"dry_run": true}, &diff); code != 200 {
 		t.Fatalf("önizleme: %d", code)
 	}
 	for _, leaked := range []string{"sk-live-abc", "mcp-secret", "Bearer zzz"} {
@@ -533,7 +752,7 @@ func TestIntegrationPreviewMasksSecretsButTheWrittenFileStaysRaw(t *testing.T) {
 		t.Errorf("gizli olmayan alan korunmalı, gizli olan *** olmalı:\n%s", diff.Before)
 	}
 	// Dosyaya yazılan içerik ham kalır: önizleme maskeli olsa da özet ham içeriğe aittir.
-	if code := request(t, srv.Client(), "POST", base+"/uninstall", map[string]any{"dry_run": false, "expected_sha256": diff.AfterSHA256}, nil); code != 200 {
+	if code := request(t, srv.Client(), "POST", base+"/remove-old-hooks", map[string]any{"dry_run": false, "expected_sha256": diff.AfterSHA256}, nil); code != 200 {
 		t.Fatalf("uygula: %d", code)
 	}
 	written, _ := os.ReadFile(settings)
@@ -553,7 +772,7 @@ func TestIntegrationApplyRefusesWhenTheFileChangedAfterThePreview(t *testing.T) 
 	var diff struct {
 		AfterSHA256 string `json:"after_sha256"`
 	}
-	request(t, srv.Client(), "POST", base+"/uninstall", map[string]any{"dry_run": true}, &diff)
+	request(t, srv.Client(), "POST", base+"/remove-old-hooks", map[string]any{"dry_run": true}, &diff)
 	changed := legacySettings(hookURL, "  \"theme\": \"light\",\n")
 	if err := os.WriteFile(settings, []byte(changed), 0o600); err != nil {
 		t.Fatal(err)
@@ -561,7 +780,7 @@ func TestIntegrationApplyRefusesWhenTheFileChangedAfterThePreview(t *testing.T) 
 	var failure struct {
 		Error string `json:"error"`
 	}
-	code := request(t, srv.Client(), "POST", base+"/uninstall", map[string]any{"dry_run": false, "expected_sha256": diff.AfterSHA256}, &failure)
+	code := request(t, srv.Client(), "POST", base+"/remove-old-hooks", map[string]any{"dry_run": false, "expected_sha256": diff.AfterSHA256}, &failure)
 	if code != http.StatusConflict || !strings.Contains(failure.Error, "önizleme") {
 		t.Fatalf("409 ve Türkçe hata beklenirdi: %d %q", code, failure.Error)
 	}
@@ -732,5 +951,69 @@ func TestAgentTrackEndpoints(t *testing.T) {
 	}
 	if code := request(t, srv.Client(), "GET", srv.URL+"/api/agents/k1/track", nil, nil); code != http.StatusMethodNotAllowed {
 		t.Errorf("GET: %d", code)
+	}
+}
+
+func TestAgentsListHidesUntrackedRowsByDefault(t *testing.T) {
+	srv, m := testServer(t)
+	seedAgent(t, m, domain.AgentSession{ID: "kept"})
+	seedAgent(t, m, domain.AgentSession{ID: "dropped"})
+	if code := request(t, srv.Client(), "POST", srv.URL+"/api/agents/dropped/untrack", nil, nil); code != 200 {
+		t.Fatalf("untrack: %d", code)
+	}
+	var list agentListResponse
+	request(t, srv.Client(), "GET", srv.URL+"/api/agents", nil, &list)
+	if len(list.Agents) != 1 || list.Agents[0].ID != "kept" {
+		t.Fatalf("takipten çıkarılan satır listeden kaybolmalı: %+v", list.Agents)
+	}
+	list = agentListResponse{}
+	request(t, srv.Client(), "GET", srv.URL+"/api/agents?include_untracked=true", nil, &list)
+	if len(list.Agents) != 2 {
+		t.Fatalf("include_untracked: %+v", list.Agents)
+	}
+	// Tekil okuma takipten çıkarılmış satırı yine de verir (geçmiş korunur).
+	if code := request(t, srv.Client(), "GET", srv.URL+"/api/agents/dropped", nil, nil); code != 200 {
+		t.Fatalf("tekil okuma: %d", code)
+	}
+}
+
+func TestClaudeCodeEnableListsTheCommandAndRunsItOnlyAfterConfirm(t *testing.T) {
+	env := newIntegration(t, filepath.Join(t.TempDir(), "settings.json"), "127.0.0.1:4242", true)
+	base := env.srv.URL + "/api/integrations/claude-code/enable"
+	client := env.srv.Client()
+	want := []string{"claude plugin enable agentshell@agentshell-local --scope user"}
+	var preview struct {
+		ConfirmRequired bool     `json:"confirm_required"`
+		Actions         []string `json:"actions"`
+	}
+	if code := request(t, client, "POST", base, nil, &preview); code != 200 || !preview.ConfirmRequired || !reflect.DeepEqual(preview.Actions, want) {
+		t.Fatalf("önizleme: %d %+v", code, preview)
+	}
+	if len(env.cli.lines()) != 0 {
+		t.Fatalf("onaydan önce komut çalıştı: %v", env.cli.lines())
+	}
+	var done struct {
+		OK      bool     `json:"ok"`
+		Actions []string `json:"actions"`
+	}
+	if code := request(t, client, "POST", base, map[string]any{"confirm": true}, &done); code != 200 || !done.OK || !reflect.DeepEqual(done.Actions, want) {
+		t.Fatalf("etkinleştir: %d %+v", code, done)
+	}
+	if !reflect.DeepEqual(env.cli.lines(), []string{"plugin enable agentshell@agentshell-local --scope user"}) {
+		t.Fatalf("calls = %v", env.cli.lines())
+	}
+	// Kurulum klasörü yazılmaz ve settings.json'a dokunulmaz.
+	if _, err := os.Stat(filepath.Join(env.home, ".agentshell")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("etkinleştirme eklenti klasörü yazdı")
+	}
+	if code := request(t, client, "GET", base, nil, nil); code != http.StatusMethodNotAllowed {
+		t.Errorf("GET: %d", code)
+	}
+	env.cli.failOn = "plugin enable"
+	var failure struct {
+		Error string `json:"error"`
+	}
+	if code := request(t, client, "POST", base, map[string]any{"confirm": true}, &failure); code != http.StatusBadGateway || !strings.Contains(failure.Error, "komut çıktısı") {
+		t.Fatalf("hata: %d %q", code, failure.Error)
 	}
 }

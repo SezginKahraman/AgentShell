@@ -199,26 +199,54 @@ func (s *Service) run(ctx context.Context, steps ...[]string) error {
 	return nil
 }
 
-// Install eklenti klasörünü yazar, ardından pazar yerini ekleyip eklentiyi kullanıcı kapsamında kurar.
+func (s *Service) knownMarketplacesPath() string {
+	return filepath.Join(s.Home, ".claude", "plugins", "known_marketplaces.json")
+}
+
+// InstallSteps Install'un çalıştıracağı `claude` komutlarını (argüman listeleri) döner. Komutlar yeniden çalıştırılabilir
+// olsun diye durum okunur: pazar yeri Claude Code'da zaten kayıtlıysa `marketplace add` yerine `marketplace update`,
+// eklenti zaten kuruluysa `install` yerine `update` kullanılır.
+func (s *Service) InstallSteps() [][]string {
+	marketplace := []string{"plugin", "marketplace", "add", s.Dir()}
+	if marketplaceKnown(s.knownMarketplacesPath()) {
+		marketplace = []string{"plugin", "marketplace", "update", MarketplaceName}
+	}
+	plugin := []string{"plugin", "install", PluginKey, "--scope", "user"}
+	if _, installed := readInstalledVersion(s.installedPath()); installed {
+		plugin = []string{"plugin", "update", PluginKey, "--scope", "user"}
+	}
+	return [][]string{marketplace, plugin}
+}
+
+// UninstallSteps Uninstall'un çalıştıracağı komutlardır.
+func (s *Service) UninstallSteps() [][]string {
+	return [][]string{
+		{"plugin", "uninstall", PluginKey, "--scope", "user"},
+		{"plugin", "marketplace", "remove", MarketplaceName},
+	}
+}
+
+// Install eklenti klasörünü yazar, ardından InstallSteps komutlarını çalıştırır.
 func (s *Service) Install(ctx context.Context) error {
 	if err := WritePlugin(s.Dir(), s.HookURL, s.Version); err != nil {
 		return err
 	}
-	return s.run(ctx,
-		[]string{"plugin", "marketplace", "add", s.Dir()},
-		[]string{"plugin", "install", PluginKey, "--scope", "user"})
+	return s.run(ctx, s.InstallSteps()...)
 }
 
 // Uninstall eklentiyi kaldırır, ardından pazar yerini siler.
 func (s *Service) Uninstall(ctx context.Context) error {
-	return s.run(ctx,
-		[]string{"plugin", "uninstall", PluginKey, "--scope", "user"},
-		[]string{"plugin", "marketplace", "remove", MarketplaceName})
+	return s.run(ctx, s.UninstallSteps()...)
 }
 
-// Enable eklentiyi kullanıcı kapsamında yeniden etkinleştirir (onarım bunu kullanır).
+// EnableSteps Enable'ın çalıştıracağı komutlardır.
+func (s *Service) EnableSteps() [][]string {
+	return [][]string{{"plugin", "enable", PluginKey, "--scope", "user"}}
+}
+
+// Enable eklentiyi kullanıcı kapsamında yeniden etkinleştirir (onarım ve Ayarlar'daki Etkinleştir düğmesi bunu kullanır).
 func (s *Service) Enable(ctx context.Context) error {
-	return s.run(ctx, []string{"plugin", "enable", PluginKey, "--scope", "user"})
+	return s.run(ctx, s.EnableSteps()...)
 }
 
 // Update eklenti klasörünü güncel sürümle yeniden yazar, pazar yerini ve eklentiyi güncelletir (port değişince de bu kullanılır).
@@ -312,4 +340,18 @@ func readEnabled(path string) string {
 		return EnabledFalse
 	}
 	return EnabledMissing
+}
+
+// marketplaceKnown known_marketplaces.json'da AgentShell pazar yerinin kayıtlı olup olmadığını söyler.
+func marketplaceKnown(path string) bool {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	var doc map[string]json.RawMessage
+	if json.Unmarshal(raw, &doc) != nil {
+		return false
+	}
+	_, known := doc[MarketplaceName]
+	return known
 }

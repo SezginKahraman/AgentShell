@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { activeAgentCount, AgentDetail, AgentsPage, agentTitle, ClaudeCodeSettings, effectiveAgentState, shortDuration, stateText, timelineDays } from './agents'
-import type { AgentEvent, AgentSession } from './types'
+import type { AgentEvent, AgentSession, ClaudeCodeIntegration } from './types'
 
 afterEach(cleanup)
 
@@ -131,6 +131,19 @@ describe('AgentsPage', () => {
     rerender(<AgentsPage agents={[]} onOpen={() => undefined} now={now} />)
     expect(screen.getByTestId('agents-empty')).toBeInTheDocument()
   })
+
+  it('tells the user how to start tracking a conversation when nothing is tracked yet', () => {
+    render(<AgentsPage agents={[]} onOpen={() => undefined} now={now} />)
+    const hint = screen.getByTestId('agents-empty-hint')
+    expect(hint.textContent).toBe('Takip etmek istediğin sohbete /agentshell:track yaz.')
+    expect(hint.querySelector('code')?.textContent).toBe('/agentshell:track')
+  })
+
+  it('does not show the tracking hint when conversations exist but the filter is empty', () => {
+    render(<AgentsPage agents={[agent({ effective_state: 'ended', state: 'ended' })]} onOpen={() => undefined} now={now} />)
+    expect(screen.getByTestId('agents-empty')).toBeInTheDocument()
+    expect(screen.queryByTestId('agents-empty-hint')).not.toBeInTheDocument()
+  })
 })
 
 describe('AgentDetail', () => {
@@ -164,60 +177,151 @@ describe('AgentDetail', () => {
 })
 
 describe('ClaudeCodeSettings', () => {
-  const integration = (installed: boolean, outdated = false) => ({
-    status: { installed, outdated, events: installed ? ['PostToolUse'] : [] }, settings_path: '/home/me/.claude/settings.json',
-    hook_url: 'http://127.0.0.1:4242/api/agent-events/claude-code', stats: { received: 12, dropped: 1, last_event_at: new Date().toISOString() },
+  type Partial2 = { plugin?: Partial<ClaudeCodeIntegration['plugin']>; repair?: Partial<ClaudeCodeIntegration['repair']>; stats?: Partial<ClaudeCodeIntegration['stats']> }
+  const integration = (patch: Partial2 = {}): ClaudeCodeIntegration => ({
+    plugin: { cli_found: true, cli_version: '2.1.227 (Claude Code)', installed: false, enabled: 'missing', outdated: false, old_hooks: false, ...patch.plugin },
+    repair: { enabled: false, recent: [], ...patch.repair },
+    stats: { received: 12, dropped: 1, ignored: 5, tracked: 2, last_event_at: new Date().toISOString(), ...patch.stats },
+    settings_path: '/home/me/.claude/settings.json', hook_url: 'http://127.0.0.1:4242/api/agent-events/claude-code',
   })
-  const apiWith = (installed: boolean, outdated = false) => ({
-    claudeCodeIntegration: vi.fn().mockResolvedValue(integration(installed, outdated)),
-    installClaudeCodeHooks: vi.fn().mockImplementation((dryRun: boolean) => Promise.resolve(dryRun ? { before: '{\n  "theme": "dark"\n}\n', after: '{\n  "theme": "dark",\n  "hooks": {}\n}\n', after_sha256: 'hash-from-preview' } : { backup: '/home/me/.claude/settings.json.bak' })),
-    uninstallClaudeCodeHooks: vi.fn().mockResolvedValue({ before: 'a\n', after: 'b\n' }),
+  const apiWith = (patch: Partial2 = {}) => ({
+    claudeCodeIntegration: vi.fn().mockResolvedValue(integration(patch)),
+    installClaudeCodePlugin: vi.fn().mockImplementation((confirm: boolean) => Promise.resolve(confirm ? { ok: true, actions: [] } : { confirm_required: true, actions: ['Eklenti klasörü yazılır: /home/me/.agentshell/claude-plugin', 'claude plugin marketplace add /home/me/.agentshell/claude-plugin', 'claude plugin install agentshell@agentshell-local --scope user'] })),
+    enableClaudeCodePlugin: vi.fn().mockImplementation((confirm: boolean) => Promise.resolve(confirm ? { ok: true, actions: [] } : { confirm_required: true, actions: ['claude plugin enable agentshell@agentshell-local --scope user'] })),
+    uninstallClaudeCodePlugin: vi.fn().mockImplementation((confirm: boolean) => Promise.resolve(confirm ? { ok: true, actions: [] } : { confirm_required: true, actions: ['claude plugin uninstall agentshell@agentshell-local --scope user', 'claude plugin marketplace remove agentshell-local'] })),
+    setClaudeCodeRepair: vi.fn().mockImplementation((enabled: boolean) => Promise.resolve({ enabled, recent: [] })),
+    removeOldClaudeCodeHooks: vi.fn().mockImplementation((dryRun: boolean) => Promise.resolve(dryRun ? { before: '{\n  "hooks": {"Stop": []}\n}\n', after: '{}\n', after_sha256: 'hash-from-preview' } : { backup: '/home/me/.claude/settings.json.bak' })),
   })
 
-  it('shows the status, the path and the hook URL', async () => {
-    render(<ClaudeCodeSettings api={apiWith(false) as never} />)
-    expect(await screen.findByTestId('claude-code-status')).toHaveTextContent('Not installed')
-    expect(screen.getByTestId('claude-code-settings')).toHaveTextContent('/home/me/.claude/settings.json')
-    expect(screen.getByTestId('claude-code-settings')).toHaveTextContent('http://127.0.0.1:4242/api/agent-events/claude-code')
-    expect(screen.getByTestId('claude-code-settings')).toHaveTextContent('12')
+  it('shows the plugin status lines', async () => {
+    render(<ClaudeCodeSettings api={apiWith({ plugin: { installed: true, installed_version: '0.2.0', enabled: 'true' } }) as never} />)
+    expect(await screen.findByTestId('claude-code-status')).toHaveTextContent('Kurulu ve etkin')
+    const panel = screen.getByTestId('claude-code-settings')
+    expect(panel).toHaveTextContent('2.1.227 (Claude Code)')
+    expect(panel).toHaveTextContent('0.2.0')
+    expect(panel).toHaveTextContent('Takipteki sohbetler')
+    expect(panel).toHaveTextContent('12')
+    expect(panel).toHaveTextContent('5 yok sayıldı')
+  })
+
+  it('labels the other plugin states', async () => {
+    const states: [Partial2, string][] = [
+      [{}, 'Kurulu değil'],
+      [{ plugin: { installed: true, installed_version: '0.0.3', enabled: 'true', outdated: true } }, 'Güncelleme var'],
+      [{ plugin: { installed: true, installed_version: '0.2.0', enabled: 'false' } }, 'Kapalı'],
+      [{ plugin: { installed: true, installed_version: '0.2.0', enabled: 'missing' } }, 'Etkin değil'],
+    ]
+    for (const [patch, label] of states) {
+      const { unmount } = render(<ClaudeCodeSettings api={apiWith(patch) as never} />)
+      expect(await screen.findByTestId('claude-code-status')).toHaveTextContent(label)
+      unmount()
+    }
   })
 
   it('says there are no events yet instead of inventing a time when none was received', async () => {
-    const api = apiWith(false)
-    api.claudeCodeIntegration.mockResolvedValue({ ...integration(false), stats: { received: 0, dropped: 0 } })
-    render(<ClaudeCodeSettings api={api as never} />)
+    render(<ClaudeCodeSettings api={apiWith({ stats: { received: 0, last_event_at: undefined } }) as never} />)
     await screen.findByTestId('claude-code-status')
     expect(screen.getByTestId('claude-code-settings')).toHaveTextContent('henüz olay yok')
     expect(screen.getByTestId('claude-code-settings')).not.toHaveTextContent('önce')
   })
 
-  it('shows when the last event arrived once there is one', async () => {
-    render(<ClaudeCodeSettings api={apiWith(false) as never} />)
-    await screen.findByTestId('claude-code-status')
-    expect(screen.getByTestId('claude-code-settings')).toHaveTextContent('last az önce')
-    expect(screen.getByTestId('claude-code-settings')).not.toHaveTextContent('henüz olay yok')
+  it('offers nothing but a note when the claude command is missing', async () => {
+    render(<ClaudeCodeSettings api={apiWith({ plugin: { cli_found: false, cli_version: undefined } }) as never} />)
+    expect(await screen.findByTestId('claude-code-no-cli')).toHaveTextContent('claude komutu bulunamadı')
+    expect(screen.queryByTestId('claude-code-install')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('claude-code-uninstall')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('claude-code-repair')).not.toBeInTheDocument()
   })
 
-  it('labels outdated hooks', async () => {
-    render(<ClaudeCodeSettings api={apiWith(false, true) as never} />)
-    expect(await screen.findByTestId('claude-code-status')).toHaveTextContent('Outdated')
-  })
-
-  it('always dry-runs first and writes only after the confirmation', async () => {
-    const api = apiWith(false)
+  it('lists the commands first and runs them only after the confirmation', async () => {
+    const api = apiWith()
     render(<ClaudeCodeSettings api={api as never} />)
     fireEvent.click(await screen.findByTestId('claude-code-install'))
-    expect(await screen.findByTestId('claude-code-diff')).toHaveTextContent('"hooks": {}')
-    expect(api.installClaudeCodeHooks).toHaveBeenCalledTimes(1)
-    expect(api.installClaudeCodeHooks).toHaveBeenLastCalledWith(true)
-    fireEvent.click(screen.getByTestId('claude-code-diff-cancel'))
-    expect(screen.queryByTestId('claude-code-diff')).not.toBeInTheDocument()
-    expect(api.installClaudeCodeHooks).toHaveBeenCalledTimes(1)
+    const dialog = await screen.findByTestId('claude-code-actions')
+    expect(dialog).toHaveTextContent('claude plugin marketplace add /home/me/.agentshell/claude-plugin')
+    expect(dialog).toHaveTextContent('claude plugin install agentshell@agentshell-local --scope user')
+    expect(dialog).toHaveTextContent('Eklenti klasörü yazılır')
+    expect(api.installClaudeCodePlugin).toHaveBeenCalledTimes(1)
+    expect(api.installClaudeCodePlugin).toHaveBeenLastCalledWith(false)
+
+    fireEvent.click(screen.getByTestId('claude-code-actions-cancel'))
+    expect(screen.queryByTestId('claude-code-actions')).not.toBeInTheDocument()
+    expect(api.installClaudeCodePlugin).toHaveBeenCalledTimes(1)
 
     fireEvent.click(screen.getByTestId('claude-code-install'))
+    await screen.findByTestId('claude-code-actions')
+    fireEvent.click(screen.getByTestId('claude-code-actions-confirm'))
+    await vi.waitFor(() => expect(api.installClaudeCodePlugin).toHaveBeenLastCalledWith(true))
+    expect(await screen.findByTestId('claude-code-result')).toHaveTextContent('Tamamlandı')
+  })
+
+  it('offers Etkinleştir only when the plugin is installed but not enabled, and lists the command first', async () => {
+    const hidden: Partial2[] = [{}, { plugin: { installed: true, installed_version: '0.2.0', enabled: 'true' } }, { plugin: { cli_found: false } }]
+    for (const patch of hidden) {
+      const { unmount } = render(<ClaudeCodeSettings api={apiWith(patch) as never} />)
+      await screen.findByTestId('claude-code-status')
+      expect(screen.queryByTestId('claude-code-enable')).not.toBeInTheDocument()
+      unmount()
+    }
+    for (const enabled of ['missing', 'false'] as const) {
+      const api = apiWith({ plugin: { installed: true, installed_version: '0.2.0', enabled } })
+      const { unmount } = render(<ClaudeCodeSettings api={api as never} />)
+      fireEvent.click(await screen.findByTestId('claude-code-enable'))
+      expect(await screen.findByTestId('claude-code-actions')).toHaveTextContent('claude plugin enable agentshell@agentshell-local --scope user')
+      expect(screen.getByTestId('claude-code-actions-confirm')).toHaveTextContent('Etkinleştir')
+      expect(api.enableClaudeCodePlugin).toHaveBeenCalledTimes(1)
+      expect(api.enableClaudeCodePlugin).toHaveBeenLastCalledWith(false)
+      fireEvent.click(screen.getByTestId('claude-code-actions-confirm'))
+      await vi.waitFor(() => expect(api.enableClaudeCodePlugin).toHaveBeenLastCalledWith(true))
+      unmount()
+    }
+  })
+
+  it('uninstalls through the same confirmation', async () => {
+    const api = apiWith({ plugin: { installed: true, installed_version: '0.2.0', enabled: 'true' } })
+    render(<ClaudeCodeSettings api={api as never} />)
+    expect(await screen.findByTestId('claude-code-install')).toBeDisabled()
+    fireEvent.click(screen.getByTestId('claude-code-uninstall'))
+    expect(await screen.findByTestId('claude-code-actions')).toHaveTextContent('claude plugin uninstall')
+    fireEvent.click(screen.getByTestId('claude-code-actions-confirm'))
+    await vi.waitFor(() => expect(api.uninstallClaudeCodePlugin).toHaveBeenLastCalledWith(true))
+  })
+
+  it('toggles the repair setting and lists the recent repairs', async () => {
+    const api = apiWith({ plugin: { installed: true, installed_version: '0.2.0', enabled: 'true' }, repair: { enabled: false, recent: [] } })
+    render(<ClaudeCodeSettings api={api as never} />)
+    const toggle = await screen.findByTestId('claude-code-repair')
+    expect(toggle).not.toBeChecked()
+    expect(screen.getByTestId('claude-code-repair-recent')).toHaveTextContent('Henüz onarım yapılmadı')
+    api.setClaudeCodeRepair.mockResolvedValueOnce({ enabled: true, recent: [{ at: new Date().toISOString(), ok: true, message: 'Eklenti yeniden etkinleştirildi' }, { at: new Date().toISOString(), ok: false, message: 'Eklenti etkinleştirilemedi: exit 1' }] })
+    fireEvent.click(toggle)
+    await vi.waitFor(() => expect(api.setClaudeCodeRepair).toHaveBeenCalledWith(true))
+    await vi.waitFor(() => expect(screen.getByTestId('claude-code-repair')).toBeChecked())
+    const recent = screen.getByTestId('claude-code-repair-recent')
+    expect(recent).toHaveTextContent('Eklenti yeniden etkinleştirildi')
+    expect(recent).toHaveTextContent('Eklenti etkinleştirilemedi')
+  })
+
+  it('shows the old hooks removal only when old entries exist and confirms with the preview hash', async () => {
+    const clean = apiWith({ plugin: { installed: true, installed_version: '0.2.0', enabled: 'true' } })
+    const { unmount } = render(<ClaudeCodeSettings api={clean as never} />)
+    await screen.findByTestId('claude-code-status')
+    expect(screen.queryByTestId('claude-code-remove-old')).not.toBeInTheDocument()
+    unmount()
+
+    const api = apiWith({ plugin: { installed: true, installed_version: '0.2.0', enabled: 'true', old_hooks: true } })
+    render(<ClaudeCodeSettings api={api as never} />)
+    fireEvent.click(await screen.findByTestId('claude-code-remove-old'))
+    expect(await screen.findByTestId('claude-code-diff')).toHaveTextContent('"Stop"')
+    expect(api.removeOldClaudeCodeHooks).toHaveBeenLastCalledWith(true)
+    fireEvent.click(screen.getByTestId('claude-code-diff-cancel'))
+    expect(screen.queryByTestId('claude-code-diff')).not.toBeInTheDocument()
+    expect(api.removeOldClaudeCodeHooks).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByTestId('claude-code-remove-old'))
     await screen.findByTestId('claude-code-diff')
     fireEvent.click(screen.getByTestId('claude-code-diff-confirm'))
-    await vi.waitFor(() => expect(api.installClaudeCodeHooks).toHaveBeenLastCalledWith(false, 'hash-from-preview'))
+    await vi.waitFor(() => expect(api.removeOldClaudeCodeHooks).toHaveBeenLastCalledWith(false, 'hash-from-preview'))
     expect(await screen.findByTestId('claude-code-backup')).toHaveTextContent('settings.json.bak')
   })
 })

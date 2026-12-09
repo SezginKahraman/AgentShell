@@ -129,7 +129,9 @@ func (s *Store) agentSubagents(ctx context.Context, sessionID string) ([]domain.
 // AgentSessionFilter oturum listesini daraltır. Limit <= 0 ise 200 kullanılır.
 type AgentSessionFilter struct {
 	IncludeEnded bool
-	Limit        int
+	// IncludeUntracked takipten çıkarılmış oturumları da listeler; varsayılan olarak yalnız takipteki oturumlar gelir.
+	IncludeUntracked bool
+	Limit            int
 }
 
 // AgentSessions oturumları son olay zamanına göre yeniden eskiye döner; liste öğelerinde Repos ve Subagents yüklenmez.
@@ -138,9 +140,12 @@ func (s *Store) AgentSessions(ctx context.Context, f AgentSessionFilter) ([]doma
 	if limit <= 0 {
 		limit = 200
 	}
-	query := `SELECT ` + agentSessionCols + ` FROM agent_sessions`
+	query := `SELECT ` + agentSessionCols + ` FROM agent_sessions WHERE 1=1`
 	if !f.IncludeEnded {
-		query += ` WHERE state<>'` + domain.AgentEnded + `'`
+		query += ` AND state<>'` + domain.AgentEnded + `'`
+	}
+	if !f.IncludeUntracked {
+		query += ` AND tracked=1`
 	}
 	rows, err := s.db.QueryContext(ctx, query+` ORDER BY last_event_at DESC, id LIMIT ?`, limit)
 	if err != nil {

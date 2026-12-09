@@ -349,3 +349,24 @@ func TestClaudePluginRepairSettingDefaultsToOffAndPersists(t *testing.T) {
 		t.Fatal("anlaşılmayan değer kapalı olmalı")
 	}
 }
+
+func TestAgentSessionsHideUntrackedUnlessAsked(t *testing.T) {
+	s := agentStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	for _, id := range []string{"on", "off"} {
+		if err := s.UpsertAgentSession(ctx, &domain.AgentSession{ID: id, State: domain.AgentWorking, StartedAt: now, LastEventAt: now, StateSince: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.SetAgentTracking(ctx, "off", false, now); err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.AgentSessions(ctx, AgentSessionFilter{})
+	if err != nil || len(list) != 1 || list[0].ID != "on" {
+		t.Fatalf("varsayılan liste yalnız takiptekini içermeli: %+v %v", list, err)
+	}
+	if list, _ = s.AgentSessions(ctx, AgentSessionFilter{IncludeUntracked: true}); len(list) != 2 {
+		t.Fatalf("include_untracked ikisini de getirmeli: %+v", list)
+	}
+}

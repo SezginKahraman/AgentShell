@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/agentshell/agentshell/internal/agents"
+	"github.com/agentshell/agentshell/internal/claudeplugin"
 	"github.com/agentshell/agentshell/internal/domain"
 	"github.com/agentshell/agentshell/internal/store"
 )
@@ -134,7 +135,7 @@ func (s *Server) agentTracking(w http.ResponseWriter, r *http.Request, id string
 func (s *Server) agentList(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	query := r.URL.Query()
-	filter := store.AgentSessionFilter{IncludeEnded: query.Get("include_ended") == "true"}
+	filter := store.AgentSessionFilter{IncludeEnded: query.Get("include_ended") == "true", IncludeUntracked: query.Get("include_untracked") == "true"}
 	limit, _ := strconv.Atoi(query.Get("limit"))
 	filter.Limit = limit
 	projectRoot := ""
@@ -262,7 +263,7 @@ func (s *Server) agentScreenshot(w http.ResponseWriter, r *http.Request, session
 // tüm arayüzleri gösteriyorsa (boş, 0.0.0.0, ::) hook yerel döngüye bağlanır.
 func claudeHookURL(listenAddr string) (string, error) { return agents.HookURLFor(listenAddr) }
 
-// claudeSettings kurulum yollarının ortak ön koşullarını denetler: ayar yolu ve hook adresi.
+// claudeSettings eski kancaların kaldırılması için ayar yolunu ve hook adresini denetler.
 func (s *Server) claudeSettings(w http.ResponseWriter) (path, hookURL string, ok bool) {
 	if s.claudeSettingsPath == "" {
 		writeError(w, http.StatusServiceUnavailable, "claude settings path is not configured")
@@ -276,16 +277,42 @@ func (s *Server) claudeSettings(w http.ResponseWriter) (path, hookURL string, ok
 	return s.claudeSettingsPath, hookURL, true
 }
 
-// integrationsAPI /api/integrations/claude-code: hook durumu, kurulum ve kaldırma (yalnız panel içindir, MCP'de yoktur).
-// Kurulum ve kaldırma varsayılan olarak kuru çalışır; dosyayı yalnız {"dry_run": false, "expected_sha256": <önizlemenin after_sha256 değeri>}
-// değiştirir. Dosya önizlemeden sonra değiştiyse 409 döner.
+// pluginActions bir kurulum ya da kaldırmanın yapacağı işleri okunur satırlar olarak sıralar (onay penceresi bunu gösterir).
+func pluginActions(steps [][]string, writesFolder string) []string {
+	var actions []string
+	if writesFolder != "" {
+		actions = append(actions, "Eklenti klasörü yazılır: "+writesFolder)
+	}
+	for _, step := range steps {
+		actions = append(actions, "claude "+strings.Join(step, " "))
+	}
+	return actions
+}
+
+type repairState struct {
+	Enabled bool                        `json:"enabled"`
+	Recent  []claudeplugin.RepairResult `json:"recent"`
+}
+
+func (s *Server) repairState(r *http.Request) repairState {
+	state := repairState{Enabled: s.store.ClaudePluginRepair(r.Context()), Recent: []claudeplugin.RepairResult{}}
+	if s.repair != nil {
+		state.Recent = append(state.Recent, s.repair.Results()...)
+	}
+	return state
+}
+
+// integrationsAPI /api/integrations/claude-code: eklenti durumu, kurulum, kaldırma, etkinleştirme, onarım ayarı ve eski kancaların kaldırılması
+// (yalnız panel içindir, MCP'de yoktur). Kurulum, kaldırma ve etkinleştirme {"confirm": true} gelmedikçe yapılacak komutları döner ve hiçbir
+// şey çalıştırmaz. AgentShell hiçbir şeyi settings.json'a yazarak kurmaz; yazdığı tek yer, onaylı fark sonrası eski kanca
+// girdilerinin kaldırılmasıdır (remove-old-hooks, varsayılan kuru çalışma ve expected_sha256 denetimi).
 func (s *Server) integrationsAPI(w http.ResponseWriter, r *http.Request, rest []string) {
 	if len(rest) == 0 || rest[0] != "claude-code" || len(rest) > 2 {
 		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
-	path, hookURL, ok := s.claudeSettings(w)
-	if !ok {
+	if s.plugin == nil {
+		writeError(w, http.StatusServiceUnavailable, "claude plugin service is not configured")
 		return
 	}
 	switch {
@@ -294,59 +321,103 @@ func (s *Server) integrationsAPI(w http.ResponseWriter, r *http.Request, rest []
 			method(w)
 			return
 		}
-		status, err := agents.HookStatusOf(path, hookURL)
-		if err != nil {
-			writeError(w, http.StatusUnprocessableEntity, err.Error())
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"status": status, "settings_path": path, "hook_url": hookURL, "stats": s.manager.AgentStats()})
-	case rest[1] == "install":
-		// Kurulum artık settings.json'a yazarak değil Claude Code eklentisiyle yapılır (internal/claudeplugin).
-		if r.Method != http.MethodPost {
-			method(w)
-			return
-		}
-		writeError(w, http.StatusGone, "Kanca kurulumu artık Claude Code eklentisiyle yapılıyor; bu uç kaldırıldı.")
-	case rest[1] == "uninstall":
-		// Yalnız önceki kurulumdan kalan kanca girdilerinin kaldırılması settings.json'a yazar ve her zaman önce fark gösterir.
+		writeJSON(w, http.StatusOK, map[string]any{
+			"plugin": s.plugin.Status(r.Context()), "repair": s.repairState(r), "stats": s.manager.AgentStats(),
+			"settings_path": s.claudeSettingsPath, "hook_url": s.plugin.HookURL, "plugin_dir": s.plugin.Dir(),
+		})
+	case rest[1] == "install" || rest[1] == "uninstall" || rest[1] == "enable":
 		if r.Method != http.MethodPost {
 			method(w)
 			return
 		}
 		var input struct {
-			DryRun         *bool  `json:"dry_run"`
-			ExpectedSHA256 string `json:"expected_sha256"`
+			Confirm bool `json:"confirm"`
 		}
 		if !decodeOptional(w, r, &input) {
 			return
 		}
-		if input.DryRun == nil || *input.DryRun {
-			before, after, err := agents.PlanUninstall(path, hookURL)
-			if err != nil {
-				writeError(w, http.StatusUnprocessableEntity, err.Error())
-				return
-			}
-			// Önizleme gizli değerleri maskeler (env, header); özet ise yazılacak ham içeriğe aittir.
-			writeJSON(w, http.StatusOK, map[string]string{
-				"before": string(agents.MaskSettingsSecrets(before)), "after": string(agents.MaskSettingsSecrets(after)), "after_sha256": agents.SettingsSHA256(after),
-			})
+		steps, folder, run := s.plugin.UninstallSteps(), "", s.plugin.Uninstall
+		switch rest[1] {
+		case "install":
+			steps, folder, run = s.plugin.InstallSteps(), s.plugin.Dir(), s.plugin.Install
+		case "enable":
+			steps, run = s.plugin.EnableSteps(), s.plugin.Enable
+		}
+		actions := pluginActions(steps, folder)
+		if !input.Confirm {
+			writeJSON(w, http.StatusOK, map[string]any{"confirm_required": true, "actions": actions})
 			return
 		}
-		if input.ExpectedSHA256 == "" {
-			writeError(w, http.StatusBadRequest, "expected_sha256 gerekli: önce önizleme alın ve onay verirken önizlemenin özetini gönderin")
+		if err := run(r.Context()); err != nil {
+			writeError(w, http.StatusBadGateway, err.Error())
 			return
 		}
-		backup, err := agents.ApplyUninstallChecked(path, hookURL, time.Now(), input.ExpectedSHA256)
-		if errors.Is(err, agents.ErrSettingsChanged) {
-			writeError(w, http.StatusConflict, "Ayar dosyası önizlemeden sonra değişti. Önizlemeyi yenileyip değişikliği yeniden onaylayın.")
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "actions": actions})
+	case rest[1] == "repair":
+		if r.Method != http.MethodPut {
+			method(w)
 			return
 		}
+		var input struct {
+			Enabled bool `json:"enabled"`
+		}
+		if !decode(w, r, &input) {
+			return
+		}
+		if err := s.store.SetClaudePluginRepair(r.Context(), input.Enabled); err != nil {
+			fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, s.repairState(r))
+	case rest[1] == "remove-old-hooks":
+		s.removeOldHooks(w, r)
+	default:
+		writeError(w, http.StatusNotFound, "not found")
+	}
+}
+
+// removeOldHooks önceki kurulumdan kalan AgentShell kanca girdilerini settings.json'dan kaldırır: önce fark gösterilir
+// (dry_run varsayılan), yazma yalnız önizlemenin özetiyle gelen onayla yapılır ve dosya o arada değiştiyse 409 döner.
+func (s *Server) removeOldHooks(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		method(w)
+		return
+	}
+	path, hookURL, ok := s.claudeSettings(w)
+	if !ok {
+		return
+	}
+	var input struct {
+		DryRun         *bool  `json:"dry_run"`
+		ExpectedSHA256 string `json:"expected_sha256"`
+	}
+	if !decodeOptional(w, r, &input) {
+		return
+	}
+	if input.DryRun == nil || *input.DryRun {
+		before, after, err := agents.PlanUninstall(path, hookURL)
 		if err != nil {
 			writeError(w, http.StatusUnprocessableEntity, err.Error())
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]string{"backup": backup})
-	default:
-		writeError(w, http.StatusNotFound, "not found")
+		// Önizleme gizli değerleri maskeler (env, header); özet ise yazılacak ham içeriğe aittir.
+		writeJSON(w, http.StatusOK, map[string]string{
+			"before": string(agents.MaskSettingsSecrets(before)), "after": string(agents.MaskSettingsSecrets(after)), "after_sha256": agents.SettingsSHA256(after),
+		})
+		return
 	}
+	if input.ExpectedSHA256 == "" {
+		writeError(w, http.StatusBadRequest, "expected_sha256 gerekli: önce önizleme alın ve onay verirken önizlemenin özetini gönderin")
+		return
+	}
+	backup, err := agents.ApplyUninstallChecked(path, hookURL, time.Now(), input.ExpectedSHA256)
+	if errors.Is(err, agents.ErrSettingsChanged) {
+		writeError(w, http.StatusConflict, "Ayar dosyası önizlemeden sonra değişti. Önizlemeyi yenileyip değişikliği yeniden onaylayın.")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"backup": backup})
 }

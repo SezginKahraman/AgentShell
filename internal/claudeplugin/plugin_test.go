@@ -312,3 +312,50 @@ func TestExecCLIRunsAVisibleTaskThroughTheLoginShell(t *testing.T) {
 }
 
 var epoch = time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+
+func TestInstallIsIdempotentWhenAlreadyRegistered(t *testing.T) {
+	ctx := context.Background()
+	dirOf := func(home string) string { return filepath.Join(home, ".agentshell", "claude-plugin") }
+
+	// Pazar yeri kayıtlı, eklenti kurulu değil: marketplace update + install.
+	svc, cli, home := newService(t)
+	writeClaudeFile(t, home, "plugins/known_marketplaces.json", `{"claude-plugins-official": {}, "agentshell-local": {"source": {"source": "directory"}}}`)
+	if err := svc.Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"plugin marketplace update agentshell-local", "plugin install agentshell@agentshell-local --scope user"}
+	if !reflect.DeepEqual(cli.lines(), want) {
+		t.Fatalf("pazar yeri kayıtlı: %v", cli.lines())
+	}
+
+	// Pazar yeri kayıtlı değil, eklenti kurulu: marketplace add + update.
+	svc, cli, home = newService(t)
+	writeClaudeFile(t, home, "plugins/installed_plugins.json", strings.NewReplacer("%s", "0.0.3").Replace(installedJSON))
+	if err := svc.Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	want = []string{"plugin marketplace add " + dirOf(home), "plugin update agentshell@agentshell-local --scope user"}
+	if !reflect.DeepEqual(cli.lines(), want) {
+		t.Fatalf("eklenti kurulu: %v", cli.lines())
+	}
+
+	// İkisi de kayıtlı: iki güncelleme.
+	svc, cli, home = newService(t)
+	writeClaudeFile(t, home, "plugins/known_marketplaces.json", `{"agentshell-local": {}}`)
+	writeClaudeFile(t, home, "plugins/installed_plugins.json", strings.NewReplacer("%s", "0.2.0").Replace(installedJSON))
+	if err := svc.Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	want = []string{"plugin marketplace update agentshell-local", "plugin update agentshell@agentshell-local --scope user"}
+	if !reflect.DeepEqual(cli.lines(), want) {
+		t.Fatalf("ikisi de kayıtlı: %v", cli.lines())
+	}
+	// Adımlar önizleme için de aynı listeyi verir; bozuk kayıt dosyası "kayıtlı değil" sayılır.
+	if !reflect.DeepEqual(svc.InstallSteps(), [][]string{{"plugin", "marketplace", "update", "agentshell-local"}, {"plugin", "update", "agentshell@agentshell-local", "--scope", "user"}}) {
+		t.Fatalf("InstallSteps = %v", svc.InstallSteps())
+	}
+	writeClaudeFile(t, home, "plugins/known_marketplaces.json", "{bozuk")
+	if got := svc.InstallSteps()[0]; got[2] != "add" {
+		t.Fatalf("bozuk dosya: %v", got)
+	}
+}

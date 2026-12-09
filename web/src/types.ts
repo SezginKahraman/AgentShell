@@ -319,6 +319,7 @@ export interface AgentSession {
   ended_at?: string
   end_reason?: string
   work_item?: string
+  tracked?: boolean
   repos?: AgentRepo[]
   subagents?: AgentSubagent[]
   // Sunucunun sessizliğe göre düzelttiği durum ve kimlikten türetilen palet dizini (0..7).
@@ -342,11 +343,27 @@ export interface AgentEvent {
   work_item?: string
 }
 export interface AgentEventPage { events: AgentEvent[]; next_cursor: string }
-export interface ClaudeCodeIntegration {
-  status: { installed: boolean; outdated: boolean; events: string[] }
-  settings_path: string
-  hook_url: string
-  stats: { received: number; dropped: number; last_event_at?: string }
+// Claude Code eklentisinin durumu: kurulum, etkinlik ve eski kancalar (GET /api/integrations/claude-code).
+export interface ClaudePluginStatus {
+  cli_found: boolean
+  cli_version?: string
+  installed: boolean
+  installed_version?: string
+  enabled: 'missing' | 'true' | 'false'
+  outdated: boolean
+  old_hooks: boolean
 }
-// Kurulum ve kaldırma: dry_run true iken before/after (gizli değerler maskeli) ve after_sha256, false iken backup dolu gelir.
+export interface ClaudeRepairResult { at: string; ok: boolean; message: string }
+export interface ClaudeRepairState { enabled: boolean; recent: ClaudeRepairResult[] }
+export interface ClaudeCodeIntegration {
+  plugin: ClaudePluginStatus
+  repair: ClaudeRepairState
+  stats: { received: number; dropped: number; ignored?: number; tracked?: number; last_event_at?: string }
+  settings_path?: string
+  hook_url: string
+  plugin_dir?: string
+}
+// Kurulum ve kaldırma: confirm gelmeden yapılacak komutlar listelenir (confirm_required), confirm ile çalıştırılır (ok).
+export interface ClaudeCodeActions { confirm_required?: boolean; ok?: boolean; actions: string[] }
+// Eski kanca girdilerinin kaldırılması: dry_run true iken before/after (gizli değerler maskeli) ve after_sha256, false iken backup dolu gelir.
 export interface ClaudeCodeChange { before?: string; after?: string; after_sha256?: string; backup?: string }

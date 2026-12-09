@@ -1,5 +1,5 @@
 import type { AgentShellApi } from './client'
-import type { AgentEvent, AgentEventKind, AgentSession, ClaudeCodeChange, ClaudeCodeIntegration, CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, ComposeInspectInput, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, WorkspaceSettings } from '../types'
+import type { AgentEvent, AgentEventKind, AgentSession, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, ComposeInspectInput, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, WorkspaceSettings } from '../types'
 import { httpCollectionVars, interpolateTemplate } from '../httpInterpolate'
 import { exportPostmanCollectionDocument, parseHTTPCollectionDocument } from '../httpCollectionTransfer'
 import { importPostmanEnvironmentDocument, postmanEnvironmentDocument } from '../environmentTransfer'
@@ -169,7 +169,12 @@ const demoSettingsAfter = (installed: boolean) => installed
   : demoSettingsBefore
 
 export class DemoApi implements AgentShellApi {
-  private claudeHooksInstalled = false
+  // Demo Claude Code durumu: eklenti kurulu değil, önceki kurulumdan kalma kancalar var, onarım kapalı.
+  private claudePluginInstalled = false
+  private claudeOldHooks = true
+  private claudeRepair = false
+  private claudePluginEnabled = true
+  private untrackedAgents = new Set<string>()
   mode = 'demo' as const
   private listeners = new Set<() => void>()
   private runtimeStatus: RuntimeInfo['status'] = 'running'
@@ -554,7 +559,7 @@ export class DemoApi implements AgentShellApi {
   async listAgents(includeEnded: boolean, projectID?: string): Promise<AgentSession[]> {
     const project = projectID ? projects.find(item => item.id === projectID) : undefined
     const inProject = (agent: Omit<AgentSession, 'effective_state'>) => !projectID || !!project && (agent.repos ?? []).some(repo => repo.repo_root === project.root_path || repo.repo_root.startsWith(`${project.root_path}/`))
-    return structuredClone(demoAgentSessions.filter(agent => (includeEnded || agent.state !== 'ended') && inProject(agent)).map(agent => ({ ...agent, effective_state: effectiveAgentState(agent, new Date()) })))
+    return structuredClone(demoAgentSessions.filter(agent => !this.untrackedAgents.has(agent.id) && (includeEnded || agent.state !== 'ended') && inProject(agent)).map(agent => ({ ...agent, effective_state: effectiveAgentState(agent, new Date()) })))
   }
   async agentEvents(id: string, cursor?: string, limit = 50) {
     const all = demoAgentEvents[id]
@@ -564,17 +569,49 @@ export class DemoApi implements AgentShellApi {
     return structuredClone({ events: page, next_cursor: start + limit < all.length ? page[page.length - 1].id : '' })
   }
   async claudeCodeIntegration(): Promise<ClaudeCodeIntegration> {
-    return { status: { installed: this.claudeHooksInstalled, outdated: false, events: this.claudeHooksInstalled ? [...demoHookEvents] : [] }, settings_path: '~/.claude/settings.json', hook_url: demoHookURL, stats: { received: 148, dropped: 0, last_event_at: iso(1) } }
+    return {
+      plugin: { cli_found: true, cli_version: '2.1.227 (Claude Code)', installed: this.claudePluginInstalled, installed_version: this.claudePluginInstalled ? '0.2.0' : undefined, enabled: this.claudePluginInstalled ? (this.claudePluginEnabled ? 'true' : 'missing') : 'missing', outdated: false, old_hooks: this.claudeOldHooks },
+      repair: { enabled: this.claudeRepair, recent: this.claudeRepair && this.claudePluginInstalled ? [{ at: iso(12), ok: true, message: 'Eklenti yeniden etkinleştirildi' }] : [] },
+      stats: { received: 148, dropped: 0, ignored: 31, tracked: demoAgentSessions.filter(agent => !this.untrackedAgents.has(agent.id)).length, last_event_at: iso(1) },
+      settings_path: '~/.claude/settings.json', hook_url: demoHookURL, plugin_dir: '~/.agentshell/claude-plugin',
+    }
   }
-  async installClaudeCodeHooks(dryRun: boolean, _expectedSHA256?: string): Promise<ClaudeCodeChange> { return this.changeClaudeHooks(true, dryRun) }
-  async uninstallClaudeCodeHooks(dryRun: boolean, _expectedSHA256?: string): Promise<ClaudeCodeChange> { return this.changeClaudeHooks(false, dryRun) }
-  private changeClaudeHooks(install: boolean, dryRun: boolean): ClaudeCodeChange {
-    const before = demoSettingsAfter(!install)
-    const after = demoSettingsAfter(install)
+  private pluginActions(install: boolean): string[] {
+    return install
+      ? ['Eklenti klasörü yazılır: ~/.agentshell/claude-plugin', 'claude plugin marketplace add ~/.agentshell/claude-plugin', 'claude plugin install agentshell@agentshell-local --scope user']
+      : ['claude plugin uninstall agentshell@agentshell-local --scope user', 'claude plugin marketplace remove agentshell-local']
+  }
+  // Demo yalnız bellekteki durumu değiştirir; hiçbir komut çalışmaz, hiçbir dosyaya yazılmaz.
+  async installClaudeCodePlugin(confirm: boolean): Promise<ClaudeCodeActions> {
+    if (confirm) this.claudePluginInstalled = true
+    return confirm ? { ok: true, actions: this.pluginActions(true) } : { confirm_required: true, actions: this.pluginActions(true) }
+  }
+  async uninstallClaudeCodePlugin(confirm: boolean): Promise<ClaudeCodeActions> {
+    if (confirm) this.claudePluginInstalled = false
+    return confirm ? { ok: true, actions: this.pluginActions(false) } : { confirm_required: true, actions: this.pluginActions(false) }
+  }
+  async enableClaudeCodePlugin(confirm: boolean): Promise<ClaudeCodeActions> {
+    const actions = ['claude plugin enable agentshell@agentshell-local --scope user']
+    if (confirm) this.claudePluginEnabled = true
+    return confirm ? { ok: true, actions } : { confirm_required: true, actions }
+  }
+  async setClaudeCodeRepair(enabled: boolean): Promise<ClaudeRepairState> {
+    this.claudeRepair = enabled
+    return (await this.claudeCodeIntegration()).repair
+  }
+  async removeOldClaudeCodeHooks(dryRun: boolean, _expectedSHA256?: string): Promise<ClaudeCodeChange> {
+    const before = demoSettingsAfter(true)
+    const after = demoSettingsAfter(false)
     if (dryRun) return { before, after, after_sha256: 'demo' }
-    // Demo yalnız bellekteki durumu değiştirir; hiçbir dosyaya yazılmaz.
-    this.claudeHooksInstalled = install
-    return { backup: before === after ? '' : '~/.claude/settings.json.agentshell-backup-demo' }
+    this.claudeOldHooks = false
+    return { backup: '~/.claude/settings.json.agentshell-backup-demo' }
+  }
+  async untrackAgent(id: string): Promise<AgentSession> {
+    const session = demoAgentSessions.find(agent => agent.id === id)
+    if (!session) throw demoError('not found', 404)
+    this.untrackedAgents.add(id)
+    this.emit()
+    return structuredClone({ ...session, tracked: false, effective_state: effectiveAgentState(session, new Date()) })
   }
 	async getSettings(): Promise<WorkspaceSettings> { return { http_history_limit: httpHistoryLimit } }
 	async updateSettings(input: Partial<WorkspaceSettings>): Promise<WorkspaceSettings> {
