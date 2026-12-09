@@ -1,11 +1,12 @@
 import type { AgentShellApi } from './client'
-import type { CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, ComposeInspectInput, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, WorkspaceSettings } from '../types'
+import type { AgentEvent, AgentEventKind, AgentSession, ClaudeCodeChange, ClaudeCodeIntegration, CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, ComposeInspectInput, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, WorkspaceSettings } from '../types'
 import { httpCollectionVars, interpolateTemplate } from '../httpInterpolate'
 import { exportPostmanCollectionDocument, parseHTTPCollectionDocument } from '../httpCollectionTransfer'
 import { importPostmanEnvironmentDocument, postmanEnvironmentDocument } from '../environmentTransfer'
 import { parseCurl, rewriteURLWithVars } from '../parseCurl'
 import { assertionLine, evaluateAssertions } from '../checkAssertions'
 import { diffJSONBodies } from '../compareDiff'
+import { effectiveAgentState } from '../agents'
 
 const now = Date.now()
 // Aynı milisaniyede açılan kayıtlar çakışmasın diye kimliğe sayaç eklenir.
@@ -120,7 +121,55 @@ const checks: CheckDefinition[] = [
 	{ id: 'check-run-health', owner_type: 'run', owner_id: 'run-api', name: 'Current Run health', kind: 'http', http_method: 'GET', http_url: 'http://127.0.0.1:8080/health', expected_status: [200], trigger: 'manual' },
 ]
 
+
+// Ajan konuşmaları: çalışan (alt ajanlı), onay bekleyen ve biten bir konuşma. Olaylar yeniden eskiye sıralıdır.
+const demoAgentSessions: Omit<AgentSession, 'effective_state'>[] = [
+  { id: '3f9c21ab-5d7e-4c1a-9b0e-0a1b2c3d4e5f', client: 'claude-code', title: 'HOT-38017 yatak tipi ve adedi', title_source: 'custom', cwd: '/Users/dev/projects', repo_root: '/Users/dev/projects/hotel-wt-38017', branch: 'feature/HOT-38017', worktree: true, model: 'claude-sonnet-5-5', state: 'working', state_since: iso(14), started_at: iso(150), last_event_at: iso(1), work_item: 'HOT-38017', color: 0,
+    repos: [{ repo_root: '/Users/dev/projects/hotel-wt-38017', branch: 'feature/HOT-38017', worktree: true, last_seen_at: iso(1) }, { repo_root: '/Users/dev/projects/hotel-next-js', branch: 'feature/HOT-38017', worktree: false, last_seen_at: iso(95) }],
+    subagents: [{ agent_id: 'sub-jira', agent_type: 'jira-paperclip-takip', started_at: iso(6), tool_count: 2 }] },
+  { id: 'b71e04d2-8a31-4f6b-a2c4-1d2e3f405162', client: 'claude-code', title: 'OTS booking_room migration', title_source: 'ai', cwd: '/Users/dev/projects', repo_root: '/Users/dev/projects/hotel-admin', branch: 'feature/HOT-38017-ots', worktree: false, model: 'claude-sonnet-5-5', state: 'needs_approval', state_since: iso(8), started_at: iso(75), last_event_at: iso(8), work_item: 'HOT-38017', color: 1,
+    repos: [{ repo_root: '/Users/dev/projects/hotel-admin', branch: 'feature/HOT-38017-ots', worktree: false, last_seen_at: iso(8) }] },
+  { id: '5713d0cc-423c-4903-b705-e36d5ee087ac', client: 'claude-code', title: 'Detay sayfası yatak seçimi', title_source: 'ai', cwd: '/Users/dev/projects', repo_root: '/Users/dev/projects/hotel-next-js', branch: 'feature/HOT-38017', worktree: false, model: 'claude-sonnet-5-5', state: 'ended', state_since: iso(1500), started_at: iso(1800), last_event_at: iso(1500), ended_at: iso(1500), end_reason: 'prompt_input_exit', work_item: 'HOT-38017', color: 2,
+    repos: [{ repo_root: '/Users/dev/projects/hotel-next-js', branch: 'feature/HOT-38017', worktree: false, last_seen_at: iso(1500) }] },
+]
+const demoEvent = (session: string, n: number, minutes: number, kind: AgentEventKind, summary: string, patch: Partial<AgentEvent> = {}): AgentEvent =>
+  ({ id: `${session.slice(0, 4)}-ev${String(n).padStart(2, '0')}`, session_id: session, at: iso(minutes), ok: true, kind, summary, hook_event: 'PostToolUse', work_item: 'HOT-38017', ...patch })
+const demoAgentEvents: Record<string, AgentEvent[]> = Object.fromEntries([
+  ['3f9c21ab-5d7e-4c1a-9b0e-0a1b2c3d4e5f', [
+    demoEvent('3f9c21ab', 1, 9, 'deploy', "Stage'e deploy etti: stage-deployer #1288 ✓", { tool_name: 'mcp__jenkins__getBuild', mcp_server: 'jenkins', refs: { job: 'stage-deployer', build: 1288, result: 'SUCCESS' } }),
+    demoEvent('3f9c21ab', 2, 31, 'mr', 'MR açtı: hotel !7840', { tool_name: 'Bash', refs: { iid: 7840, url: 'https://git.example.com/hotel/-/merge_requests/7840' } }),
+    demoEvent('3f9c21ab', 3, 52, 'browser_test', 'Tarayıcıda test: browser_take_screenshot', { tool_name: 'mcp__plugin_playwright_playwright__browser_take_screenshot', mcp_server: 'plugin_playwright_playwright', refs: { screenshot: '/Users/dev/projects/.claude/screenshots/HOT-38017/yatak-secimi.png' } }),
+    demoEvent('3f9c21ab', 4, 64, 'test_run', 'Unit testler ✓ · go test 7 paket', { tool_name: 'Bash', refs: { runner: 'go test', passed: 7, failed: 0 } }),
+    demoEvent('3f9c21ab', 5, 80, 'env_up', 'Lokal ortamı kaldırdı: Booking / Funnel', { tool_name: 'mcp__agentshell__start_stack', mcp_server: 'agentshell', refs: { stack: 'Booking / Funnel' } }),
+    demoEvent('3f9c21ab', 6, 112, 'activity', 'Edit · internal/booking/bed.go'),
+    demoEvent('3f9c21ab', 7, 130, 'activity', 'Read · internal/booking/room.go'),
+    demoEvent('3f9c21ab', 8, 142, 'activity', 'Read · internal/booking/offer.go'),
+    demoEvent('3f9c21ab', 9, 148, 'activity', 'Bash · git status'),
+  ]],
+  ['b71e04d2-8a31-4f6b-a2c4-1d2e3f405162', [
+    demoEvent('b71e04d2', 1, 8, 'activity', 'Bash · php bin/console doctrine:migrations:diff', { tool_name: 'Bash' }),
+    demoEvent('b71e04d2', 2, 15, 'test_run', 'Unit testler ✗ · phpunit 2 test', { ok: false, tool_name: 'Bash', hook_event: 'PostToolUseFailure', refs: { runner: 'phpunit', passed: 0, failed: 2 } }),
+    demoEvent('b71e04d2', 3, 40, 'activity', 'Edit · src/Migrations/Version20261209.php'),
+    demoEvent('b71e04d2', 4, 52, 'activity', 'Read · src/Entity/BookingRoom.php'),
+    demoEvent('b71e04d2', 5, 70, 'activity', 'Read · src/Entity/Booking.php'),
+  ]],
+  ['5713d0cc-423c-4903-b705-e36d5ee087ac', [
+    demoEvent('5713', 1, 1500, 'mr', 'MR açtı: hotel-next-js !2211', { tool_name: 'Bash', refs: { iid: 2211 } }),
+    demoEvent('5713', 2, 1530, 'browser_test', 'Tarayıcıda test: browser_snapshot', { tool_name: 'mcp__plugin_playwright_playwright__browser_snapshot', mcp_server: 'plugin_playwright_playwright' }),
+    demoEvent('5713', 3, 1560, 'activity', 'Edit · src/components/BedSelect.tsx'),
+    demoEvent('5713', 4, 1580, 'activity', 'Read · src/components/RoomCard.tsx'),
+    demoEvent('5713', 5, 1600, 'activity', 'Read · src/pages/detail.tsx'),
+  ]],
+] as [string, AgentEvent[]][])
+const demoSettingsBefore = '{\n  "theme": "dark",\n  "permissions": {\n    "allow": ["Bash(ls:*)"]\n  }\n}\n'
+const demoHookEvents = ['SessionStart', 'UserPromptSubmit', 'PostToolUse', 'PostToolUseFailure', 'Notification', 'Stop', 'SubagentStart', 'SubagentStop', 'SessionEnd']
+const demoHookURL = 'http://127.0.0.1:4242/api/agent-events/claude-code'
+const demoSettingsAfter = (installed: boolean) => installed
+  ? `{\n  "theme": "dark",\n  "permissions": {\n    "allow": ["Bash(ls:*)"]\n  },\n  "hooks": {\n${demoHookEvents.map(event => `    "${event}": [\n      {\n        "hooks": [\n          {\n            "type": "http",\n            "url": "${demoHookURL}",\n            "timeout": 2\n          }\n        ]\n      }\n    ]`).join(',\n')}\n  }\n}\n`
+  : demoSettingsBefore
+
 export class DemoApi implements AgentShellApi {
+  private claudeHooksInstalled = false
   mode = 'demo' as const
   private listeners = new Set<() => void>()
   private runtimeStatus: RuntimeInfo['status'] = 'running'
@@ -502,6 +551,31 @@ export class DemoApi implements AgentShellApi {
 		const diff = diffJSONBodies(left.body ?? '', right.body ?? '')
 		return structuredClone({ request_id: requestID, method: left.method ?? 'GET', left: historySide(left), right: historySide(right), ...('error' in diff ? { diff_note: diff.error } : { diff }) })
 	}
+  async listAgents(includeEnded: boolean, projectID?: string): Promise<AgentSession[]> {
+    const project = projectID ? projects.find(item => item.id === projectID) : undefined
+    const inProject = (agent: Omit<AgentSession, 'effective_state'>) => !projectID || !!project && (agent.repos ?? []).some(repo => repo.repo_root === project.root_path || repo.repo_root.startsWith(`${project.root_path}/`))
+    return structuredClone(demoAgentSessions.filter(agent => (includeEnded || agent.state !== 'ended') && inProject(agent)).map(agent => ({ ...agent, effective_state: effectiveAgentState(agent, new Date()) })))
+  }
+  async agentEvents(id: string, cursor?: string, limit = 50) {
+    const all = demoAgentEvents[id]
+    if (!all) throw demoError('not found', 404)
+    const start = cursor ? all.findIndex(event => event.id === cursor) + 1 : 0
+    const page = all.slice(start, start + limit)
+    return structuredClone({ events: page, next_cursor: start + limit < all.length ? page[page.length - 1].id : '' })
+  }
+  async claudeCodeIntegration(): Promise<ClaudeCodeIntegration> {
+    return { status: { installed: this.claudeHooksInstalled, outdated: false, events: this.claudeHooksInstalled ? [...demoHookEvents] : [] }, settings_path: '~/.claude/settings.json', hook_url: demoHookURL, stats: { received: 148, dropped: 0, last_event_at: iso(1) } }
+  }
+  async installClaudeCodeHooks(dryRun: boolean): Promise<ClaudeCodeChange> { return this.changeClaudeHooks(true, dryRun) }
+  async uninstallClaudeCodeHooks(dryRun: boolean): Promise<ClaudeCodeChange> { return this.changeClaudeHooks(false, dryRun) }
+  private changeClaudeHooks(install: boolean, dryRun: boolean): ClaudeCodeChange {
+    const before = demoSettingsAfter(!install)
+    const after = demoSettingsAfter(install)
+    if (dryRun) return { before, after }
+    // Demo yalnız bellekteki durumu değiştirir; hiçbir dosyaya yazılmaz.
+    this.claudeHooksInstalled = install
+    return { backup: before === after ? '' : '~/.claude/settings.json.agentshell-backup-demo' }
+  }
 	async getSettings(): Promise<WorkspaceSettings> { return { http_history_limit: httpHistoryLimit } }
 	async updateSettings(input: Partial<WorkspaceSettings>): Promise<WorkspaceSettings> {
 		if (input.http_history_limit !== undefined) {

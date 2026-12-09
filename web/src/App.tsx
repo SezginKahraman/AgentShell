@@ -5,8 +5,9 @@ import {
   Minus, Network, Play, Plus, RefreshCw, RotateCcw, Search, Server, Settings, Sparkles, Square,
   Power, Star, Terminal, Unplug, X, Zap, FolderOpen, BookmarkPlus, ScrollText,
   Layers3, Check, Tag, Save, ArrowLeft, ArrowRight, Globe2, Trash2, ChevronDown, ChevronUp, Sun, TestTube2,
-  PanelLeftClose, PanelLeftOpen, RefreshCcwDot,
+  PanelLeftClose, PanelLeftOpen, RefreshCcwDot, Bot,
 } from 'lucide-react'
+import { activeAgentCount, AgentDetail, AgentHeading, AgentsPage, ClaudeCodeSettings, demoScreenshotHref } from './agents'
 import { BrandMark } from './BrandMark'
 import { resolveApi } from './api'
 import type { AgentShellApi } from './api/client'
@@ -24,7 +25,7 @@ import { ModalClose } from './modalClose'
 import { ComposeImportDialog, ConvertDockerButton, DockerBanner, DockerContainerRows, DockerHealthBadge, DockerContainersSection, DockerNote, dockerDisplayState, dockerOverviewRows } from './dockerLauncher'
 import { HTTPCollectionsPage, methodTone, StackHTTPPanel } from './httpCollections'
 import { collectTags, hasAllTags, TagFilter, toggleTag } from './tags'
-import type { CheckAssertion, CheckDefinition, CheckInput, Collection, CollectionInput, CommandParameter, EnvironmentLibrary, ExpectedPort, HTTPCollection, HTTPRequest, Listener, NeededStack, PortVerification, Project, ProjectInput, PromoteRunInput, PromoteRunResult, DockerStatus, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, StackMember, StackPrerequisite } from './types'
+import type { AgentEvent, AgentSession, CheckAssertion, CheckDefinition, CheckInput, Collection, CollectionInput, CommandParameter, EnvironmentLibrary, ExpectedPort, HTTPCollection, HTTPRequest, Listener, NeededStack, PortVerification, Project, ProjectInput, PromoteRunInput, PromoteRunResult, DockerStatus, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, StackMember, StackPrerequisite } from './types'
 import { type AppPage, buildPath, parseLocation, projectForSlug, projectSlug, scopeSnapshot } from './workspace'
 import { WorkspaceCreateDialog, WorkspaceManageDialog, WorkspacePicker } from './workspacePicker'
 import { button, buttonCopied, buttonDanger, buttonDangerSubtle, buttonPrimary, buttonSmall, cn, iconButton, iconButtonGhost } from './ui'
@@ -322,9 +323,9 @@ function writeSidebarPinned(pinned: boolean) {
   try { localStorage.setItem(SIDEBAR_PIN_KEY, String(pinned)) } catch { /* ignore quota / private mode */ }
 }
 
-function Sidebar({ page, setPage, open, close, runtime, mode, pinned, onTogglePin, data, workspaceID, onWorkspace, onNewWorkspace, onManageWorkspaces }: { page: Page; setPage: (p: Page) => void; open: boolean; close: () => void; runtime?: RuntimeInfo; mode: AgentShellApi['mode']; pinned: boolean; onTogglePin: () => void; data: Snapshot; workspaceID: string | null; onWorkspace: (id: string | null) => void; onNewWorkspace: () => void; onManageWorkspaces: () => void }) {
+function Sidebar({ page, setPage, open, close, runtime, mode, pinned, onTogglePin, data, agentCount, workspaceID, onWorkspace, onNewWorkspace, onManageWorkspaces }: { agentCount: number; page: Page; setPage: (p: Page) => void; open: boolean; close: () => void; runtime?: RuntimeInfo; mode: AgentShellApi['mode']; pinned: boolean; onTogglePin: () => void; data: Snapshot; workspaceID: string | null; onWorkspace: (id: string | null) => void; onNewWorkspace: () => void; onManageWorkspaces: () => void }) {
   const groups: { label: string; links: [Page, string, React.ReactNode][] }[] = [
-    { label: 'Overview', links: [['dashboard', 'Dashboard', <LayoutDashboard />], ['http', 'HTTP', <Globe2 />], ['runs', 'Active Runs', <Activity />], ['ports', 'Ports', <Network />], ['logs', 'Logs', <ScrollText />], ['history', 'History', <History />]] },
+    { label: 'Overview', links: [['dashboard', 'Dashboard', <LayoutDashboard />], ['agents', 'Agents', <Bot />], ['http', 'HTTP', <Globe2 />], ['runs', 'Active Runs', <Activity />], ['ports', 'Ports', <Network />], ['logs', 'Logs', <ScrollText />], ['history', 'History', <History />]] },
     { label: 'Library', links: [['services', 'Services', <Server />], ['tasks', 'Tasks', <ListChecks />], ['tests', 'Tests', <TestTube2 />], ['stacks', 'Stacks', <Boxes />]] },
   ]
   const [hovered, setHovered] = useState(false)
@@ -380,7 +381,7 @@ function Sidebar({ page, setPage, open, close, runtime, mode, pinned, onTogglePi
       <nav className="min-h-0 flex-1 overflow-y-auto" aria-label="Main navigation">
         {groups.map(group => <div className={cn('nav-group mb-[22px] min-[881px]:group-data-[collapsed=true]/side:mb-2.5')} key={group.label}>
           <div className={navLabel}>{group.label}</div>
-          {group.links.map(([id, label, icon]) => <button key={id} type="button" aria-label={label} title={label} aria-current={page === id ? 'page' : undefined} className={cn(navButton, 'min-[881px]:group-data-[collapsed=true]/side:justify-center min-[881px]:group-data-[collapsed=true]/side:px-0', page === id && 'bg-nav text-green-strong')} onClick={() => { setPage(id); close() }}>{icon}<span className={cn('min-w-0 truncate', railHidden)}>{label}</span>{page === id && <i className={cn('absolute top-[9px] -left-3 bottom-[9px] w-[3px] rounded-sm bg-green', railHidden)} />}</button>)}
+          {group.links.map(([id, label, icon]) => <button key={id} type="button" aria-label={label} title={label} aria-current={page === id ? 'page' : undefined} className={cn(navButton, 'min-[881px]:group-data-[collapsed=true]/side:justify-center min-[881px]:group-data-[collapsed=true]/side:px-0', page === id && 'bg-nav text-green-strong')} onClick={() => { setPage(id); close() }}>{icon}<span className={cn('min-w-0 truncate', railHidden)}>{label}</span>{id === 'agents' && agentCount > 0 && <em data-testid="agents-count" className={cn('ml-auto rounded-full border border-line px-1.5 text-[11px] leading-[18px] text-muted not-italic', railHidden)}>{agentCount}</em>}{page === id && <i className={cn('absolute top-[9px] -left-3 bottom-[9px] w-[3px] rounded-sm bg-green', railHidden)} />}</button>)}
         </div>)}
         <div className="nav-group mb-[22px] min-[881px]:group-data-[collapsed=true]/side:mb-2.5"><div className={navLabel}>Resources</div><button type="button" disabled title="Databases" className={cn(navButton, 'min-[881px]:group-data-[collapsed=true]/side:justify-center min-[881px]:group-data-[collapsed=true]/side:px-0')}><Database /><span className={cn('min-w-0 truncate', railHidden)}>Databases</span><em className={cn('ml-auto rounded-[5px] bg-inset px-1.5 py-1 text-[12px] text-muted not-italic uppercase', railHidden)}>Soon</em></button><button type="button" disabled title="Containers" className={cn(navButton, 'min-[881px]:group-data-[collapsed=true]/side:justify-center min-[881px]:group-data-[collapsed=true]/side:px-0')}><Archive /><span className={cn('min-w-0 truncate', railHidden)}>Containers</span><em className={cn('ml-auto rounded-[5px] bg-inset px-1.5 py-1 text-[12px] text-muted not-italic uppercase', railHidden)}>Soon</em></button></div>
       </nav>
@@ -1421,6 +1422,19 @@ function Definition({ rows, className }: { rows: DefinitionRow[]; className?: st
 }
 function Metric({ label, value, percent }: { label: string; value: string; percent: number }) { return <div className="mb-[13px] grid grid-cols-[55px_60px_1fr] items-center gap-2.5 text-[12px]"><span className="text-muted">{label}</span><strong className="font-normal">{value}</strong><i className="h-[7px] overflow-hidden rounded-[3px] bg-inset"><b className="block h-full bg-muted" style={{ width: `${Math.min(100, percent)}%` }} /></i></div> }
 
+function AgentDrawer({ agent, api, close }: { agent: AgentSession; api: AgentShellApi; close: () => void }) {
+  const [events, setEvents] = useState<AgentEvent[]>([])
+  const [next, setNext] = useState('')
+  // Konuşmada yeni olay gelince (last_event_at değişir) ilk sayfa yeniden okunur.
+  useEffect(() => {
+    let cancelled = false
+    api.agentEvents(agent.id).then(page => { if (!cancelled) { setEvents(page.events); setNext(page.next_cursor) } }).catch(() => undefined)
+    return () => { cancelled = true }
+  }, [api, agent.id, agent.last_event_at])
+  const more = () => api.agentEvents(agent.id, next).then(page => { setEvents(current => [...current, ...page.events]); setNext(page.next_cursor) }).catch(() => undefined)
+  return <><button className={drawerScrim} aria-label="Close conversation details" onClick={close} /><aside className={drawerShell} data-testid="agent-detail-drawer" aria-label="Conversation details"><header className={drawerHead}><AgentHeading agent={agent} /><IconButton label="Close conversation details" onClick={close}><X /></IconButton></header><div className={drawerBody}><AgentDetail agent={agent} events={events} hasMore={!!next} onMore={() => void more()} screenshotHref={api.mode === 'demo' ? demoScreenshotHref : undefined} /></div></aside></>
+}
+
 function SettingsPage({ runtime, mode, api, onShutdown }: { runtime?: RuntimeInfo; mode: AgentShellApi['mode']; api: AgentShellApi; onShutdown: () => void }) {
   return <div className="grid grid-cols-[minmax(360px,1.15fr)_minmax(300px,0.85fr)] items-start gap-4 max-[880px]:grid-cols-1">
     <Panel title="Runtime">
@@ -1434,6 +1448,7 @@ function SettingsPage({ runtime, mode, api, onShutdown }: { runtime?: RuntimeInf
     </Panel>
     <EnvironmentsPanel api={api} />
     <Panel title="HTTP requests"><HTTPHistorySetting api={api} /></Panel>
+    <Panel title="Claude Code"><ClaudeCodeSettings api={api} /></Panel>
   </div>
 }
 
@@ -1480,6 +1495,9 @@ export default function App() {
   // Dar ekranda sabitlenmiş kenar çubuğu içeriğe yer bırakmak için ray olarak durur; kayıtlı tercih değişmez.
   const sidebarOpen = sidebarPinned && !narrow
   const [selected, setSelected] = useState<Run | null>(null)
+  const [agents, setAgents] = useState<AgentSession[]>([])
+  const [selectedAgentID, setSelectedAgentID] = useState('')
+  const workspaceIDRef = useRef<string | null>(null)
 	const [selectedCommandID, setSelectedCommandID] = useState('')
 	const [selectedStackID, setSelectedStackID] = useState('')
 	const [selectedCheckID, setSelectedCheckID] = useState('')
@@ -1605,10 +1623,14 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
   const reload = useCallback(async () => { if (!api) return; try { const [snapshot, runtimeInfo, docker] = await Promise.all([api.getSnapshot(), api.getRuntime(), api.getDockerStatus().catch(() => undefined)]); setData(snapshot); setRuntime(runtimeInfo); setDockerStatus(docker); setLoaded(true); setError(undefined) } catch (e) { if (!shutdownRequested) setError(e instanceof Error ? e.message : 'Unable to load data') } }, [api, shutdownRequested])
+  // Ajan listesi anlık görüntüden ayrı yüklenir: hook olayları sık gelir ve yalnız bu liste yenilenmelidir.
+  const reloadAgents = useCallback(async () => { if (!api) return; try { setAgents(await api.listAgents(true, workspaceIDRef.current ?? undefined)) } catch { /* ajan listesi alınamazsa eskisi kalır */ } }, [api])
   useEffect(() => { if (!api || runtime?.status === 'stopped') return; reload(); return api.subscribe(event => {
+    if (event === 'agent' || event === 'reconnect') void reloadAgents()
+    if (event === 'agent') return
     if (Date.now() < quietCatalogUntil.current && event !== 'run' && event !== 'runtime') return
     reload()
-  }) }, [api, reload, runtime?.status])
+  }) }, [api, reload, reloadAgents, runtime?.status])
   useEffect(() => {
     if (!api || !shutdownRequested || runtime?.status === 'stopped') return
     const poll = window.setInterval(() => api.getRuntime().then(value => { shutdownPollFailures.current = 0; setRuntime(value) }).catch(() => { shutdownPollFailures.current += 1; if (shutdownPollFailures.current >= 3) setRuntime(current => current ? { ...current, status: 'stopped', mcp: { count: 0, clients: [] } } : current) }), 300)
@@ -1771,6 +1793,9 @@ export default function App() {
 	}
   const workspace = projectForSlug(data.projects, workspaceSlug)
   const workspaceID = workspace?.id ?? null
+  workspaceIDRef.current = workspaceID
+  useEffect(() => { void reloadAgents() }, [workspaceID, reloadAgents])
+  const selectedAgent = agents.find(agent => agent.id === selectedAgentID)
   const view = scopeSnapshot(data, workspaceID)
   const savePromotion = async (input: PromoteRunInput) => {
     if (!api || !promoteRun) return
@@ -1835,6 +1860,7 @@ export default function App() {
   const select = (run: Run, selectedTab: DetailTab = 'Overview') => { setSelected(run); setTab(selectedTab) }
   const titles: Record<Page, [string, string]> = {
     dashboard: ['Dashboard', workspace ? `${workspace.name} workspace` : 'Overview of your local environment'],
+    agents: ['Agents', workspace ? `${workspace.name} workspace` : 'Coding-agent conversations and what they are doing'],
     runs: ['Active Runs', workspace ? `${workspace.name} workspace` : 'Processes managed by AgentShell'],
     ports: ['Listening Ports', workspace ? `${workspace.name} workspace` : 'Services available on localhost'],
     logs: ['Live Logs', workspace ? `${workspace.name} workspace` : 'Follow shell output from services with open ports'],
@@ -1865,7 +1891,7 @@ export default function App() {
   })
 
   return <div className={cn('app-shell group/shell min-h-screen', `runtime-${runtime?.status ?? 'loading'}`, sidebarOpen ? 'sidebar-pinned' : 'sidebar-collapsed')} data-testid="app-shell">
-    <Sidebar page={page} setPage={setPage} open={sidebar} close={() => setSidebar(false)} runtime={runtime} mode={api?.mode ?? 'live'} pinned={sidebarOpen} onTogglePin={toggleSidebarPin} data={data} workspaceID={workspaceID} onWorkspace={id => setWorkspace(id)} onNewWorkspace={() => setWorkspaceCreateOpen(true)} onManageWorkspaces={() => setWorkspaceManageOpen(true)} />
+    <Sidebar agentCount={activeAgentCount(agents)} page={page} setPage={setPage} open={sidebar} close={() => setSidebar(false)} runtime={runtime} mode={api?.mode ?? 'live'} pinned={sidebarOpen} onTogglePin={toggleSidebarPin} data={data} workspaceID={workspaceID} onWorkspace={id => setWorkspace(id)} onNewWorkspace={() => setWorkspaceCreateOpen(true)} onManageWorkspaces={() => setWorkspaceManageOpen(true)} />
     <main className="main ml-0 min-h-screen min-[881px]:group-[.sidebar-pinned]/shell:ml-60 min-[881px]:group-[.sidebar-collapsed]/shell:ml-16">
       <header className="flex items-center justify-between px-[26px] pt-[18px] pb-[15px] max-[620px]:px-3.5 max-[620px]:pt-3.5 max-[620px]:pb-3"><div className="flex items-center gap-2.5"><IconButton className="!hidden max-[880px]:!inline-flex" label="Open navigation" onClick={() => setSidebar(true)}><Menu /></IconButton><div><h1 className="m-0 text-[21px] leading-[1.2] max-[620px]:text-[17px]">{titles[page][0]}</h1><p className="mt-1.5 mb-0 text-[12px] text-muted max-[620px]:hidden">{titles[page][1]}</p></div></div><div className="flex items-center gap-[9px]"><label className="flex items-center rounded-md border border-line bg-subtle px-2.5 max-[880px]:hidden"><Search className="size-4 text-faint" /><input className="ml-[7px] h-8 w-[140px] border-0 bg-transparent text-strong outline-none" aria-label="Search" placeholder="Search…" value={query} onChange={e => setQuery(e.target.value)} /></label><button className={cn(button, 'border-green bg-green text-on-accent hover:border-green-strong hover:bg-green-strong hover:text-on-accent max-[620px]:!w-9 max-[620px]:!px-0 max-[620px]:!text-[0px]')} data-testid="all-runs" aria-label="View all active runs" onClick={() => setPage('runs')}><Activity /> All Runs</button><IconButton testId="theme-toggle" label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`} pressed={theme === 'dark'} onClick={() => setTheme(current => current === 'light' ? 'dark' : 'light')}>{theme === 'light' ? <Sun /> : <Moon />}</IconButton><IconButton className="max-[620px]:!hidden" label="Open settings" onClick={() => setPage('settings')}><Settings /></IconButton></div></header>
       <DiskBanner disk={runtime?.disk} />
@@ -1876,6 +1902,7 @@ export default function App() {
       <div className="@container px-[26px] pb-[30px] max-[620px]:px-3.5 max-[620px]:pb-5">
 		{!loaded && !error ? <PageLoading /> : <>
 		{page === 'dashboard' && <Dashboard data={view} select={select} runAction={runAction} runAgain={runAgain} busy={busy} navigate={setPage} promote={setPromoteRun} accepting={accepting} commandAction={commandAction} recreateCommand={recreateCommand} stackAction={stackAction} openCommand={command => openCommand(command.id)} openStack={stack => setSelectedStackID(stack.id)} workspaceName={workspace?.name} />}
+        {page === 'agents' && <AgentsPage agents={agents} onOpen={agent => setSelectedAgentID(agent.id)} />}
         {page === 'runs' && <Panel title={`${filter(view.runs).filter(r => running(r.status)).length} active runs`}><div>{filter(view.runs).filter(r => running(r.status)).map(r => <RunCard key={r.id} run={r} select={tab => select(r, tab)} act={a => runAction(r, a)} busy={busy === r.id} accepting={accepting} />)}</div></Panel>}
         {page === 'ports' && <Panel title={`${view.ports.length} listening ports`}><PortsTable ports={view.ports} full /></Panel>}
         {page === 'logs' && api && <LogsPage data={view} api={api} workspaceLocked={!!workspaceID} />}
@@ -1889,6 +1916,7 @@ export default function App() {
 		</>}
       </div>
     </main>
+    {selectedAgent && api && <AgentDrawer agent={selectedAgent} api={api} close={() => setSelectedAgentID('')} />}
     {selected && api && <DetailDrawer run={selected} tab={tab} setTab={setTab} close={() => { setSelected(null); setCheckReturnID('') }} back={checkBack} checks={data.checks.filter(check => check.owner_type === 'run' && check.owner_id === selected.id)} commands={data.commands} api={api} action={a => runAction(selected, a)} runCheck={checkAction} busy={busy === selected.id} globalBusy={busy} accepting={accepting} refresh={reload} />}
 	{selectedCheck && api && <TestDrawer check={selectedCheck} ownerLabel={checkOwnerLabel(selectedCheck, checkCatalog)} commands={data.commands} httpRequests={flattenHTTPRequests(data.http_collections)} api={api} close={() => setSelectedCheckID('')} openOwner={() => openCheckOwner(selectedCheck)} runCheck={checkAction} busy={busy} accepting={accepting} refresh={reload} initialView={testView} />}
 	{selectedCommand && api && <CommandDrawer command={selectedCommand} project={data.projects.find(project => project.id === selectedCommand.project_id)} projects={data.projects} workspaceID={workspaceID} collection={data.collections.find(collection => collection.id === selectedCommand.collection_id)} checks={data.checks.filter(check => check.owner_type === 'command' && check.owner_id === selectedCommand.id)} commands={data.commands} api={api} close={() => { closeCommand(); setCheckReturnID('') }} back={commandParentStack ? { label: commandParentStack.name, action: backToParentStack } : checkBack} action={action => commandAction(selectedCommand, action)} recreate={() => recreateCommand(selectedCommand)} runCheck={checkAction} remove={() => setDeleteTarget({ type: 'command', item: selectedCommand })} save={input => saveCommand(selectedCommand, input)} busy={busy === selectedCommand.id} globalBusy={busy} accepting={accepting} refresh={reload} />}

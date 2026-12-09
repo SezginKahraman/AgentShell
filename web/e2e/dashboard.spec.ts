@@ -683,7 +683,7 @@ test('HTTP collections send interpolated requests', async ({ page }) => {
   await page.goto('/')
   const nav = page.getByRole('navigation', { name: 'Main navigation' })
   const overview = nav.locator('.nav-group').filter({ hasText: 'Overview' })
-  await expect(overview.locator('button span')).toHaveText(['Dashboard', 'HTTP', 'Active Runs', 'Ports', 'Logs', 'History'])
+  await expect(overview.locator('button span')).toHaveText(['Dashboard', 'Agents', 'HTTP', 'Active Runs', 'Ports', 'Logs', 'History'])
   await expect(nav.locator('.nav-group').filter({ hasText: 'Library' }).getByRole('button', { name: 'HTTP', exact: true })).toHaveCount(0)
   await nav.getByRole('button', { name: 'HTTP', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'HTTP collections' })).toBeVisible()

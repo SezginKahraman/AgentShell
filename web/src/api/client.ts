@@ -1,4 +1,4 @@
-import type { CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, CommandSource, ComposeInspectInput, ComposeProject, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPFolder, HTTPCompareResult, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, LogResponse, NeededStack, Project, ProjectInput, PromoteRunInput, PromoteRunResult, Run, RuntimeInfo, SavedCommand, ShutdownResult, Snapshot, Stack, StackInput, Summary, Listener, WorkspaceSettings } from '../types'
+import type { AgentEventPage, AgentSession, CheckDefinition, ClaudeCodeChange, ClaudeCodeIntegration, CheckInput, Collection, CollectionInput, CommandInput, CommandSource, ComposeInspectInput, ComposeProject, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPFolder, HTTPCompareResult, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, LogResponse, NeededStack, Project, ProjectInput, PromoteRunInput, PromoteRunResult, Run, RuntimeInfo, SavedCommand, ShutdownResult, Snapshot, Stack, StackInput, Summary, Listener, WorkspaceSettings } from '../types'
 import type { PostmanCollectionDocument } from '../httpCollectionTransfer'
 import type { PostmanEnvironmentDocument } from '../environmentTransfer'
 
@@ -58,6 +58,11 @@ export interface AgentShellApi {
   importHTTPRequest(collectionID: string, curl: string): Promise<HTTPRequest>
   exportHTTPCollection(id: string): Promise<PostmanCollectionDocument>
   importHTTPCollection(document: unknown, projectID?: string): Promise<HTTPCollection & { warnings?: string[] }>
+  listAgents(includeEnded: boolean, projectID?: string): Promise<AgentSession[]>
+  agentEvents(id: string, cursor?: string, limit?: number): Promise<AgentEventPage>
+  claudeCodeIntegration(): Promise<ClaudeCodeIntegration>
+  installClaudeCodeHooks(dryRun: boolean): Promise<ClaudeCodeChange>
+  uninstallClaudeCodeHooks(dryRun: boolean): Promise<ClaudeCodeChange>
   subscribe(onChange: (event?: string) => void): () => void
 }
 
@@ -165,12 +170,31 @@ export class HttpApi implements AgentShellApi {
 		const query = params.toString()
 		return request<HTTPCollection & { warnings?: string[] }>(`/api/http-collections/import${query ? `?${query}` : ''}`, { method: 'POST', body: JSON.stringify(document) })
 	}
+  async listAgents(includeEnded: boolean, projectID?: string) {
+    const params = new URLSearchParams()
+    if (includeEnded) params.set('include_ended', 'true')
+    if (projectID) params.set('project_id', projectID)
+    const query = params.toString()
+    return array((await request<{ agents?: AgentSession[] } | null>(`/api/agents${query ? `?${query}` : ''}`))?.agents)
+  }
+  async agentEvents(id: string, cursor?: string, limit?: number) {
+    const params = new URLSearchParams()
+    if (cursor) params.set('cursor', cursor)
+    if (limit) params.set('limit', String(limit))
+    const query = params.toString()
+    const page = await request<Partial<AgentEventPage> | null>(`/api/agents/${encodeURIComponent(id)}/events${query ? `?${query}` : ''}`)
+    return { events: page?.events ?? [], next_cursor: page?.next_cursor ?? '' }
+  }
+  claudeCodeIntegration() { return request<ClaudeCodeIntegration>('/api/integrations/claude-code') }
+  installClaudeCodeHooks(dryRun: boolean) { return request<ClaudeCodeChange>('/api/integrations/claude-code/install', { method: 'POST', body: JSON.stringify({ dry_run: dryRun }) }) }
+  uninstallClaudeCodeHooks(dryRun: boolean) { return request<ClaudeCodeChange>('/api/integrations/claude-code/uninstall', { method: 'POST', body: JSON.stringify({ dry_run: dryRun }) }) }
   subscribe(onChange: (event?: string) => void) {
     const source = new EventSource('/api/events')
     const handler = (event: Event) => onChange(event.type)
     source.addEventListener('run', handler)
     source.addEventListener('catalog', handler)
     source.addEventListener('runtime', handler)
+    source.addEventListener('agent', handler)
     source.onmessage = handler
     // Sunucu yeniden başlayınca EventSource kendiliğinden yeniden bağlanır; aradaki olaylar kaçtığı için yeniden yükle.
     let opened = false

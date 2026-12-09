@@ -240,6 +240,18 @@ func registerRuntimeTools(server *mcp.Server, client *daemonClient) {
 			return client.do(ctx, http.MethodGet, "/api/runs", query, nil)
 		})
 
+	addTool(server, "list_agents", "List agents", toolIntent+"List the coding-agent conversations AgentShell has seen (Claude Code), newest activity first: who works on what now. Each entry has the conversation title, short id, effective_state (working, needs_approval, your_turn, stale, dormant, ended), branch and repos, work_item (Jira key) and last_event_at. Ended conversations are hidden unless include_ended is true.", readOnly("List agents"), ListAgentsInput.validate,
+		func(ctx context.Context, input ListAgentsInput) (map[string]any, error) {
+			query := make(url.Values)
+			if input.IncludeEnded {
+				query.Set("include_ended", "true")
+			}
+			if input.Limit != nil {
+				query.Set("limit", strconv.Itoa(*input.Limit))
+			}
+			return client.do(ctx, http.MethodGet, "/api/agents", query, nil)
+		})
+
 	addTool(server, "inspect_run", "Inspect run", toolIntent+"Inspect one Run including processes, ports, timings, exit state, and resource usage. Runs of docker launchers have no processes; they return containers with their state and health, and docker_note.", readOnly("Inspect run"), RunIDInput.validate,
 		func(ctx context.Context, input RunIDInput) (map[string]any, error) {
 			return client.do(ctx, http.MethodGet, runPath(input.RunID), nil, nil)

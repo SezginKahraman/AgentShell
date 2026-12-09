@@ -125,6 +125,13 @@ func (in ListRunsInput) validate() error {
 	return bounded("limit", in.Limit, 1, 500)
 }
 
+type ListAgentsInput struct {
+	IncludeEnded bool `json:"include_ended,omitempty" jsonschema:"Also list conversations that have ended; by default only active ones are returned"`
+	Limit        *int `json:"limit,omitempty" jsonschema:"Maximum number of agents to return, from 1 through 500"`
+}
+
+func (in ListAgentsInput) validate() error { return bounded("limit", in.Limit, 1, 500) }
+
 type RunIDInput struct {
 	RunID string `json:"run_id" jsonschema:"AgentShell run identifier"`
 }

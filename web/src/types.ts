@@ -297,3 +297,56 @@ export interface Snapshot {
 	http_collections?: HTTPCollection[]
 	http_folders?: HTTPFolder[]
 }
+
+// Ajan oturumları: Claude Code hook'larından toplanan konuşmalar (bkz. /api/agents).
+export type AgentState = 'working' | 'needs_approval' | 'your_turn' | 'ended' | 'stale' | 'dormant'
+export interface AgentRepo { repo_root: string; branch?: string; worktree: boolean; last_seen_at: string }
+export interface AgentSubagent { agent_id: string; agent_type?: string; started_at: string; stopped_at?: string; tool_count: number }
+export interface AgentSession {
+  id: string
+  client: string
+  title: string
+  title_source?: string
+  cwd?: string
+  repo_root?: string
+  branch?: string
+  worktree: boolean
+  model?: string
+  state: AgentState
+  state_since: string
+  started_at: string
+  last_event_at: string
+  ended_at?: string
+  end_reason?: string
+  work_item?: string
+  repos?: AgentRepo[]
+  subagents?: AgentSubagent[]
+  // Sunucunun sessizliğe göre düzelttiği durum ve kimlikten türetilen palet dizini (0..7).
+  effective_state: AgentState
+  color: number
+}
+export type AgentEventKind = 'activity' | 'env_up' | 'test_run' | 'browser_test' | 'commit' | 'push' | 'mr' | 'pipeline' | 'tag' | 'deploy' | 'jira_transition'
+export interface AgentEvent {
+  id: string
+  session_id: string
+  agent_id?: string
+  at: string
+  hook_event?: string
+  tool_name?: string
+  mcp_server?: string
+  ok: boolean
+  duration_ms?: number
+  kind: AgentEventKind
+  summary?: string
+  refs?: Record<string, unknown>
+  work_item?: string
+}
+export interface AgentEventPage { events: AgentEvent[]; next_cursor: string }
+export interface ClaudeCodeIntegration {
+  status: { installed: boolean; outdated: boolean; events: string[] }
+  settings_path: string
+  hook_url: string
+  stats: { received: number; dropped: number; last_event_at?: string }
+}
+// Kurulum ve kaldırma: dry_run true iken before/after, false iken backup dolu gelir.
+export interface ClaudeCodeChange { before?: string; after?: string; backup?: string }

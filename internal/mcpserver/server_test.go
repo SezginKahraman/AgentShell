@@ -79,10 +79,10 @@ func TestMCPServerPublishesAllToolsAndForwardsRun(t *testing.T) {
 			t.Errorf("tool %s should tell agents to add a named body template instead of save_http_request a duplicate", tool.Name)
 		}
 	}
-	if len(names) != 59 {
+	if len(names) != 60 {
 		t.Fatalf("published %d tools: %v", len(names), names)
 	}
-	for _, name := range []string{"get_runtime", "list_ports", "shutdown_runtime", "run", "list_runs", "inspect_run", "get_logs", "stop_run", "restart_run", "get_workspace_context", "inspect_project", "list_projects", "save_project", "update_project", "delete_project", "list_collections", "save_collection", "update_collection", "delete_collection", "promote_run", "apply_catalog", "save_command", "start_command", "save_stack", "restart_stack", "list_environments", "update_environments", "list_checks", "save_check", "update_check", "delete_check", "run_check", "run_checks", "list_http_collections", "save_http_collection", "update_http_collection", "delete_http_collection", "save_http_request", "update_http_request", "delete_http_request", "run_http_request", "compare_http_request", "import_http_request", "import_http_collection", "import_postman_environment", "inspect_compose", "convert_command_to_docker", "recreate_command", "list_http_history"} {
+	for _, name := range []string{"get_runtime", "list_ports", "shutdown_runtime", "run", "list_runs", "inspect_run", "get_logs", "stop_run", "restart_run", "get_workspace_context", "inspect_project", "list_projects", "save_project", "update_project", "delete_project", "list_collections", "save_collection", "update_collection", "delete_collection", "promote_run", "apply_catalog", "save_command", "start_command", "save_stack", "restart_stack", "list_environments", "update_environments", "list_checks", "save_check", "update_check", "delete_check", "run_check", "run_checks", "list_http_collections", "save_http_collection", "update_http_collection", "delete_http_collection", "save_http_request", "update_http_request", "delete_http_request", "run_http_request", "compare_http_request", "import_http_request", "import_http_collection", "import_postman_environment", "inspect_compose", "convert_command_to_docker", "recreate_command", "list_http_history", "list_agents"} {
 		if !names[name] {
 			t.Errorf("missing tool %q", name)
 		}
@@ -423,5 +423,54 @@ func TestMCPEnvironmentToolsKeepQueryOutOfPath(t *testing.T) {
 	}
 	if strings.Contains(joined, "%3F") {
 		t.Fatalf("query escaped into path: %s", joined)
+	}
+}
+
+func TestListAgentsTool(t *testing.T) {
+	var gotPath, gotQuery string
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath, gotQuery = r.URL.Path, r.URL.RawQuery
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"agents":[{"id":"s1","title":"HOT-1 yatak tipi","state":"working","effective_state":"working","branch":"feature/HOT-1","work_item":"HOT-1"}]}`)
+	}))
+	t.Cleanup(daemon.Close)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	server, err := NewServer(Config{BaseURL: daemon.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	go func() { _ = server.Run(ctx, serverTransport) }()
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "test"}, nil).Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+
+	result := callTool(t, session, "list_agents", map[string]any{"include_ended": true, "limit": 20})
+	if result.IsError {
+		t.Fatalf("list_agents failed: %#v", result.Content)
+	}
+	if gotPath != "/api/agents" || gotQuery != "include_ended=true&limit=20" {
+		t.Fatalf("daemon request = %s ?%s", gotPath, gotQuery)
+	}
+	structured, _ := json.Marshal(result.StructuredContent)
+	if !strings.Contains(string(structured), "HOT-1 yatak tipi") {
+		t.Fatalf("sonuç aynen geçirilmedi: %s", structured)
+	}
+
+	// Parametresiz çağrı sorgu eklemez; sınır dışı limit daemon'a gitmeden reddedilir.
+	callTool(t, session, "list_agents", map[string]any{})
+	if gotQuery != "" {
+		t.Errorf("parametresiz çağrı sorgu gönderdi: %q", gotQuery)
+	}
+	gotPath = ""
+	if bad := callTool(t, session, "list_agents", map[string]any{"limit": 0}); !bad.IsError || gotPath != "" {
+		t.Errorf("limit 0 reddedilmeli (isError=%v, path=%q)", bad.IsError, gotPath)
+	}
+	desc := toolDescriptions(t, session)["list_agents"]
+	if !strings.Contains(desc, "who works on what") || !strings.Contains(desc, "state") {
+		t.Errorf("description = %q", desc)
 	}
 }
