@@ -87,7 +87,7 @@ func (s *Store) AgentSession(ctx context.Context, id string) (domain.AgentSessio
 }
 
 func (s *Store) agentSessionRepos(ctx context.Context, sessionID string) ([]domain.AgentSessionRepo, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT repo_root,branch,worktree,last_seen_at FROM agent_session_repos WHERE session_id=? ORDER BY last_seen_at DESC, repo_root`, sessionID)
+	rows, err := s.db.QueryContext(ctx, `SELECT repo_root,branch,worktree,last_seen_at,wrote_at FROM agent_session_repos WHERE session_id=? ORDER BY last_seen_at DESC, repo_root`, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -97,10 +97,11 @@ func (s *Store) agentSessionRepos(ctx context.Context, sessionID string) ([]doma
 		var r domain.AgentSessionRepo
 		var worktree int
 		var seen string
-		if err = rows.Scan(&r.RepoRoot, &r.Branch, &worktree, &seen); err != nil {
+		var wrote sql.NullString
+		if err = rows.Scan(&r.RepoRoot, &r.Branch, &worktree, &seen, &wrote); err != nil {
 			return nil, err
 		}
-		r.Worktree, r.LastSeenAt = worktree != 0, parseTime(seen)
+		r.Worktree, r.LastSeenAt, r.WroteAt = worktree != 0, parseTime(seen), parseTimePtr(wrote)
 		out = append(out, r)
 	}
 	return out, rows.Err()
@@ -165,10 +166,27 @@ func (s *Store) AgentSessions(ctx context.Context, f AgentSessionFilter) ([]doma
 
 // UpsertAgentSessionRepo oturumun dokunduğu repoyu (session_id, repo_root) anahtarıyla yazar.
 func (s *Store) UpsertAgentSessionRepo(ctx context.Context, sessionID string, r domain.AgentSessionRepo) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO agent_session_repos(session_id,repo_root,branch,worktree,last_seen_at) VALUES(?,?,?,?,?)
-ON CONFLICT(session_id,repo_root) DO UPDATE SET branch=excluded.branch,worktree=excluded.worktree,last_seen_at=excluded.last_seen_at`,
-		sessionID, r.RepoRoot, r.Branch, boolInt(r.Worktree), agentTS(r.LastSeenAt))
+	// wrote_at yalnız verildiğinde ilerler: sonraki bir okuma yazma zamanını silmez.
+	_, err := s.db.ExecContext(ctx, `INSERT INTO agent_session_repos(session_id,repo_root,branch,worktree,last_seen_at,wrote_at) VALUES(?,?,?,?,?,?)
+ON CONFLICT(session_id,repo_root) DO UPDATE SET branch=excluded.branch,worktree=excluded.worktree,last_seen_at=excluded.last_seen_at,
+wrote_at=COALESCE(excluded.wrote_at, agent_session_repos.wrote_at)`,
+		sessionID, r.RepoRoot, r.Branch, boolInt(r.Worktree), agentTS(r.LastSeenAt), agentTSP(r.WroteAt))
 	return err
+}
+
+// SetAgentSessionWorkItem oturumun work_item sütununu yazar (bağ çözücü açık bağı buraya yansıtır); oturum yoksa ErrNotFound.
+func (s *Store) SetAgentSessionWorkItem(ctx context.Context, sessionID, key string) error {
+	return affected(s.db.ExecContext(ctx, `UPDATE agent_sessions SET work_item=? WHERE id=?`, key, sessionID))
+}
+
+// ReattributeEmptyAgentEvents oturumun iş maddesi boş olan olaylarını key'e taşır ve taşınan sayıyı döner; başka anahtarlı olaylar
+// ve diğer oturumlar etkilenmez (açık bağlantı geriye de uzanır).
+func (s *Store) ReattributeEmptyAgentEvents(ctx context.Context, sessionID, key string) (int64, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE agent_events SET work_item=? WHERE session_id=? AND work_item=''`, key, sessionID)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // UpsertAgentSubagent alt ajanı (session_id, agent_id) anahtarıyla yazar.

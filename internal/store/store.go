@@ -129,7 +129,7 @@ CREATE TABLE IF NOT EXISTS agent_sessions (
 );
 CREATE TABLE IF NOT EXISTS agent_session_repos (
  session_id TEXT NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE, repo_root TEXT NOT NULL, branch TEXT NOT NULL DEFAULT '',
- worktree INTEGER NOT NULL DEFAULT 0, last_seen_at TEXT NOT NULL DEFAULT '', PRIMARY KEY(session_id, repo_root)
+ worktree INTEGER NOT NULL DEFAULT 0, last_seen_at TEXT NOT NULL DEFAULT '', wrote_at TEXT, PRIMARY KEY(session_id, repo_root)
 );
 CREATE TABLE IF NOT EXISTS agent_subagents (
  session_id TEXT NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE, agent_id TEXT NOT NULL, agent_type TEXT NOT NULL DEFAULT '',
@@ -169,6 +169,7 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 		"http_collections":    {"project_id TEXT NOT NULL DEFAULT ''", "folder_id TEXT NOT NULL DEFAULT ''"},
 		"http_folders":        {"parent_id TEXT NOT NULL DEFAULT ''"},
 		"environment_library": {"secret_keys TEXT NOT NULL DEFAULT '[]'"},
+		"agent_session_repos": {"wrote_at TEXT"},
 		// Eski veritabanlarına eklenen sütun SQLite kuralı gereği DEFAULT 1 alır; takip öncesi satırları aşağıdaki tek seferlik
 		// geçiş takipten çıkarır. Yeni satırların takip durumunu çalışma zamanı açıkça yazar (SetAgentTracking).
 		"agent_sessions": {"tracked INTEGER NOT NULL DEFAULT 1", "tracked_at TEXT", "untracked_at TEXT"},

@@ -555,7 +555,7 @@ var (
 	gitTagPattern    = regexp.MustCompile(`\bgit\s+(?:-C\s+\S+\s+)?tag\b(.*)`)
 	heredocPattern   = regexp.MustCompile(`<<-?\s*['"]?\w+['"]?\n([^\n]*)`)
 	messagePattern   = regexp.MustCompile(`(?s)(?:-m|--message)[ =]\s*("(?:[^"\\]|\\.)*"|'[^']*'|\S+)`)
-	commitOutPattern = regexp.MustCompile(`\[[^\]]+\]\s+(.+)`)
+	commitOutPattern = regexp.MustCompile(`(?m)^\[(\S+) (?:\(root-commit\) )?[0-9a-f]+\] (.*)$`)
 	pushedRefPattern = regexp.MustCompile(`->\s+(\S+)`)
 )
 
@@ -571,7 +571,7 @@ func commitMessage(c *toolCall) string {
 		return firstLine(msg)
 	}
 	if m := commitOutPattern.FindStringSubmatch(c.output); m != nil {
-		return firstLine(m[1])
+		return strings.TrimSpace(strings.TrimRight(m[2], "\r"))
 	}
 	return ""
 }
@@ -828,4 +828,19 @@ func buildJiraTransition(c *toolCall) Classification {
 		summary += " → geçiş " + id
 	}
 	return Classification{Kind: "jira_transition", Summary: summary, Refs: refs, OK: true}
+}
+
+// gitWritePattern depoyu değiştiren git alt komutlarını bir komut bölümünün başında arar (ortam atamaları ve -C/-c seçenekleri atlanır).
+var gitWritePattern = regexp.MustCompile(`^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*git\s+(?:(?:-C|-c)\s+\S+\s+)*(?:commit|push|checkout|switch|merge|rebase|cherry-pick|tag|worktree\s+add)\b`)
+
+// IsGitWriteCommand komut satırı bir depoda yazan bir git komutu çalıştırıyorsa (commit, push, checkout, switch, merge, rebase,
+// cherry-pick, tag, worktree add) true döner. Eşleşme yalnız komut bölümlerinin başında aranır; tırnak içindeki ya da
+// yorumdaki metin ("echo \"git commit\"") yazma sayılmaz.
+func IsGitWriteCommand(command string) bool {
+	for _, segment := range commandSegments(command) {
+		if gitWritePattern.MatchString(segment) {
+			return true
+		}
+	}
+	return false
 }

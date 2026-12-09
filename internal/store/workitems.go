@@ -49,6 +49,12 @@ hidden=excluded.hidden,source=excluded.source,status_changed_at=excluded.status_
 	return err
 }
 
+// EnsureWorkItem madde satırı yoksa boş başlıkla oluşturur (bağ kurulan her anahtar tahtada bir madde olabilsin); var olan satıra dokunmaz.
+func (s *Store) EnsureWorkItem(ctx context.Context, key, source string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO work_items(key,source,updated_at) VALUES(?,?,?)`, key, source, agentTS(time.Now()))
+	return err
+}
+
 // WorkItem tek bir maddeyi döner.
 func (s *Store) WorkItem(ctx context.Context, key string) (domain.WorkItem, error) {
 	return scanWorkItem(s.db.QueryRowContext(ctx, `SELECT `+workItemCols+` FROM work_items WHERE key=?`, key))
@@ -218,6 +224,12 @@ func (s *Store) OpenWorkItemLink(ctx context.Context, sessionID, key, source str
 		return domain.WorkItemLink{}, err
 	}
 	return domain.WorkItemLink{ID: id, SessionID: sessionID, Key: key, Source: source, From: at.UTC()}, nil
+}
+
+// UpdateWorkItemLinkSource açık bir bağın kaynağını yerinde değiştirir (aynı anahtar, farklı kaynak: ör. başlık -> dal). Yeni aralık
+// açılmaz; bağ yoksa ErrNotFound döner.
+func (s *Store) UpdateWorkItemLinkSource(ctx context.Context, id int64, source string) error {
+	return affected(s.db.ExecContext(ctx, `UPDATE work_item_links SET source=? WHERE id=? AND to_at IS NULL`, source, id))
 }
 
 // CloseWorkItemLink oturumun açık bağını (varsa) at anında kapatır ve yenisini açmaz ("bağ temizlendi"); açık bağ yoksa etkisizdir.

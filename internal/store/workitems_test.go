@@ -259,3 +259,29 @@ func TestWorkNotesDirSettingDefaultsToTheTakipFolder(t *testing.T) {
 		t.Fatalf("boş değer varsayılana dönmeli: %q", s.WorkNotesDir(ctx))
 	}
 }
+
+func TestUpdateWorkItemLinkSourceChangesTheOpenRangeInPlace(t *testing.T) {
+	s := agentStore(t)
+	ctx := context.Background()
+	link, err := s.OpenWorkItemLink(ctx, "s1", "HOT-1", "title", workNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.UpdateWorkItemLinkSource(ctx, link.ID, "branch"); err != nil {
+		t.Fatal(err)
+	}
+	links, _ := s.WorkItemLinks(ctx, "HOT-1")
+	if len(links) != 1 || links[0].ID != link.ID || links[0].Source != "branch" || links[0].To != nil || !links[0].From.Equal(workNow) {
+		t.Fatalf("aralık yerinde güncellenmeli: %+v", links)
+	}
+	// Kapalı bağ ya da olmayan kimlik güncellenmez.
+	if err = s.CloseWorkItemLink(ctx, "s1", workNow.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.UpdateWorkItemLinkSource(ctx, link.ID, "commit"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("kapalı bağ: %v", err)
+	}
+	if err = s.UpdateWorkItemLinkSource(ctx, 9999, "commit"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("olmayan bağ: %v", err)
+	}
+}

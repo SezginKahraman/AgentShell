@@ -1,0 +1,219 @@
+package runtime
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/agentshell/agentshell/internal/agents"
+	"github.com/agentshell/agentshell/internal/domain"
+	"github.com/agentshell/agentshell/internal/events"
+	"github.com/agentshell/agentshell/internal/workitems"
+)
+
+// ErrInvalidWorkItemKey açık bağ için verilen anahtar Jira anahtarı biçiminde değilse döner.
+var ErrInvalidWorkItemKey = errors.New("work item key must look like HOT-123")
+
+var explicitKeyPattern = regexp.MustCompile(`^[A-Z][A-Z0-9]+-\d+$`)
+
+// mentionWindow Jira okumalarının "mention" bağı için sayıldığı süredir.
+const mentionWindow = time.Hour
+
+// wroteRepo çağrının YAZDIĞI repoyu döner (yoksa nil): Edit, Write ve NotebookEdit için dosyanın bulunduğu repo; Bash ve AgentShell
+// run için depoyu değiştiren bir git komutu (commit, push, checkout, switch, merge, rebase, cherry-pick, tag, worktree add) ya da
+// MR açma, çözülen repoda (yoksa oturumun cwd reposunda). Okuma, arama, cd ve git status yazma değildir.
+func wroteRepo(h agents.HookInput, cls agents.Classification, focus, cwdRepo *agents.GitFacts) *agents.GitFacts {
+	switch h.ToolName {
+	case "Edit", "Write", "NotebookEdit":
+		return focus // dosyanın repoda olması gerekir: cwd reposuna düşülmez
+	}
+	// commit, push ve tag türleri komut satırı kuralından türer; tırnak içindeki "git commit" metni yazma sayılmasın diye
+	// komut satırı kendi başına (bölüm başı eşleşmesiyle) denetlenir. MR açmak (glab/gh ya da MCP aracı) ayrıca yazma sayılır.
+	if !agents.IsGitWriteCommand(commandOf(h)) && cls.Kind != domain.EventKindMR {
+		return nil
+	}
+	if focus != nil {
+		return focus
+	}
+	return cwdRepo
+}
+
+// commandOf Bash ve AgentShell run çağrısının komut satırını döner; diğer araçlarda boştur.
+func commandOf(h agents.HookInput) string {
+	if h.ToolName != "Bash" && !(strings.HasPrefix(h.ToolName, "mcp__") && strings.Contains(h.ToolName, "agentshell") && strings.HasSuffix(h.ToolName, "__run")) {
+		return ""
+	}
+	var input struct {
+		Command string `json:"command"`
+	}
+	_ = json.Unmarshal(h.ToolInput, &input)
+	return input.Command
+}
+
+// rememberCommit oturumun son commit mesajını bellekte tutar (bağ çözücünün "commit" kaynağı).
+func (a *agentIngest) rememberCommit(sessionID string, cls agents.Classification) {
+	if msg, _ := cls.Refs["message"].(string); msg != "" {
+		a.linkMu.Lock()
+		a.commitMsg[sessionID] = msg
+		a.linkMu.Unlock()
+	}
+}
+
+// recordJiraRead oturumun bir Jira anahtarını okuduğunu ya da geçiş yaptığını kaydeder; son bir saatteki en çok okunan anahtar
+// zayıf bir "mention" bağı olur. Görev 18'in Jira ayrıştırıcısı bu tohumu besler.
+func (a *agentIngest) recordJiraRead(sessionID, key string, at time.Time) {
+	a.linkMu.Lock()
+	defer a.linkMu.Unlock()
+	if a.jiraReads[sessionID] == nil {
+		a.jiraReads[sessionID] = map[string][]time.Time{}
+	}
+	a.jiraReads[sessionID][key] = append(a.jiraReads[sessionID][key], at)
+}
+
+// mentionsFor son bir saatteki okuma sayılarını ve son okuma zamanlarını döner; eski kayıtları atar. linkMu tutulurken çağrılır.
+func (a *agentIngest) mentionsFor(sessionID string, now time.Time) (map[string]int, map[string]time.Time) {
+	counts := map[string]int{}
+	last := map[string]time.Time{}
+	for key, times := range a.jiraReads[sessionID] {
+		kept := times[:0]
+		for _, at := range times {
+			if now.Sub(at) < mentionWindow {
+				kept = append(kept, at)
+				if at.After(last[key]) {
+					last[key] = at
+				}
+			}
+		}
+		if len(kept) == 0 {
+			delete(a.jiraReads[sessionID], key)
+			continue
+		}
+		a.jiraReads[sessionID][key] = kept
+		counts[key] = len(kept)
+	}
+	return counts, last
+}
+
+func repoFacts(repos []domain.AgentSessionRepo) []workitems.RepoFact {
+	out := make([]workitems.RepoFact, 0, len(repos))
+	for _, r := range repos {
+		fact := workitems.RepoFact{Root: r.RepoRoot, Branch: r.Branch, LastSeenAt: r.LastSeenAt}
+		if r.Worktree {
+			fact.WorktreeFolder = filepath.Base(r.RepoRoot)
+		}
+		if r.WroteAt != nil {
+			fact.WroteAt = *r.WroteAt
+		}
+		out = append(out, fact)
+	}
+	return out
+}
+
+// recompute oturumun iş maddesi bağını yeniden hesaplar: anahtar değiştiyse yeni bağ açılır (önceki kapanır), yalnız kaynak değiştiyse açık bağın kaynağı güncellenir, sonuç boşsa
+// (açık olmayan) bağ kapanır; session.work_item açık bağı yansıtır. Mevcut olaylar yeniden yazılmaz.
+// Yalnız işçi goroutine'inden çağrılır (a.touched'a dokunur); farklı bir goroutine'den gelen SetExplicitWorkItem recomputeLocked kullanır.
+func (a *agentIngest) recompute(ctx context.Context, session *domain.AgentSession, at time.Time) {
+	a.linkMu.Lock()
+	changed := a.recomputeLocked(ctx, session, at)
+	a.linkMu.Unlock()
+	if changed {
+		a.touched[session.ID] = true
+	}
+}
+
+// recomputeLocked linkMu tutulurken çağrılır; session.work_item değiştiyse true döner.
+func (a *agentIngest) recomputeLocked(ctx context.Context, session *domain.AgentSession, at time.Time) bool {
+	st := a.m.store
+	full, err := st.AgentSession(ctx, session.ID)
+	if err != nil {
+		return false
+	}
+	current, linkErr := st.CurrentWorkItemLink(ctx, session.ID)
+	explicit := ""
+	if linkErr == nil && current.Source == domain.LinkSourceExplicit {
+		explicit = current.Key
+	}
+	counts, last := a.mentionsFor(session.ID, at)
+	key, source := workitems.Resolve(workitems.ResolveInput{
+		Explicit: explicit, Title: session.Title, Repos: repoFacts(full.Repos), LastCommitMessage: a.commitMsg[session.ID], JiraReads: counts, JiraLastRead: last,
+	})
+	switch {
+	case key == "":
+		if linkErr == nil {
+			_ = st.CloseWorkItemLink(ctx, session.ID, at)
+		}
+	case linkErr == nil && current.Key == key && current.Source != source:
+		// Aynı anahtar, farklı kaynak (ör. başlık -> dal): aralık yerinde güncellenir, yeni aralık açılmaz.
+		_ = st.UpdateWorkItemLinkSource(ctx, current.ID, source)
+	case linkErr != nil || current.Key != key:
+		_ = st.EnsureWorkItem(ctx, key, domain.WorkItemSourceObserved)
+		_, _ = st.OpenWorkItemLink(ctx, session.ID, key, source, at)
+	}
+	if session.WorkItem == key {
+		return false
+	}
+	session.WorkItem = key
+	return st.SetAgentSessionWorkItem(ctx, session.ID, key) == nil
+}
+
+// recomputeTracked açılışta takipteki oturumların bağını bir kez yeniden hesaplar: eski kurallarla (okumayla) kurulmuş bir
+// work_item yeni kurallara göre düzelir. Geçmiş olaylara dokunulmaz.
+func (a *agentIngest) recomputeTracked() {
+	ctx := context.Background()
+	ids, err := a.m.store.TrackedAgentSessionIDs(ctx)
+	if err != nil {
+		return
+	}
+	now := time.Now()
+	for _, id := range ids {
+		if session, loadErr := a.m.store.AgentSession(ctx, id); loadErr == nil {
+			a.recompute(ctx, &session, now)
+		}
+	}
+}
+
+// SetExplicitWorkItem konuşmayı bir iş maddesine açıkça bağlar: açık bir bağ açılır ve oturumun iş maddesi boş olan olayları o maddeye
+// taşınır (başka maddeli olaylar kalır). key boşsa açık bağ temizlenir ve çözücüye (başlık, repo, commit, mention) geri dönülür.
+// Geçersiz anahtar ErrInvalidWorkItemKey, bilinmeyen oturum store.ErrNotFound döner.
+func (m *Manager) SetExplicitWorkItem(ctx context.Context, sessionID, key string) error {
+	if key != "" && !explicitKeyPattern.MatchString(key) {
+		return ErrInvalidWorkItemKey
+	}
+	session, err := m.store.AgentSession(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	a := m.agent
+	a.linkMu.Lock()
+	defer a.linkMu.Unlock()
+	now := time.Now()
+	if key == "" {
+		if current, linkErr := m.store.CurrentWorkItemLink(ctx, sessionID); linkErr == nil && current.Source == domain.LinkSourceExplicit {
+			if err = m.store.CloseWorkItemLink(ctx, sessionID, now); err != nil {
+				return err
+			}
+		}
+		a.recomputeLocked(ctx, &session, now)
+	} else {
+		if err = m.store.EnsureWorkItem(ctx, key, domain.WorkItemSourceObserved); err != nil {
+			return err
+		}
+		if _, err = m.store.OpenWorkItemLink(ctx, sessionID, key, domain.LinkSourceExplicit, now); err != nil {
+			return err
+		}
+		if _, err = m.store.ReattributeEmptyAgentEvents(ctx, sessionID, key); err != nil {
+			return err
+		}
+		if err = m.store.SetAgentSessionWorkItem(ctx, sessionID, key); err != nil {
+			return err
+		}
+	}
+	if m.bus != nil {
+		m.bus.Publish(events.Event{Type: "agent", Data: map[string]any{"session_ids": []string{sessionID}}})
+	}
+	return nil
+}

@@ -414,3 +414,96 @@ func TestAgentSessionsHideUntrackedUnlessAsked(t *testing.T) {
 		t.Fatalf("include_untracked ikisini de getirmeli: %+v", list)
 	}
 }
+
+func TestAgentSessionRepoWroteAtIsKeptAndNeverCleared(t *testing.T) {
+	s := agentStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	if err := s.UpsertAgentSession(ctx, &domain.AgentSession{ID: "s1", State: domain.AgentWorking, StartedAt: now, LastEventAt: now, StateSince: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertAgentSessionRepo(ctx, "s1", domain.AgentSessionRepo{RepoRoot: "/a", Branch: "master", LastSeenAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.AgentSession(ctx, "s1")
+	if len(got.Repos) != 1 || got.Repos[0].WroteAt != nil {
+		t.Fatalf("yalnız okunan repoda wrote_at boş olmalı: %+v", got.Repos)
+	}
+	wrote := now.Add(time.Minute)
+	if err := s.UpsertAgentSessionRepo(ctx, "s1", domain.AgentSessionRepo{RepoRoot: "/a", Branch: "feature/x", LastSeenAt: wrote, WroteAt: &wrote}); err != nil {
+		t.Fatal(err)
+	}
+	// Sonraki okuma (wrote_at verilmez) yazma zamanını silmez.
+	if err := s.UpsertAgentSessionRepo(ctx, "s1", domain.AgentSessionRepo{RepoRoot: "/a", Branch: "feature/x", LastSeenAt: wrote.Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = s.AgentSession(ctx, "s1")
+	if got.Repos[0].WroteAt == nil || !got.Repos[0].WroteAt.Equal(wrote) || got.Repos[0].Branch != "feature/x" {
+		t.Fatalf("wrote_at korunmalı: %+v", got.Repos)
+	}
+}
+
+func TestSetAgentSessionWorkItemAndReattributeEmptyEvents(t *testing.T) {
+	s := agentStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	for _, id := range []string{"s1", "s2"} {
+		if err := s.UpsertAgentSession(ctx, &domain.AgentSession{ID: id, State: domain.AgentWorking, StartedAt: now, LastEventAt: now, StateSince: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.SetAgentSessionWorkItem(ctx, "s1", "HOT-1"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.AgentSession(ctx, "s1"); got.WorkItem != "HOT-1" {
+		t.Fatalf("work_item = %q", got.WorkItem)
+	}
+	// Oturum yazımı work_item'ı çözücünün değerinden başka bir şeyle ezmez: Upsert gelen değeri yazar, çözücü ardından tekrar yazar.
+	if err := s.SetAgentSessionWorkItem(ctx, "ghost", "X-1"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("olmayan oturum: %v", err)
+	}
+	events := []domain.AgentEvent{
+		{ID: "e1", SessionID: "s1", At: now, Kind: "activity", WorkItem: ""},
+		{ID: "e2", SessionID: "s1", At: now.Add(time.Second), Kind: "activity", WorkItem: "HOT-9"},
+		{ID: "e3", SessionID: "s1", At: now.Add(2 * time.Second), Kind: "activity", WorkItem: ""},
+		{ID: "e4", SessionID: "s2", At: now, Kind: "activity", WorkItem: ""},
+	}
+	if err := s.InsertAgentEvents(ctx, events); err != nil {
+		t.Fatal(err)
+	}
+	n, err := s.ReattributeEmptyAgentEvents(ctx, "s1", "HOT-1")
+	if err != nil || n != 2 {
+		t.Fatalf("n=%d err=%v", n, err)
+	}
+	list, _, _ := s.AgentEvents(ctx, "s1", "", 10)
+	got := map[string]string{}
+	for _, e := range list {
+		got[e.ID] = e.WorkItem
+	}
+	if got["e1"] != "HOT-1" || got["e3"] != "HOT-1" || got["e2"] != "HOT-9" {
+		t.Fatalf("boş olanlar taşınmalı, başka anahtarlı kalmalı: %v", got)
+	}
+	other, _, _ := s.AgentEvents(ctx, "s2", "", 10)
+	if other[0].WorkItem != "" {
+		t.Fatalf("başka oturum etkilenmemeli: %+v", other)
+	}
+}
+
+func TestEnsureWorkItemCreatesOnlyMissingRows(t *testing.T) {
+	s := agentStore(t)
+	ctx := context.Background()
+	if err := s.UpsertWorkItem(ctx, &domain.WorkItem{Key: "HOT-1", Title: "Var olan", TitleSource: "manual", Source: "manual", Status: "Testing"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EnsureWorkItem(ctx, "HOT-1", "observed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EnsureWorkItem(ctx, "HOT-2", "observed"); err != nil {
+		t.Fatal(err)
+	}
+	one, _ := s.WorkItem(ctx, "HOT-1")
+	two, err := s.WorkItem(ctx, "HOT-2")
+	if err != nil || one.Title != "Var olan" || one.Status != "Testing" || one.Source != "manual" || two.Source != "observed" || two.Title != "" || two.InNotes {
+		t.Fatalf("one=%+v two=%+v err=%v", one, two, err)
+	}
+}

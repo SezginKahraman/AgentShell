@@ -21,27 +21,38 @@ import (
 	"github.com/agentshell/agentshell/internal/store"
 )
 
-// fakeAgentGit yalnız /repo dizinini feature/HOT-38017-x dalında bir depo olarak tanır.
+// fakeRepos testlerin tanıdığı repolar: dizin -> (dal, ortak git dizini). Ortak dizin ".git" dışındaysa depo bağlı bir worktree'dir.
+var fakeRepos = map[string][2]string{
+	"/repo":        {"feature/HOT-38017-x", ".git"},
+	"/other":       {"master", ".git"},                           // anahtarsız depo
+	"/shared":      {"feature/HOT-41156-encoin-payment", ".git"}, // başkasının maddesinde paylaşılan checkout
+	"/wt/HOT-5-wt": {"master", "/main/.git"},                     // dalı anahtarsız, klasör adı anahtarlı worktree
+}
+
+// fakeAgentGit fakeRepos'taki dizinleri git deposu olarak tanır.
 func fakeAgentGit(dir string, args ...string) (string, error) {
-	// /other anahtarsız bir depodur (dal master, klasör adında iş anahtarı yok).
-	if dir != "/repo" && dir != "/other" {
+	// Gerçek git gibi alt dizinden de depo kökünü bulur.
+	root := ""
+	for candidate := range fakeRepos {
+		if (dir == candidate || strings.HasPrefix(dir, candidate+"/")) && len(candidate) > len(root) {
+			root = candidate
+		}
+	}
+	repo, ok := fakeRepos[root]
+	if !ok {
 		return "", errors.New("fatal: not a git repository")
 	}
 	switch strings.Join(args, " ") {
 	case "rev-parse --show-toplevel":
-		return dir, nil
+		return root, nil
 	case "rev-parse --abbrev-ref HEAD":
-		if dir == "/other" {
-			return "master", nil
-		}
-		return "feature/HOT-38017-x", nil
+		return repo[0], nil
 	case "rev-parse --git-common-dir":
-		return ".git", nil
+		return repo[1], nil
 	}
 	return "", errors.New("unexpected")
 }
 
-// agentTestManager "s1" ve "s2" oturumlarını önceden takibe alır; takip kapısını sınayan testler agentGateManager kullanır.
 func agentTestManager(t *testing.T, cfg Config) (*Manager, *store.Store, *events.Bus) {
 	t.Helper()
 	m, s, bus := agentGateManager(t, cfg)
@@ -133,14 +144,15 @@ func TestIngestLifecycle(t *testing.T) {
 	if len(got.Repos) != 1 || got.Repos[0].RepoRoot != "/repo" || got.Repos[0].Branch != "feature/HOT-38017-x" {
 		t.Fatalf("repos = %+v", got.Repos)
 	}
-	if got.RepoRoot != "/repo" || got.Branch != "feature/HOT-38017-x" || got.WorkItem != "HOT-38017" {
+	// go test bir yazma değildir: repo ve dal görünür ama iş maddesi bağı kurulmaz.
+	if got.RepoRoot != "/repo" || got.Branch != "feature/HOT-38017-x" || got.WorkItem != "" {
 		t.Fatalf("session repo/work item = %q %q %q", got.RepoRoot, got.Branch, got.WorkItem)
 	}
 	if got.StartedAt.IsZero() || got.LastEventAt.Before(got.StartedAt) {
 		t.Fatalf("zamanlar: %+v", got)
 	}
 	evs := sessionEvents(t, s, "s1")
-	if evs[0].Kind != domain.EventKindTestRun || evs[0].WorkItem != "HOT-38017" || !evs[0].OK || evs[0].ToolName != "Bash" {
+	if evs[0].Kind != domain.EventKindTestRun || evs[0].WorkItem != "" || !evs[0].OK || evs[0].ToolName != "Bash" {
 		t.Fatalf("event = %+v", evs[0])
 	}
 	if stats := m.AgentStats(); stats.Received != 4 || stats.Dropped != 0 || stats.LastEventAt == nil {
@@ -423,25 +435,6 @@ func TestIngestLinksOnlyStartingToolsAndFirstStarterWins(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	if r, _ := s.Run(ctx, started); r.AgentSessionID != "s1" {
 		t.Fatalf("ilk başlatanın bağı ezildi: %q", r.AgentSessionID)
-	}
-}
-
-func TestIngestKeepsTheWorkItemWhenTheLastRepoHasNoKey(t *testing.T) {
-	m, s, _ := agentTestManager(t, Config{})
-	ctx := context.Background()
-	_, _ = m.IngestAgentEvent("claude", toolHook("s1", "Read", map[string]any{"file_path": "/repo/a.go"}, nil))
-	eventually(t, "anahtarlı depo okundu", func() bool { g, err := s.AgentSession(ctx, "s1"); return err == nil && g.WorkItem == "HOT-38017" })
-	_, _ = m.IngestAgentEvent("claude", toolHook("s1", "Read", map[string]any{"file_path": "/other/notes.md"}, nil))
-	eventually(t, "anahtarsız depo okundu", func() bool { g, _ := s.AgentSession(ctx, "s1"); return g.RepoRoot == "/other" })
-	g, _ := s.AgentSession(ctx, "s1")
-	if g.WorkItem != "HOT-38017" || g.Branch != "master" {
-		t.Fatalf("iş anahtarı korunmalı, repo/dal son repoyu izlemeli: %+v", g)
-	}
-	eventually(t, "iki olay yazıldı", func() bool { return len(sessionEvents(t, s, "s1")) == 2 })
-	for _, e := range sessionEvents(t, s, "s1") {
-		if e.WorkItem != "HOT-38017" {
-			t.Errorf("olay iş anahtarını yitirdi: %+v", e)
-		}
 	}
 }
 
@@ -1174,5 +1167,349 @@ func TestIngestSeparatesAgentShellsOwnBrowserTargetFromOtherLocalApps(t *testing
 	}
 	if count[domain.EventKindActivity] != 1 || count[domain.EventKindBrowserTest] != 1 {
 		t.Fatalf("türler = %v", count)
+	}
+}
+
+// Bağ çözücü testleri
+
+func editHook(session, path string) agents.HookInput {
+	return toolHook(session, "Edit", map[string]any{"file_path": path, "old_string": "a", "new_string": "b"}, nil)
+}
+
+func currentLink(t *testing.T, s *store.Store, session string) (domain.WorkItemLink, bool) {
+	t.Helper()
+	link, err := s.CurrentWorkItemLink(context.Background(), session)
+	if errors.Is(err, store.ErrNotFound) {
+		return domain.WorkItemLink{}, false
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return link, true
+}
+
+func sessionWorkItem(s *store.Store, id string) string {
+	g, _ := s.AgentSession(context.Background(), id)
+	return g.WorkItem
+}
+
+func TestSharedCheckoutReadDoesNotLink(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{})
+	ctx := context.Background()
+	// Başkasının dalındaki paylaşılan checkout'ta yalnız okuma, arama ve cd: bağ kurulmaz.
+	for _, h := range []agents.HookInput{
+		toolHook("s1", "Read", map[string]any{"file_path": "/shared/src/a.go"}, nil),
+		toolHook("s1", "Grep", map[string]any{"path": "/shared", "pattern": "x"}, nil),
+		toolHook("s1", "Bash", map[string]any{"command": "cd /shared && git status && git log --oneline"}, nil),
+	} {
+		_, _ = m.IngestAgentEvent("claude", h)
+	}
+	eventually(t, "olaylar işlendi", func() bool { return len(sessionEvents(t, s, "s1")) == 3 })
+	if link, ok := currentLink(t, s, "s1"); ok {
+		t.Fatalf("okuma bağ kurmamalı: %+v", link)
+	}
+	if g, _ := s.AgentSession(ctx, "s1"); g.WorkItem != "" || g.RepoRoot != "/shared" || g.Branch != "feature/HOT-41156-encoin-payment" {
+		t.Fatalf("repo görünür kalmalı, iş maddesi boş olmalı: %+v", g)
+	}
+	for _, e := range sessionEvents(t, s, "s1") {
+		if e.WorkItem != "" {
+			t.Errorf("olay iş maddesi taşımamalı: %+v", e)
+		}
+	}
+	// Aynı repoda bir Edit bağ kurar.
+	_, _ = m.IngestAgentEvent("claude", editHook("s1", "/shared/src/a.go"))
+	eventually(t, "bağ kuruldu", func() bool { _, ok := currentLink(t, s, "s1"); return ok })
+	link, _ := currentLink(t, s, "s1")
+	if link.Key != "HOT-41156" || link.Source != "branch" || sessionWorkItem(s, "s1") != "HOT-41156" {
+		t.Fatalf("yazma bağlamalı: %+v", link)
+	}
+	if item, err := s.WorkItem(ctx, "HOT-41156"); err != nil || item.Key != "HOT-41156" {
+		t.Fatalf("bağlanan anahtar için madde satırı oluşmalı: %+v %v", item, err)
+	}
+	eventually(t, "yazan olay yazıldı", func() bool { return len(sessionEvents(t, s, "s1")) == 4 })
+	if newest := sessionEvents(t, s, "s1")[0]; newest.WorkItem != "HOT-41156" {
+		t.Fatalf("yeni olay açık bağı taşımalı: %+v", newest)
+	}
+}
+
+func TestWriteDetectionCoversGitCommandsAndOtherWriteTools(t *testing.T) {
+	cases := []struct {
+		name string
+		in   agents.HookInput
+		link bool
+	}{
+		{"edit", editHook("w", "/repo/a.go"), true},
+		{"write", toolHook("w", "Write", map[string]any{"file_path": "/repo/new.go", "content": "x"}, nil), true},
+		{"notebook edit", toolHook("w", "NotebookEdit", map[string]any{"file_path": "/repo/n.ipynb"}, nil), true},
+		{"git commit", toolHook("w", "Bash", map[string]any{"command": "cd /repo && git commit -m x"}, map[string]any{"stdout": "[feature/HOT-38017-x abc123d] x\n"}), true},
+		{"git checkout", toolHook("w", "Bash", map[string]any{"command": "git -C /repo checkout feature/y"}, nil), true},
+		{"agentshell run git push", toolHook("w", "mcp__agentshell__run", map[string]any{"command": "git push", "cwd": "/repo"}, nil), true},
+		{"git worktree add", toolHook("w", "Bash", map[string]any{"command": "cd /repo && git worktree add ../x"}, nil), true},
+		{"quoted git commit is not a write", toolHook("w", "Bash", map[string]any{"command": `cd /repo && echo "git commit"`}, nil), false},
+		{"git status is not a write", toolHook("w", "Bash", map[string]any{"command": "cd /repo && git status"}, nil), false},
+		{"write outside any repo", editHook("w", "/tmp/plain/a.go"), false},
+		{"read", toolHook("w", "Read", map[string]any{"file_path": "/repo/a.go"}, nil), false},
+	}
+	for _, c := range cases {
+		m, s, _ := agentGateManager(t, Config{})
+		m.agent.markTracked("w")
+		_, _ = m.IngestAgentEvent("claude", trackPrompt("w", "/agentshell:track"))
+		_, _ = m.IngestAgentEvent("claude", c.in)
+		eventually(t, c.name+": olay işlendi", func() bool { return len(sessionEvents(t, s, "w")) == 1 })
+		link, ok := currentLink(t, s, "w")
+		if ok != c.link || (ok && link.Key != "HOT-38017") {
+			t.Errorf("%s: bağ=%v (%+v), beklenen %v", c.name, ok, link, c.link)
+		}
+	}
+}
+
+func TestTitleKeyWins(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{})
+	ctx := context.Background()
+	// Yazılan repo başka bir maddede (HOT-38017) ama başlık HOT-40499 diyor: başlık kazanır.
+	prompt := hook("s1", "UserPromptSubmit")
+	prompt.SessionTitle = "HOT-40499 Misafir badge MR'ları"
+	_, _ = m.IngestAgentEvent("claude", prompt)
+	_, _ = m.IngestAgentEvent("claude", editHook("s1", "/repo/a.go"))
+	eventually(t, "bağ kuruldu", func() bool { l, ok := currentLink(t, s, "s1"); return ok && l.Key == "HOT-40499" })
+	link, _ := currentLink(t, s, "s1")
+	if link.Source != "title" || sessionWorkItem(s, "s1") != "HOT-40499" {
+		t.Fatalf("link = %+v", link)
+	}
+	eventually(t, "olay yazıldı", func() bool { return len(sessionEvents(t, s, "s1")) == 1 })
+	if e := sessionEvents(t, s, "s1")[0]; e.WorkItem != "HOT-40499" {
+		t.Fatalf("event = %+v", e)
+	}
+	_ = ctx
+}
+
+func TestLinkRangesAcrossChanges(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{})
+	ctx := context.Background()
+	count := func() int { return len(sessionEvents(t, s, "s1")) }
+	waitEvents := func(n int) { eventually(t, "olaylar", func() bool { return count() == n }) }
+
+	// 1) Branş bağı: /repo yazılır.
+	_, _ = m.IngestAgentEvent("claude", editHook("s1", "/repo/a.go"))
+	waitEvents(1)
+	// 2) Başlık anahtarı değişir: önceki bağ kapanır, başlık bağı açılır.
+	title := hook("s1", "UserPromptSubmit")
+	title.SessionTitle = "HOT-50 yeni başlık"
+	_, _ = m.IngestAgentEvent("claude", title)
+	_, _ = m.IngestAgentEvent("claude", toolHook("s1", "Read", map[string]any{"file_path": "/other/x"}, nil))
+	waitEvents(2)
+	// 3) Açık bağ: başlıktan da üstündür.
+	if err := m.SetExplicitWorkItem(ctx, "s1", "HOT-60"); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = m.IngestAgentEvent("claude", toolHook("s1", "Read", map[string]any{"file_path": "/other/y"}, nil))
+	waitEvents(3)
+	// 4) Açık bağ temizlenir: çözücüye (başlık) geri dönülür.
+	if err := m.SetExplicitWorkItem(ctx, "s1", ""); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = m.IngestAgentEvent("claude", toolHook("s1", "Read", map[string]any{"file_path": "/other/z"}, nil))
+	waitEvents(4)
+
+	var spans []string
+	for _, key := range []string{"HOT-38017", "HOT-50", "HOT-60"} {
+		links, _ := s.WorkItemLinks(ctx, key)
+		for _, l := range links {
+			state := "açık"
+			if l.To != nil {
+				state = "kapalı"
+			}
+			spans = append(spans, l.Key+"/"+l.Source+"/"+state)
+		}
+	}
+	// HOT-50 başlık bağı iki ayrı aralıktır (açık bağdan önce ve sonra); en sonuncusu açıktır.
+	want := []string{"HOT-38017/branch/kapalı", "HOT-50/title/kapalı", "HOT-50/title/açık", "HOT-60/explicit/kapalı"}
+	if strings.Join(spans, ",") != strings.Join(want, ",") {
+		t.Fatalf("bağ aralıkları = %v, beklenen %v", spans, want)
+	}
+	if cur, _ := currentLink(t, s, "s1"); cur.Key != "HOT-50" || cur.Source != "title" || sessionWorkItem(s, "s1") != "HOT-50" {
+		t.Fatalf("güncel bağ = %+v", cur)
+	}
+	// Eski olaylar kendi maddesini korur.
+	got := map[string]int{}
+	for _, e := range sessionEvents(t, s, "s1") {
+		got[e.WorkItem]++
+	}
+	if got["HOT-38017"] != 1 || got["HOT-50"] != 2 || got["HOT-60"] != 1 {
+		t.Fatalf("olayların maddeleri = %v", got)
+	}
+}
+
+func TestExplicitReattributesEmptyEvents(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{})
+	ctx := context.Background()
+	// İki olay maddesiz (okuma), biri başka bir maddeye (yazma, HOT-38017) ait.
+	_, _ = m.IngestAgentEvent("claude", toolHook("s1", "Read", map[string]any{"file_path": "/other/a"}, nil))
+	_, _ = m.IngestAgentEvent("claude", toolHook("s1", "Read", map[string]any{"file_path": "/other/b"}, nil))
+	eventually(t, "iki olay", func() bool { return len(sessionEvents(t, s, "s1")) == 2 })
+	_, _ = m.IngestAgentEvent("claude", editHook("s1", "/repo/a.go"))
+	eventually(t, "üçüncü olay", func() bool { return len(sessionEvents(t, s, "s1")) == 3 })
+	if err := m.SetExplicitWorkItem(ctx, "s1", "HOT-77"); err != nil {
+		t.Fatal(err)
+	}
+	counts := map[string]int{}
+	for _, e := range sessionEvents(t, s, "s1") {
+		counts[e.WorkItem]++
+	}
+	if counts["HOT-77"] != 2 || counts["HOT-38017"] != 1 || counts[""] != 0 {
+		t.Fatalf("boş olaylar HOT-77'ye taşınmalı, HOT-38017 kalmalı: %v", counts)
+	}
+	if link, ok := currentLink(t, s, "s1"); !ok || link.Key != "HOT-77" || link.Source != "explicit" || sessionWorkItem(s, "s1") != "HOT-77" {
+		t.Fatalf("link = %+v", link)
+	}
+	if item, err := s.WorkItem(ctx, "HOT-77"); err != nil || item.Key != "HOT-77" {
+		t.Fatalf("madde satırı oluşmalı: %+v %v", item, err)
+	}
+	// Açık bağ sonraki yazmalarla değişmez.
+	_, _ = m.IngestAgentEvent("claude", editHook("s1", "/shared/x.go"))
+	eventually(t, "dördüncü olay", func() bool { return len(sessionEvents(t, s, "s1")) == 4 })
+	if link, _ := currentLink(t, s, "s1"); link.Key != "HOT-77" || link.Source != "explicit" {
+		t.Fatalf("açık bağ kalmalı: %+v", link)
+	}
+	// Geçersiz anahtar ve bilinmeyen oturum reddedilir.
+	if err := m.SetExplicitWorkItem(ctx, "s1", "bozuk anahtar"); !errors.Is(err, ErrInvalidWorkItemKey) {
+		t.Fatalf("geçersiz anahtar: %v", err)
+	}
+	if err := m.SetExplicitWorkItem(ctx, "ghost", "HOT-1"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("bilinmeyen oturum: %v", err)
+	}
+}
+
+func TestLastCommitMessageAndWorktreeFolderLinkWhenBranchHasNoKey(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{})
+	// Dalı anahtarsız bir worktree'de yazma: klasör adındaki anahtar.
+	_, _ = m.IngestAgentEvent("claude", editHook("s1", "/wt/HOT-5-wt/a.go"))
+	eventually(t, "worktree bağı", func() bool { l, ok := currentLink(t, s, "s1"); return ok && l.Key == "HOT-5" && l.Source == "worktree" })
+	// Anahtarsız repoda commit worktree bağını bozmaz (anahtarsız yazma atlanır).
+	commit := toolHook("s1", "Bash", map[string]any{"command": "cd /other && git commit -F /tmp/msg.txt"}, map[string]any{"stdout": "[master a1b2c3d] HOT-1: fix\n 1 file changed\n"})
+	_, _ = m.IngestAgentEvent("claude", commit)
+	eventually(t, "iki olay", func() bool { return len(sessionEvents(t, s, "s1")) == 2 })
+	if l, _ := currentLink(t, s, "s1"); l.Key != "HOT-5" || l.Source != "worktree" {
+		t.Fatalf("worktree bağı kalmalı: %+v", l)
+	}
+	// Dal ya da worktree anahtarı veren yazılmış repo yokken commit mesajındaki anahtar commit bağı olur.
+	_, _ = m.IngestAgentEvent("claude", toolHook("s2", "Bash", map[string]any{"command": "cd /other && git commit -F /tmp/msg.txt"}, map[string]any{"stdout": "[master a1b2c3d] HOT-1: fix\n 1 file changed\n"}))
+	eventually(t, "commit bağı", func() bool { l, ok := currentLink(t, s, "s2"); return ok && l.Key == "HOT-1" && l.Source == "commit" })
+}
+
+func TestMentionLinkComesFromTheRuntimeOwnedSeam(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{})
+	// Görev 18 Jira okumalarını bu tohumdan besler; yazma ya da başka kaynak yoksa mention bağı kurulur ("tahmini").
+	m.agent.recordJiraRead("s1", "HOT-8", time.Now())
+	m.agent.recordJiraRead("s1", "HOT-8", time.Now())
+	m.agent.recordJiraRead("s1", "HOT-9", time.Now())
+	_, _ = m.IngestAgentEvent("claude", toolHook("s1", "Read", map[string]any{"file_path": "/other/a"}, nil))
+	eventually(t, "mention bağı", func() bool { l, ok := currentLink(t, s, "s1"); return ok && l.Key == "HOT-8" && l.Source == "mention" })
+	// Daha güçlü bir kaynak (yazılan reponun dalı) gelince mention'ın yerini alır.
+	_, _ = m.IngestAgentEvent("claude", editHook("s1", "/repo/a.go"))
+	eventually(t, "dal bağı", func() bool {
+		l, ok := currentLink(t, s, "s1")
+		return ok && l.Key == "HOT-38017" && l.Source == "branch"
+	})
+	// Bir saatten eski okumalar sayılmaz.
+	old := time.Now().Add(-2 * time.Hour)
+	m.agent.recordJiraRead("s2", "HOT-5", old)
+	_, _ = m.IngestAgentEvent("claude", toolHook("s2", "Read", map[string]any{"file_path": "/other/a"}, nil))
+	eventually(t, "s2 olayı", func() bool { return len(sessionEvents(t, s, "s2")) == 1 })
+	if _, ok := currentLink(t, s, "s2"); ok {
+		t.Fatal("bir saatten eski okuma bağ kurmamalı")
+	}
+}
+
+func TestStartupRecomputesLinksForTrackedSessionsUnderTheNewRules(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	now := time.Now().UTC()
+	// Eski kurallarla yanlış bağlanmış oturum: yalnız okuma, başlığında anahtar yok, work_item paylaşılan checkout'un dalından gelmiş.
+	mislinked := domain.AgentSession{ID: "aee19268", Client: "claude", Title: "wingie sms whatsapp AgentShell sohbet takibi", State: domain.AgentWorking, StartedAt: now, LastEventAt: now, StateSince: now, WorkItem: "HOT-41156"}
+	if err = st.UpsertAgentSession(ctx, &mislinked); err != nil {
+		t.Fatal(err)
+	}
+	if err = st.SetAgentTracking(ctx, "aee19268", true, now); err != nil {
+		t.Fatal(err)
+	}
+	if err = st.UpsertAgentSessionRepo(ctx, "aee19268", domain.AgentSessionRepo{RepoRoot: "/shared", Branch: "feature/HOT-41156-encoin-payment", LastSeenAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	// Başlığında anahtar olan oturum açılışta başlık bağını alır; takipsiz oturuma dokunulmaz.
+	titled := domain.AgentSession{ID: "titled", Client: "claude", Title: "HOT-38017 yatak", State: domain.AgentWorking, StartedAt: now, LastEventAt: now, StateSince: now}
+	if err = st.UpsertAgentSession(ctx, &titled); err != nil {
+		t.Fatal(err)
+	}
+	if err = st.SetAgentTracking(ctx, "titled", true, now); err != nil {
+		t.Fatal(err)
+	}
+	untracked := domain.AgentSession{ID: "off", Client: "claude", Title: "HOT-1 izlenmeyen", State: domain.AgentWorking, StartedAt: now, LastEventAt: now, StateSince: now, WorkItem: "OLD-1"}
+	if err = st.UpsertAgentSession(ctx, &untracked); err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager(st, events.New(), Config{DataDir: dir, StopGrace: time.Second, PollInterval: time.Hour, AgentGit: fakeAgentGit})
+	defer m.Close()
+	eventually(t, "açılış yeniden hesabı", func() bool {
+		return sessionWorkItem(st, "titled") == "HOT-38017" && sessionWorkItem(st, "aee19268") == ""
+	})
+	if link, ok := currentLink(t, st, "aee19268"); ok {
+		t.Fatalf("paylaşılan checkout'u okuyan oturumun dal bağı olmamalı: %+v", link)
+	}
+	if link, _ := currentLink(t, st, "titled"); link.Key != "HOT-38017" || link.Source != "title" {
+		t.Fatalf("titled = %+v", link)
+	}
+	if got := sessionWorkItem(st, "off"); got != "OLD-1" {
+		t.Fatalf("takipsiz oturuma dokunulmamalı: %q", got)
+	}
+	if _, ok := currentLink(t, st, "off"); ok {
+		t.Fatal("takipsiz oturum için bağ açıldı")
+	}
+}
+
+func TestWritingInAKeylessRepoKeepsTheBranchLink(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{})
+	_, _ = m.IngestAgentEvent("claude", editHook("s1", "/repo/a.go"))
+	eventually(t, "dal bağı", func() bool { l, ok := currentLink(t, s, "s1"); return ok && l.Key == "HOT-38017" })
+	first, _ := currentLink(t, s, "s1")
+	// Anahtarsız (master) bir repoya yazmak bağı silmez.
+	_, _ = m.IngestAgentEvent("claude", editHook("s1", "/other/notes.md"))
+	eventually(t, "iki olay", func() bool { return len(sessionEvents(t, s, "s1")) == 2 })
+	if cur, ok := currentLink(t, s, "s1"); !ok || cur.ID != first.ID || cur.Key != "HOT-38017" || cur.Source != "branch" || sessionWorkItem(s, "s1") != "HOT-38017" {
+		t.Fatalf("anahtarsız yazma dal bağını korumalı: %+v", cur)
+	}
+	for _, e := range sessionEvents(t, s, "s1") {
+		if e.WorkItem != "HOT-38017" {
+			t.Errorf("olay maddesini yitirmemeli: %+v", e)
+		}
+	}
+}
+
+func TestSameKeyDifferentSourceUpdatesTheOpenLinkInPlace(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{})
+	ctx := context.Background()
+	// Önce başlık HOT-38017 der (başlık bağı), sonra aynı anahtarlı dalda yazılır: kaynak dala geçmez (başlık önceliklidir)...
+	title := hook("s1", "UserPromptSubmit")
+	title.SessionTitle = "HOT-38017 yatak tipi"
+	_, _ = m.IngestAgentEvent("claude", title)
+	_, _ = m.IngestAgentEvent("claude", editHook("s1", "/repo/a.go"))
+	eventually(t, "başlık bağı", func() bool {
+		l, ok := currentLink(t, s, "s1")
+		return ok && l.Key == "HOT-38017" && l.Source == "title"
+	})
+	first, _ := currentLink(t, s, "s1")
+	// ...başlık anahtarı kalkınca (başka bir başlık) aynı anahtar dal kaynağından sürer: aralık yerinde güncellenir.
+	plain := hook("s1", "UserPromptSubmit")
+	plain.SessionTitle = "anahtarsız yeni başlık"
+	_, _ = m.IngestAgentEvent("claude", plain)
+	eventually(t, "kaynak dala geçti", func() bool { l, ok := currentLink(t, s, "s1"); return ok && l.Source == "branch" })
+	links, _ := s.WorkItemLinks(ctx, "HOT-38017")
+	if len(links) != 1 || links[0].ID != first.ID || links[0].Source != "branch" || links[0].To != nil {
+		t.Fatalf("tek aralık, kaynağı branch olmalı: %+v", links)
 	}
 }

@@ -185,10 +185,13 @@ Test results come from the exit code and, where cheap, from counts in the output
 Keys match `[A-Z][A-Z0-9]+-\d+` (setting `work_item_key_pattern`). Precedence, highest first:
 
 1. **explicit**: linked from the dashboard ("Maddeye bağla") or by the agent with MCP `link_work_item`. Stays until changed.
-2. **branch**: the key in the branch of the repo the conversation touched last.
-3. **worktree**: the key in that repo's worktree folder name.
-4. **commit**: the key in the conversation's latest commit message.
-5. **mention**: the key the conversation read or transitioned in Jira most in the last hour. Weak; shown with a "tahmini" mark.
+2. **title**: the first key in the conversation's title (a custom or AI title such as "HOT-38017 Misafir badge MR'ları").
+3. **branch**: the key in the branch of the repo the conversation wrote in last whose branch (or worktree folder) carries a key; written repos without a key are skipped.
+4. **worktree**: the key in that repo's worktree folder name.
+5. **commit**: the key in the conversation's latest commit message (the subject line of the `git commit` output when the message was passed with `-F`).
+6. **mention**: the key the conversation read or transitioned in Jira most in the last hour. Weak; shown with a "tahmini" mark.
+
+A repo's branch and worktree count only when the conversation wrote in that repo. A conversation writes in a repo when it edits a file inside it (`Edit`, `Write`, `NotebookEdit`), runs `git commit`, `push`, `checkout`, `switch`, `merge`, `rebase`, `cherry-pick`, `tag` or `worktree add` there, or opens a merge request from it. Reading files, searching, `cd` and `git status` do not link: a shared checkout that happens to be on someone else's branch must not pull a reading conversation onto that item.
 
 A conversation with no key is listed under "Maddesiz chat'ler" on the board.
 

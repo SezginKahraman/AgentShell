@@ -69,6 +69,9 @@ type AgentSessionRepo struct {
 	Branch     string    `json:"branch,omitempty"`
 	Worktree   bool      `json:"worktree"`
 	LastSeenAt time.Time `json:"last_seen_at"`
+	// WroteAt konuşmanın bu repoda en son YAZDIĞI andır (dosya düzenleme, commit, push gibi); yalnız okunan repoda nildir.
+	// İş maddesi bağı yalnız yazılan reponun dalından ve worktree klasöründen türetilir.
+	WroteAt *time.Time `json:"wrote_at,omitempty"`
 }
 
 // AgentSubagent oturumun başlattığı bir alt ajandır.

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -105,11 +104,16 @@ type agentIngest struct {
 	seq      atomic.Uint64
 
 	// Aşağıdakiler yalnız işçi goroutine'inden okunur ve yazılır.
-	readFacts     func(path string) (title, source, model string)
-	fileSigs      map[string]fileSig
-	dedupe        map[string]struct{}
-	dedupeRing    []string
-	dedupeNext    int
+	readFacts  func(path string) (title, source, model string)
+	fileSigs   map[string]fileSig
+	dedupe     map[string]struct{}
+	dedupeRing []string
+	dedupeNext int
+	// Bağ çözücünün bellek durumu: son commit mesajı ve Jira okuma zamanları (Görev 18 recordJiraRead ile besler). linkMu hem bunu
+	// hem de açık/örtük bağ yazımlarını (SetExplicitWorkItem başka bir goroutine'den gelir) sıraya koyar.
+	linkMu        sync.Mutex
+	commitMsg     map[string]string
+	jiraReads     map[string]map[string][]time.Time
 	pending       []domain.AgentEvent
 	touched       map[string]bool
 	titleReadAt   map[string]time.Time
@@ -128,6 +132,7 @@ func newAgentIngest(m *Manager) *agentIngest {
 		done: make(chan struct{}), touched: map[string]bool{}, titleReadAt: map[string]time.Time{}, tracked: map[string]bool{},
 		fileSigs: map[string]fileSig{}, readFacts: m.cfg.agentReadFacts,
 		dedupe: map[string]struct{}{}, dedupeRing: make([]string, agentDedupeKeys),
+		commitMsg: map[string]string{}, jiraReads: map[string]map[string][]time.Time{},
 	}
 	if a.readFacts == nil {
 		a.readFacts = agents.ReadTranscriptFacts
@@ -301,6 +306,7 @@ func (a *agentIngest) run() {
 		case <-a.m.ctx.Done():
 		}
 	}
+	a.recomputeTracked()
 	ticker := time.NewTicker(agentFlushEvery)
 	defer ticker.Stop()
 	watchEvery := a.m.cfg.agentTitleWatch
@@ -439,6 +445,7 @@ func (a *agentIngest) process(it agentItem) {
 	if a.duplicate(h) {
 		return
 	}
+	titleBefore := session.Title
 	if it.client != "" {
 		session.Client = it.client
 	}
@@ -474,20 +481,19 @@ func (a *agentIngest) process(it agentItem) {
 	}
 	a.lastNano.Store(at.UnixNano())
 
-	var focus *agents.GitFacts
-	var cwdRepo *agents.GitFacts
+	var focus, cwdRepo, writeRepo *agents.GitFacts
+	var cls agents.Classification
 	if isToolEvent(h) {
+		cls = agents.ClassifyFor(h, a.m.cfg.AgentSelfAddr)
 		focus, cwdRepo = a.resolveRepos(h)
 		if focus == nil && cwdRepo != nil && session.RepoRoot == "" {
 			focus = cwdRepo
 		}
 		if focus != nil {
+			// Repo ve dal yalnız görünüm içindir; iş maddesi bağı bunlardan değil yazılan repodan türetilir (bkz. recompute).
 			session.RepoRoot, session.Branch, session.Worktree = focus.RepoRoot, focus.Branch, focus.Worktree
-			// Anahtarsız bir repoya bakmak oturumun iş anahtarını silmez; en son anahtarlı repo geçerli kalır.
-			if key := workItemFor(*focus); key != "" {
-				session.WorkItem = key
-			}
 		}
+		writeRepo = wroteRepo(h, cls, focus, cwdRepo)
 	}
 	if err = st.UpsertAgentSession(ctx, &session); err != nil {
 		return
@@ -498,18 +504,36 @@ func (a *agentIngest) process(it agentItem) {
 	}
 	a.touched[session.ID] = true
 
-	if focus != nil {
-		_ = st.UpsertAgentSessionRepo(ctx, session.ID, domain.AgentSessionRepo{RepoRoot: focus.RepoRoot, Branch: focus.Branch, Worktree: focus.Worktree, LastSeenAt: at})
+	repoRow := func(f *agents.GitFacts, seen time.Time) domain.AgentSessionRepo {
+		row := domain.AgentSessionRepo{RepoRoot: f.RepoRoot, Branch: f.Branch, Worktree: f.Worktree, LastSeenAt: seen}
+		if writeRepo != nil && writeRepo.RepoRoot == f.RepoRoot {
+			row.WroteAt = &at
+		}
+		return row
 	}
-	if cwdRepo != nil && !hasRepo(session.Repos, cwdRepo.RepoRoot) && (focus == nil || focus.RepoRoot != cwdRepo.RepoRoot) {
-		_ = st.UpsertAgentSessionRepo(ctx, session.ID, domain.AgentSessionRepo{RepoRoot: cwdRepo.RepoRoot, Branch: cwdRepo.Branch, Worktree: cwdRepo.Worktree, LastSeenAt: at.Add(-time.Nanosecond)})
+	if focus != nil {
+		_ = st.UpsertAgentSessionRepo(ctx, session.ID, repoRow(focus, at))
+	}
+	if cwdRepo != nil && (focus == nil || focus.RepoRoot != cwdRepo.RepoRoot) {
+		switch {
+		case writeRepo != nil && writeRepo.RepoRoot == cwdRepo.RepoRoot:
+			_ = st.UpsertAgentSessionRepo(ctx, session.ID, repoRow(cwdRepo, at))
+		case !hasRepo(session.Repos, cwdRepo.RepoRoot):
+			_ = st.UpsertAgentSessionRepo(ctx, session.ID, repoRow(cwdRepo, at.Add(-time.Nanosecond)))
+		}
 	}
 	a.trackSubagent(session, h, at)
+	if cls.Kind == domain.EventKindCommit {
+		a.rememberCommit(session.ID, cls)
+	}
+	if isNew || session.Title != titleBefore || isToolEvent(h) {
+		a.recompute(ctx, &session, at)
+	}
 	if !isToolEvent(h) {
 		return
 	}
 	a.linkRuns(session.ID, h)
-	a.recordEvent(session, h, at)
+	a.recordEvent(session, h, at, cls)
 }
 
 // capTitle başlığı 200 karakterle sınırlar.
@@ -610,6 +634,8 @@ func (a *agentIngest) watchTitles() {
 		if applyFacts(&session, title, source, model, false) {
 			if a.m.store.UpsertAgentSession(ctx, &session) == nil {
 				a.touched[session.ID] = true
+				// Yeniden adlandırma başlıktaki anahtarı değiştirebilir: bağ yeniden hesaplanır.
+				a.recompute(ctx, &session, time.Now())
 			}
 		}
 	}
@@ -640,14 +666,6 @@ func hasRepo(repos []domain.AgentSessionRepo, root string) bool {
 		}
 	}
 	return false
-}
-
-// workItemFor iş anahtarını önce dal adından, bulunamazsa repo klasörünün adından çıkarır.
-func workItemFor(f agents.GitFacts) string {
-	if key := agents.ExtractKey(f.Branch, nil); key != "" {
-		return key
-	}
-	return agents.ExtractKey(filepath.Base(f.RepoRoot), nil)
 }
 
 // trackSubagent alt ajan başlangıcını, bitişini ve araç sayısını günceller; oturum satırı önceden yazılmış olmalıdır.
@@ -694,8 +712,7 @@ func (a *agentIngest) linkRuns(sessionID string, h agents.HookInput) {
 
 // recordEvent olayı sınıflandırıp yazma tamponuna ekler. Disk kritikken activity olayları düşer;
 // milestone'lar ve durum değişiklikleri korunur.
-func (a *agentIngest) recordEvent(session domain.AgentSession, h agents.HookInput, at time.Time) {
-	cls := agents.ClassifyFor(h, a.m.cfg.AgentSelfAddr)
+func (a *agentIngest) recordEvent(session domain.AgentSession, h agents.HookInput, at time.Time, cls agents.Classification) {
 	if cls.Kind == domain.EventKindActivity && errors.Is(a.m.guardDisk(), ErrDiskCritical) {
 		a.dropped.Add(1)
 		return

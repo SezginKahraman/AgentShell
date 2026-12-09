@@ -298,3 +298,55 @@ func TestBrowserCallsToAgentShellItselfAreActivityButOtherLocalAppsAreTests(t *t
 		t.Errorf("URL'siz çağrı: %q", got.Kind)
 	}
 }
+
+func TestCommitSubjectFromOutput(t *testing.T) {
+	// -F <dosya> ile yapılan commit'te mesaj komut satırında yoktur: konu satırı çıktıdaki "[dal sha] konu" satırından okunur.
+	cases := []struct {
+		command, output, want string
+	}{
+		{"git commit -F /tmp/msg.txt", "[feature/HOT-1-x a1b2c3d] HOT-1: fix\n 2 files changed, 3 insertions(+)\n", "HOT-1: fix"},
+		{"git commit -F /tmp/msg.txt", "[main (root-commit) 0a1b2c3] ilk commit\n 1 file changed\n", "ilk commit"},
+		{"git -C /repo commit -F ../msg", "On branch x\n[feature/y deadbee] Düzeltme: açıklama\n", "Düzeltme: açıklama"},
+		{"git commit --amend --no-edit", "[master 123abcd] eski konu\n Date: Mon\n", "eski konu"},
+		{"git commit -F /tmp/m", "nothing to commit, working tree clean\n", ""},
+		{"git commit -F /tmp/m", "[bozuk satır\n", ""},
+	}
+	for _, c := range cases {
+		got := Classify(bash(t, c.command, c.output))
+		if got.Kind != "commit" {
+			t.Errorf("%q: kind %q", c.command, got.Kind)
+			continue
+		}
+		if msg, _ := got.Refs["message"].(string); msg != c.want {
+			t.Errorf("%q: message %q, want %q", c.command, msg, c.want)
+		}
+	}
+	// Anahtar, çıktıdaki konudan da yakalanır.
+	got := Classify(bash(t, "git commit -F /tmp/m", "[feature/HOT-1-x a1b2c3d] HOT-1: fix\n"))
+	if keys, _ := got.Refs["keys"].([]string); len(keys) != 1 || keys[0] != "HOT-1" {
+		t.Errorf("keys = %v", got.Refs["keys"])
+	}
+}
+
+func TestIsGitWriteCommand(t *testing.T) {
+	yes := []string{
+		"git commit -m x", "git push origin HEAD", "git checkout -b feature/x", "git switch main", "git merge master", "git rebase origin/master",
+		"git cherry-pick abc123", "git tag -a v1 -m x", "git worktree add ../wt feature/x", "cd /repo && git commit -F msg", "git -C /repo push",
+		"git add . && git commit -m x", "GIT_AUTHOR_NAME=x git commit -m y", "git -c user.name=a commit -m x", "make && git push -u origin feature/x",
+	}
+	no := []string{
+		"git status", "git log --oneline", "git diff", "git branch", "git worktree list", "git fetch", "git pull", "git add .", "git stash",
+		`echo "git commit -m x"`, `printf 'git push'`, "grep -rn 'git checkout' docs/", "ls git commit", "gitk commit", "cat notes # git push",
+		"git commit_helper x", "",
+	}
+	for _, c := range yes {
+		if !IsGitWriteCommand(c) {
+			t.Errorf("%q yazma sayılmalı", c)
+		}
+	}
+	for _, c := range no {
+		if IsGitWriteCommand(c) {
+			t.Errorf("%q yazma sayılmamalı", c)
+		}
+	}
+}
