@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Bot, FileDiff, Power, Puzzle, RefreshCw, Trash2 } from 'lucide-react'
+import { Bot, FileDiff, MessageSquarePlus, Power, Puzzle, RefreshCw, Trash2 } from 'lucide-react'
 import type { AgentShellApi } from './api/client'
 import { diffLines } from './lineDiff'
 import { ModalClose } from './modalClose'
-import type { AgentEvent, AgentSession, AgentState, ClaudeCodeIntegration } from './types'
-import { button, buttonPrimary, buttonDanger, cn } from './ui'
+import type { AgentEvent, AgentSession, AgentState, ClaudeCLIInfo, ClaudeCodeIntegration } from './types'
+import { button, buttonPrimary, buttonDanger, buttonSmall, cn } from './ui'
 
 // Konuşma renkleri: açık ve koyu temada ayırt edilen sekiz ton. API'nin `color` dizini bu paleti seçer.
 export const AGENT_COLORS = ['#7c6bd6', '#0f9d9d', '#d6498a', '#e08a2e', '#3b82c4', '#5fa84a', '#a1745a', '#c4564a']
@@ -118,13 +118,14 @@ function AgentRow({ agent, onOpen, now }: { agent: AgentSession; onOpen: (agent:
 }
 
 // AgentsPage her konuşmayı bir satırda listeler; Aktif, Onay bekleyen ve Biten süzgeçleri vardır.
-export function AgentsPage({ agents, onOpen, now = new Date() }: { agents: AgentSession[]; onOpen: (agent: AgentSession) => void; now?: Date }) {
+export function AgentsPage({ agents, onOpen, onNewChat, now = new Date() }: { agents: AgentSession[]; onOpen: (agent: AgentSession) => void; onNewChat?: () => void; now?: Date }) {
   const [filter, setFilter] = useState<Filter>('active')
   const shown = agents.filter(filterMatch[filter])
   return <section className="mb-4 overflow-hidden rounded-[7px] border border-line bg-glass shadow-card" data-testid="agents-page">
     <header className="flex min-h-11 flex-wrap items-center gap-2 px-[15px] py-2">
       <h2 className="m-0 mr-2 text-[13px]">Conversations</h2>
       {filterLabels.map(([id, label]) => <button key={id} type="button" data-testid={`agents-filter-${id}`} aria-pressed={filter === id} className={cn('cursor-pointer rounded-full border border-line bg-chip px-2.5 py-1 text-[12px] text-muted hover:text-strong', filter === id && 'border-green-border bg-green-soft text-green-strong')} onClick={() => setFilter(id)}>{label} {agents.filter(filterMatch[id]).length}</button>)}
+      {onNewChat && <button type="button" className={cn(button, buttonSmall, buttonPrimary, 'ml-auto')} data-testid="agents-new-chat" onClick={onNewChat}><MessageSquarePlus /> Yeni sohbet</button>}
     </header>
     {shown.length
       ? shown.map(agent => <AgentRow key={agent.id} agent={agent} onOpen={onOpen} now={now} />)
@@ -289,7 +290,7 @@ export function ActionsDialog({ mode, actions, busy, repair, onRepairChange, onC
   </section></>
 }
 
-type SettingsApi = Pick<AgentShellApi, 'claudeCodeIntegration' | 'installClaudeCodePlugin' | 'uninstallClaudeCodePlugin' | 'enableClaudeCodePlugin' | 'setClaudeCodeRepair' | 'removeOldClaudeCodeHooks'>
+type SettingsApi = Pick<AgentShellApi, 'claudeCodeIntegration' | 'installClaudeCodePlugin' | 'uninstallClaudeCodePlugin' | 'enableClaudeCodePlugin' | 'setClaudeCodeRepair' | 'removeOldClaudeCodeHooks'> & Partial<Pick<AgentShellApi, 'getSettings' | 'updateSettings'>>
 
 const pluginStatusLabel = (info: ClaudeCodeIntegration) => {
   const plugin = info.plugin
@@ -302,6 +303,41 @@ const pluginStatusLabel = (info: ClaudeCodeIntegration) => {
 }
 
 type Dialog = { kind: 'install' | 'update' | 'uninstall' | 'enable'; actions: string[] } | { kind: 'old-hooks'; before: string; after: string; sha256: string }
+
+const cliSourceLabel = (source: ClaudeCLIInfo['source']) => source === 'setting' ? 'ayardan' : source === 'vscode' ? 'VS Code eklentisinden' : "PATH'ten"
+
+// ClaudeCLISetting web sohbetlerinin çalıştırdığı claude ikilisini gösterir (yol, kaynak, sürüm) ve claude_cli_path ayarını düzenletir.
+// Boş bırakılırsa en yeni VS Code eklentisi, o da yoksa PATH'teki claude kullanılır.
+export function ClaudeCLISetting({ cli, api, onChanged }: { cli: ClaudeCLIInfo; api: Partial<Pick<AgentShellApi, 'getSettings' | 'updateSettings'>>; onChanged: () => void }) {
+  const [value, setValue] = useState('')
+  const [saved, setSaved] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => { void api.getSettings?.().then(settings => { setValue(settings.claude_cli_path ?? ''); setSaved(settings.claude_cli_path ?? '') }).catch(() => undefined) }, [api])
+  const save = async (next: string) => {
+    if (!api.updateSettings) return
+    setBusy(true); setError('')
+    try {
+      const settings = await api.updateSettings({ claude_cli_path: next })
+      setValue(settings.claude_cli_path ?? ''); setSaved(settings.claude_cli_path ?? '')
+      onChanged()
+    } catch (e) { setError(e instanceof Error ? e.message : 'Kaydedilemedi') } finally { setBusy(false) }
+  }
+  return <div className="mt-4 border-t border-line pt-4" data-testid="claude-cli">
+    <strong className="text-[12px] text-strong">Sohbet çalıştırıcısı (claude ikilisi)</strong>
+    <dl className="m-0 mt-2 [&>div]:mb-2 [&>div]:grid [&>div]:grid-cols-[150px_1fr] [&_dd]:m-0 [&_dd]:font-mono [&_dd]:text-[12px] [&_dd]:[overflow-wrap:anywhere] [&_dt]:text-[12px] [&_dt]:text-muted">
+      <div><dt>Çözülen yol</dt><dd data-testid="claude-cli-path">{cli.path || '—'}{cli.path && <span className="ml-1.5 font-sans text-[11px] text-muted">· {cliSourceLabel(cli.source)}</span>}</dd></div>
+      <div><dt>Sürüm</dt><dd data-testid="claude-cli-version">{cli.version || '—'}</dd></div>
+    </dl>
+    {cli.error && <div className="mb-2 rounded-md border border-amber-border bg-amber-soft p-2 text-[12px] text-amber-text" role="status" data-testid="claude-cli-error">{cli.error}</div>}
+    {api.updateSettings && <form className="flex flex-wrap items-center gap-2" onSubmit={event => { event.preventDefault(); void save(value.trim()) }}>
+      <input className="h-8 min-w-60 flex-1 rounded-md border border-line-strong bg-subtle px-2.5 font-mono text-[12px] text-strong outline-none focus:border-blue" aria-label="claude_cli_path" data-testid="claude-cli-input" placeholder="Boş: VS Code eklentisi ya da PATH" value={value} onChange={event => setValue(event.target.value)} />
+      <button type="submit" className={cn(button, buttonSmall, buttonPrimary)} data-testid="claude-cli-save" disabled={busy || value.trim() === saved}>Kaydet</button>
+      <button type="button" className={cn(button, buttonSmall)} data-testid="claude-cli-clear" disabled={busy || !saved} onClick={() => void save('')}>Temizle</button>
+    </form>}
+    {error && <div className="mt-2 text-[12px] text-red-text" role="alert" data-testid="claude-cli-save-error">{error}</div>}
+  </div>
+}
 
 // ClaudeCodeSettings Claude Code eklentisinin durumunu gösterir ve kurulum, kaldırma, onarım ve eski kancaların
 // temizliğini sunar. Kurulum ve kaldırma önce komutları listeler, eski kancalar önce farkı gösterir; hiçbiri onaysız çalışmaz.
@@ -393,6 +429,7 @@ export function ClaudeCodeSettings({ api }: { api: SettingsApi }) {
         <p className="mt-1 mb-2 text-[11px] leading-[1.5] text-muted">Ayar dosyanda önceki kurulumdan kalan AgentShell kancaları var; eklentiyle birlikte olaylar ikilenir. Önce farkı göster, onaylarsan kaldırılır.</p>
         <button className={button} data-testid="claude-code-remove-old" onClick={() => void previewOldHooks()} disabled={busy}><FileDiff /> Eski kancaları kaldır</button>
       </div>}
+      {info.cli && <ClaudeCLISetting cli={info.cli} api={api} onChanged={() => void load()} />}
       {result && <div className="mt-3 rounded-md border border-green-border bg-green-soft p-2 text-[12px] text-green-strong" data-testid="claude-code-result"><span data-testid="claude-code-backup">{result}</span></div>}
     </>}
     {dialog && dialog.kind !== 'old-hooks' && <ActionsDialog mode={dialog.kind} actions={dialog.actions} busy={busy} repair={installRepair} onRepairChange={setInstallRepair} onCancel={() => setDialog(null)} onConfirm={() => void confirm()} />}

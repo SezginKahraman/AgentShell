@@ -725,7 +725,10 @@ func (c *conv) handleLine(p *proc, raw []byte) {
 		}
 	case "result":
 		c.mu.Lock()
-		c.cost += line.TotalCostUSD
+		// total_cost_usd konuşmanın o ana dek toplamıdır (devam ettirilen süreç de bütününü bildirir): toplanmaz, son değer geçerlidir.
+		if line.TotalCostUSD > 0 {
+			c.cost = line.TotalCostUSD
+		}
 		p.turn = false
 		still := len(p.pending) > 0
 		c.touchLocked(p)

@@ -1,4 +1,4 @@
-import type { AgentEventPage, AgentSession, CheckDefinition, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckInput, Collection, CollectionInput, CommandInput, CommandSource, ComposeInspectInput, ComposeProject, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPFolder, HTTPCompareResult, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, LogResponse, NeededStack, Project, ProjectInput, PromoteRunInput, PromoteRunResult, Run, RuntimeInfo, SavedCommand, ShutdownResult, Snapshot, Stack, StackInput, Summary, Listener, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, WorkItemPatch, WorkspaceSettings } from '../types'
+import type { ChatDecision, ChatEvent, ChatFolders, ChatMessagePage, ChatStartInput, ChatState, AgentEventPage, AgentSession, CheckDefinition, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckInput, Collection, CollectionInput, CommandInput, CommandSource, ComposeInspectInput, ComposeProject, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPFolder, HTTPCompareResult, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, LogResponse, NeededStack, Project, ProjectInput, PromoteRunInput, PromoteRunResult, Run, RuntimeInfo, SavedCommand, ShutdownResult, Snapshot, Stack, StackInput, Summary, Listener, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, WorkItemPatch, WorkspaceSettings } from '../types'
 import type { PostmanCollectionDocument } from '../httpCollectionTransfer'
 import type { PostmanEnvironmentDocument } from '../environmentTransfer'
 
@@ -67,6 +67,14 @@ export interface AgentShellApi {
   setClaudeCodeRepair(enabled: boolean): Promise<ClaudeRepairState>
   removeOldClaudeCodeHooks(dryRun: boolean, expectedSHA256?: string): Promise<ClaudeCodeChange>
   untrackAgent(id: string): Promise<AgentSession>
+  agentMessages(id: string, before?: string, limit?: number): Promise<ChatMessagePage>
+  chatFolders(): Promise<ChatFolders>
+  startChat(input: ChatStartInput): Promise<{ id: string; session: AgentSession }>
+  chatState(id: string): Promise<ChatState>
+  sendChat(id: string, text: string): Promise<void>
+  interruptChat(id: string): Promise<void>
+  decideChat(id: string, requestID: string, decision: ChatDecision): Promise<void>
+  subscribeChat(id: string, onEvent: (event: ChatEvent) => void): () => void
   listWorkItems(projectID?: string): Promise<WorkBoard>
   getWorkItem(key: string): Promise<WorkItemDetail>
   workItemTimeline(key: string, options?: { cursor?: string; session?: string; limit?: number }): Promise<TimelinePage>
@@ -202,6 +210,30 @@ export class HttpApi implements AgentShellApi {
   setClaudeCodeRepair(enabled: boolean) { return request<ClaudeRepairState>('/api/integrations/claude-code/repair', { method: 'PUT', body: JSON.stringify({ enabled }) }) }
   removeOldClaudeCodeHooks(dryRun: boolean, expectedSHA256?: string) { return request<ClaudeCodeChange>('/api/integrations/claude-code/remove-old-hooks', { method: 'POST', body: JSON.stringify({ dry_run: dryRun, ...(expectedSHA256 ? { expected_sha256: expectedSHA256 } : {}) }) }) }
   untrackAgent(id: string) { return request<AgentSession>(`/api/agents/${encodeURIComponent(id)}/untrack`, { method: 'POST' }) }
+  async agentMessages(id: string, before?: string, limit?: number) {
+    const params = new URLSearchParams()
+    if (before) params.set('before', before)
+    if (limit) params.set('limit', String(limit))
+    const query = params.toString()
+    const page = await request<Partial<ChatMessagePage> | null>(`/api/agents/${encodeURIComponent(id)}/messages${query ? `?${query}` : ''}`)
+    return { messages: page?.messages ?? [], next_cursor: page?.next_cursor ?? '' }
+  }
+  async chatFolders() {
+    const folders = await request<Partial<ChatFolders> | null>('/api/chats/folders')
+    return { recent: folders?.recent ?? [], projects: folders?.projects ?? [] }
+  }
+  startChat(input: ChatStartInput) { return request<{ id: string; session: AgentSession }>('/api/chats', { method: 'POST', body: JSON.stringify(input) }) }
+  async chatState(id: string) { return (await request<{ state: ChatState }>(`/api/chats/${encodeURIComponent(id)}`)).state }
+  async sendChat(id: string, text: string) { await request(`/api/chats/${encodeURIComponent(id)}/messages`, { method: 'POST', body: JSON.stringify({ text }) }) }
+  async interruptChat(id: string) { await request(`/api/chats/${encodeURIComponent(id)}/interrupt`, { method: 'POST' }) }
+  async decideChat(id: string, requestID: string, decision: ChatDecision) { await request(`/api/chats/${encodeURIComponent(id)}/approvals/${encodeURIComponent(requestID)}`, { method: 'POST', body: JSON.stringify(decision) }) }
+  subscribeChat(id: string, onEvent: (event: ChatEvent) => void) {
+    const source = new EventSource(`/api/chats/${encodeURIComponent(id)}/events`)
+    const types: ChatEvent['type'][] = ['assistant', 'tool_use', 'tool_result', 'approval', 'approval_done', 'result', 'state', 'exit', 'user_message', 'interrupted']
+    const handler = (event: Event) => { try { onEvent(JSON.parse((event as MessageEvent<string>).data) as ChatEvent) } catch { /* bozuk olay atlanır */ } }
+    types.forEach(type => source.addEventListener(type, handler))
+    return () => source.close()
+  }
   async listWorkItems(projectID?: string) {
     const board = await request<Partial<WorkBoard> | null>(`/api/work-items${projectID ? `?project_id=${encodeURIComponent(projectID)}` : ''}`)
     return { groups: board?.groups ?? [], unlinked: board?.unlinked ?? [], waiting_count: board?.waiting_count ?? 0 }

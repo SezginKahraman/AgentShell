@@ -29,13 +29,20 @@ while IFS= read -r line; do
           echo '{"type":"control_request","request_id":"req-unsupported-1","request":{"subtype":"hook_callback","callback_id":"x"}}'
           cat "$dir/turn-text.jsonl" ;;
         *NEEDAPPROVAL*)
+          # Gerçek 2.1.340 Write isteği ve gerçek allow/deny sonrası turlar.
           sed "s/__APPROVAL_ID__/req-approval-1/" "$dir/approval-request.json"
           IFS= read -r decision
           echo "STDIN $decision" >> "$log"
           case "$decision" in
-            *'"behavior":"allow"'*) cat "$dir/turn-tool.jsonl" ;;
-            *) cat "$dir/turn-text.jsonl" ;;
+            *'"behavior":"allow"'*) cat "$dir/turn-write-allowed.jsonl" ;;
+            *) cat "$dir/turn-write-denied.jsonl" ;;
           esac ;;
+        *NEEDSECRET*)
+          # Sentezlenmiş Bash isteği: girdide sır var (özet maskeleme testi).
+          sed "s/__APPROVAL_ID__/req-approval-1/" "$dir/approval-secret-request.json"
+          IFS= read -r decision
+          echo "STDIN $decision" >> "$log"
+          cat "$dir/turn-tool.jsonl" ;;
         *ASKQ*)
           sed "s/__ASK_ID__/req-ask-1/" "$dir/ask-question-request.json"
           IFS= read -r decision

@@ -264,7 +264,7 @@ export interface HTTPHistoryEntry {
 	truncated?: boolean
 	error?: string
 }
-export interface WorkspaceSettings { http_history_limit: number }
+export interface WorkspaceSettings { http_history_limit: number; claude_cli_path?: string; work_item_url_template?: string }
 export interface HTTPCompareResult {
 	request_id: string
 	method: string
@@ -325,6 +325,8 @@ export interface AgentSession {
   // Sunucunun sessizliğe göre düzelttiği durum ve kimlikten türetilen palet dizini (0..7).
   effective_state: AgentState
   color: number
+  // Panelden başlatılmış ya da devam ettirilmiş sohbet (konuşma dosyası bu yüzden okunabilir).
+  web_run?: boolean
 }
 export type AgentEventKind = 'activity' | 'env_up' | 'test_run' | 'browser_test' | 'commit' | 'push' | 'mr' | 'pipeline' | 'tag' | 'deploy' | 'jira_transition'
 export interface AgentEvent {
@@ -362,7 +364,41 @@ export interface ClaudeCodeIntegration {
   settings_path?: string
   hook_url: string
   plugin_dir?: string
+  // Web sohbetlerinin çalıştırdığı claude ikilisi (ayar, VS Code eklentisi ya da PATH).
+  cli?: ClaudeCLIInfo
 }
+export interface ClaudeCLIInfo { path: string; source: 'setting' | 'vscode' | 'path'; version?: string; error?: string }
+
+// Web sohbetleri (bkz. /api/chats ve /api/agents/{id}/messages).
+export interface ChatToolCall { id: string; name: string; input_summary: string; input?: unknown; input_truncated?: boolean }
+export interface ChatToolResult { tool_use_id: string; preview: string; truncated?: boolean; is_error?: boolean }
+export type ChatRole = 'user' | 'assistant' | 'tool' | 'divider'
+export interface ChatMessage { uuid: string; parent_uuid?: string; at: string; role: ChatRole; text?: string; tool?: ChatToolCall; result?: ChatToolResult; sidechain?: boolean }
+export interface ChatMessagePage { messages: ChatMessage[]; next_cursor: string }
+export interface ChatQuestion { question: string; header?: string; multi_select?: boolean; options: { label: string; description?: string }[] }
+export interface ChatApproval { request_id: string; tool_name: string; tool_use_id?: string; input_summary: string; input?: unknown; input_truncated?: boolean; description?: string; questions?: ChatQuestion[]; at: string }
+export interface ChatState { running: boolean; turn: boolean; pending_approvals: ChatApproval[]; last_error?: string; cost_usd: number }
+export type ChatEventType = 'assistant' | 'tool_use' | 'tool_result' | 'approval' | 'approval_done' | 'result' | 'state' | 'exit' | 'user_message' | 'interrupted'
+export interface ChatEvent {
+  type: ChatEventType
+  session_id: string
+  at: string
+  text?: string
+  sidechain?: boolean
+  tool?: ChatToolCall
+  result?: ChatToolResult
+  approval?: ChatApproval
+  request_id?: string
+  cost_usd?: number
+  is_error?: boolean
+  terminal_reason?: string
+  state?: ChatState
+  error?: string
+}
+export interface ChatDecision { behavior: 'allow' | 'deny'; message?: string; answers?: Record<string, string> }
+export interface ChatStartInput { cwd: string; prompt: string; model?: string; permission_mode?: string; title?: string; work_item?: string }
+export interface ChatFolderChoice { name: string; path: string }
+export interface ChatFolders { recent: ChatFolderChoice[]; projects: ChatFolderChoice[] }
 // Kurulum ve kaldırma: confirm gelmeden yapılacak komutlar listelenir (confirm_required), confirm ile çalıştırılır (ok).
 export interface ClaudeCodeActions { confirm_required?: boolean; ok?: boolean; actions: string[] }
 // Eski kanca girdilerinin kaldırılması: dry_run true iken before/after (gizli değerler maskeli) ve after_sha256, false iken backup dolu gelir.

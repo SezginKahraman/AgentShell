@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ArrowLeft, ClipboardList, ExternalLink, Link2, Plus } from 'lucide-react'
+import { ArrowLeft, ClipboardList, ExternalLink, Link2, MessageSquarePlus, Plus } from 'lucide-react'
 import type { AgentShellApi } from './api/client'
 import { agentColor, agoText, clientLabel, clock, dayKey, dayLabel, folderOf, latestRepo, shortDuration, shortId, stateText, stateTone } from './agents'
 import { Markdown, safeHref } from './markdown'
@@ -9,8 +9,8 @@ import { button, buttonPrimary, buttonDangerSubtle, buttonSmall, cn } from './ui
 
 const mono = 'font-mono'
 
-// Pano boşken gösterilen metin: madde bir sohbetten ya da "+ Madde" ile eklenir (notlar okunmaz).
-const EMPTY_BOARD = "Henüz madde yok. Bir sohbette 'HOT-123'ü AgentShell'e al' de ya da + Madde ile ekle."
+// Pano boşken gösterilen metin: madde bir sohbetten ya da "Madde ekle" ile eklenir (notlar okunmaz).
+const EMPTY_BOARD = "Henüz madde yok. Bir sohbette 'HOT-123'ü AgentShell'e al' de ya da Madde ekle bağlantısını kullan."
 
 // ---- Yardımcılar ----
 
@@ -90,17 +90,18 @@ function BoardRow({ item, onOpen, now }: { item: BoardItem; onOpen: (key: string
   </button>
 }
 
-function UnlinkedRow({ agent, onLink, now }: { agent: WorkAgent; onLink: (agent: WorkAgent) => void; now: Date }) {
+function UnlinkedRow({ agent, onLink, onOpenChat, now }: { agent: WorkAgent; onLink: (agent: WorkAgent) => void; onOpenChat?: (agent: WorkAgent) => void; now: Date }) {
   const repo = latestRepo(agent)
+  const title = agent.title.trim() || `${agent.short_id}`
   return <div data-testid={`work-unlinked-${agent.id}`} className={cn(itemRow, 'cursor-default hover:bg-transparent')}>
-    <span className="min-w-0 truncate text-[13px]"><strong className="font-semibold text-strong">{agent.title.trim() || `${agent.short_id}`}</strong> <span className="text-muted">· {clientLabel(agent.client)} · <span className={mono}>{agent.short_id}</span>{folderOf(agent) && <> · {folderOf(agent)}</>}{repo?.branch && <> / {repo.branch}</>}</span></span>
+    <span className="min-w-0 truncate text-[13px]">{onOpenChat ? <button type="button" data-testid={`chat-open-${agent.id}`} className="cursor-pointer border-0 bg-transparent p-0 text-left text-[13px] font-semibold text-strong hover:underline" onClick={() => onOpenChat(agent)}>{title}</button> : <strong className="font-semibold text-strong">{title}</strong>} <span className="text-muted">· {clientLabel(agent.client)} · <span className={mono}>{agent.short_id}</span>{folderOf(agent) && <> · {folderOf(agent)}</>}{repo?.branch && <> / {repo.branch}</>}</span></span>
     <span />
     <span className="flex items-center gap-1.5 text-[11px] text-muted"><span className={cn('inline-block size-[9px] rounded-full', dotTone(agent.effective_state))} /> <span className={stateTone(agent.effective_state)}>{stateText(agent, now)}</span> · <button type="button" data-testid={`link-work-item-${agent.id}`} className="cursor-pointer border-0 bg-transparent p-0 text-[11px] text-blue-text underline" onClick={() => onLink(agent)}>maddeye bağla</button></span>
   </div>
 }
 
 // WorkBoardPage maddeleri gruplara bölerek listeler; Tamamlananlar varsayılan kapalıdır. Boş gruplar gösterilmez.
-export function WorkBoardPage({ board, onOpen, onLink, onCreate, now = new Date() }: { board: WorkBoard | null; onOpen: (key: string) => void; onLink: (agent: WorkAgent) => void; onCreate?: () => void; now?: Date }) {
+export function WorkBoardPage({ board, onOpen, onLink, onCreate, onNewChat, onOpenChat, now = new Date() }: { board: WorkBoard | null; onOpen: (key: string) => void; onLink: (agent: WorkAgent) => void; onCreate?: () => void; onNewChat?: () => void; onOpenChat?: (agent: WorkAgent) => void; now?: Date }) {
   const [doneOpen, setDoneOpen] = useState(false)
   if (!board) return <section className="rounded-[7px] border border-line bg-glass p-6 text-center text-[12px] text-muted shadow-card" data-testid="work-board">Yükleniyor…</section>
   const groups = board.groups.filter(group => group.items.length)
@@ -108,8 +109,9 @@ export function WorkBoardPage({ board, onOpen, onLink, onCreate, now = new Date(
   const done = groups.find(group => group.id === 'done')
   const empty = !groups.length && !board.unlinked.length
   return <section className="mb-4 rounded-[7px] border border-line bg-glass px-[15px] pb-3 shadow-card" data-testid="work-board">
-    {onCreate && <div className="flex flex-wrap items-center justify-end gap-2 pt-3">
-      <button type="button" className={cn(button, buttonSmall, buttonPrimary)} data-testid="work-create-open" onClick={onCreate}><Plus /> Madde</button>
+    {(onCreate || onNewChat) && <div className="flex flex-wrap items-center justify-end gap-3 pt-3">
+      {onCreate && <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-[12px] text-muted underline hover:text-strong" data-testid="work-create-open" onClick={onCreate}>Madde ekle</button>}
+      {onNewChat && <button type="button" className={cn(button, buttonSmall, buttonPrimary)} data-testid="work-new-chat" onClick={onNewChat}><MessageSquarePlus /> Yeni sohbet</button>}
     </div>}
     {empty && <div className="flex min-h-40 flex-col items-center justify-center gap-1.5 text-faint [&_svg]:size-5" data-testid="work-empty"><ClipboardList /><strong className="text-[12px] text-ink">{EMPTY_BOARD}</strong></div>}
     {active.map(group => <div key={group.id} data-testid={`work-group-${group.id}`}>
@@ -119,7 +121,7 @@ export function WorkBoardPage({ board, onOpen, onLink, onCreate, now = new Date(
     </div>)}
     {board.unlinked.length > 0 && <div data-testid="work-group-unlinked">
       <div className={secHead}>Maddesiz chat'ler <span className="font-normal" data-testid="work-count-unlinked">{board.unlinked.length}</span></div>
-      {board.unlinked.map(agent => <UnlinkedRow key={agent.id} agent={agent} onLink={onLink} now={now} />)}
+      {board.unlinked.map(agent => <UnlinkedRow key={agent.id} agent={agent} onLink={onLink} onOpenChat={onOpenChat} now={now} />)}
     </div>}
     {done && <div data-testid="work-group-done">
       <button type="button" data-testid="work-done-toggle" aria-expanded={doneOpen} className={cn(secHead, 'cursor-pointer border-0 bg-transparent p-0')} onClick={() => setDoneOpen(open => !open)}>{doneOpen ? '▾' : '▸'} {done.label} <span className="font-normal" data-testid="work-count-done">{done.items.length}</span></button>
@@ -299,16 +301,17 @@ function conversationStatus(agent: AgentSession, now: Date): { text: string; ton
   return { text: stateText(agent, now), tone: stateTone(agent.effective_state) }
 }
 
-function ConversationRow({ conversation, selected, onToggle, now }: { conversation: WorkItemConversation; selected: boolean; onToggle: (id: string) => void; now: Date }) {
+function ConversationRow({ conversation, selected, onToggle, onOpen, now }: { conversation: WorkItemConversation; selected: boolean; onToggle: (id: string) => void; onOpen?: (agent: WorkAgent) => void; now: Date }) {
   const agent = conversation.agent
   const repo = latestRepo(agent)
   const status = conversationStatus(agent, now)
   const subagents = agent.effective_state === 'ended' ? [] : (agent.subagents ?? []).filter(sub => !sub.stopped_at)
   return <div>
-    <button type="button" data-testid={`work-conversation-${agent.id}`} aria-pressed={selected} className={cn('grid w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto] gap-3 border-0 border-b border-line bg-transparent px-1 py-[7px] text-left text-[12px] text-inherit hover:bg-hover', selected && 'bg-selected')} onClick={() => onToggle(agent.id)}>
-      <span className="min-w-0 truncate"><span className="mr-1.5 inline-block size-2 rounded-full align-[1px]" style={{ backgroundColor: agentColor(agent) }} aria-hidden="true" /><strong className="font-semibold text-strong">{agent.title.trim() || agent.short_id}</strong> <span className="text-muted">· {clientLabel(agent.client)} · <span className={mono}>{agent.short_id}</span>{folderOf(agent) && <> · {folderOf(agent)}</>}{repo?.branch && <> · {repo.branch}</>}</span>{agent.tracked === false && <span className="ml-2 rounded border border-line px-1.5 py-px text-[10px] text-muted" data-testid="work-untracked">takipte değil</span>}</span>
+    <div data-testid={`work-conversation-${agent.id}`} className={cn('grid w-full grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 border-0 border-b border-line bg-transparent px-1 py-[7px] text-left text-[12px] text-inherit hover:bg-hover', selected && 'bg-selected')}>
+      <button type="button" data-testid={`chat-open-${agent.id}`} className="min-w-0 cursor-pointer truncate border-0 bg-transparent p-0 text-left text-[12px] text-inherit" onClick={() => onOpen?.(agent)}><span className="mr-1.5 inline-block size-2 rounded-full align-[1px]" style={{ backgroundColor: agentColor(agent) }} aria-hidden="true" /><strong className="font-semibold text-strong">{agent.title.trim() || agent.short_id}</strong> <span className="text-muted">· {clientLabel(agent.client)} · <span className={mono}>{agent.short_id}</span>{folderOf(agent) && <> · {folderOf(agent)}</>}{repo?.branch && <> · {repo.branch}</>}</span>{agent.tracked === false && <span className="ml-2 rounded border border-line px-1.5 py-px text-[10px] text-muted" data-testid="work-untracked">takipte değil</span>}</button>
       <span className={cn('whitespace-nowrap', status.tone)}>{status.text}</span>
-    </button>
+      <button type="button" data-testid={`filter-conversation-${agent.id}`} aria-pressed={selected} title="Çizelgeyi yalnız bu sohbete daralt" className={cn('cursor-pointer rounded border border-line bg-transparent px-1.5 py-px text-[10px] text-muted hover:text-strong', selected && 'border-green-border text-green-strong')} onClick={() => onToggle(agent.id)}>süz</button>
+    </div>
     {subagents.map(sub => <div key={sub.agent_id} className="border-b border-line py-1 pr-1 pl-[22px] text-[11px] text-muted">└ alt ajan <strong className="font-semibold text-ink">{sub.agent_type || sub.agent_id}</strong> · {sub.tool_count} araç çağrısı</div>)}
   </div>
 }
@@ -433,7 +436,7 @@ export function RecordRefs({ refs, save }: { refs: WorkRef[]; save: SaveFn }) {
 
 // WorkItemPage madde sayfasıdır: başlık, faz çubuğu, konuşma satırları (tıklayınca çizelgeyi o konuşmaya daraltır, yeniden tıklayınca kaldırır) ve gün gün çizelge.
 // refreshToken değişince (agent olayları) madde ve çizelgenin ilk sayfası yeniden okunur.
-export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged, now = new Date(), screenshotHref }: { api: Pick<AgentShellApi, 'getWorkItem' | 'workItemTimeline' | 'updateWorkItem'>; itemKey: string; refreshToken?: number; onBack: () => void; onChanged?: () => void; now?: Date; screenshotHref?: (event: AgentEvent) => string }) {
+export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged, onOpenChat, onNewChat, now = new Date(), screenshotHref }: { api: Pick<AgentShellApi, 'getWorkItem' | 'workItemTimeline' | 'updateWorkItem'>; itemKey: string; refreshToken?: number; onBack: () => void; onChanged?: () => void; onOpenChat?: (agent: WorkAgent) => void; onNewChat?: () => void; now?: Date; screenshotHref?: (event: AgentEvent) => string }) {
   const [detail, setDetail] = useState<WorkItemDetail | null>(null)
   const [entries, setEntries] = useState<TimelineEntry[]>([])
   const [next, setNext] = useState('')
@@ -486,9 +489,10 @@ export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged
       <RecordText label="Açık konular" field="open_points" value={detail.record.open_points} save={save} rows={5} testid="record-open" />
       <RecordText label="Ayrıntılar" field="details" value={detail.record.details} save={save} rows={10} collapsible testid="record-details" />
     </div>
-    <div className="mt-4 mb-1.5 border-t border-line" data-testid="work-conversations">
+    {onNewChat && <div className="mt-4 flex justify-end"><button type="button" className={cn(button, buttonSmall, buttonPrimary)} data-testid="work-item-new-chat" onClick={onNewChat}><MessageSquarePlus /> Yeni sohbet</button></div>}
+    <div className="mt-2 mb-1.5 border-t border-line" data-testid="work-conversations">
       {detail.conversations.length
-        ? detail.conversations.map(conversation => <ConversationRow key={conversation.agent.id} conversation={conversation} selected={session === conversation.agent.id} onToggle={toggle} now={now} />)
+        ? detail.conversations.map(conversation => <ConversationRow key={conversation.agent.id} conversation={conversation} selected={session === conversation.agent.id} onToggle={toggle} onOpen={onOpenChat} now={now} />)
         : <div className="py-3 text-[12px] text-faint">Bu maddeye bağlı konuşma yok.</div>}
     </div>
     <ItemTimeline entries={entries} itemKey={itemKey} agents={agents} now={now} complete={!next} screenshotHref={screenshotHref} />

@@ -368,12 +368,10 @@ func TestApprovalRoundTrip(t *testing.T) {
 	events := h.collectNow(id)
 	approvalEvent := events.wait(t, EventApproval)
 	a := approvalEvent.Approval
-	if a == nil || a.RequestID != "req-approval-1" || a.ToolName != "Bash" || a.ToolUseID != "toolu_approval_1" {
+	// Gerçek 2.1.340 Write isteği (kaydedilmiş fixture).
+	if a == nil || a.RequestID != "req-approval-1" || a.ToolName != "Write" || a.ToolUseID != "toolu_write_allow" || a.Description != "a.txt" ||
+		!strings.Contains(string(a.Input), `"file_path":"/work/project/a.txt"`) || !strings.Contains(string(a.Input), `"content":"hello"`) {
 		t.Fatalf("approval = %+v", a)
-	}
-	// Özet maskelenir; ham girdi ayrıntı görünümü için kalır.
-	if strings.Contains(a.InputSummary, "supersecretvalue123") || !strings.Contains(a.InputSummary, "touch probe-file.txt") || !strings.Contains(string(a.Input), "supersecretvalue123") {
-		t.Errorf("özet=%q input=%s", a.InputSummary, a.Input)
 	}
 	st, _ := h.runner.State(context.Background(), id)
 	if len(st.PendingApprovals) != 1 || st.PendingApprovals[0].RequestID != "req-approval-1" {
@@ -398,7 +396,7 @@ func TestApprovalRoundTrip(t *testing.T) {
 			decision = line
 		}
 	}
-	for _, want := range []string{`"request_id":"req-approval-1"`, `"behavior":"allow"`, `"updatedInput":{"command":"touch probe-file.txt API_TOKEN=supersecretvalue123"`} {
+	for _, want := range []string{`"request_id":"req-approval-1"`, `"behavior":"allow"`, `"updatedInput":{"content":"hello","file_path":"/work/project/a.txt"}`} {
 		if !strings.Contains(decision, want) {
 			t.Errorf("karar satırı %q içermiyor: %s", want, decision)
 		}
@@ -426,7 +424,7 @@ func TestApprovalRoundTrip(t *testing.T) {
 			deny = line
 		}
 	}
-	if !strings.Contains(deny, `"message":"izin yok"`) {
+	if !strings.Contains(deny, `"message":"izin yok"`) || !strings.Contains(deny, `"subtype":"success"`) {
 		t.Errorf("deny satırı: %q", deny)
 	}
 }
@@ -689,3 +687,33 @@ func (h *harness) startWith(spec StartSpec) (string, error) {
 }
 
 func (h *harness) collectNow(id string) *collector { return h.collect(id) }
+
+// Sentezlenmiş Bash isteği: girdideki sır özetten maskelenir, ham girdi ayrıntı görünümü için kalır.
+func TestApprovalSummaryMasksSecrets(t *testing.T) {
+	h := newHarness(t, nil)
+	id, err := h.startWith(StartSpec{Prompt: "NEEDSECRET"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := h.collectNow(id).wait(t, EventApproval).Approval
+	if a == nil || a.ToolName != "Bash" || strings.Contains(a.InputSummary, "supersecretvalue123") || !strings.Contains(a.InputSummary, "touch probe-file.txt") || !strings.Contains(string(a.Input), "supersecretvalue123") {
+		t.Errorf("approval = %+v", a)
+	}
+}
+
+// total_cost_usd konuşmanın toplamıdır: iki tur sonunda maliyet son sonucun değeridir, toplamı değil.
+func TestCostIsLatestResultTotal(t *testing.T) {
+	h := newHarness(t, nil)
+	id := h.start("birinci")
+	eventually(t, "ilk tur", func() bool { st, _ := h.runner.State(context.Background(), id); return !st.Turn && st.CostUSD > 0 })
+	first, _ := h.runner.State(context.Background(), id)
+	events := h.collect(id)
+	if err := h.runner.Send(context.Background(), id, "ikinci"); err != nil {
+		t.Fatal(err)
+	}
+	result := events.wait(t, EventResult)
+	second, _ := h.runner.State(context.Background(), id)
+	if second.CostUSD != first.CostUSD || result.CostUSD != first.CostUSD || first.CostUSD != 0.010394800000000001 {
+		t.Errorf("maliyet toplanmamalı: %v %v %v", first.CostUSD, second.CostUSD, result.CostUSD)
+	}
+}

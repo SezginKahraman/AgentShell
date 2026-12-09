@@ -7,6 +7,7 @@ import {
   Layers3, Check, Tag, Save, ArrowLeft, ArrowRight, Globe2, Trash2, ChevronDown, ChevronUp, Sun, TestTube2,
   PanelLeftClose, PanelLeftOpen, RefreshCcwDot, Bot, ClipboardList,
 } from 'lucide-react'
+import { ChatPage, NewChatDialog } from './chat'
 import { activeAgentCount, AgentDetail, AgentHeading, AgentsPage, ClaudeCodeSettings, demoScreenshotHref } from './agents'
 import { CreateWorkItemDialog, createTrailingThrottle, LinkWorkItemDialog, workItemSuggestions, WorkBoardPage, WorkItemPage } from './workitems'
 import { BrandMark } from './BrandMark'
@@ -1499,7 +1500,12 @@ export default function App() {
   const sidebarOpen = sidebarPinned && !narrow
   const [selected, setSelected] = useState<Run | null>(null)
   const [agents, setAgents] = useState<AgentSession[]>([])
+  const [agentsLoaded, setAgentsLoaded] = useState(false)
   const [selectedAgentID, setSelectedAgentID] = useState('')
+  // Sohbet sayfası (/agents/{kimlik}): açık konuşmanın kimliği ve geri dönüş sayfası; Yeni sohbet penceresi ve (madde sayfasından açıldıysa) anahtarı.
+  const [chatID, setChatID] = useState(() => parseLocation(window.location.pathname).agentID ?? '')
+  const [chatFrom, setChatFrom] = useState<Page>('agents')
+  const [newChat, setNewChat] = useState<{ workItem?: string; from: Page } | null>(null)
   const [board, setBoard] = useState<WorkBoard | null>(null)
   const [workItemKey, setWorkItemKey] = useState('')
   const [workTick, setWorkTick] = useState(0)
@@ -1538,6 +1544,14 @@ export default function App() {
 		const target = buildPath(workspaceSlug, next)
 		if (window.location.pathname !== target) window.history.pushState({ page: next, workspaceSlug }, '', target)
 		setPageState(next)
+		setChatID('')
+	}, [workspaceSlug])
+	const openChat = useCallback((id: string, from: Page = 'agents') => {
+		const target = buildPath(workspaceSlug, 'agents', id)
+		if (window.location.pathname !== target) window.history.pushState({ page: 'agents', workspaceSlug, agentID: id }, '', target)
+		setChatFrom(from)
+		setChatID(id)
+		setPageState('agents')
 	}, [workspaceSlug])
 	const setWorkspace = useCallback((projectID: string | null, nextPage?: Page) => {
 		const project = projectID ? data.projects.find(item => item.id === projectID) : undefined
@@ -1546,6 +1560,7 @@ export default function App() {
 		const target = buildPath(slug, pageToKeep)
 		if (window.location.pathname !== target) window.history.pushState({ page: pageToKeep, workspaceSlug: slug }, '', target)
 		setWorkspaceSlug(slug)
+		setChatID('')
 		if (nextPage) setPageState(nextPage)
 	}, [data.projects, page])
 	const openCommand = (id: string, parentStackID = '') => {
@@ -1603,14 +1618,16 @@ export default function App() {
   useEffect(() => { resolveApi().then(result => { setApi(result.api); setFallback(result.fallbackReason) }) }, [])
 	useEffect(() => {
 		const initial = parseLocation(window.location.pathname)
-		const target = buildPath(initial.workspaceSlug, initial.page)
-		if (window.location.pathname !== target) window.history.replaceState({ page: initial.page, workspaceSlug: initial.workspaceSlug }, '', target)
+		const target = buildPath(initial.workspaceSlug, initial.page, initial.agentID)
+		if (window.location.pathname !== target) window.history.replaceState({ page: initial.page, workspaceSlug: initial.workspaceSlug, agentID: initial.agentID }, '', target)
 		setPageState(initial.page)
 		setWorkspaceSlug(initial.workspaceSlug)
+		setChatID(initial.agentID ?? '')
 		const onPopState = () => {
 			const route = parseLocation(window.location.pathname)
 			setPageState(route.page)
 			setWorkspaceSlug(route.workspaceSlug)
+			setChatID(route.agentID ?? '')
 		}
 		window.addEventListener('popstate', onPopState)
 		return () => window.removeEventListener('popstate', onPopState)
@@ -1618,9 +1635,9 @@ export default function App() {
 	useEffect(() => {
 		if (!workspaceSlug || !data.projects.length) return
 		if (projectForSlug(data.projects, workspaceSlug)) return
-		window.history.replaceState({ page, workspaceSlug: null }, '', buildPath(null, page))
+		window.history.replaceState({ page, workspaceSlug: null, agentID: chatID || undefined }, '', buildPath(null, page, chatID || undefined))
 		setWorkspaceSlug(null)
-	}, [data.projects, page, workspaceSlug])
+	}, [data.projects, page, workspaceSlug, chatID])
   useEffect(() => {
     // Escape en üstteki katmanı kapatır: önce açık pencere, yoksa çekmece. Kapatma, örtünün kendi Cancel davranışıdır.
     const onKey = (event: KeyboardEvent) => {
@@ -1633,7 +1650,7 @@ export default function App() {
   }, [])
   const reload = useCallback(async () => { if (!api) return; try { const [snapshot, runtimeInfo, docker] = await Promise.all([api.getSnapshot(), api.getRuntime(), api.getDockerStatus().catch(() => undefined)]); setData(snapshot); setRuntime(runtimeInfo); setDockerStatus(docker); setLoaded(true); setError(undefined) } catch (e) { if (!shutdownRequested) setError(e instanceof Error ? e.message : 'Unable to load data') } }, [api, shutdownRequested])
   // Ajan listesi anlık görüntüden ayrı yüklenir: hook olayları sık gelir ve yalnız bu liste yenilenmelidir.
-  const reloadAgents = useCallback(async () => { if (!api) return; try { setAgents(await api.listAgents(true, workspaceIDRef.current ?? undefined)) } catch { /* ajan listesi alınamazsa eskisi kalır */ } }, [api])
+  const reloadAgents = useCallback(async () => { if (!api) return; try { setAgents(await api.listAgents(true, workspaceIDRef.current ?? undefined)) } catch { /* ajan listesi alınamazsa eskisi kalır */ } finally { setAgentsLoaded(true) } }, [api])
   // Pano ve madde sayfası agent olaylarında yenilenir; olaylar sık geldiği için 1 sn'lik geç bir kısıtlamayla toplanır.
   const reloadBoard = useCallback(async () => { if (!api) return; try { setBoard(await api.listWorkItems(workspaceIDRef.current ?? undefined)) } catch { /* pano alınamazsa eskisi kalır */ } }, [api])
   useEffect(() => {
@@ -1812,6 +1829,7 @@ export default function App() {
   workspaceIDRef.current = workspaceID
   useEffect(() => { void reloadAgents(); void reloadBoard() }, [workspaceID, reloadAgents, reloadBoard])
   const selectedAgent = agents.find(agent => agent.id === selectedAgentID)
+  const chatAgent = chatID ? agents.find(agent => agent.id === chatID) : undefined
   const view = scopeSnapshot(data, workspaceID)
   const savePromotion = async (input: PromoteRunInput) => {
     if (!api || !promoteRun) return
@@ -1920,9 +1938,13 @@ export default function App() {
 		{!loaded && !error ? <PageLoading /> : <>
 		{page === 'dashboard' && <Dashboard data={view} select={select} runAction={runAction} runAgain={runAgain} busy={busy} navigate={setPage} promote={setPromoteRun} accepting={accepting} commandAction={commandAction} recreateCommand={recreateCommand} stackAction={stackAction} openCommand={command => openCommand(command.id)} openStack={stack => setSelectedStackID(stack.id)} workspaceName={workspace?.name} />}
         {page === 'work-items' && api && (workItemKey
-          ? <WorkItemPage api={api} itemKey={workItemKey} refreshToken={workTick} onBack={() => setWorkItemKey('')} onChanged={() => void reloadBoard()} screenshotHref={api.mode === 'demo' ? demoScreenshotHref : undefined} />
-          : <WorkBoardPage board={board} onOpen={setWorkItemKey} onLink={agent => setLinkTarget({ agent, canRemove: false })} onCreate={() => setCreateWorkOpen(true)} />)}
-        {page === 'agents' && <AgentsPage agents={agents} onOpen={agent => setSelectedAgentID(agent.id)} />}
+          ? <WorkItemPage api={api} itemKey={workItemKey} refreshToken={workTick} onBack={() => setWorkItemKey('')} onChanged={() => void reloadBoard()} onOpenChat={agent => openChat(agent.id, 'work-items')} onNewChat={() => setNewChat({ workItem: workItemKey, from: 'work-items' })} screenshotHref={api.mode === 'demo' ? demoScreenshotHref : undefined} />
+          : <WorkBoardPage board={board} onOpen={setWorkItemKey} onLink={agent => setLinkTarget({ agent, canRemove: false })} onCreate={() => setCreateWorkOpen(true)} onNewChat={() => setNewChat({ from: 'work-items' })} onOpenChat={agent => openChat(agent.id, 'work-items')} />)}
+        {page === 'agents' && (chatID
+          ? chatAgent
+            ? <ChatPage api={api!} agent={chatAgent} backLabel={chatFrom === 'work-items' ? 'Work items' : 'Agents'} onBack={() => setPage(chatFrom)} onDetails={() => setSelectedAgentID(chatAgent.id)} />
+            : <section className="rounded-[7px] border border-line bg-glass p-6 text-center text-[12px] text-muted shadow-card" data-testid="chat-missing">{agentsLoaded ? 'Sohbet bulunamadı ya da takipte değil.' : 'Yükleniyor…'}<div className="mt-3"><button type="button" className={button} onClick={() => setPage('agents')}>Agents</button></div></section>
+          : <AgentsPage agents={agents} onOpen={agent => openChat(agent.id)} onNewChat={() => setNewChat({ from: 'agents' })} />)}
         {page === 'runs' && <Panel title={`${filter(view.runs).filter(r => running(r.status)).length} active runs`}><div>{filter(view.runs).filter(r => running(r.status)).map(r => <RunCard key={r.id} run={r} select={tab => select(r, tab)} act={a => runAction(r, a)} busy={busy === r.id} accepting={accepting} />)}</div></Panel>}
         {page === 'ports' && <Panel title={`${view.ports.length} listening ports`}><PortsTable ports={view.ports} full /></Panel>}
         {page === 'logs' && api && <LogsPage data={view} api={api} workspaceLocked={!!workspaceID} />}
@@ -1937,6 +1959,7 @@ export default function App() {
       </div>
     </main>
     {createWorkOpen && api && <CreateWorkItemDialog onClose={() => setCreateWorkOpen(false)} onCreate={async (key, title) => { await api.createWorkItem(key, title); await reloadBoard(); setWorkItemKey(key) }} />}
+    {newChat && api && <NewChatDialog api={api} workItemKey={newChat.workItem} onClose={() => setNewChat(null)} onStarted={async id => { await Promise.all([reloadAgents(), reloadBoard()]); openChat(id, newChat.from) }} />}
     {linkTarget && api && <LinkWorkItemDialog agent={linkTarget.agent} suggestions={workItemSuggestions(board)} canRemove={linkTarget.canRemove} onClose={() => setLinkTarget(null)} onLink={async key => { await api.setAgentWorkItem(linkTarget.agent.id, key); await Promise.all([reloadBoard(), reloadAgents()]); setWorkTick(tick => tick + 1) }} />}
     {selectedAgent && api && <AgentDrawer agent={selectedAgent} api={api} onLink={() => setLinkTarget({ agent: selectedAgent })} close={() => setSelectedAgentID('')} untrack={async () => { await api.untrackAgent(selectedAgent.id); setSelectedAgentID(''); await reloadAgents() }} />}
     {selected && api && <DetailDrawer run={selected} tab={tab} setTab={setTab} close={() => { setSelected(null); setCheckReturnID('') }} back={checkBack} checks={data.checks.filter(check => check.owner_type === 'run' && check.owner_id === selected.id)} commands={data.commands} api={api} action={a => runAction(selected, a)} runCheck={checkAction} busy={busy === selected.id} globalBusy={busy} accepting={accepting} refresh={reload} />}

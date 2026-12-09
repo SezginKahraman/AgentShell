@@ -1,5 +1,5 @@
 import type { AgentShellApi } from './client'
-import type { AgentEvent, AgentEventKind, AgentSession, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, ComposeInspectInput, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, WorkItemPatch, WorkspaceSettings } from '../types'
+import type { ChatDecision, ChatEvent, ChatStartInput, AgentEvent, AgentEventKind, AgentSession, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, ComposeInspectInput, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, WorkItemPatch, WorkspaceSettings } from '../types'
 import { httpCollectionVars, interpolateTemplate } from '../httpInterpolate'
 import { exportPostmanCollectionDocument, parseHTTPCollectionDocument } from '../httpCollectionTransfer'
 import { importPostmanEnvironmentDocument, postmanEnvironmentDocument } from '../environmentTransfer'
@@ -7,6 +7,7 @@ import { parseCurl, rewriteURLWithVars } from '../parseCurl'
 import { assertionLine, evaluateAssertions } from '../checkAssertions'
 import { diffJSONBodies } from '../compareDiff'
 import { effectiveAgentState } from '../agents'
+import { DemoChats } from './demoChat'
 import { applyDemoPatch, demoBoard, demoDetail, demoItemTimeline, demoRecords, demoTimeline38017, demoUpdateEntries, demoWorkItems, demoWorkLinks, demoWorkSessions, emptyRecord, pageTimeline } from './demoWork'
 import type { DemoRecordState, DemoWorkItem } from './demoWork'
 
@@ -129,7 +130,7 @@ const demoAgentSessions: Omit<AgentSession, 'effective_state'>[] = [
   { id: '3f9c21ab-5d7e-4c1a-9b0e-0a1b2c3d4e5f', client: 'claude-code', title: 'HOT-38017 yatak tipi ve adedi', title_source: 'custom', cwd: '/Users/dev/projects', repo_root: '/Users/dev/projects/hotel-wt-38017', branch: 'feature/HOT-38017', worktree: true, model: 'claude-sonnet-5-5', state: 'working', state_since: iso(14), started_at: iso(150), last_event_at: iso(1), work_item: 'HOT-38017', color: 0,
     repos: [{ repo_root: '/Users/dev/projects/hotel-wt-38017', branch: 'feature/HOT-38017', worktree: true, last_seen_at: iso(1) }, { repo_root: '/Users/dev/projects/hotel-next-js', branch: 'feature/HOT-38017', worktree: false, last_seen_at: iso(95) }],
     subagents: [{ agent_id: 'sub-jira', agent_type: 'jira-paperclip-takip', started_at: iso(6), tool_count: 2 }] },
-  { id: 'b71e04d2-8a31-4f6b-a2c4-1d2e3f405162', client: 'claude-code', title: 'OTS booking_room migration', title_source: 'ai', cwd: '/Users/dev/projects', repo_root: '/Users/dev/projects/hotel-admin', branch: 'feature/HOT-38017-ots', worktree: false, model: 'claude-sonnet-5-5', state: 'needs_approval', state_since: iso(8), started_at: iso(75), last_event_at: iso(8), work_item: 'HOT-38017', color: 1,
+  { id: 'b71e04d2-8a31-4f6b-a2c4-1d2e3f405162', client: 'claude-code', title: 'OTS booking_room migration', title_source: 'ai', cwd: '/Users/dev/projects', repo_root: '/Users/dev/projects/hotel-admin', branch: 'feature/HOT-38017-ots', worktree: false, model: 'claude-sonnet-5-5', state: 'needs_approval', state_since: iso(8), started_at: iso(75), last_event_at: iso(8), work_item: 'HOT-38017', web_run: true, color: 1,
     repos: [{ repo_root: '/Users/dev/projects/hotel-admin', branch: 'feature/HOT-38017-ots', worktree: false, last_seen_at: iso(8) }] },
   { id: '5713d0cc-423c-4903-b705-e36d5ee087ac', client: 'claude-code', title: 'Detay sayfası yatak seçimi', title_source: 'ai', cwd: '/Users/dev/projects', repo_root: '/Users/dev/projects/hotel-next-js', branch: 'feature/HOT-38017', worktree: false, model: 'claude-sonnet-5-5', state: 'ended', state_since: iso(1500), started_at: iso(1800), last_event_at: iso(1500), ended_at: iso(1500), end_reason: 'prompt_input_exit', work_item: 'HOT-38017', color: 2,
     repos: [{ repo_root: '/Users/dev/projects/hotel-next-js', branch: 'feature/HOT-38017', worktree: false, last_seen_at: iso(1500) }] },
@@ -180,6 +181,8 @@ export class DemoApi implements AgentShellApi {
   private claudeRepair = false
   private claudePluginEnabled = true
   private untrackedAgents = new Set<string>()
+  private claudeCLIPath = ''
+  private chats = new DemoChats(() => this.emit())
   // Konuşma -> madde anahtarı bağları ve elle bağlanan, tanımı olmayan anahtarlar için üretilen boş maddeler.
   private workLinks = demoWorkLinks()
   private stubItems: DemoWorkItem[] = []
@@ -571,7 +574,7 @@ export class DemoApi implements AgentShellApi {
   async listAgents(includeEnded: boolean, projectID?: string): Promise<AgentSession[]> {
     const project = projectID ? projects.find(item => item.id === projectID) : undefined
     const inProject = (agent: Omit<AgentSession, 'effective_state'>) => !projectID || !!project && (agent.repos ?? []).some(repo => repo.repo_root === project.root_path || repo.repo_root.startsWith(`${project.root_path}/`))
-    return structuredClone(demoAgentSessions.filter(agent => !this.untrackedAgents.has(agent.id) && (includeEnded || agent.state !== 'ended') && inProject(agent)).map(agent => ({ ...agent, work_item: this.workLinks.get(agent.id), effective_state: effectiveAgentState(agent, new Date()) })))
+    return structuredClone([...demoAgentSessions, ...this.chats.sessions].filter(agent => !this.untrackedAgents.has(agent.id) && (includeEnded || agent.state !== 'ended') && inProject(agent)).map(agent => ({ ...agent, work_item: this.workLinks.get(agent.id), effective_state: effectiveAgentState(agent, new Date()) })))
   }
   async agentEvents(id: string, cursor?: string, limit = 50) {
     const all = demoAgentEvents[id]
@@ -586,6 +589,7 @@ export class DemoApi implements AgentShellApi {
       repair: { enabled: this.claudeRepair, recent: this.claudeRepair && this.claudePluginInstalled ? [{ at: iso(12), ok: true, message: 'Eklenti yeniden etkinleştirildi' }] : [] },
       stats: { received: 148, dropped: 0, ignored: 31, tracked: demoAgentSessions.filter(agent => !this.untrackedAgents.has(agent.id)).length, last_event_at: iso(1) },
       settings_path: '~/.claude/settings.json', hook_url: demoHookURL, plugin_dir: '~/.agentshell/claude-plugin',
+      cli: this.claudeCLIPath ? { path: this.claudeCLIPath, source: 'setting', version: '2.1.340 (Claude Code)' } : { path: '/Users/dev/.vscode/extensions/anthropic.claude-code-2.1.340-darwin-arm64/resources/native-binary/claude', source: 'vscode', version: '2.1.340 (Claude Code)' },
     }
   }
   private pluginActions(install: boolean): string[] {
@@ -632,7 +636,7 @@ export class DemoApi implements AgentShellApi {
       return { ...merged, statusNote: record?.status_note || undefined, blockedBy: blockedBy || undefined, blocked: merged.blocked || blockedBy !== '' }
     })
   }
-  private workSessions() { return [...demoAgentSessions.filter(agent => !this.untrackedAgents.has(agent.id)), ...demoWorkSessions] }
+  private workSessions() { return [...demoAgentSessions.filter(agent => !this.untrackedAgents.has(agent.id)), ...this.chats.sessions, ...demoWorkSessions] }
   async listWorkItems(projectID?: string): Promise<WorkBoard> {
     const board = { ...demoBoard(this.workItems(), this.workSessions(), this.workLinks, new Date()) }
     if (!projectID) return structuredClone(board)
@@ -705,13 +709,29 @@ export class DemoApi implements AgentShellApi {
     this.emit()
     return structuredClone({ ...session, tracked: false, effective_state: effectiveAgentState(session, new Date()) })
   }
-	async getSettings(): Promise<WorkspaceSettings> { return { http_history_limit: httpHistoryLimit } }
+  agentMessages(id: string, before?: string, limit?: number) { return this.chats.messages(id, before, limit) }
+  async chatFolders() { return this.chats.folders(await this.listAgents(true)) }
+  async startChat(input: ChatStartInput) {
+    const started = await this.chats.start(input)
+    if (input.work_item) this.workLinks.set(started.id, input.work_item)
+    return started
+  }
+  chatState(id: string) { return this.chats.state(id) }
+  sendChat(id: string, text: string) { return this.chats.send(id, text) }
+  interruptChat(id: string) { return this.chats.interrupt(id) }
+  decideChat(id: string, requestID: string, decision: ChatDecision) { return this.chats.decide(id, requestID, decision) }
+  subscribeChat(id: string, onEvent: (event: ChatEvent) => void) { return this.chats.subscribe(id, onEvent) }
+	async getSettings(): Promise<WorkspaceSettings> { return { http_history_limit: httpHistoryLimit, claude_cli_path: this.claudeCLIPath } }
 	async updateSettings(input: Partial<WorkspaceSettings>): Promise<WorkspaceSettings> {
 		if (input.http_history_limit !== undefined) {
 			if (!Number.isInteger(input.http_history_limit) || input.http_history_limit < 1 || input.http_history_limit > 50) throw demoError('http_history_limit must be between 1 and 50', 400)
 			httpHistoryLimit = input.http_history_limit
 		}
-		return { http_history_limit: httpHistoryLimit }
+		if (input.claude_cli_path !== undefined) {
+			if (input.claude_cli_path !== '' && !input.claude_cli_path.startsWith('/')) throw demoError('claude_cli_path must be an absolute path to an executable file', 400)
+			this.claudeCLIPath = input.claude_cli_path
+		}
+		return { http_history_limit: httpHistoryLimit, claude_cli_path: this.claudeCLIPath }
 	}
   async importHTTPRequest(collectionID: string, curl: string) {
 		const collection = httpCollections.find(value => value.id === collectionID)

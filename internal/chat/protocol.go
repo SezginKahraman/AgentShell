@@ -3,6 +3,7 @@
 package chat
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -218,7 +219,10 @@ func decisionLine(approval Approval, rawInput json.RawMessage, d Decision) ([]by
 	case "allow":
 		var input any = map[string]any{}
 		if len(rawInput) > 0 {
-			_ = json.Unmarshal(rawInput, &input)
+			// Sayılar float64'e çevrilip bozulmasın (büyük tamsayılar): UseNumber ile aynen geri verilir.
+			decoder := json.NewDecoder(bytes.NewReader(rawInput))
+			decoder.UseNumber()
+			_ = decoder.Decode(&input)
 		}
 		if approval.ToolName == "AskUserQuestion" {
 			object, _ := input.(map[string]any)

@@ -93,6 +93,16 @@ describe('AgentsPage', () => {
     agent({ id: 'cccccccc-3', title: 'Biten', effective_state: 'ended', state: 'ended', color: 2, repos: [] }),
   ]
 
+  it('offers "Yeni sohbet" in the header and opens a row on click', () => {
+    const onNewChat = vi.fn()
+    const onOpen = vi.fn()
+    render(<AgentsPage agents={agents} onOpen={onOpen} onNewChat={onNewChat} now={now} />)
+    fireEvent.click(screen.getByTestId('agents-new-chat'))
+    expect(onNewChat).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByTestId('agent-row-aaaaaaaa-1'))
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ id: 'aaaaaaaa-1' }))
+  })
+
   it('lists a row per conversation and filters it', () => {
     const onOpen = vi.fn()
     render(<AgentsPage agents={agents} onOpen={onOpen} now={now} />)

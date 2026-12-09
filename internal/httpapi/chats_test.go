@@ -310,3 +310,45 @@ func TestSettingsClaudeCLIPath(t *testing.T) {
 		t.Errorf("temizleme: %d %v", status, out)
 	}
 }
+
+func TestChatFoldersListsRecentRepoRootsAndProjectsSubfolders(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, dir := range []string{"projects/hotel", "projects/agentshell", "projects/.hidden"} {
+		if err := os.MkdirAll(filepath.Join(home, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(home, "projects", "notes.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv, m, _ := chatServer(t)
+	seedAgent(t, m, domain.AgentSession{ID: "r1", Client: "claude-code", RepoRoot: "/Users/dev/projects/hotel-next-js", Cwd: "/Users/dev/projects"})
+	seedAgent(t, m, domain.AgentSession{ID: "r2", Client: "claude-code", Cwd: "/Users/dev/scratch", LastEventAt: time.Now().Add(-time.Hour)})
+	seedAgent(t, m, domain.AgentSession{ID: "r3", Client: "claude-code", RepoRoot: "/Users/dev/projects/hotel-next-js", LastEventAt: time.Now().Add(-2 * time.Hour)})
+	for _, id := range []string{"r1", "r2", "r3"} {
+		if err := m.Store().SetAgentTracking(context.Background(), id, true, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	status, body := panelDo(t, srv, http.MethodGet, "/api/chats/folders", nil, nil)
+	if status != http.StatusOK {
+		t.Fatalf("%d %s", status, body)
+	}
+	var out struct {
+		Recent   []folderChoice `json:"recent"`
+		Projects []folderChoice `json:"projects"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Recent) != 2 || out.Recent[0].Path != "/Users/dev/projects/hotel-next-js" || out.Recent[0].Name != "hotel-next-js" || out.Recent[1].Path != "/Users/dev/scratch" {
+		t.Errorf("recent = %+v", out.Recent)
+	}
+	if len(out.Projects) != 2 || out.Projects[0].Name != "agentshell" || out.Projects[1].Path != filepath.Join(home, "projects", "hotel") {
+		t.Errorf("projects = %+v", out.Projects)
+	}
+	if status, _ = panelDo(t, srv, http.MethodGet, "/api/chats/folders", nil, map[string]string{"Origin": "https://evil.example.com"}); status != http.StatusForbidden {
+		t.Errorf("guard: %d", status)
+	}
+}

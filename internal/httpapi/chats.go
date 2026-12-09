@@ -5,11 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/agentshell/agentshell/internal/chat"
 	runtimepkg "github.com/agentshell/agentshell/internal/runtime"
+	"github.com/agentshell/agentshell/internal/store"
 )
 
 // WithChats web sohbet çalıştırıcısını /api/chats uçlarına bağlar; verilmezse uçlar 503 döner.
@@ -43,6 +46,8 @@ func (s *Server) chatsAPI(w http.ResponseWriter, r *http.Request, rest []string)
 	switch {
 	case len(rest) == 0:
 		s.chatStart(w, r)
+	case len(rest) == 1 && rest[0] == "folders":
+		s.chatFolders(w, r)
 	case len(rest) == 1:
 		s.chatState(w, r, rest[0])
 	case len(rest) == 2 && rest[1] == "messages":
@@ -56,6 +61,51 @@ func (s *Server) chatsAPI(w http.ResponseWriter, r *http.Request, rest []string)
 	default:
 		writeError(w, http.StatusNotFound, "not found")
 	}
+}
+
+type folderChoice struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+}
+
+// chatFolders GET /api/chats/folders: "Yeni sohbet" penceresinin klasör önerileri. recent takipteki sohbetlerin en son kullanılan repo kökleridir
+// (en yeni önce, en çok 8); projects ~/projects altındaki alt klasörlerdir (gizli olanlar hariç, ada göre, en çok 200).
+func (s *Server) chatFolders(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		method(w)
+		return
+	}
+	recent := []folderChoice{}
+	sessions, err := s.store.AgentSessions(r.Context(), store.AgentSessionFilter{IncludeEnded: true, Limit: 200})
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	seen := map[string]bool{}
+	for _, session := range sessions {
+		dir := session.RepoRoot
+		if dir == "" {
+			dir = session.Cwd
+		}
+		if dir == "" || seen[dir] || len(recent) >= 8 {
+			continue
+		}
+		seen[dir] = true
+		recent = append(recent, folderChoice{Name: filepath.Base(dir), Path: dir})
+	}
+	projects := []folderChoice{}
+	if home, homeErr := os.UserHomeDir(); homeErr == nil {
+		root := filepath.Join(home, "projects")
+		if entries, readErr := os.ReadDir(root); readErr == nil {
+			for _, entry := range entries {
+				if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") || len(projects) >= 200 {
+					continue
+				}
+				projects = append(projects, folderChoice{Name: entry.Name(), Path: filepath.Join(root, entry.Name())})
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"recent": recent, "projects": projects})
 }
 
 type chatStartInput struct {

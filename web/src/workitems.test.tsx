@@ -97,7 +97,7 @@ describe('work board', () => {
 
   it('says there are no items when the board is empty', () => {
     render(<WorkBoardPage board={{ groups: [], unlinked: [], waiting_count: 0 }} onOpen={() => undefined} onLink={() => undefined} now={now} />)
-    expect(screen.getByTestId('work-empty')).toHaveTextContent("Henüz madde yok. Bir sohbette 'HOT-123'ü AgentShell'e al' de ya da + Madde ile ekle.")
+    expect(screen.getByTestId('work-empty')).toHaveTextContent("Henüz madde yok. Bir sohbette 'HOT-123'ü AgentShell'e al' de ya da Madde ekle bağlantısını kullan.")
   })
 
   it('summarizes conversations by state', () => {
@@ -244,6 +244,18 @@ describe('item page', () => {
     expect(screen.queryByTestId('work-item-jira')).not.toBeInTheDocument()
   })
 
+  it('opens a conversation in the chat page from its row and offers "Yeni sohbet" for the item', async () => {
+    const { api } = fakeApi(detail())
+    const onOpenChat = vi.fn()
+    const onNewChat = vi.fn()
+    render(<WorkItemPage api={api} itemKey="HOT-1" onBack={() => undefined} onOpenChat={onOpenChat} onNewChat={onNewChat} now={now} />)
+    await screen.findByTestId('work-conversation-s1')
+    fireEvent.click(screen.getByTestId('chat-open-s1'))
+    expect(onOpenChat).toHaveBeenCalledWith(expect.objectContaining({ id: 's1' }))
+    fireEvent.click(screen.getByTestId('work-item-new-chat'))
+    expect(onNewChat).toHaveBeenCalledTimes(1)
+  })
+
   it('says "Durum bilinmiyor" in the header when the item has no status yet', async () => {
     const base = detail()
     const { api } = fakeApi({ ...base, item: { ...base.item, status: undefined, phase: 'unknown', phase_label: 'Durum bilinmiyor' } })
@@ -269,15 +281,15 @@ describe('item page', () => {
     const { api, timeline } = fakeApi(detail(), pages)
     render(<WorkItemPage api={api} itemKey="HOT-1" onBack={() => undefined} now={now} />)
     await screen.findByTestId('timeline-event-all-1')
-    expect(screen.getByTestId('work-conversation-s2')).toHaveAttribute('aria-pressed', 'false')
-    fireEvent.click(screen.getByTestId('work-conversation-s2'))
+    expect(screen.getByTestId('filter-conversation-s2')).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(screen.getByTestId('filter-conversation-s2'))
     await screen.findByTestId('timeline-event-only-2')
     expect(screen.queryByTestId('timeline-event-all-1')).not.toBeInTheDocument()
-    expect(screen.getByTestId('work-conversation-s2')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('filter-conversation-s2')).toHaveAttribute('aria-pressed', 'true')
     expect(timeline).toHaveBeenLastCalledWith('HOT-1', expect.objectContaining({ session: 's2' }))
-    fireEvent.click(screen.getByTestId('work-conversation-s2'))
+    fireEvent.click(screen.getByTestId('filter-conversation-s2'))
     await screen.findByTestId('timeline-event-all-1')
-    expect(screen.getByTestId('work-conversation-s2')).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByTestId('filter-conversation-s2')).toHaveAttribute('aria-pressed', 'false')
     expect(timeline).toHaveBeenLastCalledWith('HOT-1', expect.objectContaining({ session: undefined }))
   })
 
@@ -537,7 +549,23 @@ describe('board card record and board actions', () => {
     expect(within(screen.getByTestId('work-row-HOT-3')).queryByTestId('work-status-note')).not.toBeInTheDocument()
   })
 
-  it('offers "+ Madde" and no notes import', () => {
+  it('makes "Yeni sohbet" the main action and "Madde ekle" a small link', () => {
+    const onNewChat = vi.fn()
+    const onOpenChat = vi.fn()
+    const loose = workAgent('aaaaaaaa-1', { title: 'AgentShell' })
+    render(<WorkBoardPage board={board({ unlinked: [loose] })} onOpen={() => undefined} onLink={() => undefined} onCreate={() => undefined} onNewChat={onNewChat} onOpenChat={onOpenChat} now={now} />)
+    const main = screen.getByTestId('work-new-chat')
+    expect(main).toHaveTextContent('Yeni sohbet')
+    expect(main.className).toContain('bg-green-soft')
+    expect(screen.getByTestId('work-create-open')).toHaveTextContent('Madde ekle')
+    expect(screen.getByTestId('work-create-open').className).not.toContain('bg-green-soft')
+    fireEvent.click(main)
+    expect(onNewChat).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByTestId('chat-open-aaaaaaaa-1'))
+    expect(onOpenChat).toHaveBeenCalledWith(loose)
+  })
+
+  it('offers "Madde ekle" and no notes import', () => {
     const onCreate = vi.fn()
     render(<WorkBoardPage board={board()} onOpen={() => undefined} onLink={() => undefined} onCreate={onCreate} now={now} />)
     fireEvent.click(screen.getByTestId('work-create-open'))

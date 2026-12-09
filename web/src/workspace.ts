@@ -3,7 +3,7 @@ import { isVisibleIn } from './visibility'
 
 export type AppPage = 'dashboard' | 'work-items' | 'agents' | 'runs' | 'ports' | 'logs' | 'history' | 'services' | 'tasks' | 'tests' | 'http' | 'stacks' | 'settings'
 
-export type Route = { page: AppPage; workspaceSlug: string | null }
+export type Route = { page: AppPage; workspaceSlug: string | null; agentID?: string }
 
 const pageSegment: Record<AppPage, string> = {
   dashboard: '',
@@ -65,21 +65,31 @@ export function projectForSlug(projects: Project[], slug: string | null): Projec
   return candidates.length === 1 ? candidates[0] : undefined
 }
 
+// agentSegment "agents/<kimlik>" biçimindeki sohbet sayfası yolunu çözer.
+const agentRoute = (rest: string): { page: AppPage; agentID?: string } | null => {
+  const match = rest.match(/^agents\/([^/]+)$/)
+  return match ? { page: 'agents', agentID: decodeURIComponent(match[1]) } : null
+}
+
 export function parseLocation(pathname: string): Route {
   const normalized = pathname !== '/' ? pathname.replace(/\/+$/, '') : '/'
   if (normalized === '/projects') return { page: 'dashboard', workspaceSlug: null }
   const scoped = normalized.match(/^\/w\/([^/]+)(?:\/(.*))?$/)
   if (scoped) {
     const rest = scoped[2] ?? ''
+    const chat = agentRoute(rest)
+    if (chat) return { ...chat, workspaceSlug: decodeURIComponent(scoped[1]) }
     return { page: rest ? (segmentPage[rest] ?? 'dashboard') : 'dashboard', workspaceSlug: decodeURIComponent(scoped[1]) }
   }
   if (normalized === '/') return { page: 'dashboard', workspaceSlug: null }
+  const chat = agentRoute(normalized.slice(1))
+  if (chat) return { ...chat, workspaceSlug: null }
   const page = segmentPage[normalized.slice(1)]
   return { page: page ?? 'dashboard', workspaceSlug: null }
 }
 
-export function buildPath(workspaceSlug: string | null, page: AppPage): string {
-  const segment = pageSegment[page]
+export function buildPath(workspaceSlug: string | null, page: AppPage, agentID?: string): string {
+  const segment = agentID && page === 'agents' ? `agents/${encodeURIComponent(agentID)}` : pageSegment[page]
   if (!workspaceSlug) return segment ? `/${segment}` : '/'
   return segment ? `/w/${workspaceSlug}/${segment}` : `/w/${workspaceSlug}`
 }
