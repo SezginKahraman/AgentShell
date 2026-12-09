@@ -350,10 +350,15 @@ func (s *Server) integrationsAPI(w http.ResponseWriter, r *http.Request, rest []
 			method(w)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{
+		view := map[string]any{
 			"plugin": s.plugin.Status(r.Context()), "repair": s.repairState(r), "stats": s.manager.AgentStats(),
 			"settings_path": s.claudeSettingsPath, "hook_url": s.plugin.HookURL, "plugin_dir": s.plugin.Dir(),
-		})
+		}
+		if s.chats != nil {
+			// Web sohbetlerinin çalıştırdığı claude ikilisi: yol, kaynak (setting, vscode, path) ve --version çıktısı.
+			view["cli"] = s.chats.CLIInfo(r.Context())
+		}
+		writeJSON(w, http.StatusOK, view)
 	case rest[1] == "install" || rest[1] == "uninstall" || rest[1] == "enable":
 		if r.Method != http.MethodPost {
 			method(w)

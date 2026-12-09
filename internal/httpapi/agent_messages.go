@@ -3,7 +3,10 @@ package httpapi
 import (
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/agentshell/agentshell/internal/agents"
 )
@@ -13,9 +16,38 @@ const (
 	messagesMax     = 200
 )
 
-// isWebRunSession panelden başlatılmış (AgentShell'in çalıştırdığı) sohbetleri okunabilir yapan dikiş yeridir; panelden sohbet başlatma gelene kadar
-// hiçbir oturum böyle değildir.
-func (s *Server) isWebRunSession(string) bool { return false }
+// transcriptRoots konuşma dosyalarının okunabileceği kökleridir: $CLAUDE_CONFIG_DIR/projects (tanımlıysa), değilse ~/.claude/projects. Köklerin kendisi de
+// sembolik bağlardan arındırılır.
+func transcriptRoots() []string {
+	base := os.Getenv("CLAUDE_CONFIG_DIR")
+	if base == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil
+		}
+		base = filepath.Join(home, ".claude")
+	}
+	root, err := filepath.EvalSymlinks(filepath.Join(base, "projects"))
+	if err != nil {
+		return nil
+	}
+	return []string{root}
+}
+
+// transcriptAllowed konuşma dosyası yolunun (sembolik bağlar çözüldükten sonra) izinli kökün altında olup olmadığını söyler. Yol hook gövdesinden gelir:
+// kökün dışına işaret eden bir yol ya da bağ okunmaz.
+func transcriptAllowed(path string) bool {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return false
+	}
+	for _, root := range transcriptRoots() {
+		if rel, relErr := filepath.Rel(root, resolved); relErr == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
+}
 
 // agentMessages GET /api/agents/{id}/messages?before=&limit=: konuşmanın konuşma dosyasından (hook'tan kaydedilen yol) bir sayfa mesaj okur, en yeni sayfa önce.
 // Yalnız panele açıktır (403), yalnız takipteki ya da panelden çalıştırılan konuşmalar okunabilir (aksi 404), dosya yoksa 409 döner.
@@ -28,7 +60,7 @@ func (s *Server) agentMessages(w http.ResponseWriter, r *http.Request, id string
 		fail(w, err)
 		return
 	}
-	if !session.Tracked && !s.isWebRunSession(id) {
+	if !session.Tracked && !session.WebRun {
 		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
@@ -38,6 +70,10 @@ func (s *Server) agentMessages(w http.ResponseWriter, r *http.Request, id string
 	}
 	if limit > messagesMax {
 		limit = messagesMax
+	}
+	if session.TranscriptPath != "" && !transcriptAllowed(session.TranscriptPath) {
+		writeError(w, http.StatusConflict, "Sohbet kaydı okunamadı")
+		return
 	}
 	page, err := agents.ReadTranscriptPage(session.TranscriptPath, r.URL.Query().Get("before"), limit)
 	switch {

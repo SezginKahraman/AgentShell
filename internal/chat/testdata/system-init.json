@@ -1,0 +1,1 @@
+{"type":"system","subtype":"init","cwd":"/work/project","session_id":"00000000-0000-4000-8000-0000000000aa","model":"claude-haiku-5-5","permissionMode":"default","claude_code_version":"2.1.340","uuid":"00000000-0000-4000-8000-0000000000aa","tools":["Bash","Read","Edit"]}

@@ -3,6 +3,8 @@ package httpapi
 import (
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/agentshell/agentshell/internal/domain"
@@ -55,6 +57,7 @@ func (s *Server) httpHistoryAPI(w http.ResponseWriter, r *http.Request, request 
 type settingsPatch struct {
 	HTTPHistoryLimit    *int    `json:"http_history_limit"`
 	WorkItemURLTemplate *string `json:"work_item_url_template"`
+	ClaudeCLIPath       *string `json:"claude_cli_path"`
 }
 
 // settingsAPI GET/PUT /api/settings: çalışma alanı ayarlarını okur ve (verilen alanları) yazar.
@@ -89,10 +92,36 @@ func (s *Server) settingsAPI(w http.ResponseWriter, r *http.Request) {
 			}
 			s.catalog("settings.updated", map[string]string{"work_item_url_template": *patch.WorkItemURLTemplate})
 		}
+		if patch.ClaudeCLIPath != nil {
+			path := strings.TrimSpace(*patch.ClaudeCLIPath)
+			// Boş değer ayarı kaldırır; dolu değer mutlak yolda çalıştırılabilir bir dosya olmalı (web sohbetleri bunu çalıştırır).
+			if path != "" && !executableFile(path) {
+				writeError(w, http.StatusBadRequest, domain.ErrClaudeCLIPath.Error())
+				return
+			}
+			if err := s.store.SetClaudeCLIPath(ctx, path); err != nil {
+				if errors.Is(err, domain.ErrClaudeCLIPath) {
+					writeError(w, http.StatusBadRequest, err.Error())
+					return
+				}
+				fail(w, err)
+				return
+			}
+			s.catalog("settings.updated", map[string]string{"claude_cli_path": path})
+		}
 	default:
 		method(w)
 		return
 	}
 	settings, err := s.store.Settings(ctx)
 	respond(w, settings, err)
+}
+
+// executableFile yolun mutlak, düz ve çalıştırılabilir bir dosya olup olmadığını söyler.
+func executableFile(path string) bool {
+	if !filepath.IsAbs(path) {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0
 }

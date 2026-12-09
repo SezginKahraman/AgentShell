@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -179,5 +180,27 @@ func (s *Store) SetWorkItemURLTemplate(ctx context.Context, template string) err
 		return err
 	}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, workItemURLTemplateKey, strings.TrimSpace(template))
+	return err
+}
+
+const claudeCLIPathKey = "claude_cli_path"
+
+// ClaudeCLIPath claude_cli_path ayarını döner; yazılmamışsa boştur.
+func (s *Store) ClaudeCLIPath(ctx context.Context) string {
+	var raw string
+	if err := s.db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key=?`, claudeCLIPathKey).Scan(&raw); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(raw)
+}
+
+// SetClaudeCLIPath claude_cli_path ayarını yazar; boş değer ayarı kaldırır (çözümleme VS Code eklentisine ve PATH'e döner).
+// Dolu değer mutlak bir yol olmalıdır; dosyanın çalıştırılabilirliği çağıran katmanda denetlenir.
+func (s *Store) SetClaudeCLIPath(ctx context.Context, path string) error {
+	path = strings.TrimSpace(path)
+	if path != "" && !filepath.IsAbs(path) {
+		return domain.ErrClaudeCLIPath
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, claudeCLIPathKey, path)
 	return err
 }

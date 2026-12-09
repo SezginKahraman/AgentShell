@@ -57,6 +57,8 @@ type AgentSession struct {
 	WorkItem       string     `json:"work_item,omitempty"`
 	// Tracked oturumun kullanıcı tarafından takibe alındığını söyler; takipsiz oturumun olayları saklanmaz.
 	// Takip öncesinde yazılmış satırlar takipte sayılır.
+	// WebRun oturumun AgentShell'in çalıştırdığı bir sohbet olduğunu söyler (panelden başlatıldı ya da panelden devam ettirildi); konuşma dosyası bu yüzden okunabilir.
+	WebRun      bool               `json:"web_run"`
 	Tracked     bool               `json:"tracked"`
 	TrackedAt   *time.Time         `json:"tracked_at,omitempty"`
 	UntrackedAt *time.Time         `json:"untracked_at,omitempty"`

@@ -507,3 +507,46 @@ func TestEnsureWorkItemCreatesOnlyMissingRows(t *testing.T) {
 		t.Fatalf("one=%+v two=%+v err=%v", one, two, err)
 	}
 }
+
+func TestAgentWebRunStateAndClaudePathSetting(t *testing.T) {
+	s := agentStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	if err := s.UpsertAgentSession(ctx, &domain.AgentSession{ID: "w1", Client: "claude-code", Title: "Sohbet", State: domain.AgentWorking, StartedAt: now, LastEventAt: now, StateSince: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetAgentWebRun(ctx, "w1", true); err != nil {
+		t.Fatal(err)
+	}
+	// Kanca satırı yeniden yazsa da web_run bayrağı ve takip kalır (Upsert bu sütunlara dokunmaz).
+	if err := s.SetAgentTracking(ctx, "w1", true, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertAgentSession(ctx, &domain.AgentSession{ID: "w1", Client: "claude-code", State: domain.AgentYourTurn, StartedAt: now, LastEventAt: now, StateSince: now}); err != nil {
+		t.Fatal(err)
+	}
+	later := now.Add(time.Hour)
+	if err := s.SetAgentSessionState(ctx, "w1", domain.AgentNeedsApproval, later); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.AgentSession(ctx, "w1")
+	if err != nil || !got.WebRun || !got.Tracked || got.Title != "Sohbet" || got.State != domain.AgentNeedsApproval || !got.StateSince.Equal(later) || !got.LastEventAt.Equal(later) {
+		t.Fatalf("got = %+v err=%v", got, err)
+	}
+	if err = s.SetAgentSessionState(ctx, "yok", domain.AgentYourTurn, later); !errors.Is(err, ErrNotFound) {
+		t.Errorf("bilinmeyen oturum: %v", err)
+	}
+
+	if s.ClaudeCLIPath(ctx) != "" {
+		t.Error("varsayılan ayar boş olmalı")
+	}
+	if err = s.SetClaudeCLIPath(ctx, "claude"); !errors.Is(err, domain.ErrClaudeCLIPath) {
+		t.Errorf("göreli yol: %v", err)
+	}
+	if err = s.SetClaudeCLIPath(ctx, " /opt/claude "); err != nil || s.ClaudeCLIPath(ctx) != "/opt/claude" {
+		t.Errorf("yazma: %v %q", err, s.ClaudeCLIPath(ctx))
+	}
+	if err = s.SetClaudeCLIPath(ctx, ""); err != nil || s.ClaudeCLIPath(ctx) != "" {
+		t.Errorf("temizleme: %v", err)
+	}
+}

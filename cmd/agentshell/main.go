@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/agentshell/agentshell/internal/agents"
+	"github.com/agentshell/agentshell/internal/chat"
 	"github.com/agentshell/agentshell/internal/claudeplugin"
 	"github.com/agentshell/agentshell/internal/domain"
 	"github.com/agentshell/agentshell/internal/events"
@@ -172,6 +173,18 @@ func serverCommand(args []string) error {
 			apiOptions = append(apiOptions, httpapi.WithClaudePlugin(plugin, repair))
 		}
 	}
+	// Web sohbetleri: sohbet başına bir claude süreci. İkili ayardan, VS Code eklentisinden ya da PATH'ten her süreç başlarken çözülür.
+	// Kapanışta süreçler durdurulur; tur ortasında kalanlar açılışta Recover ile yarım kalmış işaretlenir.
+	homeDir, _ := os.UserHomeDir()
+	chatRunner := chat.NewRunner(chat.Config{
+		Sessions: manager,
+		CLI: func(ctx context.Context) (string, string, error) {
+			return chat.ResolveCLI(st.ClaudeCLIPath(ctx), homeDir, nil)
+		},
+	})
+	defer chatRunner.Close()
+	chatRunner.Recover(context.Background())
+	apiOptions = append(apiOptions, httpapi.WithChats(chatRunner))
 	srv := &http.Server{Addr: listenAddress, Handler: httpapi.New(manager, webFS, apiOptions...), ReadHeaderTimeout: 5 * time.Second}
 	errCh := make(chan error, 1)
 	go func() { errCh <- srv.Serve(listener) }()
@@ -186,6 +199,7 @@ func serverCommand(args []string) error {
 	select {
 	case reason := <-runtimeLifecycle.ShutdownRequests():
 		fmt.Printf("Stopping AgentShell (%s)...\n", reason)
+		chatRunner.Close()
 		manager.Close()
 		runtimeLifecycle.MarkStopped()
 		_ = instance.Close()

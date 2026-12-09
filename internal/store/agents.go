@@ -37,7 +37,7 @@ func boolInt(v bool) int {
 
 // agentSessionWriteCols UpsertAgentSession'ın yazdığı sütunlardır; takip sütunlarını yalnız SetAgentTracking değiştirir.
 const agentSessionWriteCols = `id,client,title,title_source,cwd,repo_root,branch,worktree,model,state,state_since,started_at,last_event_at,ended_at,end_reason,transcript_path,work_item`
-const agentSessionCols = agentSessionWriteCols + `,tracked,tracked_at,untracked_at`
+const agentSessionCols = agentSessionWriteCols + `,tracked,tracked_at,untracked_at,web_run`
 
 // UpsertAgentSession oturumu id'ye göre yazar. Gelen Title boşsa saklı başlık korunur.
 func (s *Store) UpsertAgentSession(ctx context.Context, v *domain.AgentSession) error {
@@ -58,16 +58,16 @@ func scanAgentSession(row scanner) (domain.AgentSession, error) {
 	var worktree int
 	var stateSince, started, last string
 	var ended, trackedAt, untrackedAt sql.NullString
-	var tracked int
+	var tracked, webRun int
 	err := row.Scan(&v.ID, &v.Client, &v.Title, &v.TitleSource, &v.Cwd, &v.RepoRoot, &v.Branch, &worktree, &v.Model, &v.State,
-		&stateSince, &started, &last, &ended, &v.EndReason, &v.TranscriptPath, &v.WorkItem, &tracked, &trackedAt, &untrackedAt)
+		&stateSince, &started, &last, &ended, &v.EndReason, &v.TranscriptPath, &v.WorkItem, &tracked, &trackedAt, &untrackedAt, &webRun)
 	if errors.Is(err, sql.ErrNoRows) {
 		return v, ErrNotFound
 	}
 	if err != nil {
 		return v, err
 	}
-	v.Worktree, v.Tracked = worktree != 0, tracked != 0
+	v.Worktree, v.Tracked, v.WebRun = worktree != 0, tracked != 0, webRun != 0
 	v.TrackedAt, v.UntrackedAt = parseTimePtr(trackedAt), parseTimePtr(untrackedAt)
 	v.StateSince, v.StartedAt, v.LastEventAt, v.EndedAt = parseTime(stateSince), parseTime(started), parseTime(last), parseTimePtr(ended)
 	return v, nil
@@ -378,4 +378,15 @@ func (s *Store) ClaudePluginRepair(ctx context.Context) bool {
 func (s *Store) SetClaudePluginRepair(ctx context.Context, on bool) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, claudePluginRepairKey, strconv.FormatBool(on))
 	return err
+}
+
+// SetAgentWebRun oturumu AgentShell'in çalıştırdığı bir sohbet olarak işaretler (kalıcıdır: yeniden başlatmadan sonra da konuşma dosyası okunur); oturum yoksa ErrNotFound.
+func (s *Store) SetAgentWebRun(ctx context.Context, sessionID string, webRun bool) error {
+	return affected(s.db.ExecContext(ctx, `UPDATE agent_sessions SET web_run=? WHERE id=?`, boolInt(webRun), sessionID))
+}
+
+// SetAgentSessionState yalnız oturumun durumunu ve durum zamanını yazar (satırın diğer alanlarına dokunmaz); sohbet çalıştırıcısı onay beklerken ve tur
+// bitince bunu kullanır. Oturum yoksa ErrNotFound.
+func (s *Store) SetAgentSessionState(ctx context.Context, sessionID, state string, since time.Time) error {
+	return affected(s.db.ExecContext(ctx, `UPDATE agent_sessions SET state=?, state_since=?, last_event_at=CASE WHEN last_event_at<? THEN ? ELSE last_event_at END WHERE id=?`, state, agentTS(since), agentTS(since), agentTS(since), sessionID))
 }

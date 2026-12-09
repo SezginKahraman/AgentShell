@@ -41,11 +41,36 @@ func transcriptFile(t *testing.T, pairs int) string {
 	lines = append(lines,
 		`{"type":"assistant","uuid":"tool1","isSidechain":false,"timestamp":"2026-12-09T10:01:00Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"ls"}}]}}`,
 		`{"type":"user","uuid":"res1","isSidechain":false,"timestamp":"2026-12-09T10:01:01Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"a.go\nb.go"}]}}`)
-	path := filepath.Join(t.TempDir(), "session.jsonl")
-	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+	return writeTranscript(t, strings.Join(lines, "\n")+"\n")
+}
+
+// writeTranscript konuşma dosyasını izinli kökün altına ($CLAUDE_CONFIG_DIR/projects/<slug>/) yazar; kök test başına geçici bir klasördür.
+func writeTranscript(t *testing.T, content string) string {
+	t.Helper()
+	root := claudeConfigDir(t)
+	dir := filepath.Join(root, "projects", "-work-proj")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, fmt.Sprintf("session-%d.jsonl", time.Now().UnixNano()))
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return path
+}
+
+var configDirs = map[*testing.T]string{}
+
+// claudeConfigDir testin CLAUDE_CONFIG_DIR'ini (bir kez) geçici bir klasöre ayarlar ve döner.
+func claudeConfigDir(t *testing.T) string {
+	t.Helper()
+	if dir, ok := configDirs[t]; ok {
+		return dir
+	}
+	dir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", dir)
+	configDirs[t] = dir
+	return dir
 }
 
 func getWith(t *testing.T, url string, headers map[string]string) (int, string) {
@@ -144,7 +169,7 @@ func TestMessagesEndpointPagesAndReportsMissingTranscripts(t *testing.T) {
 	srv, m := testServer(t)
 	same := map[string]string{"Origin": srv.URL}
 	seedAgent(t, m, domain.AgentSession{ID: "s1", Client: "claude-code", Title: "Bir", TranscriptPath: transcriptFile(t, 40)})
-	seedAgent(t, m, domain.AgentSession{ID: "nofile", Client: "claude-code", Title: "Dosyasız", TranscriptPath: filepath.Join(t.TempDir(), "yok.jsonl")})
+	seedAgent(t, m, domain.AgentSession{ID: "nofile", Client: "claude-code", Title: "Dosyasız", TranscriptPath: filepath.Join(claudeConfigDir(t), "projects", "-work-proj", "yok.jsonl")})
 	seedAgent(t, m, domain.AgentSession{ID: "nopath", Client: "claude-code", Title: "Yolsuz"})
 
 	var first messagesResponse
@@ -178,11 +203,37 @@ func TestMessagesEndpointPagesAndReportsMissingTranscripts(t *testing.T) {
 			t.Errorf("%s: %d, 409 beklenirdi", id, status)
 		}
 	}
-	// Konuşma dosyası .jsonl değilse (hook gövdesinden gelen rastgele yol) okunmaz.
-	secret := filepath.Join(t.TempDir(), "passwd")
+	// Konuşma dosyası .jsonl değilse ya da izinli kökün (~/.claude/projects, $CLAUDE_CONFIG_DIR/projects) dışındaysa okunmaz: sembolik bağlar çözüldükten sonra
+	// denetlenir, kökün içindeki bir bağ dışarıya işaret ediyorsa da reddedilir.
+	outside := t.TempDir()
+	secret := filepath.Join(outside, "passwd")
 	_ = os.WriteFile(secret, []byte("root:x:0:0\n"), 0o600)
-	seedAgent(t, m, domain.AgentSession{ID: "evilpath", Client: "claude-code", Title: "Kötü yol", TranscriptPath: secret})
-	if status, body = getWith(t, srv.URL+"/api/agents/evilpath/messages", same); status != http.StatusConflict || strings.Contains(body, "root:x") {
-		t.Errorf("jsonl olmayan yol: %d %s", status, body)
+	asJSONL := filepath.Join(outside, "outside.jsonl")
+	_ = os.WriteFile(asJSONL, []byte(`{"type":"user","uuid":"o1","message":{"role":"user","content":"kök dışı"}}`+"\n"), 0o600)
+	link := filepath.Join(claudeConfigDir(t), "projects", "-work-proj", "link.jsonl")
+	if err := os.Symlink(asJSONL, link); err != nil {
+		t.Fatal(err)
+	}
+	dotdot := filepath.Join(claudeConfigDir(t), "projects", "..", "..", filepath.Base(outside), "outside.jsonl")
+	for id, path := range map[string]string{"evilpath": secret, "outsidejsonl": asJSONL, "symlink": link, "dotdot": dotdot} {
+		seedAgent(t, m, domain.AgentSession{ID: id, Client: "claude-code", Title: id, TranscriptPath: path})
+		status, body = getWith(t, srv.URL+"/api/agents/"+id+"/messages", same)
+		if status != http.StatusConflict || strings.Contains(body, "root:x") || strings.Contains(body, "kök dışı") || !strings.Contains(body, "Sohbet kaydı okunamadı") {
+			t.Errorf("%s: %d %s", id, status, body)
+		}
+	}
+	// Panelden çalıştırılan (takipsiz ama web_run) oturum da okunur.
+	seedAgent(t, m, domain.AgentSession{ID: "webrun", Client: "claude-code", Title: "Web", TranscriptPath: transcriptFile(t, 2)})
+	if err := m.Store().SetAgentTracking(context.Background(), "webrun", false, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if status, _ = getWith(t, srv.URL+"/api/agents/webrun/messages", same); status != http.StatusNotFound {
+		t.Errorf("web_run olmayan takipsiz oturum 404: %d", status)
+	}
+	if err := m.Store().SetAgentWebRun(context.Background(), "webrun", true); err != nil {
+		t.Fatal(err)
+	}
+	if status, _ = getWith(t, srv.URL+"/api/agents/webrun/messages", same); status != http.StatusOK {
+		t.Errorf("web_run oturum okunur: %d", status)
 	}
 }

@@ -182,7 +182,7 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 		"work_items": {"status_note TEXT NOT NULL DEFAULT ''", "next_step TEXT NOT NULL DEFAULT ''", "blocked_by TEXT NOT NULL DEFAULT ''", "open_points TEXT NOT NULL DEFAULT ''", "details TEXT NOT NULL DEFAULT ''"},
 		// Eski veritabanlarına eklenen sütun SQLite kuralı gereği DEFAULT 1 alır; takip öncesi satırları aşağıdaki tek seferlik
 		// geçiş takipten çıkarır. Yeni satırların takip durumunu çalışma zamanı açıkça yazar (SetAgentTracking).
-		"agent_sessions": {"tracked INTEGER NOT NULL DEFAULT 1", "tracked_at TEXT", "untracked_at TEXT"},
+		"agent_sessions": {"tracked INTEGER NOT NULL DEFAULT 1", "tracked_at TEXT", "untracked_at TEXT", "web_run INTEGER NOT NULL DEFAULT 0"},
 	}
 	for table, defs := range columns {
 		for _, def := range defs {

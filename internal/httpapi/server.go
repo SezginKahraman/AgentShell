@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/agentshell/agentshell/internal/chat"
 	"github.com/agentshell/agentshell/internal/claudeplugin"
 	"github.com/agentshell/agentshell/internal/domain"
 	"github.com/agentshell/agentshell/internal/events"
@@ -35,6 +36,8 @@ type Server struct {
 	// plugin ve repair Claude Code eklentisinin kurulum ve onarım örnekleridir; main ve uçlar aynı örnekleri kullanır.
 	plugin *claudeplugin.Service
 	repair *claudeplugin.Repair
+	// chats web'den başlatılan Claude sohbetlerinin çalıştırıcısıdır (nil ise /api/chats 503 döner).
+	chats *chat.Runner
 }
 
 type Option func(*Server)
@@ -179,6 +182,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		return
 	case "agents":
 		s.agentsAPI(w, r, parts[2:])
+		return
+	case "chats":
+		s.chatsAPI(w, r, parts[2:])
 		return
 	case "work-items":
 		s.workItemsAPI(w, r, parts[2:])

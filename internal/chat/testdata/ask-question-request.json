@@ -1,0 +1,1 @@
+{"type":"control_request","request_id":"__ASK_ID__","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"Which database?","header":"DB","multiSelect":false,"options":[{"label":"Postgres","description":"Relational"},{"label":"SQLite","description":"Embedded"}]}]},"tool_use_id":"toolu_ask_1"}}

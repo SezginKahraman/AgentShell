@@ -323,6 +323,16 @@ func parseTranscriptLine(raw []byte) []TranscriptMessage {
 	return out
 }
 
+// NewToolCall bir tool_use'dan konuşma sayfasının gösterdiği biçimi (maskelenmiş özet, 8 KiB'a kesilmiş ham girdi) kurar; canlı sohbet olayları da aynısını kullanır.
+func NewToolCall(id, name string, input json.RawMessage) *ToolCall {
+	return buildToolCall(transcriptBlock{ID: id, Name: name, Input: input})
+}
+
+// NewToolResult bir tool_result içeriğinden (dize ya da blok dizisi) önizlemeyi kurar.
+func NewToolResult(toolUseID string, content json.RawMessage, isError bool) *ToolResult {
+	return buildToolResult(transcriptBlock{ToolUseID: toolUseID, Content: content, IsError: isError})
+}
+
 func buildToolCall(block transcriptBlock) *ToolCall {
 	call := &ToolCall{ID: block.ID, Name: block.Name}
 	summary := Classify(HookInput{HookEventName: "PostToolUse", ToolName: block.Name, ToolInput: block.Input}).Summary

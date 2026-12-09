@@ -45,7 +45,12 @@ type Settings struct {
 	HTTPHistoryLimit int `json:"http_history_limit"`
 	// WorkItemURLTemplate iş maddesi bağlantı şablonudur (ör. https://jira.example.com/browse/{key}); boşsa maddeler bağlantısızdır.
 	WorkItemURLTemplate string `json:"work_item_url_template"`
+	// ClaudeCLIPath web sohbetlerinin kullandığı claude ikilisinin yoludur; boşsa VS Code eklentisinden ya da PATH'ten çözülür.
+	ClaudeCLIPath string `json:"claude_cli_path"`
 }
+
+// ErrClaudeCLIPath claude_cli_path ayarı mutlak bir yol değilse döner.
+var ErrClaudeCLIPath = errors.New("claude_cli_path must be an absolute path to an executable file")
 
 // ErrWorkItemURLTemplate work_item_url_template ayarı http(s) ile başlamıyor ya da {key} içermiyorsa döner.
 var ErrWorkItemURLTemplate = errors.New("work_item_url_template must start with http:// or https:// and contain {key}")

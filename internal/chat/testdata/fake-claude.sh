@@ -1,0 +1,48 @@
+#!/bin/sh
+# Sahte claude: kayıtlı stream-json satırlarını yeniden oynatır (gerçek claude hiçbir testte çalışmaz).
+# Sahte olan, stdin'den gelen satırlara göre yanıt verir; FAKE_LOG dosyasına argv ve stdin satırlarını yazar.
+[ "$1" = "--version" ] && { echo "2.1.340 (Claude Code)"; exit 0; }
+dir="$(dirname "$0")"
+log="${FAKE_LOG:-/dev/null}"
+echo "ARGV $*" >> "$log"
+
+request_id() { printf '%s' "$1" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p'; }
+
+while IFS= read -r line; do
+  echo "STDIN $line" >> "$log"
+  case "$line" in
+    *'"subtype":"initialize"'*)
+      sed "s/__INIT_ID__/$(request_id "$line")/" "$dir/init-response.json" ;;
+    *'"subtype":"interrupt"'*)
+      sed "s/__INT_ID__/$(request_id "$line")/" "$dir/interrupt-ack.json"
+      cat "$dir/turn-aborted.jsonl" ;;
+    *'"type":"user"'*)
+      cat "$dir/system-init.json"
+      case "$line" in
+        *FAILNOW*)
+          echo "boom: claude failed to start the turn" >&2
+          exit 3 ;;
+        *SLOW*)
+          # Tur açık kalır: yalnız ilk assistant satırı gelir, sonuç interrupt'tan sonra.
+          head -n 1 "$dir/turn-text.jsonl" ;;
+        *UNSUPPORTED*)
+          echo '{"type":"control_request","request_id":"req-unsupported-1","request":{"subtype":"hook_callback","callback_id":"x"}}'
+          cat "$dir/turn-text.jsonl" ;;
+        *NEEDAPPROVAL*)
+          sed "s/__APPROVAL_ID__/req-approval-1/" "$dir/approval-request.json"
+          IFS= read -r decision
+          echo "STDIN $decision" >> "$log"
+          case "$decision" in
+            *'"behavior":"allow"'*) cat "$dir/turn-tool.jsonl" ;;
+            *) cat "$dir/turn-text.jsonl" ;;
+          esac ;;
+        *ASKQ*)
+          sed "s/__ASK_ID__/req-ask-1/" "$dir/ask-question-request.json"
+          IFS= read -r decision
+          echo "STDIN $decision" >> "$log"
+          cat "$dir/turn-text.jsonl" ;;
+        *)
+          cat "$dir/turn-text.jsonl" ;;
+      esac ;;
+  esac
+done
