@@ -95,7 +95,8 @@ type boardView struct {
 			RepoRoot string `json:"repo_root"`
 		} `json:"repos"`
 	} `json:"unlinked"`
-	WaitingCount int `json:"waiting_count"`
+	WaitingCount  int  `json:"waiting_count"`
+	NotesImported bool `json:"notes_imported"`
 }
 
 func (b boardView) keys(group string) []string {
@@ -1210,11 +1211,17 @@ func TestBoardAfterImportIgnoresNotes(t *testing.T) {
 			t.Errorf("%s kaynağı imported olmalı: %q", key, item.Source)
 		}
 	}
+	if before.NotesImported {
+		t.Error("içe aktarmadan önce notes_imported false olmalı")
+	}
 	// Kullanıcı bir maddeyi elle ekler; notlar artık tahtayı belirlemez (HOT-9 düşer), içe aktarılanlar ve elle eklenen kalır.
 	request(t, srv.Client(), "POST", srv.URL+"/api/work-items", map[string]string{"key": "HOT-50", "title": "Elle eklendi"}, nil)
 	writeNote(t, dir, "HOT-60 Sonradan Yazilan Not.md", "# HOT-60 · Sonradan notlara yazıldı\n")
 	var after boardView
 	request(t, srv.Client(), "GET", srv.URL+"/api/work-items", nil, &after)
+	if !after.NotesImported {
+		t.Error("içe aktarmadan sonra notes_imported true olmalı")
+	}
 	todo := strings.Join(after.keys("unknown"), ",")
 	if todo != "HOT-50" {
 		t.Errorf("elle eklenen madde durumsuz gruptadır: %q", todo)

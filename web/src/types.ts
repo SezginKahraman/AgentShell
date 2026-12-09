@@ -388,11 +388,14 @@ export interface BoardItem {
   conversations: BoardConversation[]
   waiting_reason?: string
   quiet_since?: string
+  // Madde kaydı: Durum'un tamamı (kart yalnız ilk satırı gösterir) ve Kim blokluyor.
+  status_note?: string
+  blocked_by?: string
 }
 export interface BoardGroup { id: WorkGroupID; label: string; items: BoardItem[] }
 // Konuşma, madde sayfasında ve "Maddesiz chat'ler" listesinde kısa kimlikle gelir.
 export type WorkAgent = AgentSession & { short_id: string }
-export interface WorkBoard { groups: BoardGroup[]; unlinked: WorkAgent[]; waiting_count: number }
+export interface WorkBoard { groups: BoardGroup[]; unlinked: WorkAgent[]; waiting_count: number; notes_imported?: boolean }
 export interface WorkItem {
   key: string
   title: string
@@ -415,6 +418,12 @@ export interface WorkItem {
 export interface WorkItemLink { id: number; session_id: string; key: string; source: string; from: string; to?: string }
 export interface WorkItemConversation { links: WorkItemLink[]; agent: WorkAgent }
 export interface PhaseDuration { phase: WorkPhase; label: string; seconds: number; current: boolean }
+export interface WorkRecord { status_note: string; next_step: string; blocked_by: string; open_points: string; details: string }
+export type WorkRefKind = 'jira' | 'mr' | 'build' | 'env' | 'snippet' | 'doc' | 'other'
+export interface WorkRef { key: string; url: string; label?: string; kind: WorkRefKind; note?: string; added_at: string; session_id?: string }
+export type WorkUpdateSource = 'agent' | 'user' | 'import'
+export interface WorkFieldChange { field: string; before: string; after: string }
+export interface WorkUpdate { id: number; key: string; at: string; session_id?: string; source: WorkUpdateSource; changes: WorkFieldChange[]; summary: string }
 export interface WorkItemDetail {
   item: WorkItem
   children: string[]
@@ -422,10 +431,32 @@ export interface WorkItemDetail {
   phase_durations: PhaseDuration[]
   waiting_reason?: string
   quiet_since?: string
+  record: WorkRecord
+  refs: WorkRef[]
+  updates: WorkUpdate[]
 }
 export interface WorkItemTransition { id: number; key: string; at: string; from_status?: string; to_status: string; actor?: string; source: string }
+export interface TimelineSession { id: string; title: string; color: number }
 export type TimelineEntry =
   | { type: 'event'; id: string; at: string; event: AgentEvent }
   | { type: 'transition'; id: string; at: string; transition: WorkItemTransition }
+  | { type: 'update'; id: string; at: string; session: TimelineSession | null; source: WorkUpdateSource; summary: string; changes: WorkFieldChange[] }
 export interface TimelinePage { entries: TimelineEntry[]; next_cursor: string }
-export interface WorkItemPatch { blocked?: boolean; blocked_reason?: string; hidden?: boolean; title?: string }
+export interface WorkRefInput { url: string; label?: string; kind?: WorkRefKind; note?: string }
+// Madde düzenlemesi: verilmeyen alana dokunulmaz, boş metin alanı temizler. add_refs aynı URL'yi günceller, remove_refs URL ile siler.
+export interface WorkItemPatch {
+  title?: string
+  status_note?: string
+  next_step?: string
+  blocked?: boolean
+  blocked_reason?: string
+  blocked_by?: string
+  open_points?: string
+  details?: string
+  hidden?: boolean
+  add_refs?: WorkRefInput[]
+  remove_refs?: string[]
+}
+// Notlardan içe aktarma önizlemesi ve sonucu (POST /api/work-items/import-notes).
+export interface ImportNoteItem { key: string; title: string; fields: string[]; refs: number; warnings: string[]; changed?: boolean }
+export interface ImportNotesResult { imported: ImportNoteItem[]; done: boolean }

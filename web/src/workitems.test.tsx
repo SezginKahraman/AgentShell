@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { buildTimeline, conversationSummary, createTrailingThrottle, ItemTimeline, LinkWorkItemDialog, linkErrorText, phaseBar, transitionText, WorkBoardPage, WorkItemPage } from './workitems'
-import type { AgentEvent, AgentSession, BoardGroup, BoardItem, TimelineEntry, WorkAgent, WorkBoard, WorkItemConversation, WorkItemDetail } from './types'
+import { buildTimeline, conversationSummary, CreateWorkItemDialog, createTrailingThrottle, ImportNotesDialog, ItemTimeline, LinkWorkItemDialog, linkErrorText, phaseBar, transitionText, updateActor, WorkBoardPage, WorkItemPage } from './workitems'
+import type { AgentEvent, AgentSession, BoardGroup, BoardItem, ImportNoteItem, TimelineEntry, WorkAgent, WorkBoard, WorkItemConversation, WorkItemDetail, WorkItemPatch } from './types'
 
 afterEach(() => { cleanup(); vi.useRealTimers() })
 
@@ -207,7 +207,8 @@ const conversation = (agent: WorkAgent): WorkItemConversation => ({ agent, links
 
 function fakeApi(detail: WorkItemDetail, pages: Record<string, { entries: TimelineEntry[]; next_cursor: string }> = {}) {
   const timeline = vi.fn(async (_key: string, options: { cursor?: string; session?: string } = {}) => pages[`${options.session ?? ''}|${options.cursor ?? ''}`] ?? { entries: [], next_cursor: '' })
-  return { api: { getWorkItem: vi.fn(async () => detail), workItemTimeline: timeline }, timeline }
+  const updateWorkItem = vi.fn(async (_key: string, _patch: WorkItemPatch) => detail)
+  return { api: { getWorkItem: vi.fn(async () => detail), workItemTimeline: timeline, updateWorkItem }, timeline, updateWorkItem }
 }
 
 const detail = (patch: Partial<WorkItemDetail> = {}): WorkItemDetail => ({
@@ -217,6 +218,7 @@ const detail = (patch: Partial<WorkItemDetail> = {}): WorkItemDetail => ({
     conversation(workAgent('s2', { title: 'İkinci konuşma', state: 'ended', effective_state: 'ended', ended_at: new Date(2026, 11, 8, 10, 0).toISOString(), tracked: false })),
   ],
   phase_durations: [{ phase: 'development', label: 'Geliştirme', seconds: 2 * 86400, current: false }, { phase: 'review', label: 'Code Review', seconds: 5 * 3600, current: false }, { phase: 'testing', label: 'Testing', seconds: 3 * 3600, current: true }],
+  record: { status_note: '', next_step: '', blocked_by: '', open_points: '', details: '' }, refs: [], updates: [],
   ...patch,
 })
 
@@ -363,5 +365,254 @@ describe('link dialog', () => {
     expect(await screen.findByTestId('link-error')).toHaveTextContent('Bu sohbet takipte değil; önce /agentshell:track yaz.')
     expect(onClose).not.toHaveBeenCalled()
     expect(linkErrorText(new Error('başka'))).toBe('başka')
+  })
+})
+
+const record = (patch: Partial<WorkItemDetail['record']> = {}) => ({ status_note: '', next_step: '', blocked_by: '', open_points: '', details: '', ...patch })
+const update = (id: number, minutes: number, patch: Partial<Extract<TimelineEntry, { type: 'update' }>> = {}): TimelineEntry => ({
+  type: 'update', id: `u:${String(id).padStart(20, '0')}`, at: minutesAgo(minutes), session: null, source: 'user', summary: 'Durum güncellendi',
+  changes: [{ field: 'status_note', before: 'Eski durum', after: 'Yeni durum' }], ...patch,
+})
+
+describe('timeline update rows', () => {
+  it('names the writer: conversation title, "Sen", "Notlardan alındı" or "Bir sohbet"', () => {
+    expect(updateActor({ source: 'agent', session: { title: 'Birinci konuşma' } })).toBe('Birinci konuşma')
+    expect(updateActor({ source: 'user', session: null })).toBe('Sen')
+    expect(updateActor({ source: 'import', session: null })).toBe('Notlardan alındı')
+    expect(updateActor({ source: 'agent', session: null })).toBe('Bir sohbet')
+    const entries = [
+      update(4, 5, { source: 'agent', session: { id: 's1', title: 'Birinci konuşma', color: 2 } }),
+      update(3, 6, { source: 'agent' }),
+      update(2, 7),
+      update(1, 8, { source: 'import', summary: 'Başlık, Durum güncellendi' }),
+    ]
+    render(<ItemTimeline entries={entries} itemKey="HOT-1" agents={sessions} now={now} />)
+    expect(screen.getAllByTestId('timeline-who').map(node => node.textContent)).toEqual(['Birinci konuşma', 'Bir sohbet', 'Sen', 'Notlardan alındı'])
+    expect(screen.getAllByTestId('timeline-update-summary')[3]).toHaveTextContent('Başlık, Durum güncellendi')
+  })
+
+  it('shows the conversation color on agent rows and expands to before and after per changed field', () => {
+    const entry = update(1, 5, { source: 'agent', session: { id: 's2', title: 'İkinci konuşma', color: 1 }, changes: [
+      { field: 'status_note', before: '', after: 'Testte' }, { field: 'refs', before: '2 link', after: '3 link' }, { field: 'blocked_by', before: 'DEV-1', after: '' },
+    ] })
+    render(<ItemTimeline entries={[entry]} itemKey="HOT-1" agents={sessions} now={now} />)
+    const row = screen.getByTestId('timeline-update')
+    expect(row).toHaveAttribute('data-source', 'agent')
+    expect((row.querySelector('.rounded-sm') as HTMLElement).style.backgroundColor).not.toBe('')
+    expect(screen.queryByTestId('timeline-update-changes')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('timeline-update-toggle'))
+    const changes = screen.getByTestId('timeline-update-changes')
+    expect(changes).toHaveTextContent('Durum')
+    expect(changes).toHaveTextContent('Linkler')
+    expect(changes).toHaveTextContent('Kim blokluyor')
+    expect(within(changes).getAllByTestId('update-before').map(node => node.textContent)).toEqual(['(boş)', '2 link', 'DEV-1'])
+    expect(within(changes).getAllByTestId('update-after').map(node => node.textContent)).toEqual(['Testte', '3 link', '(boş)'])
+    fireEvent.click(screen.getByTestId('timeline-update-toggle'))
+    expect(screen.queryByTestId('timeline-update-changes')).not.toBeInTheDocument()
+  })
+
+  it('renders change text as plain text, never as markup', () => {
+    const entry = update(1, 5, { changes: [{ field: 'details', before: '', after: '<img src=x onerror=alert(1)>' }] })
+    const { container } = render(<ItemTimeline entries={[entry]} itemKey="HOT-1" agents={sessions} now={now} />)
+    fireEvent.click(screen.getByTestId('timeline-update-toggle'))
+    expect(container.querySelector('img')).toBeNull()
+    expect(screen.getByTestId('update-after')).toHaveTextContent('<img src=x onerror=alert(1)>')
+  })
+})
+
+describe('item record', () => {
+  it('shows the full status as Markdown, the other sections and one-line hints for empty ones', async () => {
+    const long = 'Birinci satır\n' + Array.from({ length: 30 }, (_, i) => `- madde ${i}`).join('\n')
+    const { api } = fakeApi(detail({ record: record({ status_note: long, next_step: 'PM onayı', open_points: '- soru 1\n- soru 2', details: '## Ortam\nstage' }) }))
+    render(<WorkItemPage api={api} itemKey="HOT-1" onBack={() => undefined} now={now} />)
+    const status = await screen.findByTestId('record-status')
+    expect(status).toHaveTextContent('Birinci satır')
+    expect(status.querySelectorAll('li')).toHaveLength(30)
+    expect(screen.getByTestId('record-next')).toHaveTextContent('PM onayı')
+    expect(screen.getByTestId('record-open').querySelectorAll('li')).toHaveLength(2)
+    // Ayrıntılar kapalı gelir, açılınca Markdown çizilir.
+    expect(screen.getByTestId('record-details')).not.toHaveTextContent('Ortam')
+    fireEvent.click(screen.getByTestId('record-details-toggle'))
+    expect(screen.getByTestId('record-details')).toHaveTextContent('Ortam')
+    expect(screen.getByTestId('record-blocked-empty')).toHaveTextContent("Sohbetten 'maddenin güncel halini AgentShell'e yaz' diyebilirsin.")
+    expect(screen.getByTestId('record-refs-empty')).toHaveTextContent("Sohbetten 'maddenin güncel halini AgentShell'e yaz' diyebilirsin.")
+  })
+
+  it('edits a section with Kaydet and puts the returned item on the page, or cancels with Vazgeç', async () => {
+    const { api, updateWorkItem } = fakeApi(detail({ record: record({ status_note: 'Eski durum' }) }))
+    const saved = detail({ record: record({ status_note: 'Yeni durum' }) })
+    updateWorkItem.mockResolvedValueOnce(saved)
+    const onChanged = vi.fn()
+    render(<WorkItemPage api={api} itemKey="HOT-1" onBack={() => undefined} onChanged={onChanged} now={now} />)
+    await screen.findByTestId('record-status')
+    fireEvent.click(screen.getByTestId('record-status-edit'))
+    expect(screen.getByTestId('record-status-input')).toHaveValue('Eski durum')
+    fireEvent.click(screen.getByTestId('record-status-cancel'))
+    expect(screen.queryByTestId('record-status-input')).not.toBeInTheDocument()
+    expect(updateWorkItem).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByTestId('record-status-edit'))
+    fireEvent.change(screen.getByTestId('record-status-input'), { target: { value: 'Yeni durum' } })
+    fireEvent.click(screen.getByTestId('record-status-save'))
+    await waitFor(() => expect(screen.getByTestId('record-status')).toHaveTextContent('Yeni durum'))
+    expect(updateWorkItem).toHaveBeenCalledWith('HOT-1', { status_note: 'Yeni durum' })
+    expect(onChanged).toHaveBeenCalled()
+    expect(screen.queryByTestId('record-status-input')).not.toBeInTheDocument()
+  })
+
+  it('keeps the editor open and shows the error when saving fails', async () => {
+    const { api, updateWorkItem } = fakeApi(detail())
+    updateWorkItem.mockRejectedValueOnce(new Error('sunucu hatası'))
+    render(<WorkItemPage api={api} itemKey="HOT-1" onBack={() => undefined} now={now} />)
+    await screen.findByTestId('record-next')
+    fireEvent.click(screen.getByTestId('record-next-edit'))
+    fireEvent.change(screen.getByTestId('record-next-input'), { target: { value: 'x' } })
+    fireEvent.click(screen.getByTestId('record-next-save'))
+    expect(await screen.findByTestId('record-next-error')).toHaveTextContent('sunucu hatası')
+    expect(screen.getByTestId('record-next-input')).toHaveValue('x')
+  })
+
+  it('edits "Kim blokluyor" with its reason and clears the block when both are emptied', async () => {
+    const { api, updateWorkItem } = fakeApi(detail({ item: { ...detail().item, blocked: true, blocked_reason: 'SQL bekliyor' }, record: record({ blocked_by: 'DEV-21407' }) }))
+    render(<WorkItemPage api={api} itemKey="HOT-1" onBack={() => undefined} now={now} />)
+    expect(await screen.findByTestId('record-blocked-view')).toHaveTextContent('DEV-21407 · SQL bekliyor')
+    fireEvent.click(screen.getByTestId('record-blocked-edit'))
+    fireEvent.change(screen.getByTestId('record-blocked-by-input'), { target: { value: 'DevOps' } })
+    fireEvent.click(screen.getByTestId('record-blocked-save'))
+    await waitFor(() => expect(updateWorkItem).toHaveBeenLastCalledWith('HOT-1', { blocked_by: 'DevOps', blocked_reason: 'SQL bekliyor', blocked: true }))
+    fireEvent.click(screen.getByTestId('record-blocked-edit'))
+    fireEvent.change(screen.getByTestId('record-blocked-by-input'), { target: { value: '' } })
+    fireEvent.change(screen.getByTestId('record-blocked-reason-input'), { target: { value: '' } })
+    fireEvent.click(screen.getByTestId('record-blocked-save'))
+    await waitFor(() => expect(updateWorkItem).toHaveBeenLastCalledWith('HOT-1', { blocked_by: '', blocked_reason: '', blocked: false }))
+  })
+
+  it('lists links with label, kind and note, shows local paths as code, adds and removes links', async () => {
+    const refs = [
+      { key: 'HOT-1', url: 'https://jira.example.com/browse/HOT-1', label: 'Jira HOT-1', kind: 'jira' as const, note: 'Epik', added_at: minutesAgo(10) },
+      { key: 'HOT-1', url: '~/projects/.claude/lessons/a.md', label: 'a.md', kind: 'doc' as const, note: 'indeks nasıl çalışır', added_at: minutesAgo(9) },
+      { key: 'HOT-1', url: 'javascript:alert(1)', label: 'kötü', kind: 'other' as const, note: '', added_at: minutesAgo(8) },
+    ]
+    const { api, updateWorkItem } = fakeApi(detail({ refs }))
+    render(<WorkItemPage api={api} itemKey="HOT-1" onBack={() => undefined} now={now} />)
+    await screen.findByTestId('record-refs')
+    const rows = screen.getAllByTestId('record-ref-row')
+    expect(rows).toHaveLength(3)
+    const link = within(rows[0]).getByRole('link', { name: 'Jira HOT-1' })
+    expect(link).toHaveAttribute('href', 'https://jira.example.com/browse/HOT-1')
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(within(rows[0]).getByTestId('ref-kind')).toHaveTextContent('Jira')
+    expect(rows[0]).toHaveTextContent('Epik')
+    expect(within(rows[1]).getByTestId('ref-path')).toHaveTextContent('~/projects/.claude/lessons/a.md')
+    expect(within(rows[1]).queryByRole('link')).not.toBeInTheDocument()
+    expect(within(rows[2]).queryByRole('link')).not.toBeInTheDocument()
+    expect(within(rows[2]).getByTestId('ref-path')).toHaveTextContent('javascript:alert(1)')
+
+    fireEvent.click(within(rows[1]).getByTestId('ref-remove'))
+    await waitFor(() => expect(updateWorkItem).toHaveBeenLastCalledWith('HOT-1', { remove_refs: ['~/projects/.claude/lessons/a.md'] }))
+
+    fireEvent.click(screen.getByTestId('record-refs-add'))
+    fireEvent.click(screen.getByTestId('ref-save'))
+    expect(screen.getByTestId('ref-error')).toHaveTextContent('Adres boş olamaz')
+    fireEvent.change(screen.getByTestId('ref-url-input'), { target: { value: 'https://git.example.com/hotel/-/merge_requests/1' } })
+    fireEvent.change(screen.getByTestId('ref-label-input'), { target: { value: 'hotel !1' } })
+    fireEvent.change(screen.getByTestId('ref-kind-select'), { target: { value: 'mr' } })
+    fireEvent.change(screen.getByTestId('ref-note-input'), { target: { value: 'Kod' } })
+    fireEvent.click(screen.getByTestId('ref-save'))
+    await waitFor(() => expect(updateWorkItem).toHaveBeenLastCalledWith('HOT-1', { add_refs: [{ url: 'https://git.example.com/hotel/-/merge_requests/1', label: 'hotel !1', kind: 'mr', note: 'Kod' }] }))
+  })
+})
+
+describe('board card record and board actions', () => {
+  it('shows only the first line of Durum on a card, truncated, and "Kim blokluyor" on blocked cards', () => {
+    const withRecord = board({ groups: [
+      group('blocked', 'Bloklu', [card('HOT-1', { blocked: true, blocked_reason: 'SQL bekliyor', blocked_by: 'DEV-21407', status_note: 'Webhook tamam' })]),
+      group('testing', 'Testing', [card('HOT-2', { status_note: 'Çok uzun bir durum cümlesi '.repeat(10) }), card('HOT-3')]),
+    ] })
+    render(<WorkBoardPage board={withRecord} onOpen={() => undefined} onLink={() => undefined} now={now} />)
+    expect(within(screen.getByTestId('work-row-HOT-1')).getByTestId('work-status-note')).toHaveTextContent('Webhook tamam')
+    expect(within(screen.getByTestId('work-row-HOT-1')).getByTestId('work-blocked-by')).toHaveTextContent('Kim blokluyor: DEV-21407')
+    const note = within(screen.getByTestId('work-row-HOT-2')).getByTestId('work-status-note')
+    expect(note.className).toContain('truncate')
+    expect(note).toHaveAttribute('title', expect.stringContaining('Çok uzun'))
+    expect(within(screen.getByTestId('work-row-HOT-3')).queryByTestId('work-status-note')).not.toBeInTheDocument()
+  })
+
+  it('offers "+ Madde" and "Notlardan içe al", and hides the import once it is done', () => {
+    const onCreate = vi.fn()
+    const onImport = vi.fn()
+    const view = render(<WorkBoardPage board={board()} onOpen={() => undefined} onLink={() => undefined} onCreate={onCreate} onImport={onImport} now={now} />)
+    fireEvent.click(screen.getByTestId('work-create-open'))
+    fireEvent.click(screen.getByTestId('work-import-open'))
+    expect(onCreate).toHaveBeenCalledTimes(1)
+    expect(onImport).toHaveBeenCalledTimes(1)
+    view.rerender(<WorkBoardPage board={board({ notes_imported: true })} onOpen={() => undefined} onLink={() => undefined} onCreate={onCreate} onImport={onImport} now={now} />)
+    expect(screen.queryByTestId('work-import-open')).not.toBeInTheDocument()
+    expect(screen.getByTestId('work-create-open')).toBeInTheDocument()
+  })
+})
+
+describe('create dialog', () => {
+  it('validates the key and title and creates the item', async () => {
+    const onCreate = vi.fn(async () => undefined)
+    const onClose = vi.fn()
+    render(<CreateWorkItemDialog onClose={onClose} onCreate={onCreate} />)
+    fireEvent.change(screen.getByTestId('create-key-input'), { target: { value: 'bozuk' } })
+    fireEvent.click(screen.getByTestId('create-submit'))
+    expect(screen.getByTestId('create-error')).toHaveTextContent('HOT-123 biçiminde')
+    fireEvent.change(screen.getByTestId('create-key-input'), { target: { value: 'hot-500' } })
+    fireEvent.click(screen.getByTestId('create-submit'))
+    expect(screen.getByTestId('create-error')).toHaveTextContent('Başlık boş olamaz')
+    fireEvent.change(screen.getByTestId('create-title-input'), { target: { value: ' Yeni madde ' } })
+    fireEvent.click(screen.getByTestId('create-submit'))
+    await waitFor(() => expect(onCreate).toHaveBeenCalledWith('HOT-500', 'Yeni madde'))
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+  })
+
+  it('explains a 409 as "already on the board"', async () => {
+    const conflict = Object.assign(new Error('madde zaten var'), { status: 409 })
+    render(<CreateWorkItemDialog onClose={() => undefined} onCreate={async () => { throw conflict }} />)
+    fireEvent.change(screen.getByTestId('create-key-input'), { target: { value: 'HOT-1' } })
+    fireEvent.change(screen.getByTestId('create-title-input'), { target: { value: 'x' } })
+    await act(async () => { fireEvent.click(screen.getByTestId('create-submit')) })
+    expect(await screen.findByTestId('create-error')).toHaveTextContent('Bu madde zaten panoda.')
+  })
+})
+
+describe('import dialog', () => {
+  const preview: ImportNoteItem[] = [
+    { key: 'HOT-41171', title: 'OTS için MCP', fields: ['title', 'status_note', 'details', 'refs'], refs: 2, warnings: [] },
+    { key: 'HOT-40505', title: "Hotel DB'ye kolon talepleri", fields: ['title', 'next_step'], refs: 0, warnings: ['Linki olmayan satır atlandı: DEV-21413'] },
+  ]
+
+  it('lists what would be filled (fields, link count, warnings) and imports only after "İçe al"', async () => {
+    const importNotes = vi.fn(async () => ({ imported: [], done: true }))
+    const previewNoteImport = vi.fn(async () => preview)
+    const onDone = vi.fn()
+    const onClose = vi.fn()
+    render(<ImportNotesDialog api={{ previewNoteImport, importNotes }} onClose={onClose} onDone={onDone} />)
+    expect(await screen.findByTestId('import-count')).toHaveTextContent('2 madde içe alınacak')
+    const first = screen.getByTestId('import-item-HOT-41171')
+    expect(first).toHaveTextContent('OTS için MCP')
+    for (const name of ['Başlık', 'Durum', 'Ayrıntılar', 'Linkler']) expect(first).toHaveTextContent(name)
+    expect(first).toHaveTextContent('2 link')
+    expect(within(screen.getByTestId('import-item-HOT-40505')).getByTestId('import-warnings')).toHaveTextContent('Linki olmayan satır atlandı: DEV-21413')
+    expect(importNotes).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByTestId('import-confirm'))
+    await waitFor(() => expect(importNotes).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith({ imported: [], done: true }))
+    expect(onClose).toHaveBeenCalled()
+  })
+
+  it('shows the server error (for example a missing notes folder) and stays open', async () => {
+    const previewNoteImport = vi.fn(async () => { throw new Error('Notlar klasörü bulunamadı: /x') })
+    render(<ImportNotesDialog api={{ previewNoteImport, importNotes: vi.fn() }} onClose={() => undefined} onDone={() => undefined} />)
+    expect(await screen.findByTestId('import-error')).toHaveTextContent('Notlar klasörü bulunamadı')
+    expect(screen.getByTestId('import-confirm')).toBeDisabled()
+  })
+
+  it('says there is nothing new when the preview is empty', async () => {
+    render(<ImportNotesDialog api={{ previewNoteImport: async () => [], importNotes: vi.fn() }} onClose={() => undefined} onDone={() => undefined} />)
+    expect(await screen.findByTestId('import-count')).toHaveTextContent('İçe alınacak yeni bir şey yok.')
   })
 })

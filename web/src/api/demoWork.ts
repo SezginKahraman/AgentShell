@@ -1,5 +1,5 @@
 import { effectiveAgentState } from '../agents'
-import type { AgentEvent, AgentEventKind, AgentSession, BoardConversation, BoardGroup, BoardItem, PhaseDuration, TimelineEntry, TimelinePage, WorkAgent, WorkBoard, WorkGroupID, WorkItem, WorkItemConversation, WorkItemDetail, WorkPhase } from '../types'
+import type { AgentEvent, AgentEventKind, AgentSession, BoardConversation, BoardGroup, BoardItem, ImportNoteItem, PhaseDuration, TimelineEntry, TimelinePage, WorkAgent, WorkBoard, WorkFieldChange, WorkGroupID, WorkItem, WorkItemConversation, WorkItemDetail, WorkItemPatch, WorkPhase, WorkRecord, WorkRef, WorkUpdate } from '../types'
 
 // Demo iş maddesi verisi: iki onaylı taslağı (tahta ve madde sayfası) yansıtır. Tüm zamanlar `now`a göredir.
 
@@ -12,6 +12,9 @@ export interface DemoWorkItem {
   phase: WorkPhase
   blocked?: boolean
   blocked_reason?: string
+  // Madde kaydından gelen kart alanları (demoyu kuran DemoApi doldurur).
+  statusNote?: string
+  blockedBy?: string
   // last_milestone `minutes` dakika önce `summary` ile gerçekleşmiştir.
   milestone?: { minutes: number; kind: AgentEventKind; summary: string; ok?: boolean }
 }
@@ -79,6 +82,8 @@ export function demoBoard(items: DemoWorkItem[], sessions: DemoSession[], links:
     const card: BoardItem = {
       key: item.key, title: item.title, status: item.status, phase: item.phase, children: [], blocked: !!item.blocked, blocked_reason: item.blocked_reason,
       url: `https://jira.example.com/browse/${item.key}`,
+      ...(item.statusNote ? { status_note: item.statusNote.split('\n').find(line => line.trim())?.trim() ?? '' } : {}),
+      ...(item.blockedBy ? { blocked_by: item.blockedBy } : {}),
       last_milestone: item.milestone ? { at: new Date(now.getTime() - item.milestone.minutes * 60_000).toISOString(), kind: item.milestone.kind, summary: item.milestone.summary, ok: item.milestone.ok ?? true } : null,
       conversations: live.map(conversationOf),
     }
@@ -110,7 +115,9 @@ const demoDurations = (item: DemoWorkItem): PhaseDuration[] => {
   return item.phase === 'todo' || item.phase === 'unknown' ? [] : [{ phase: item.phase, label: labels[item.phase], seconds: 6 * 3600, current: true }]
 }
 
-export function demoDetail(item: DemoWorkItem, sessions: DemoSession[], links: Map<string, string>, board: WorkBoard, now: Date): WorkItemDetail {
+export interface DemoRecordState { record: WorkRecord; refs: WorkRef[]; updates: WorkUpdate[] }
+
+export function demoDetail(item: DemoWorkItem, sessions: DemoSession[], links: Map<string, string>, board: WorkBoard, now: Date, state: DemoRecordState): WorkItemDetail {
   const card = board.groups.flatMap(group => group.items).find(entry => entry.key === item.key)
   const mine: WorkItemConversation[] = sessions.filter(candidate => links.get(candidate.id) === item.key).map(candidate => ({
     agent: workAgent(candidate, now),
@@ -124,7 +131,10 @@ export function demoDetail(item: DemoWorkItem, sessions: DemoSession[], links: M
     key: item.key, title: item.title, status: item.status, blocked: !!item.blocked, blocked_reason: item.blocked_reason, hidden: false, in_notes: true, source: 'note',
     updated_at: now.toISOString(), phase, phase_label: phaseLabel, url: `https://jira.example.com/browse/${item.key}`,
   }
-  return { item: work, children: [], conversations: mine, phase_durations: demoDurations(item), ...(card?.waiting_reason ? { waiting_reason: card.waiting_reason } : {}) }
+  return {
+    item: work, children: [], conversations: mine, phase_durations: demoDurations(item), ...(card?.waiting_reason ? { waiting_reason: card.waiting_reason } : {}),
+    record: state.record, refs: state.refs, updates: state.updates.slice(0, 20),
+  }
 }
 
 let eventSeq = 0
@@ -170,7 +180,7 @@ export function demoTimeline38017(now: Date): TimelineEntry[] {
 export function pageTimeline(all: TimelineEntry[], options: { cursor?: string; session?: string; limit?: number } = {}): TimelinePage {
   const limit = options.limit && options.limit > 0 ? Math.min(options.limit, 200) : 50
   const filtered = options.session
-    ? all.filter(entry => entry.type === 'event' ? entry.event.session_id === options.session : entry.transition.actor === shortId(options.session ?? ''))
+    ? all.filter(entry => entry.type === 'event' ? entry.event.session_id === options.session : entry.type === 'update' ? entry.session?.id === options.session : entry.transition.actor === shortId(options.session ?? ''))
     : all
   const start = options.cursor ? filtered.findIndex(entry => entry.id === options.cursor) + 1 : 0
   const entries = filtered.slice(start, start + limit)
@@ -182,3 +192,95 @@ export function demoItemTimeline(item: DemoWorkItem, sessionID: string, now: Dat
   if (!item.milestone) return []
   return [eventEntry(sessionID, ago(now, item.milestone.minutes), item.milestone.kind, item.milestone.summary, { ok: item.milestone.ok ?? true, work_item: item.key })]
 }
+
+// ---- Madde kaydı (Durum, Sıradaki, Kim blokluyor, Açık konular, Ayrıntılar, Linkler) ve güncelleme satırları ----
+
+export const emptyRecord = (): WorkRecord => ({ status_note: '', next_step: '', blocked_by: '', open_points: '', details: '' })
+
+const refSeed = (key: string, url: string, label: string, kind: WorkRef['kind'], note: string, at: string, session = ''): WorkRef => ({ key, url, label, kind, note, added_at: at, ...(session ? { session_id: session } : {}) })
+
+// demoRecords HOT-38017'nin dolu kaydını (taslaktaki yolculuk), HOT-39734'ün blokajını ve diğer maddelerin boş kaydını kurar.
+export function demoRecords(now: Date): Map<string, DemoRecordState> {
+  const at = (minutes: number) => ago(now, minutes)
+  const states = new Map<string, DemoRecordState>()
+  states.set('HOT-38017', {
+    record: {
+      status_note: "Testing'de: stage'e v16.3.42-stage deploy edildi, otomasyon geçti.\n- **Kalan:** UAT için PM onayı\n- **Dış bağımlılık:** [WSU-1127](https://jira.example.com/browse/WSU-1127) (yatak adedi) Wegsuite'te Backlog.",
+      next_step: "PM onayı; ardından UAT'ye geçiş. Müşterinin yeni seçenekle yaptığı ilk prod rezervasyonunda admin \"İstekte bulunulan oda tipi\" sütunu kontrol edilecek.",
+      blocked_by: '',
+      open_points: '- Stage testi 2. tur: Wegsuite ödeme sayfası proxy 502 yüzünden kaldı\n- SQL Request DEV-21407 prod koşulumu doğrulanacak',
+      details: '**Test ortamı:** stage (hot-core `v14.109.3-stage-php84.34`)\n**Claude oturumu:** bu oturum\n\n## Stage çıkışı\n| Repo | Branch | Tag |\n|---|---|---|\n| hotel (hot-core) | `stage-php84` | **v14.109.3-stage-php84.7** |\n| hotel-next-js | `stage` | v2.27.66-stage |\n\n```\ndoctrine:migrations:status\n```',
+    },
+    refs: [
+      refSeed('HOT-38017', 'https://jira.example.com/browse/HOT-38017', 'Jira HOT-38017', 'jira', 'Epik, Testing', at(2000)),
+      refSeed('HOT-38017', 'https://git.example.com/EnuygunCom/hotel/-/merge_requests/7840', 'hotel !7840', 'mr', 'Kod: master\'a merge edildi', at(1800), CHAT1),
+      refSeed('HOT-38017', 'https://jenkins.example.com/job/stage-deployer/1288/', 'stage-deployer #1288', 'build', 'Stage deploy', at(60), CHAT1),
+      refSeed('HOT-38017', '~/projects/.claude/lessons/search-indexes-how-it-works.md', 'search-indexes-how-it-works.md', 'doc', 'indeks nasıl çalışır', at(2000)),
+    ],
+    updates: [
+      { id: 3, key: 'HOT-38017', at: at(40), session_id: CHAT1, source: 'agent', summary: 'Durum, Sıradaki güncellendi', changes: [
+        { field: 'status_note', before: "Code Review'da, MR !7840 açık.", after: "Testing'de: stage'e v16.3.42-stage deploy edildi, otomasyon geçti." },
+        { field: 'next_step', before: 'MR onayı', after: "PM onayı; ardından UAT'ye geçiş." },
+      ] },
+      { id: 2, key: 'HOT-38017', at: at(26 * 60 - 20), source: 'user', summary: 'Açık konular güncellendi', changes: [{ field: 'open_points', before: '', after: '- Stage testi 2. tur: Wegsuite ödeme sayfası proxy 502 yüzünden kaldı' }] },
+      { id: 1, key: 'HOT-38017', at: at(3 * 24 * 60), source: 'import', summary: 'Başlık, Durum, Sıradaki, Ayrıntılar, Linkler güncellendi', changes: [
+        { field: 'title', before: '', after: 'Yatak tipi ve adedi' }, { field: 'status_note', before: '', after: "Code Review'da, MR !7840 açık." }, { field: 'refs', before: '0 link', after: '4 link' },
+      ] },
+    ],
+  })
+  states.set('HOT-39734', { record: { ...emptyRecord(), status_note: 'Webhook gövdesi tamam; mutabakat tablosu için SQL bekleniyor.', blocked_by: 'DEV-21407' }, refs: [], updates: [] })
+  return states
+}
+
+const fieldLabels: [string, string][] = [['Başlık', 'title'], ['Durum', 'status_note'], ['Sıradaki', 'next_step'], ['Blokaj', 'blocked'], ['Kim blokluyor', 'blocked_by'], ['Açık konular', 'open_points'], ['Ayrıntılar', 'details'], ['Linkler', 'refs']]
+
+// applyDemoPatch sunucudaki ApplyWorkItemRecord gibi çalışır: yalnız değişen alanları yazar, değişiklik listesini ve "<Alanlar> güncellendi" özetini döner.
+export function applyDemoPatch(state: DemoRecordState, patch: WorkItemPatch, title: { value: string }, at: string): WorkUpdate | null {
+  const changes: WorkFieldChange[] = []
+  const text = (field: keyof WorkRecord, value: string | undefined) => {
+    if (value === undefined) return
+    const next = value.trim()
+    if (next === state.record[field]) return
+    changes.push({ field, before: state.record[field].slice(0, 300), after: next.slice(0, 300) })
+    state.record[field] = next
+  }
+  if (patch.title !== undefined && patch.title.trim() !== title.value) { changes.push({ field: 'title', before: title.value, after: patch.title.trim() }); title.value = patch.title.trim() }
+  text('status_note', patch.status_note)
+  text('next_step', patch.next_step)
+  text('blocked_by', patch.blocked_by)
+  text('open_points', patch.open_points)
+  text('details', patch.details)
+  const before = state.refs.length
+  let refsChanged = false
+  for (const add of patch.add_refs ?? []) {
+    const url = add.url.trim()
+    if (!url) continue
+    const existing = state.refs.find(ref => ref.url === url)
+    if (existing) {
+      if (existing.label !== (add.label ?? '') || existing.kind !== (add.kind ?? 'other') || existing.note !== (add.note ?? '')) { Object.assign(existing, { label: add.label ?? '', kind: add.kind ?? 'other', note: add.note ?? '' }); refsChanged = true }
+    } else { state.refs.push({ key: '', url, label: add.label ?? '', kind: add.kind ?? 'other', note: add.note ?? '', added_at: at }); refsChanged = true }
+  }
+  for (const url of patch.remove_refs ?? []) {
+    const index = state.refs.findIndex(ref => ref.url === url)
+    if (index >= 0) { state.refs.splice(index, 1); refsChanged = true }
+  }
+  if (refsChanged) changes.push({ field: 'refs', before: `${before} link`, after: `${state.refs.length} link` })
+  if (!changes.length) return null
+  const names = fieldLabels.filter(([, field]) => changes.some(change => change.field === field || (field === 'blocked' && change.field === 'blocked_reason'))).map(([label]) => label)
+  return { id: 0, key: '', at, source: 'user', summary: `${names.join(', ')} güncellendi`, changes }
+}
+
+// demoUpdateEntries güncelleme satırlarını zaman çizelgesi satırlarına çevirir (konuşma başlığı ve rengi oturumdan gelir).
+export function demoUpdateEntries(updates: WorkUpdate[], sessions: DemoSession[]): TimelineEntry[] {
+  return updates.map(update => {
+    const session = update.session_id ? sessions.find(candidate => candidate.id === update.session_id) : undefined
+    return { type: 'update', id: `u:${String(update.id).padStart(20, '0')}`, at: update.at, session: session ? { id: session.id, title: session.title, color: session.color } : null, source: update.source, summary: update.summary, changes: update.changes }
+  })
+}
+
+// Notlardan içe aktarma önizlemesi (demo): üç not, biri uyarılı.
+export const demoNoteImport: ImportNoteItem[] = [
+  { key: 'HOT-41171', title: 'OTS (Otel Takip Sistemi) için MCP', fields: ['title', 'status_note', 'details', 'refs'], refs: 2, warnings: [] },
+  { key: 'HOT-40505', title: "Hotel DB'ye kolon talepleri", fields: ['title', 'status_note', 'next_step', 'details', 'refs'], refs: 4, warnings: ['Linki olmayan satır atlandı: DEV-21413 · snippet 9512', 'Linki olmayan satır atlandı: Jira HOT-40799'] },
+  { key: 'HOT-39251', title: 'Nerede Kalınır manuel bölge seçimi', fields: ['title', 'details'], refs: 0, warnings: [] },
+]

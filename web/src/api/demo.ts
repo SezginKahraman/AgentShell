@@ -1,5 +1,5 @@
 import type { AgentShellApi } from './client'
-import type { AgentEvent, AgentEventKind, AgentSession, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, ComposeInspectInput, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, WorkItemPatch, WorkspaceSettings } from '../types'
+import type { AgentEvent, AgentEventKind, AgentSession, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, ComposeInspectInput, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, ImportNoteItem, ImportNotesResult, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, WorkItemPatch, WorkspaceSettings } from '../types'
 import { httpCollectionVars, interpolateTemplate } from '../httpInterpolate'
 import { exportPostmanCollectionDocument, parseHTTPCollectionDocument } from '../httpCollectionTransfer'
 import { importPostmanEnvironmentDocument, postmanEnvironmentDocument } from '../environmentTransfer'
@@ -7,8 +7,8 @@ import { parseCurl, rewriteURLWithVars } from '../parseCurl'
 import { assertionLine, evaluateAssertions } from '../checkAssertions'
 import { diffJSONBodies } from '../compareDiff'
 import { effectiveAgentState } from '../agents'
-import { demoBoard, demoDetail, demoItemTimeline, demoTimeline38017, demoWorkItems, demoWorkLinks, demoWorkSessions, pageTimeline } from './demoWork'
-import type { DemoWorkItem } from './demoWork'
+import { applyDemoPatch, demoBoard, demoDetail, demoItemTimeline, demoNoteImport, demoRecords, demoTimeline38017, demoUpdateEntries, demoWorkItems, demoWorkLinks, demoWorkSessions, emptyRecord, pageTimeline } from './demoWork'
+import type { DemoRecordState, DemoWorkItem } from './demoWork'
 
 const now = Date.now()
 // Aynı milisaniyede açılan kayıtlar çakışmasın diye kimliğe sayaç eklenir.
@@ -184,6 +184,10 @@ export class DemoApi implements AgentShellApi {
   private workLinks = demoWorkLinks()
   private stubItems: DemoWorkItem[] = []
   private itemPatches = new Map<string, WorkItemPatch>()
+  // Madde kaydı (alanlar, linkler, güncelleme satırları) ve notlardan içe aktarma bayrağı.
+  private records = demoRecords(new Date())
+  private notesImported = false
+  private nextUpdateID = 100
   mode = 'demo' as const
   private listeners = new Set<() => void>()
   private runtimeStatus: RuntimeInfo['status'] = 'running'
@@ -615,15 +619,23 @@ export class DemoApi implements AgentShellApi {
     this.claudeOldHooks = false
     return { backup: '~/.claude/settings.json.agentshell-backup-demo' }
   }
+  private recordOf(key: string): DemoRecordState {
+    let state = this.records.get(key)
+    if (!state) { state = { record: emptyRecord(), refs: [], updates: [] }; this.records.set(key, state) }
+    return state
+  }
   private workItems(): DemoWorkItem[] {
     return [...demoWorkItems, ...this.stubItems].map(item => {
       const patch = this.itemPatches.get(item.key)
-      return patch ? { ...item, title: patch.title ?? item.title, blocked: patch.blocked ?? item.blocked, blocked_reason: patch.blocked ? (patch.blocked_reason ?? item.blocked_reason) : patch.blocked === false ? undefined : item.blocked_reason } : item
+      const record = this.records.get(item.key)?.record
+      const blockedBy = record?.blocked_by ?? ''
+      const merged = patch ? { ...item, title: patch.title ?? item.title, blocked: patch.blocked ?? item.blocked, blocked_reason: patch.blocked ? (patch.blocked_reason ?? item.blocked_reason) : patch.blocked === false ? undefined : item.blocked_reason } : item
+      return { ...merged, statusNote: record?.status_note || undefined, blockedBy: blockedBy || undefined, blocked: merged.blocked || blockedBy !== '' }
     })
   }
   private workSessions() { return [...demoAgentSessions.filter(agent => !this.untrackedAgents.has(agent.id)), ...demoWorkSessions] }
   async listWorkItems(projectID?: string): Promise<WorkBoard> {
-    const board = demoBoard(this.workItems(), this.workSessions(), this.workLinks, new Date())
+    const board = { ...demoBoard(this.workItems(), this.workSessions(), this.workLinks, new Date()), notes_imported: this.notesImported }
     if (!projectID) return structuredClone(board)
     // Çalışma alanı süzgeci: yalnız kökü proje içinde olan bir konuşması bulunan kartlar ve maddesiz konuşmalar kalır.
     const project = projects.find(item => item.id === projectID)
@@ -636,21 +648,55 @@ export class DemoApi implements AgentShellApi {
     const item = this.workItems().find(entry => entry.key === key)
     if (!item) throw demoError('not found', 404)
     const sessions = this.workSessions()
-    return structuredClone(demoDetail(item, sessions, this.workLinks, demoBoard(this.workItems(), sessions, this.workLinks, new Date()), new Date()))
+    return structuredClone(demoDetail(item, sessions, this.workLinks, demoBoard(this.workItems(), sessions, this.workLinks, new Date()), new Date(), this.recordOf(key)))
   }
   async workItemTimeline(key: string, options: { cursor?: string; session?: string; limit?: number } = {}): Promise<TimelinePage> {
     const item = this.workItems().find(entry => entry.key === key)
     if (!item) throw demoError('not found', 404)
     const first = this.workSessions().find(agent => this.workLinks.get(agent.id) === key)
-    const entries = key === 'HOT-38017' ? demoTimeline38017(new Date(now)) : demoItemTimeline(item, first?.id ?? 'demo', new Date(now))
+    const base = key === 'HOT-38017' ? demoTimeline38017(new Date(now)) : demoItemTimeline(item, first?.id ?? 'demo', new Date(now))
+    const entries = [...base, ...demoUpdateEntries(this.recordOf(key).updates, this.workSessions())].sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id))
     return structuredClone(pageTimeline(entries, options))
   }
   async updateWorkItem(key: string, patch: WorkItemPatch): Promise<WorkItemDetail> {
-    if (!this.workItems().some(entry => entry.key === key)) throw demoError('not found', 404)
+    const item = this.workItems().find(entry => entry.key === key)
+    if (!item) throw demoError('not found', 404)
     if (patch.title !== undefined && !patch.title.trim()) throw demoError('başlık boş olamaz', 400)
-    this.itemPatches.set(key, { ...this.itemPatches.get(key), ...patch })
+    const state = this.recordOf(key)
+    const title = { value: item.title }
+    const update = applyDemoPatch(state, patch, title, new Date().toISOString())
+    const blockedPatch = this.itemPatches.get(key) ?? {}
+    // Kim blokluyor doluysa madde bloklu olur; açık blocked=false hepsini temizler (sunucudaki kural).
+    if (patch.blocked === false) { state.record.blocked_by = ''; this.itemPatches.set(key, { ...blockedPatch, blocked: false }) }
+    else if (patch.blocked_by !== undefined && state.record.blocked_by) this.itemPatches.set(key, { ...blockedPatch, blocked: true, blocked_reason: patch.blocked_reason ?? blockedPatch.blocked_reason })
+    else if (patch.blocked_reason !== undefined) this.itemPatches.set(key, { ...blockedPatch, blocked_reason: patch.blocked_reason })
+    if (title.value !== item.title) this.itemPatches.set(key, { ...(this.itemPatches.get(key) ?? {}), title: title.value })
+    if (update) state.updates.unshift({ ...update, id: ++this.nextUpdateID, key })
     this.emit()
     return this.getWorkItem(key)
+  }
+  async createWorkItem(key: string, title: string): Promise<WorkItemDetail> {
+    const clean = key.trim()
+    if (!/^[A-Z][A-Z0-9]+-\d+$/.test(clean)) throw demoError('madde anahtarı HOT-123 biçiminde olmalı', 400)
+    if (!title.trim()) throw demoError('başlık boş olamaz', 400)
+    if (this.workItems().some(entry => entry.key === clean)) throw demoError('madde zaten var', 409)
+    this.stubItems.push({ key: clean, title: title.trim(), status: '', phase: 'unknown' })
+    this.recordOf(clean).updates.unshift({ id: ++this.nextUpdateID, key: clean, at: new Date().toISOString(), source: 'user', summary: 'Başlık güncellendi', changes: [{ field: 'title', before: '', after: title.trim() }] })
+    this.emit()
+    return this.getWorkItem(clean)
+  }
+  async previewNoteImport(): Promise<ImportNoteItem[]> {
+    return structuredClone(demoNoteImport.filter(note => !this.workItems().some(entry => entry.key === note.key)))
+  }
+  async importNotes(): Promise<ImportNotesResult> {
+    const imported = demoNoteImport.map(note => ({ ...note, changed: !this.workItems().some(entry => entry.key === note.key) }))
+    for (const note of imported.filter(entry => entry.changed)) {
+      this.stubItems.push({ key: note.key, title: note.title, status: '', phase: 'unknown' })
+      this.recordOf(note.key).updates.unshift({ id: ++this.nextUpdateID, key: note.key, at: new Date().toISOString(), source: 'import', summary: 'Başlık güncellendi', changes: [{ field: 'title', before: '', after: note.title }] })
+    }
+    this.notesImported = true
+    this.emit()
+    return structuredClone({ imported, done: true })
   }
   async setAgentWorkItem(id: string, key: string): Promise<WorkAgent> {
     const session = demoAgentSessions.find(agent => agent.id === id)

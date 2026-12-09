@@ -90,6 +90,8 @@ type boardResponse struct {
 	Unlinked []workItemAgentView `json:"unlinked"`
 	// WaitingCount kenar çubuğu rozetidir: bekleme nedeni olan kart sayısı.
 	WaitingCount int `json:"waiting_count"`
+	// NotesImported notlardan içe aktarma tamamlandıysa true'dur (arayüz "Notlardan içe al" düğmesini gizler).
+	NotesImported bool `json:"notes_imported"`
 }
 
 // workItemURL şablondaki {key}'i değiştirir; şablon boşsa boş döner.
@@ -269,7 +271,7 @@ func (s *Server) workItemBoard(w http.ResponseWriter, r *http.Request) {
 		}
 		unlinked = append(unlinked, newWorkItemAgentView(session, now))
 	}
-	writeJSON(w, http.StatusOK, boardResponse{Groups: groups, Unlinked: unlinked, WaitingCount: waitingCount})
+	writeJSON(w, http.StatusOK, boardResponse{Groups: groups, Unlinked: unlinked, WaitingCount: waitingCount, NotesImported: snap.NotesImported})
 }
 
 func boolRef(v bool) *bool { return &v }

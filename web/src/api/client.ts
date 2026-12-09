@@ -1,4 +1,4 @@
-import type { AgentEventPage, AgentSession, CheckDefinition, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckInput, Collection, CollectionInput, CommandInput, CommandSource, ComposeInspectInput, ComposeProject, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPFolder, HTTPCompareResult, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, LogResponse, NeededStack, Project, ProjectInput, PromoteRunInput, PromoteRunResult, Run, RuntimeInfo, SavedCommand, ShutdownResult, Snapshot, Stack, StackInput, Summary, Listener, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, WorkItemPatch, WorkspaceSettings } from '../types'
+import type { AgentEventPage, AgentSession, CheckDefinition, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckInput, Collection, CollectionInput, CommandInput, CommandSource, ComposeInspectInput, ComposeProject, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPFolder, HTTPCompareResult, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, LogResponse, NeededStack, Project, ProjectInput, PromoteRunInput, PromoteRunResult, Run, RuntimeInfo, SavedCommand, ShutdownResult, Snapshot, Stack, StackInput, Summary, Listener, ImportNoteItem, ImportNotesResult, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, WorkItemPatch, WorkspaceSettings } from '../types'
 import type { PostmanCollectionDocument } from '../httpCollectionTransfer'
 import type { PostmanEnvironmentDocument } from '../environmentTransfer'
 
@@ -72,6 +72,9 @@ export interface AgentShellApi {
   workItemTimeline(key: string, options?: { cursor?: string; session?: string; limit?: number }): Promise<TimelinePage>
   updateWorkItem(key: string, patch: WorkItemPatch): Promise<WorkItemDetail>
   setAgentWorkItem(id: string, key: string): Promise<WorkAgent>
+  createWorkItem(key: string, title: string): Promise<WorkItemDetail>
+  previewNoteImport(): Promise<ImportNoteItem[]>
+  importNotes(): Promise<ImportNotesResult>
   subscribe(onChange: (event?: string) => void): () => void
 }
 
@@ -203,7 +206,7 @@ export class HttpApi implements AgentShellApi {
   untrackAgent(id: string) { return request<AgentSession>(`/api/agents/${encodeURIComponent(id)}/untrack`, { method: 'POST' }) }
   async listWorkItems(projectID?: string) {
     const board = await request<Partial<WorkBoard> | null>(`/api/work-items${projectID ? `?project_id=${encodeURIComponent(projectID)}` : ''}`)
-    return { groups: board?.groups ?? [], unlinked: board?.unlinked ?? [], waiting_count: board?.waiting_count ?? 0 }
+    return { groups: board?.groups ?? [], unlinked: board?.unlinked ?? [], waiting_count: board?.waiting_count ?? 0, notes_imported: board?.notes_imported ?? false }
   }
   getWorkItem(key: string) { return request<WorkItemDetail>(`/api/work-items/${encodeURIComponent(key)}`) }
   async workItemTimeline(key: string, options: { cursor?: string; session?: string; limit?: number } = {}) {
@@ -216,6 +219,9 @@ export class HttpApi implements AgentShellApi {
     return { entries: page?.entries ?? [], next_cursor: page?.next_cursor ?? '' }
   }
   updateWorkItem(key: string, patch: WorkItemPatch) { return request<WorkItemDetail>(`/api/work-items/${encodeURIComponent(key)}`, { method: 'PUT', body: JSON.stringify(patch) }) }
+  createWorkItem(key: string, title: string) { return request<WorkItemDetail>('/api/work-items', { method: 'POST', body: JSON.stringify({ key, title }) }) }
+  async previewNoteImport() { return (await request<ImportNoteItem[] | null>('/api/work-items/import-notes', { method: 'POST', body: JSON.stringify({ dry_run: true }) })) ?? [] }
+  importNotes() { return request<ImportNotesResult>('/api/work-items/import-notes', { method: 'POST', body: JSON.stringify({ confirm: true }) }) }
   setAgentWorkItem(id: string, key: string) { return request<WorkAgent>(`/api/agents/${encodeURIComponent(id)}/work-item`, { method: 'PUT', body: JSON.stringify({ key }) }) }
   subscribe(onChange: (event?: string) => void) {
     const source = new EventSource('/api/events')
