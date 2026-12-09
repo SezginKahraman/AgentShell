@@ -6,6 +6,14 @@ dir="$(dirname "$0")"
 log="${FAKE_LOG:-/dev/null}"
 echo "ARGV $*" >> "$log"
 
+# FAKE_MODE sınır testleri içindir: stdin'i okumayan, SIGTERM'i yok sayan, stdout'u torunla tutan süreçler.
+case "$FAKE_MODE" in
+  stall) exec sleep 60 ;;
+  stubborn) echo "PID $$" >> "$log"; trap '' TERM; sleep 60 & while :; do sleep 1; done ;;
+  closestdin) exec 0<&-; exec sleep 5 ;;
+  orphan) sleep 4 & exit 0 ;;
+esac
+
 request_id() { printf '%s' "$1" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p'; }
 
 while IFS= read -r line; do

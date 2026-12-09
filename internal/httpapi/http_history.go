@@ -93,6 +93,10 @@ func (s *Server) settingsAPI(w http.ResponseWriter, r *http.Request) {
 			s.catalog("settings.updated", map[string]string{"work_item_url_template": *patch.WorkItemURLTemplate})
 		}
 		if patch.ClaudeCLIPath != nil {
+			// Bu ayar sohbet çalıştırıcısının yürüteceği ikiliyi seçer: sohbet uçları gibi yalnız panelden değiştirilebilir.
+			if !s.dashboardOnly(w, r) {
+				return
+			}
 			path := strings.TrimSpace(*patch.ClaudeCLIPath)
 			// Boş değer ayarı kaldırır; dolu değer mutlak yolda çalıştırılabilir bir dosya olmalı (web sohbetleri bunu çalıştırır).
 			if path != "" && !executableFile(path) {

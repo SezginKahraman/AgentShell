@@ -37,7 +37,7 @@ var vscodeExtension = regexp.MustCompile(`^anthropic\.claude-code-(\d+(?:\.\d+)*
 // anthropic.claude-code-<sürüm>-<platform>/resources/native-binary/claude, sonra PATH'teki `claude`. lookPath testler içindir (nil ise exec.LookPath).
 func ResolveCLI(setting, home string, lookPath func(string) (string, error)) (path, source string, err error) {
 	if setting = strings.TrimSpace(setting); setting != "" {
-		if !executableFile(setting) {
+		if !filepath.IsAbs(setting) || !executableFile(setting) {
 			return "", SourceSetting, fmt.Errorf("%w: ayarlı yol çalıştırılabilir bir dosya değil: %s", ErrCLINotFound, setting)
 		}
 		return setting, SourceSetting, nil

@@ -467,22 +467,6 @@ func (a *agentIngest) process(it agentItem) {
 	}
 	a.refreshFacts(&session, isNew, at, h.SessionTitle != "")
 
-	next := agents.NextState(session.State, h)
-	if next == "" {
-		next = domain.AgentYourTurn
-	}
-	if next != session.State {
-		session.State, session.StateSince = next, at
-	}
-	if next == domain.AgentEnded {
-		session.EndedAt, session.EndReason = &at, h.Reason
-		delete(a.titleReadAt, session.ID)
-	} else {
-		session.EndedAt, session.EndReason = nil, ""
-	}
-	if at.After(session.LastEventAt) {
-		session.LastEventAt = at
-	}
 	a.lastNano.Store(at.UnixNano())
 
 	var focus, cwdRepo, writeRepo *agents.GitFacts
@@ -499,7 +483,12 @@ func (a *agentIngest) process(it agentItem) {
 		}
 		writeRepo = wroteRepo(h, cls, focus, cwdRepo)
 	}
-	if err = st.UpsertAgentSession(ctx, &session); err != nil {
+	// Durum, sohbet çalıştırıcısının SetChatState yazımıyla aynı kilit altında okunup yazılır: arada yazılan bir durum bayat okumayla ezilmez.
+	a.m.stateMu.Lock()
+	a.applyState(ctx, &session, h, at)
+	err = st.UpsertAgentSession(ctx, &session)
+	a.m.stateMu.Unlock()
+	if err != nil {
 		return
 	}
 	if isNew {
@@ -549,6 +538,36 @@ func (a *agentIngest) process(it agentItem) {
 		eventSession.WorkItem = key
 	}
 	a.recordEvent(eventSession, h, at, cls)
+}
+
+// applyState hook olayının durumunu oturuma uygular (Manager.stateMu tutulurken çağrılır). Önce satırın güncel durumu okunur (bayat okuma yerine); çalıştırıcı
+// bu sohbette bekleyen bir onay tutuyorsa needs_approval, oturum sonu dışında hiçbir hook olayıyla değişmez.
+func (a *agentIngest) applyState(ctx context.Context, session *domain.AgentSession, h agents.HookInput, at time.Time) {
+	if fresh, err := a.m.store.AgentSession(ctx, session.ID); err == nil {
+		session.State, session.StateSince = fresh.State, fresh.StateSince
+		if fresh.LastEventAt.After(session.LastEventAt) {
+			session.LastEventAt = fresh.LastEventAt
+		}
+	}
+	next := agents.NextState(session.State, h)
+	if next == "" {
+		next = domain.AgentYourTurn
+	}
+	if next != domain.AgentEnded && a.m.chatApproval[session.ID] {
+		next = domain.AgentNeedsApproval
+	}
+	if next != session.State {
+		session.State, session.StateSince = next, at
+	}
+	if next == domain.AgentEnded {
+		session.EndedAt, session.EndReason = &at, h.Reason
+		delete(a.titleReadAt, session.ID)
+	} else {
+		session.EndedAt, session.EndReason = nil, ""
+	}
+	if at.After(session.LastEventAt) {
+		session.LastEventAt = at
+	}
 }
 
 // capTitle başlığı 200 karakterle sınırlar.

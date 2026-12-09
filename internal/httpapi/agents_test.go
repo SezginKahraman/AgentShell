@@ -98,7 +98,8 @@ func TestAgentEventEndpointAccepts(t *testing.T) {
 	for time.Now().Before(deadline) {
 		list = agentListResponse{}
 		request(t, srv.Client(), "GET", srv.URL+"/api/agents", nil, &list)
-		if len(list.Agents) == 1 {
+		// Satır /track ile hemen oluşur; SessionStart'ın işlendiği model alanından anlaşılır.
+		if len(list.Agents) == 1 && list.Agents[0].Model != "" {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)

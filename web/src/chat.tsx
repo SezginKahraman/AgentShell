@@ -17,11 +17,12 @@ export const resumeCommand = (agent: Pick<AgentSession, 'id'>) => `claude --resu
 // formatCost şimdiye dek maliyeti dolar olarak yazar; küçük tutarlar dört hane gösterilir.
 export const formatCost = (usd: number) => `$${usd < 1 ? usd.toFixed(4) : usd.toFixed(2)}`
 
-// activeElsewhere konuşmanın AgentShell dışında (ör. VS Code) sürdüğünü söyler: bizim süreç çalışmıyor ama konuşma çalışıyor ya da onay bekliyor görünüyor.
-// Tek yazıcı kuralı: bu durumda yazma alanı kapalıdır.
-export function activeElsewhere(agent: Pick<AgentSession, 'effective_state'>, state: ChatState | null): boolean {
-  if (state?.running) return false
-  return agent.effective_state === 'working' || agent.effective_state === 'needs_approval'
+// activeElsewhere konuşmanın AgentShell dışında (ör. VS Code) sürdüğünü söyler (tek yazıcı kuralı). Yazma alanı yalnız AgentShell konuşmayı çalıştırıyorsa
+// (bizim süreç açık) ya da konuşma bittiyse / uykuya daldıysa açıktır; VS Code'da bekleyen (sırada sende) bir konuşma da "başka yerde açık" sayılır.
+// stateKnown false iken (sunucudan henüz durum gelmedi) uyarı gösterilmez.
+export function activeElsewhere(agent: Pick<AgentSession, 'effective_state'>, state: ChatState | null, stateKnown = true): boolean {
+  if (!stateKnown || state?.running) return false
+  return agent.effective_state !== 'ended' && agent.effective_state !== 'dormant'
 }
 
 // LiveItem sayfa açıkken akıştan gelen satırdır; konuşma dosyasına yazılana dek geçici olarak gösterilir.
@@ -222,6 +223,8 @@ export function ChatPage({ api, agent, backLabel = 'Agents', onBack, onDetails, 
   const [historyError, setHistoryError] = useState('')
   const [loadingOlder, setLoadingOlder] = useState(false)
   const [live, setLive] = useState<LiveModel>(emptyLive)
+  // İlk durum olayı gelene kadar yazma alanı "başka yerde açık" diye kapatılmaz (yanlış alarm).
+  const [stateKnown, setStateKnown] = useState(false)
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
   const [sendError, setSendError] = useState('')
@@ -250,7 +253,7 @@ export function ChatPage({ api, agent, backLabel = 'Agents', onBack, onDetails, 
     }
   }, [api, id])
 
-  useEffect(() => { known.current = new Set(); setHistory([]); setNext(''); setLive(emptyLive()); setForced(false); void loadNewest() }, [id, loadNewest])
+  useEffect(() => { known.current = new Set(); setHistory([]); setNext(''); setLive(emptyLive()); setStateKnown(false); setForced(false); void loadNewest() }, [id, loadNewest])
 
   // Tur bitince konuşma dosyasından yeniden okunur; yeni mesajlar geldiyse canlı satırlar çıkarılır (dosya geç yazılırsa bir kez daha denenir).
   const reconcile = useCallback((attempt = 0) => {
@@ -263,6 +266,7 @@ export function ChatPage({ api, agent, backLabel = 'Agents', onBack, onDetails, 
   }, [loadNewest])
 
   useEffect(() => api.subscribeChat(id, event => {
+    if (event.type === 'state') setStateKnown(true)
     setLive(current => applyChatEvent(current, event))
     if (event.type === 'result') reconcile()
   }), [api, id, reconcile])
@@ -296,7 +300,7 @@ export function ChatPage({ api, agent, backLabel = 'Agents', onBack, onDetails, 
   }
 
   const state = live.state
-  const elsewhere = activeElsewhere(agent, state) && !forced
+  const elsewhere = activeElsewhere(agent, state, stateKnown) && !forced
   const send = async () => {
     const message = text.trim()
     if (!message || sending) return

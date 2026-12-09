@@ -169,3 +169,63 @@ func allSessions(t *testing.T, m *Manager) []domain.AgentSession {
 }
 
 var storeFilterAll = store.AgentSessionFilter{IncludeEnded: true, IncludeUntracked: true, Limit: 100}
+
+// I3: runner bekleyen onay tutarken hook olayları needs_approval'ı ezmez; onay çözülünce hook durumları yeniden geçerli olur.
+func TestHooksDoNotOverwriteNeedsApprovalWhileTheRunnerHoldsOne(t *testing.T) {
+	m, s, _ := agentGateManager(t, Config{})
+	runner, cwd := chatRunner(t, m)
+	ctx := context.Background()
+	id, err := runner.Start(ctx, chat.StartSpec{Cwd: cwd, Prompt: "NEEDAPPROVAL dosya"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "needs_approval", func() bool { cur, _ := s.AgentSession(ctx, id); return cur.State == domain.AgentNeedsApproval })
+	// Paralel çalışan başka bir aracın PostToolUse'u normalde durumu working yapar.
+	if _, err = m.IngestAgentEvent("claude-code", toolHook(id, "Read", map[string]any{"file_path": "/x"}, map[string]any{"ok": true})); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = m.IngestAgentEvent("claude-code", hook(id, "UserPromptSubmit")); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "hook olayları işlendi", func() bool { return m.AgentStats().Received >= 2 && len(m.agent.queue) == 0 })
+	time.Sleep(150 * time.Millisecond)
+	cur, _ := s.AgentSession(ctx, id)
+	if cur.State != domain.AgentNeedsApproval {
+		t.Fatalf("hook onay durumunu ezdi: %s", cur.State)
+	}
+	if err = runner.Decide(ctx, id, "req-approval-1", chat.Decision{Behavior: "allow"}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "tur bitti", func() bool { cur, _ = s.AgentSession(ctx, id); return cur.State == domain.AgentYourTurn })
+	// Onay yokken hook durumu yine geçerlidir.
+	if _, err = m.IngestAgentEvent("claude-code", hook(id, "UserPromptSubmit")); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "hook çalışıyor durumu", func() bool { cur, _ = s.AgentSession(ctx, id); return cur.State == domain.AgentWorking })
+}
+
+// I3: hook işçisinin bayat okuması, aradaki bir SetChatState yazımını ezmez (durum yazma noktasında yeniden okunur).
+func TestHookStateIsReadAtWriteTime(t *testing.T) {
+	m, s, _ := agentGateManager(t, Config{})
+	ctx := context.Background()
+	if err := m.RegisterChat(ctx, "11111111-1111-4111-8111-111111111111", "t", os.TempDir(), ""); err != nil {
+		t.Fatal(err)
+	}
+	const id = "11111111-1111-4111-8111-111111111111"
+	m.SetChatState(ctx, id, domain.AgentNeedsApproval)
+	// Hook Stop olayı (your_turn) gelir; onay tutulduğu için durum değişmez.
+	if _, err := m.IngestAgentEvent("claude-code", hook(id, "Stop")); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "hook işlendi", func() bool { return m.AgentStats().Received >= 1 && len(m.agent.queue) == 0 })
+	time.Sleep(100 * time.Millisecond)
+	cur, _ := s.AgentSession(ctx, id)
+	if cur.State != domain.AgentNeedsApproval {
+		t.Errorf("durum = %s", cur.State)
+	}
+	m.SetChatState(ctx, id, domain.AgentWorking)
+	if _, err := m.IngestAgentEvent("claude-code", hook(id, "Stop")); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "Stop uygulandı", func() bool { cur, _ = s.AgentSession(ctx, id); return cur.State == domain.AgentYourTurn })
+}

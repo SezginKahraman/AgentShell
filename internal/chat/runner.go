@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unicode/utf8"
@@ -27,7 +28,15 @@ import (
 const (
 	defaultIdleTimeout = 30 * time.Minute
 	defaultInitTimeout = 5 * time.Second
-	killGrace          = 3 * time.Second
+	// defaultTermGrace süreç kapatılırken her basamağın süresidir: stdin kapanır, 5 sn sonra SIGTERM, 5 sn sonra SIGKILL.
+	defaultTermGrace = 5 * time.Second
+	// exitGrace süreç çıktıktan sonra stdout'un kapanması için beklenen süredir; torun süreç borunun ucunu tutuyorsa süre dolunca süreç grubu öldürülür.
+	exitGrace = 2 * time.Second
+	// maxQueueBytes bir sürece yazılmayı bekleyen satırların toplam üst sınırıdır (süreç okumuyorsa kuyruk sınırsız şişmesin).
+	maxQueueBytes = 8 << 20
+	// maxEventText bir olaydaki metnin üst sınırıdır; daha uzunu kesilir (tam metin konuşma dosyasından okunur).
+	maxEventText        = 128 << 10
+	defaultMaxProcesses = 8
 	// maxLineBytes süreçten okunan tek bir satırın en büyük boyutudur; daha büyük satır (dev bir araç sonucu) okunup atılır, süreç takılmaz.
 	maxLineBytes = 16 << 20
 	stderrTail   = 4 << 10
@@ -43,7 +52,17 @@ var (
 	ErrNoApproval     = errors.New("bu istek için bekleyen onay yok")
 	ErrUnknownSession = errors.New("sohbet bulunamadı")
 	ErrInvalid        = errors.New("geçersiz istek")
+	// ErrTooMany eşzamanlı sohbet süreci sınırı dolduğunda döner.
+	ErrTooMany = errors.New("aynı anda en çok 8 sohbet süreci çalışabilir; biri kapanınca tekrar dene")
 )
+
+var sessionIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+// validSessionID oturum kimliğinin UUID olup olmadığını söyler. Kimlik komut satırına gider; UUID dışı bir değer (ör. "--settings=...") bayrak olarak okunabilirdi.
+func validSessionID(id string) bool { return sessionIDPattern.MatchString(id) }
+
+// placeholderID Start'ta bağımsız doğrulama için kullanılan geçerli bir UUID'dir.
+const placeholderID = "00000000-0000-4000-8000-000000000000"
 
 var modelPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:\-\[\]]{0,80}$`)
 
@@ -70,6 +89,9 @@ type Config struct {
 	CLI         func(ctx context.Context) (path, source string, err error)
 	IdleTimeout time.Duration
 	InitTimeout time.Duration
+	// TermGrace kapatmada basamak süresidir (varsayılan 5 sn); MaxProcesses eşzamanlı süreç sınırıdır (varsayılan 8).
+	TermGrace    time.Duration
+	MaxProcesses int
 	// Env sürece eklenen ortam değişkenleridir (testler içindir).
 	Env []string
 }
@@ -90,7 +112,8 @@ type Runner struct {
 	cfg    Config
 	mu     sync.Mutex
 	convs  map[string]*conv
-	closed bool
+	live   int
+	closed atomic.Bool
 }
 
 // NewRunner çalıştırıcıyı kurar.
@@ -100,6 +123,12 @@ func NewRunner(cfg Config) *Runner {
 	}
 	if cfg.InitTimeout <= 0 {
 		cfg.InitTimeout = defaultInitTimeout
+	}
+	if cfg.TermGrace <= 0 {
+		cfg.TermGrace = defaultTermGrace
+	}
+	if cfg.MaxProcesses <= 0 {
+		cfg.MaxProcesses = defaultMaxProcesses
 	}
 	return &Runner{cfg: cfg, convs: map[string]*conv{}}
 }
@@ -123,29 +152,150 @@ type conv struct {
 	cost      float64
 	lastError string
 
-	subsMu  sync.RWMutex
+	// stateMu durum yazımlarını sıraya koyar: durum, kilit altında anlık gerçeklikten türetilir, böylece geç kalan bir çağrı eski durumu yazamaz.
+	stateMu sync.Mutex
+
+	subsMu  sync.Mutex
 	subs    map[int]chan Event
 	nextSub int
 }
 
+type wline struct {
+	b     []byte
+	early bool
+}
+
 type proc struct {
-	cmd     *exec.Cmd
-	stdin   io.WriteCloser
-	initID  string
-	ready   bool
-	queue   [][]byte
+	cmd    *exec.Cmd
+	stdin  io.WriteCloser
+	initID string
+
+	// c.mu ile korunanlar.
 	turn    bool
 	closing bool
 	pending map[string]*pendingApproval
 	order   []string
 	idle    *time.Timer
-	stderr  *tail
 	runID   string
-	done    chan struct{}
 	seq     int
+
+	stderr *tail
+	// done süreç çıktıktan, okuyucu bittikten ve onExit çalıştıktan sonra kapanır.
+	done   chan struct{}
+	reader chan struct{}
+	quit   chan struct{}
+
+	// Yazıcı durumu (wmu ile korunur): hiçbir yerde boru yazımı kilit altında yapılmaz, satırlar kuyruğa girer ve tek yazıcı goroutine boruya yazar.
+	wmu    sync.Mutex
+	wq     []wline
+	wbytes int
+	ready  bool
+	dead   bool
+	wake   chan struct{}
+
+	shutdownOnce sync.Once
 }
 
-// tail bir akışın son baytlarını tutar (süreç hata ile çıkınca stderr kuyruğu gösterilir).
+// enqueue bir satırı yazma kuyruğuna alır (bloklamaz). early açıksa süreç hazır olmadan da yazılır (initialize). Süreç ölmüşse ya da kuyruk dolmuşsa ErrNotRunning döner.
+func (p *proc) enqueue(line []byte, early bool) error {
+	p.wmu.Lock()
+	defer p.wmu.Unlock()
+	if p.dead {
+		return ErrNotRunning
+	}
+	if p.wbytes+len(line) > maxQueueBytes {
+		return fmt.Errorf("%w: süreç yazılanı okumuyor, kuyruk dolu", ErrNotRunning)
+	}
+	p.wq = append(p.wq, wline{b: line, early: early})
+	p.wbytes += len(line)
+	p.signal()
+	return nil
+}
+
+func (p *proc) signal() {
+	select {
+	case p.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (p *proc) setReady() {
+	p.wmu.Lock()
+	p.ready = true
+	p.signal()
+	p.wmu.Unlock()
+}
+
+func (p *proc) markDead() {
+	p.wmu.Lock()
+	p.dead, p.wq, p.wbytes = true, nil, 0
+	p.wmu.Unlock()
+}
+
+// takeBatch yazılabilir satırları sırayla alır; hazır olmayan süreçte yalnız early satırlar çıkar, diğerleri sırasını koruyarak bekler.
+func (p *proc) takeBatch() []wline {
+	p.wmu.Lock()
+	defer p.wmu.Unlock()
+	var batch, rest []wline
+	for _, l := range p.wq {
+		if l.early || p.ready {
+			batch = append(batch, l)
+			p.wbytes -= len(l.b)
+		} else {
+			rest = append(rest, l)
+		}
+	}
+	p.wq = rest
+	return batch
+}
+
+// writer sürecin stdin'ine yazan tek goroutine'dir; hiçbir kilit tutmadan yazar. Yazma hatası süreci ölü sayar ve kapatır.
+func (c *conv) writer(p *proc) {
+	for {
+		batch := p.takeBatch()
+		if len(batch) == 0 {
+			select {
+			case <-p.wake:
+				continue
+			case <-p.quit:
+				return
+			}
+		}
+		for _, l := range batch {
+			if _, err := p.stdin.Write(l.b); err != nil {
+				p.markDead()
+				c.shutdown(p)
+				return
+			}
+		}
+	}
+}
+
+// shutdown süreci kademeli kapatır (bir kez): stdin kapanır, TermGrace sonra süreç grubuna SIGTERM, bir TermGrace sonra SIGKILL. Bloklamaz.
+func (c *conv) shutdown(p *proc) {
+	p.shutdownOnce.Do(func() {
+		grace := c.r.cfg.TermGrace
+		go func() {
+			if p.stdin != nil {
+				_ = p.stdin.Close()
+			}
+			select {
+			case <-p.done:
+				return
+			case <-time.After(grace):
+			}
+			signalGroup(p.cmd, syscall.SIGTERM)
+			select {
+			case <-p.done:
+				return
+			case <-time.After(grace):
+			}
+			signalGroup(p.cmd, syscall.SIGKILL)
+		}()
+	})
+}
+
+// tail bir akışın son baytlarını tutar (süreç hata ile çıkınca stderr kuyruğu sayfada gösterilir; veritabanına yazılmaz).
 type tail struct {
 	mu  sync.Mutex
 	buf []byte
@@ -189,8 +339,13 @@ func firstLineTitle(prompt string) string {
 	return line
 }
 
-// buildArgs sürecin komut satırını kurar. İstem asla burada yer almaz (stdin'den gider); izin kipi yalnız izinli listeden gelir ve bypassPermissions hiçbir yoldan eklenmez.
+// buildArgs sürecin komut satırını kurar. İstem asla burada yer almaz (stdin'den gider). Değerli bayraklar `=` biçimiyle verilir: değer bayrak gibi okunamaz
+// (ör. başlığı "--dangerously-skip-permissions" olan bir sohbet yalnız başlık olur). Oturum kimliği UUID olmalıdır. İzin kipi yalnız izinli listeden gelir ve her
+// zaman açıkça geçilir ("default" dahil), böylece kullanıcının ayar dosyaları kipi genişletemez; bypassPermissions hiçbir yoldan eklenmez.
 func buildArgs(id string, resume bool, model, mode, title string) ([]string, error) {
+	if !validSessionID(id) {
+		return nil, fmt.Errorf("%w: oturum kimliği UUID olmalı", ErrInvalid)
+	}
 	if !permissionModes[mode] {
 		return nil, fmt.Errorf("%w: izin kipi default, acceptEdits ya da plan olmalı", ErrInvalid)
 	}
@@ -199,18 +354,19 @@ func buildArgs(id string, resume bool, model, mode, title string) ([]string, err
 	}
 	args := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--permission-prompt-tool", "stdio"}
 	if resume {
-		args = append(args, "--resume", id)
+		args = append(args, "--resume="+id)
 	} else {
-		args = append(args, "--session-id", id)
+		args = append(args, "--session-id="+id)
 	}
 	if model != "" {
-		args = append(args, "--model", model)
+		args = append(args, "--model="+model)
 	}
-	if mode != "" && mode != "default" {
-		args = append(args, "--permission-mode", mode)
+	if mode == "" {
+		mode = "default"
 	}
+	args = append(args, "--permission-mode="+mode)
 	if title = strings.TrimSpace(title); title != "" {
-		args = append(args, "-n", title)
+		args = append(args, "--name="+title)
 	}
 	return args, nil
 }
@@ -226,11 +382,14 @@ func (r *Runner) Start(ctx context.Context, spec StartSpec) (string, error) {
 	if prompt == "" || len(prompt) > maxPrompt {
 		return "", fmt.Errorf("%w: ilk mesaj boş olamaz ve %d KiB'ı aşamaz", ErrInvalid, maxPrompt>>10)
 	}
-	if _, err = buildArgs("x", false, spec.Model, spec.PermissionMode, spec.Title); err != nil {
+	if _, err = buildArgs(placeholderID, false, spec.Model, spec.PermissionMode, spec.Title); err != nil {
 		return "", err
 	}
 	if _, _, err = r.cfg.CLI(ctx); err != nil {
 		return "", err
+	}
+	if r.liveCount() >= r.cfg.MaxProcesses {
+		return "", ErrTooMany
 	}
 	id := newUUID()
 	title := strings.TrimSpace(spec.Title)
@@ -243,20 +402,39 @@ func (r *Runner) Start(ctx context.Context, spec StartSpec) (string, error) {
 	c := r.add(&conv{id: id, cwd: cwd, mode: spec.PermissionMode, model: spec.Model, explicitTitle: strings.TrimSpace(spec.Title)})
 	c.mu.Lock()
 	err = c.spawnLocked(false)
-	started := false
 	if err == nil {
-		started = c.sendLocked(prompt)
+		err = c.sendLocked(prompt)
 	}
 	c.mu.Unlock()
-	if started {
-		r.cfg.Sessions.SetChatState(ctx, id, domain.AgentWorking)
-	}
 	if err != nil {
 		r.remove(id)
 		r.cfg.Sessions.SetChatState(context.Background(), id, domain.AgentEnded)
 		return "", err
 	}
+	c.syncState()
 	return id, nil
+}
+
+func (r *Runner) liveCount() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.live
+}
+
+func (r *Runner) reserve() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.live >= r.cfg.MaxProcesses {
+		return ErrTooMany
+	}
+	r.live++
+	return nil
+}
+
+func (r *Runner) release() {
+	r.mu.Lock()
+	r.live--
+	r.mu.Unlock()
 }
 
 func canonicalDir(path string) (string, error) {
@@ -290,8 +468,11 @@ func (r *Runner) remove(id string) {
 	r.mu.Unlock()
 }
 
-// conv oturumun bellekteki sohbetini döner; yoksa oturum satırından (çalışma klasörü) kurar. Takipli ya da web_run olmayan oturum ErrUnknownSession verir.
+// conv oturumun bellekteki sohbetini döner; yoksa oturum satırından (çalışma klasörü) kurar. UUID olmayan kimlik, takipli ya da web_run olmayan oturum ErrUnknownSession verir.
 func (r *Runner) conv(ctx context.Context, id string) (*conv, error) {
+	if !validSessionID(id) {
+		return nil, ErrUnknownSession
+	}
 	r.mu.Lock()
 	c := r.convs[id]
 	r.mu.Unlock()
@@ -324,8 +505,8 @@ func (r *Runner) Recover(ctx context.Context) {
 	}
 }
 
-// Send bir mesajı sohbetin sürecine yazar: süreç yoksa (ilk kez, boşta kapanmış ya da çökmüş) `--resume` ile yeniden başlatılır; tur sürerken de hemen stdin'e
-// yazılır (kuyruğa alınır, düşmez). Takipli bir VS Code konuşmasına da yazılabilir: çalışma klasörü oturum satırından gelir.
+// Send bir mesajı sohbetin sürecine yazar: süreç yoksa (ilk kez, boşta kapanmış ya da çökmüş) `--resume` ile yeniden başlatılır; tur sürerken de hemen
+// yazma kuyruğuna alınır (düşmez). Takipli bir VS Code konuşmasına da yazılabilir: çalışma klasörü oturum satırından gelir.
 func (r *Runner) Send(ctx context.Context, sessionID, text string) error {
 	text = strings.TrimSpace(text)
 	if text == "" || len(text) > maxPrompt {
@@ -336,11 +517,15 @@ func (r *Runner) Send(ctx context.Context, sessionID, text string) error {
 		return err
 	}
 	c.mu.Lock()
-	// Boşta kapanmakta olan süreç bitene dek beklenir; sonra `--resume` ile yeniden başlatılır.
+	// Boşta kapanmakta olan süreç bitene dek beklenir (istek iptal edilirse vazgeçilir); sonra `--resume` ile yeniden başlatılır.
 	for c.p != nil && c.p.closing {
 		closing := c.p
 		c.mu.Unlock()
-		<-closing.done
+		select {
+		case <-closing.done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 		c.mu.Lock()
 	}
 	if c.p == nil {
@@ -353,29 +538,40 @@ func (r *Runner) Send(ctx context.Context, sessionID, text string) error {
 			return err
 		}
 	}
-	started := c.sendLocked(text)
+	err = c.sendLocked(text)
 	c.mu.Unlock()
-	_ = r.cfg.Sessions.MarkChatWebRun(ctx, sessionID)
-	if started {
-		r.cfg.Sessions.SetChatState(ctx, sessionID, domain.AgentWorking)
+	if err != nil {
+		return err
 	}
+	_ = r.cfg.Sessions.MarkChatWebRun(context.Background(), sessionID)
+	c.syncState()
 	return nil
 }
 
-// Interrupt çalışan turu durdurur (süreç açık kalır).
+// Interrupt çalışan turu durdurur (süreç açık kalır). Bekleyen onaylar hemen düşer: CLI turu bitirince onları geçersiz sayar.
 func (r *Runner) Interrupt(ctx context.Context, sessionID string) error {
 	c, err := r.conv(ctx, sessionID)
 	if err != nil {
 		return err
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.p == nil {
+	p := c.p
+	if p == nil {
+		c.mu.Unlock()
 		return ErrNotRunning
 	}
-	c.p.seq++
-	c.writeLocked(interruptLine(fmt.Sprintf("int-%d", c.p.seq)))
+	p.seq++
+	if err = p.enqueue(interruptLine(fmt.Sprintf("int-%d", p.seq)), false); err != nil {
+		c.mu.Unlock()
+		return err
+	}
+	cleared := c.clearPendingLocked(p)
+	c.mu.Unlock()
+	for _, id := range cleared {
+		c.emit(Event{Type: EventApprovalDone, RequestID: id})
+	}
 	c.emit(Event{Type: EventInterrupted})
+	c.syncState()
 	return nil
 }
 
@@ -401,24 +597,36 @@ func (r *Runner) Decide(ctx context.Context, sessionID, requestID string, d Deci
 		c.mu.Unlock()
 		return fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
-	c.writeLocked(line)
-	delete(p.pending, requestID)
-	for i, id := range p.order {
-		if id == requestID {
-			p.order = append(p.order[:i], p.order[i+1:]...)
-			break
-		}
+	if err = p.enqueue(line, false); err != nil {
+		c.mu.Unlock()
+		return err
 	}
-	more := len(p.pending) > 0
-	c.emit(Event{Type: EventApprovalDone, RequestID: requestID})
+	c.removePendingLocked(p, requestID)
 	c.mu.Unlock()
-	if !more {
-		r.cfg.Sessions.SetChatState(ctx, sessionID, domain.AgentWorking)
-	}
+	c.emit(Event{Type: EventApprovalDone, RequestID: requestID})
+	c.syncState()
 	return nil
 }
 
-// Subscribe sohbetin olaylarına abone olur; dönen işlev aboneliği kapatır. Yavaş abone olay kaçırır (sayfa konuşma dosyasından yeniden okuyabilir).
+// clearPendingLocked bütün bekleyen onayları düşürür ve kimliklerini döner (çağıran approval_done olaylarını kilitsiz yollar).
+func (c *conv) clearPendingLocked(p *proc) []string {
+	ids := p.order
+	p.pending, p.order = map[string]*pendingApproval{}, nil
+	return ids
+}
+
+func (c *conv) removePendingLocked(p *proc, id string) {
+	delete(p.pending, id)
+	for i, existing := range p.order {
+		if existing == id {
+			p.order = append(p.order[:i:i], p.order[i+1:]...)
+			break
+		}
+	}
+}
+
+// Subscribe sohbetin olaylarına abone olur; dönen işlev aboneliği kapatır. Abone olayları yetiştiremezse (kanal dolarsa) hiçbir olay sessizce düşmez: abonelik kapatılır,
+// sayfa yeniden bağlanır ve durumu (bekleyen onaylar dahil) yeniden okur.
 func (r *Runner) Subscribe(ctx context.Context, sessionID string) (<-chan Event, func(), error) {
 	c, err := r.conv(ctx, sessionID)
 	if err != nil {
@@ -440,7 +648,7 @@ func (r *Runner) Subscribe(ctx context.Context, sessionID string) (<-chan Event,
 	}, nil
 }
 
-// State sohbetin anlık durumunu döner (bilinmeyen oturum için boş durum).
+// State sohbetin anlık durumunu döner (bekleyen onaylar dahil).
 func (r *Runner) State(ctx context.Context, sessionID string) (State, error) {
 	c, err := r.conv(ctx, sessionID)
 	if err != nil {
@@ -456,51 +664,84 @@ func (c *conv) stateLocked() State {
 	if c.p != nil {
 		state.Running, state.Turn = true, c.p.turn
 		for _, id := range c.p.order {
-			state.PendingApprovals = append(state.PendingApprovals, c.p.pending[id].Approval)
+			if pend := c.p.pending[id]; pend != nil {
+				state.PendingApprovals = append(state.PendingApprovals, pend.Approval)
+			}
 		}
 	}
 	return state
 }
 
-// Close bütün süreçleri kapatır: stdin kapanır, süreç grubuna SIGTERM gider, süre dolarsa SIGKILL.
+// desiredLocked sürecin anlık gerçeğinden satır durumunu türetir; süreç yoksa boş döner (yazılacak bir şey yok).
+func (c *conv) desiredLocked() string {
+	p := c.p
+	switch {
+	case p == nil:
+		return ""
+	case len(p.pending) > 0:
+		return domain.AgentNeedsApproval
+	case p.turn:
+		return domain.AgentWorking
+	default:
+		return domain.AgentYourTurn
+	}
+}
+
+// syncState satır durumunu anlık gerçeğe göre yazar. Türetme ve yazma aynı sırada kilit altındadır: iki çağrı yarışırsa son yazılan her zaman en güncel durumdur.
+func (c *conv) syncState() {
+	c.stateMu.Lock()
+	defer c.stateMu.Unlock()
+	c.mu.Lock()
+	state := c.desiredLocked()
+	c.mu.Unlock()
+	if state != "" {
+		c.r.cfg.Sessions.SetChatState(context.Background(), c.id, state)
+	}
+}
+
+// Close bütün süreçleri kapatır: stdin kapanır, süreç grubuna 5 sn sonra SIGTERM, 5 sn sonra SIGKILL. Bekleme sınırlıdır.
 func (r *Runner) Close() {
+	r.closed.Store(true)
 	r.mu.Lock()
-	r.closed = true
-	var procs []*proc
+	convs := make([]*conv, 0, len(r.convs))
 	for _, c := range r.convs {
-		c.mu.Lock()
-		if c.p != nil {
-			c.p.closing = true
-			procs = append(procs, c.p)
-		}
-		c.mu.Unlock()
+		convs = append(convs, c)
 	}
 	r.mu.Unlock()
-	for _, p := range procs {
-		_ = p.stdin.Close()
-		signalGroup(p.cmd, syscall.SIGTERM)
+	var procs []*proc
+	for _, c := range convs {
+		c.mu.Lock()
+		p := c.p
+		if p != nil {
+			p.closing = true
+			procs = append(procs, p)
+		}
+		c.mu.Unlock()
+		if p != nil {
+			c.shutdown(p)
+		}
 	}
+	deadline := time.After(2*r.cfg.TermGrace + exitGrace + time.Second)
 	for _, p := range procs {
 		select {
 		case <-p.done:
-		case <-time.After(killGrace):
-			signalGroup(p.cmd, syscall.SIGKILL)
-			<-p.done
+		case <-deadline:
+			return
 		}
 	}
 }
 
 func signalGroup(cmd *exec.Cmd, sig syscall.Signal) {
-	if cmd.Process != nil {
+	if cmd != nil && cmd.Process != nil {
 		_ = syscall.Kill(-cmd.Process.Pid, sig)
 	}
 }
 
 // ---- süreç yaşam döngüsü ----
 
-// spawnLocked süreci başlatır ve initialize satırını yazar (c.mu tutulurken çağrılır).
+// spawnLocked süreci başlatır ve initialize satırını kuyruğa alır (c.mu tutulurken çağrılır; boruya burada yazılmaz).
 func (c *conv) spawnLocked(resume bool) error {
-	if c.r.closed {
+	if c.r.closed.Load() {
 		return fmt.Errorf("%w: AgentShell kapanıyor", ErrInvalid)
 	}
 	path, _, err := c.r.cfg.CLI(context.Background())
@@ -509,85 +750,86 @@ func (c *conv) spawnLocked(resume bool) error {
 	}
 	title, model := c.explicitTitle, c.model
 	if resume {
-		title, model = "", c.model
+		title = ""
 	}
 	args, err := buildArgs(c.id, resume, model, c.mode, title)
 	if err != nil {
+		return err
+	}
+	if err = c.r.reserve(); err != nil {
 		return err
 	}
 	cmd := exec.Command(path, args...)
 	cmd.Dir = c.cwd
 	cmd.Env = append(os.Environ(), c.r.cfg.Env...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// stdout bir *os.File olarak verilir: Wait boru kapanmasını beklemez (torun süreç ucu tutsa bile süreç çıkışı görülür). stderr kopyalama goroutine'i WaitDelay ile sınırlıdır.
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		c.r.release()
+		return err
+	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
+		pr.Close()
+		pw.Close()
+		c.r.release()
 		return err
 	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return err
+	p := &proc{
+		cmd: cmd, stdin: stdin, pending: map[string]*pendingApproval{}, stderr: &tail{}, done: make(chan struct{}), reader: make(chan struct{}), quit: make(chan struct{}),
+		wake: make(chan struct{}, 1), initID: "init-" + newUUID()[:8],
 	}
-	p := &proc{cmd: cmd, stdin: stdin, pending: map[string]*pendingApproval{}, stderr: &tail{}, done: make(chan struct{}), initID: "init-" + newUUID()[:8]}
-	cmd.Stderr = p.stderr
+	cmd.Stdout, cmd.Stderr, cmd.WaitDelay = pw, p.stderr, exitGrace
 	if err = cmd.Start(); err != nil {
+		pr.Close()
+		pw.Close()
+		c.r.release()
 		return fmt.Errorf("claude başlatılamadı: %w", err)
 	}
+	pw.Close()
 	c.p, c.lastError = p, ""
 	p.runID = c.r.cfg.Sessions.ChatRunStarted(context.Background(), c.id, c.cwd, cmd.Process.Pid)
 	p.idle = time.AfterFunc(c.r.cfg.IdleTimeout, func() { c.idleClose(p) })
 	// Süreç initialize isteğini ister (2.1.317+); onaylanana ya da süre dolana dek mesajlar kuyrukta bekler.
-	_, _ = stdin.Write(initializeLine(p.initID))
-	time.AfterFunc(c.r.cfg.InitTimeout, func() {
-		c.mu.Lock()
-		c.markReadyLocked(p)
-		c.mu.Unlock()
-	})
+	_ = p.enqueue(initializeLine(p.initID), true)
+	time.AfterFunc(c.r.cfg.InitTimeout, p.setReady)
+	go c.writer(p)
 	go func() {
-		c.readStdout(p, stdout)
-		err := cmd.Wait()
-		c.onExit(p, err)
+		c.readStdout(p, pr)
+		close(p.reader)
+	}()
+	go func() {
+		waitErr := cmd.Wait()
+		select {
+		case <-p.reader:
+		case <-time.After(exitGrace):
+			// Torun süreç stdout'u tutuyor: süreç grubu öldürülür, okuyucu bırakılır.
+			signalGroup(cmd, syscall.SIGKILL)
+			pr.Close()
+			<-p.reader
+		}
+		pr.Close()
+		c.onExit(p, waitErr)
 	}()
 	state := c.stateLocked()
-	c.emit(Event{Type: EventState, State: &state})
+	c.emitLocked(Event{Type: EventState, State: &state})
 	return nil
 }
 
-func (c *conv) markReadyLocked(p *proc) {
-	if p.ready || c.p != p {
-		return
-	}
-	p.ready = true
-	for _, line := range p.queue {
-		_, _ = p.stdin.Write(line)
-	}
-	p.queue = nil
-}
-
-// writeLocked bir satırı sürece yazar; süreç henüz hazır değilse kuyruğa alır.
-func (c *conv) writeLocked(line []byte) {
+// sendLocked bir kullanıcı mesajını yazma kuyruğuna alır ve turu başlatılmış sayar. Süreç ölmüşse ErrNotRunning döner (mesaj düşmez, 200 dönmez).
+func (c *conv) sendLocked(text string) error {
 	p := c.p
 	if p == nil {
-		return
+		return ErrNotRunning
 	}
-	if !p.ready {
-		p.queue = append(p.queue, line)
-		return
-	}
-	_, _ = p.stdin.Write(line)
-}
-
-// sendLocked bir kullanıcı mesajını yazar ve turu başlatılmış sayar; yeni bir tur başladıysa true döner (çağıran kilidi bırakınca durumu "çalışıyor" yazar).
-func (c *conv) sendLocked(text string) bool {
-	p := c.p
-	if p == nil {
-		return false
+	if err := p.enqueue(userLine(text), false); err != nil {
+		return err
 	}
 	c.touchLocked(p)
-	c.writeLocked(userLine(text))
-	started := !p.turn
 	p.turn = true
-	c.emit(Event{Type: EventUserMessage, Text: text})
-	return started
+	c.emitLocked(Event{Type: EventUserMessage})
+	return nil
 }
 
 func (c *conv) touchLocked(p *proc) {
@@ -609,15 +851,8 @@ func (c *conv) idleClose(p *proc) {
 		return
 	}
 	p.closing = true
-	_ = p.stdin.Close()
 	c.mu.Unlock()
-	time.AfterFunc(killGrace, func() {
-		select {
-		case <-p.done:
-		default:
-			signalGroup(p.cmd, syscall.SIGTERM)
-		}
-	})
+	c.shutdown(p)
 }
 
 // readStdout süreçten gelen satırları okur; dev satırlar atılır.
@@ -647,7 +882,7 @@ func (c *conv) readStdout(p *proc, r io.Reader) {
 	}
 }
 
-// onExit süreç çıkınca kayıtları kapatır: bekleyen onaylar düşer, hata varsa stderr kuyruğu LastError olur.
+// onExit süreç çıkınca kayıtları kapatır: bekleyen onaylar düşer, hata varsa stderr kuyruğu LastError olur (yalnız bellekte; Run kaydına sabit bir metin yazılır).
 func (c *conv) onExit(p *proc, waitErr error) {
 	c.mu.Lock()
 	if p.idle != nil {
@@ -657,29 +892,33 @@ func (c *conv) onExit(p *proc, waitErr error) {
 	if c.p == p {
 		c.p = nil
 	}
-	failure := ""
+	failure, runFailure := "", ""
 	if waitErr != nil && !p.closing {
 		failure = p.stderr.String()
 		if failure == "" {
 			failure = waitErr.Error()
 		}
+		runFailure = "süreç hata ile çıktı: " + waitErr.Error()
 		c.lastError = failure
 	}
+	dropped := c.clearPendingLocked(p)
 	state := c.stateLocked()
 	c.mu.Unlock()
+	close(p.quit)
+	p.markDead()
 	close(p.done) // c.p artık nil: bekleyen Send yeniden başlatabilir
-	c.emit(Event{Type: EventExit, Error: failure, State: &state})
-	c.r.cfg.Sessions.ChatRunEnded(context.Background(), p.runID, failure)
-	// AgentShell kapanırken yarım kalan tur "sırada sen"e çevrilmez: satır çalışıyor kalır ki açılışta Recover onu yarım kalmış olarak işaretlesin.
-	if hadTurn && !c.r.isClosed() {
-		c.r.cfg.Sessions.SetChatState(context.Background(), c.id, domain.AgentYourTurn)
+	c.r.release()
+	for _, id := range dropped {
+		c.emit(Event{Type: EventApprovalDone, RequestID: id})
 	}
-}
-
-func (r *Runner) isClosed() bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.closed
+	c.emit(Event{Type: EventExit, Error: failure, State: &state})
+	c.r.cfg.Sessions.ChatRunEnded(context.Background(), p.runID, runFailure)
+	// AgentShell kapanırken yarım kalan tur "sırada sen"e çevrilmez: satır çalışıyor kalır ki açılışta Recover onu yarım kalmış olarak işaretlesin.
+	if hadTurn && !c.r.closed.Load() {
+		c.stateMu.Lock()
+		c.r.cfg.Sessions.SetChatState(context.Background(), c.id, domain.AgentYourTurn)
+		c.stateMu.Unlock()
+	}
 }
 
 // handleLine süreçten gelen tek bir stream-json satırını işler; tanınmayan türler ve alanlar atlanır.
@@ -710,6 +949,18 @@ func (c *conv) handleLine(p *proc, raw []byte) {
 		}
 	case "control_request":
 		c.handleRequest(p, line)
+	case "control_cancel_request":
+		// CLI bekleyen bir izin isteğini geri çekti (tur durduruldu ya da araç başka yoldan karara bağlandı): kart düşer.
+		c.mu.Lock()
+		_, existed := p.pending[line.RequestID]
+		if existed {
+			c.removePendingLocked(p, line.RequestID)
+		}
+		c.mu.Unlock()
+		if existed {
+			c.emit(Event{Type: EventApprovalDone, RequestID: line.RequestID})
+			c.syncState()
+		}
 	case "control_response":
 		if line.RequestID == "" {
 			var inner struct {
@@ -719,9 +970,7 @@ func (c *conv) handleLine(p *proc, raw []byte) {
 			line.RequestID = inner.RequestID
 		}
 		if line.RequestID == p.initID {
-			c.mu.Lock()
-			c.markReadyLocked(p)
-			c.mu.Unlock()
+			p.setReady()
 		}
 	case "result":
 		c.mu.Lock()
@@ -730,14 +979,16 @@ func (c *conv) handleLine(p *proc, raw []byte) {
 			c.cost = line.TotalCostUSD
 		}
 		p.turn = false
-		still := len(p.pending) > 0
+		// Tur bitti: bekleyen izin istekleri artık geçersizdir (ör. Durdur sonrası).
+		dropped := c.clearPendingLocked(p)
 		c.touchLocked(p)
 		cost := c.cost
 		c.mu.Unlock()
-		c.emit(Event{Type: EventResult, CostUSD: cost, IsError: line.IsError, TerminalReason: line.TerminalReason})
-		if !still {
-			c.r.cfg.Sessions.SetChatState(context.Background(), c.id, domain.AgentYourTurn)
+		for _, id := range dropped {
+			c.emit(Event{Type: EventApprovalDone, RequestID: id})
 		}
+		c.emit(Event{Type: EventResult, CostUSD: cost, IsError: line.IsError, TerminalReason: line.TerminalReason})
+		c.syncState()
 	}
 }
 
@@ -745,20 +996,21 @@ func (c *conv) handleRequest(p *proc, line incoming) {
 	approval, ok := parseApproval(line.RequestID, line.Request, time.Now().UTC())
 	if !ok {
 		// Tanımadığımız bir istek: süreç yanıt beklerken takılmasın diye hata yanıtı verilir.
-		c.mu.Lock()
-		c.writeLocked(errorResponseLine(line.RequestID, "desteklenmiyor"))
-		c.mu.Unlock()
+		_ = p.enqueue(errorResponseLine(line.RequestID, "desteklenmiyor"), false)
 		return
 	}
 	var req canUseTool
 	_ = json.Unmarshal(line.Request, &req)
 	c.mu.Lock()
+	// Aynı kimlikle ikinci bir istek ilkinin yerine geçer (sıra listesinde tek kayıt kalır).
+	if _, dup := p.pending[approval.RequestID]; !dup {
+		p.order = append(p.order, approval.RequestID)
+	}
 	p.pending[approval.RequestID] = &pendingApproval{Approval: approval, raw: req.Input}
-	p.order = append(p.order, approval.RequestID)
 	c.touchLocked(p)
 	c.mu.Unlock()
-	c.r.cfg.Sessions.SetChatState(context.Background(), c.id, domain.AgentNeedsApproval)
 	c.emit(Event{Type: EventApproval, Approval: &approval})
+	c.syncState()
 }
 
 func (c *conv) emitTouch(p *proc, e Event) {
@@ -770,19 +1022,29 @@ func (c *conv) emitTouch(p *proc, e Event) {
 
 // emit olayı abonelere yollar (bloklamaz).
 func (c *conv) emit(e Event) {
-	e.SessionID, e.At = c.id, time.Now().UTC()
 	if e.Type == EventState && e.State == nil {
 		c.mu.Lock()
 		state := c.stateLocked()
 		c.mu.Unlock()
 		e.State = &state
 	}
-	c.subsMu.RLock()
-	defer c.subsMu.RUnlock()
-	for _, ch := range c.subs {
+	c.emitLocked(e)
+}
+
+// emitLocked c.mu tutulurken de çağrılabilir (yalnız abone kilidini alır). Kanalı dolan abone olay düşürülmeden kapatılır: sayfa yeniden bağlanıp durumu okur.
+func (c *conv) emitLocked(e Event) {
+	e.SessionID, e.At = c.id, time.Now().UTC()
+	if len(e.Text) > maxEventText {
+		e.Text = strings.ToValidUTF8(e.Text[:maxEventText], "") + "…"
+	}
+	c.subsMu.Lock()
+	defer c.subsMu.Unlock()
+	for id, ch := range c.subs {
 		select {
 		case ch <- e:
 		default:
+			close(ch)
+			delete(c.subs, id)
 		}
 	}
 }

@@ -42,13 +42,18 @@ describe('helpers', () => {
     expect(formatCost(2.5)).toBe('$2.50')
   })
 
-  it('treats a conversation as active elsewhere when ours is not running but it works or waits', () => {
-    const noState: ChatState = { running: false, turn: false, pending_approvals: [], cost_usd: 0 }
-    expect(activeElsewhere({ effective_state: 'working' }, noState)).toBe(true)
-    expect(activeElsewhere({ effective_state: 'needs_approval' }, noState)).toBe(true)
-    expect(activeElsewhere({ effective_state: 'working' }, { ...noState, running: true })).toBe(false)
-    expect(activeElsewhere({ effective_state: 'your_turn' }, noState)).toBe(false)
-    expect(activeElsewhere({ effective_state: 'stale' }, noState)).toBe(false)
+  it('treats a conversation as active elsewhere unless AgentShell runs it or it is ended or dormant', () => {
+    const idle: ChatState = { running: false, turn: false, pending_approvals: [], cost_usd: 0 }
+    expect(activeElsewhere({ effective_state: 'working' }, idle)).toBe(true)
+    expect(activeElsewhere({ effective_state: 'needs_approval' }, idle)).toBe(true)
+    // VS Code'da bekleyen (sırada sende) konuşma da başka yerde açık sayılır.
+    expect(activeElsewhere({ effective_state: 'your_turn' }, idle)).toBe(true)
+    expect(activeElsewhere({ effective_state: 'stale' }, idle)).toBe(true)
+    expect(activeElsewhere({ effective_state: 'working' }, { ...idle, running: true })).toBe(false)
+    expect(activeElsewhere({ effective_state: 'your_turn' }, { ...idle, running: true })).toBe(false)
+    expect(activeElsewhere({ effective_state: 'ended' }, idle)).toBe(false)
+    expect(activeElsewhere({ effective_state: 'dormant' }, idle)).toBe(false)
+    expect(activeElsewhere({ effective_state: 'working' }, null, false)).toBe(false)
   })
 
   it('folds sidechain rows and attaches streamed tool results to their call', () => {
@@ -191,6 +196,21 @@ describe('ChatPage', () => {
     expect(screen.getByTestId('chat-input')).toBeDisabled()
     expect(screen.getByTestId('chat-send')).toBeDisabled()
     fireEvent.click(screen.getByTestId('chat-write-anyway'))
+    expect(screen.queryByTestId('chat-elsewhere')).not.toBeInTheDocument()
+    expect(screen.getByTestId('chat-input')).toBeEnabled()
+  })
+
+  it('also closes the composer for an idle VS Code conversation, but not for an ended one or before the state arrives', async () => {
+    const idle = fakeApi()
+    render(<ChatPage api={idle.api} agent={agent({ effective_state: 'your_turn' })} onBack={() => undefined} now={now} />)
+    expect(screen.getByTestId('chat-input')).toBeEnabled()
+    await idle.state({ running: false })
+    expect(await screen.findByTestId('chat-elsewhere')).toBeInTheDocument()
+    expect(screen.getByTestId('chat-input')).toBeDisabled()
+    cleanup()
+    const ended = fakeApi()
+    render(<ChatPage api={ended.api} agent={agent({ effective_state: 'ended', state: 'ended' })} onBack={() => undefined} now={now} />)
+    await ended.state({ running: false })
     expect(screen.queryByTestId('chat-elsewhere')).not.toBeInTheDocument()
     expect(screen.getByTestId('chat-input')).toBeEnabled()
   })

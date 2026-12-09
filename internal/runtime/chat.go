@@ -68,7 +68,18 @@ func (m *Manager) MarkChatWebRun(ctx context.Context, id string) error {
 
 // SetChatState sohbet durumunu (working, needs_approval, your_turn, ended) yazar; pano ve kenar çubuğu "sırada sen" hesabını bu durumdan türetir.
 func (m *Manager) SetChatState(ctx context.Context, id, state string) {
-	if err := m.store.SetAgentSessionState(ctx, id, state, time.Now().UTC()); err != nil && !errors.Is(err, store.ErrNotFound) {
+	m.stateMu.Lock()
+	if m.chatApproval == nil {
+		m.chatApproval = map[string]bool{}
+	}
+	if state == domain.AgentNeedsApproval {
+		m.chatApproval[id] = true
+	} else {
+		delete(m.chatApproval, id)
+	}
+	err := m.store.SetAgentSessionState(ctx, id, state, time.Now().UTC())
+	m.stateMu.Unlock()
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return
 	}
 	m.publishAgent(id)

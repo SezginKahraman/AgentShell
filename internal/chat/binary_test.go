@@ -46,6 +46,10 @@ func TestResolveCLIPrecedence(t *testing.T) {
 	if _, _, err := ResolveCLI("", t.TempDir(), none); !errors.Is(err, ErrCLINotFound) {
 		t.Errorf("bulunamadı: %v", err)
 	}
+	// Ayar mutlak bir yol olmalı.
+	if _, _, err := ResolveCLI("claude", home, lookPath); !errors.Is(err, ErrCLINotFound) {
+		t.Errorf("göreli ayar: %v", err)
+	}
 	// Ayarlı yol çalıştırılabilir değilse sessizce başka ikiliye düşülmez: hata verir.
 	if _, source, err := ResolveCLI(filepath.Join(t.TempDir(), "yok"), home, lookPath); !errors.Is(err, ErrCLINotFound) || source != SourceSetting {
 		t.Errorf("geçersiz ayar: %v %q", err, source)

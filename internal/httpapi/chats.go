@@ -27,6 +27,8 @@ func chatError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, chat.ErrUnknownSession), errors.Is(err, chat.ErrNoApproval):
 		writeError(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, chat.ErrTooMany):
+		writeError(w, http.StatusTooManyRequests, err.Error())
 	case errors.Is(err, chat.ErrNotRunning), errors.Is(err, chat.ErrCLINotFound):
 		writeError(w, http.StatusConflict, err.Error())
 	default:

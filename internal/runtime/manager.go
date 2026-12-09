@@ -83,16 +83,20 @@ type persistedObservation struct {
 }
 
 type Manager struct {
-	store       *store.Store
-	bus         *events.Bus
-	cfg         Config
-	mu          sync.Mutex
-	commandMu   sync.Mutex
-	cmds        map[string]*exec.Cmd
-	stopping    map[string]bool
-	forceKilled map[string]bool
-	docker      dockerDriver
-	disk        diskMonitor
+	store     *store.Store
+	bus       *events.Bus
+	cfg       Config
+	mu        sync.Mutex
+	commandMu sync.Mutex
+	// stateMu oturum durumunun tek yazım kapısıdır: hook işçisi (applyState) ve sohbet çalıştırıcısı (SetChatState) bu kilitle sıralanır; chatApproval çalıştırıcının
+	// onay beklediği oturumlardır (hook olayları bu durumu ezmez).
+	stateMu      sync.Mutex
+	chatApproval map[string]bool
+	cmds         map[string]*exec.Cmd
+	stopping     map[string]bool
+	forceKilled  map[string]bool
+	docker       dockerDriver
+	disk         diskMonitor
 	// observed her Run'ın diske yazılan son gözlemini tutar; observationWrites yazma sayısıdır (testler okur).
 	observedMu        sync.Mutex
 	observed          map[string]persistedObservation

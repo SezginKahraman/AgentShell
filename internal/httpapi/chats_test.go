@@ -21,7 +21,7 @@ import (
 )
 
 // chatServer gerçek Manager ve sahte claude betiğiyle (chat/testdata) bir sunucu kurar; gerçek claude hiç çalışmaz.
-func chatServer(t *testing.T) (*httptest.Server, *runtimepkg.Manager, string) {
+func chatServer(t *testing.T, tune ...func(*chat.Config)) (*httptest.Server, *runtimepkg.Manager, string) {
 	t.Helper()
 	script, err := filepath.Abs(filepath.Join("..", "chat", "testdata", "fake-claude.sh"))
 	if err != nil {
@@ -33,11 +33,15 @@ func chatServer(t *testing.T) (*httptest.Server, *runtimepkg.Manager, string) {
 		t.Fatal(err)
 	}
 	m := runtimepkg.NewManager(st, events.New(), runtimepkg.Config{DataDir: dir, StopGrace: 100 * time.Millisecond, PollInterval: time.Hour})
-	runner := chat.NewRunner(chat.Config{
+	cfg := chat.Config{
 		Sessions: m,
 		CLI:      func(context.Context) (string, string, error) { return script, chat.SourceSetting, nil },
 		Env:      []string{"FAKE_LOG=" + filepath.Join(dir, "fake.log")},
-	})
+	}
+	for _, fn := range tune {
+		fn(&cfg)
+	}
+	runner := chat.NewRunner(cfg)
 	srv := httptest.NewServer(New(m, nil, WithChats(runner)))
 	t.Cleanup(func() { srv.Close(); runner.Close(); m.Close(); st.Close() })
 	cwd, err := filepath.EvalSymlinks(t.TempDir())
@@ -350,5 +354,43 @@ func TestChatFoldersListsRecentRepoRootsAndProjectsSubfolders(t *testing.T) {
 	}
 	if status, _ = panelDo(t, srv, http.MethodGet, "/api/chats/folders", nil, map[string]string{"Origin": "https://evil.example.com"}); status != http.StatusForbidden {
 		t.Errorf("guard: %d", status)
+	}
+}
+
+// Eşzamanlı süreç sınırı dolunca başlatma 429 ve Türkçe mesaj döner; satır yazılmaz.
+func TestChatStartReturns429WhenTheProcessCapIsReached(t *testing.T) {
+	srv, m, cwd := chatServer(t, func(c *chat.Config) { c.MaxProcesses = 1 })
+	if status, body := panelDo(t, srv, http.MethodPost, "/api/chats", map[string]any{"cwd": cwd, "prompt": "SLOW bir"}, nil); status != http.StatusCreated {
+		t.Fatalf("ilk: %d %s", status, body)
+	}
+	status, body := panelDo(t, srv, http.MethodPost, "/api/chats", map[string]any{"cwd": cwd, "prompt": "SLOW iki"}, nil)
+	if status != http.StatusTooManyRequests || !strings.Contains(string(body), "en çok 8 sohbet süreci") {
+		t.Fatalf("ikinci: %d %s", status, body)
+	}
+	if n := len(allChatSessions(t, m)); n != 1 {
+		t.Errorf("oturum sayısı = %d", n)
+	}
+}
+
+// claude_cli_path yalnız panelden değiştirilebilir; panel dışı istek 403 alır ve ayar değişmez. Başka ayarlar etkilenmez.
+func TestSettingsClaudeCLIPathIsDashboardOnly(t *testing.T) {
+	srv, _, _ := chatServer(t)
+	script, _ := filepath.Abs(filepath.Join("..", "chat", "testdata", "fake-claude.sh"))
+	for name, headers := range map[string]map[string]string{
+		"cross origin": {"Origin": "https://evil.example.com"}, "mcp header": {"Origin": srv.URL, "X-AgentShell-MCP-Client": "Claude Code"}, "no headers": {},
+	} {
+		if status, _ := panelDo(t, srv, http.MethodPut, "/api/settings", map[string]any{"claude_cli_path": script}, headersOrEmpty(headers)); status != http.StatusForbidden {
+			t.Errorf("%s: %d, 403 beklenirdi", name, status)
+		}
+	}
+	status, raw := panelDo(t, srv, http.MethodGet, "/api/settings", nil, nil)
+	var settings map[string]any
+	_ = json.Unmarshal(raw, &settings)
+	if status != http.StatusOK || settings["claude_cli_path"] != "" {
+		t.Errorf("ayar değişmemeli: %d %v", status, settings)
+	}
+	// Başka bir ayar başlıksız istemciyle (CLI, betik) yazılmaya devam eder.
+	if status, _ = panelDo(t, srv, http.MethodPut, "/api/settings", map[string]any{"http_history_limit": 3}, map[string]string{}); status != http.StatusOK {
+		t.Errorf("http_history_limit: %d", status)
 	}
 }

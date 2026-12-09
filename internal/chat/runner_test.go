@@ -225,11 +225,11 @@ func TestStartSpawnsWithSessionIDAndStdinPrompt(t *testing.T) {
 	h.waitLog("istem stdin'e yazıldı", "SECRETPROMPT")
 	lines := h.logLines()
 	argv := lines[0]
-	if !strings.HasPrefix(argv, "ARGV -p --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool stdio") || !strings.Contains(argv, "--session-id "+id) {
+	if !strings.HasPrefix(argv, "ARGV -p --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool stdio") || !strings.Contains(argv, "--session-id="+id) {
 		t.Fatalf("argv = %q", argv)
 	}
 	// İstem komut satırında asla yoktur; başlık bayrağı yalnız açıkça verilen başlıkla gelir.
-	if strings.Contains(argv, "SECRETPROMPT") || strings.Contains(argv, " -n ") || strings.Contains(argv, "--resume") || strings.Contains(argv, "--model") {
+	if strings.Contains(argv, "SECRETPROMPT") || strings.Contains(argv, "--name") || strings.Contains(argv, "--resume") || strings.Contains(argv, "--model") {
 		t.Errorf("argv istem ya da gereksiz bayrak taşıyor: %q", argv)
 	}
 	// stdin'in ilk satırı initialize (2.1.317+), sonra istem.
@@ -257,7 +257,7 @@ func TestStartSpawnsWithSessionIDAndStdinPrompt(t *testing.T) {
 	}
 	h2.waitLog("argv", "ARGV")
 	argv2 := h2.logLines()[0]
-	for _, want := range []string{"-n Benim başlığım", "--model haiku", "--permission-mode acceptEdits"} {
+	for _, want := range []string{"--name=Benim başlığım", "--model=haiku", "--permission-mode=acceptEdits"} {
 		if !strings.Contains(argv2, want) {
 			t.Errorf("argv %q içinde %q yok", argv2, want)
 		}
@@ -327,7 +327,7 @@ func TestResumeAfterIdleClose(t *testing.T) {
 			argvs = append(argvs, line)
 		}
 	}
-	if len(argvs) != 2 || !strings.Contains(argvs[0], "--session-id "+id) || !strings.Contains(argvs[1], "--resume "+id) || strings.Contains(argvs[1], "--session-id") {
+	if len(argvs) != 2 || !strings.Contains(argvs[0], "--session-id="+id) || !strings.Contains(argvs[1], "--resume="+id) || strings.Contains(argvs[1], "--session-id") {
 		t.Fatalf("ikinci süreç --resume ile başlamalı: %v", argvs)
 	}
 	st, _ := h.runner.State(context.Background(), id)
@@ -473,7 +473,7 @@ func TestProcessExitReportsStderr(t *testing.T) {
 		h.sessions.mu.Lock()
 		defer h.sessions.mu.Unlock()
 		for _, failure := range h.sessions.runs {
-			if strings.Contains(failure, "boom") {
+			if strings.Contains(failure, "exit status 3") {
 				return true
 			}
 		}
@@ -487,7 +487,7 @@ func TestProcessExitReportsStderr(t *testing.T) {
 	eventually(t, "yeniden başlatıldı", func() bool {
 		n := 0
 		for _, line := range h.logLines() {
-			if strings.HasPrefix(line, "ARGV") && strings.Contains(line, "--resume "+id) {
+			if strings.HasPrefix(line, "ARGV") && strings.Contains(line, "--resume="+id) {
 				n++
 			}
 		}
@@ -525,7 +525,7 @@ func TestTwoStartsTwoSessions(t *testing.T) {
 	})
 	argv := strings.Join(h.logLines(), "\n")
 	for _, id := range ids {
-		if strings.Count(argv, "--session-id "+id) != 1 {
+		if strings.Count(argv, "--session-id="+id) != 1 {
 			t.Errorf("her oturumun kendi süreci olmalı: %s", id)
 		}
 	}
@@ -582,7 +582,7 @@ func TestNoBypassFlags(t *testing.T) {
 			t.Errorf("argv %q içermemeli", bad)
 		}
 	}
-	if strings.Count(all, "--permission-mode acceptEdits") != 1 || strings.Count(all, "--permission-mode plan") != 1 || strings.Count(all, "--permission-mode") != 2 {
+	if strings.Count(all, "--permission-mode=acceptEdits") != 1 || strings.Count(all, "--permission-mode=plan") != 1 || strings.Count(all, "--permission-mode=default") != 2 || strings.Count(all, "--permission-mode=") != 4 {
 		t.Errorf("izin kipi bayrakları: %s", all)
 	}
 }
@@ -606,16 +606,17 @@ func TestUnsupportedControlRequestGetsErrorResponse(t *testing.T) {
 
 func TestRecoverMarksLostTurn(t *testing.T) {
 	h := newHarness(t, nil)
-	h.sessions.cwds["lost1"] = h.cwd
-	h.sessions.webRun["lost1"] = true
-	h.sessions.lost = []string{"lost1"}
+	lostID := newUUID()
+	h.sessions.cwds[lostID] = h.cwd
+	h.sessions.webRun[lostID] = true
+	h.sessions.lost = []string{lostID}
 	h.runner.Recover(context.Background())
-	st, err := h.runner.State(context.Background(), "lost1")
+	st, err := h.runner.State(context.Background(), lostID)
 	if err != nil || st.LastError != LostTurnMessage || st.Running {
 		t.Fatalf("state = %+v err=%v", st, err)
 	}
-	if h.sessions.lastState("lost1") != "your_turn" {
-		t.Errorf("durum: %v", h.sessions.states["lost1"])
+	if h.sessions.lastState(lostID) != "your_turn" {
+		t.Errorf("durum: %v", h.sessions.states[lostID])
 	}
 }
 
