@@ -477,15 +477,16 @@ function HistoryTable({ runs, onSelect, onRunAgain, onPromote, full = false, acc
 
 // Pano için tek satırlık komut listesi; çıktı ve ayrıntı satıra tıklayınca açılan run panelinde.
 // Tam tablo History sayfasında kalır.
-function RecentRunsList({ runs, onSelect, onPromote, limit = 6 }: { runs: Run[]; onSelect: (r: Run, tab?: DetailTab) => void; onPromote?: (r: Run) => void; limit?: number }) {
+function RecentRunsList({ runs, onSelect, onPromote, onRunAgain, accepting = true, limit = 6 }: { runs: Run[]; onSelect: (r: Run, tab?: DetailTab) => void; onPromote?: (r: Run) => void; onRunAgain?: (r: Run) => void; accepting?: boolean; limit?: number }) {
   const shown = runs.slice(0, limit)
   if (!shown.length) return <p className="m-0 border-t border-line px-[15px] py-3 text-[12px] text-muted">No commands yet.</p>
-  return <ul className="m-0 list-none border-t border-line p-0">{shown.map(run => <li key={run.id} className="grid min-h-10 grid-cols-[88px_8px_minmax(0,1fr)_64px_96px_28px] items-center gap-3 border-b border-line pr-[9px] pl-[15px] last:border-b-0 hover:bg-hover max-[620px]:grid-cols-[8px_minmax(0,1fr)_28px] max-[620px]:[&>.optional]:hidden" data-testid={`recent-run-${run.id}`}>
+  return <ul className="m-0 list-none border-t border-line p-0">{shown.map(run => <li key={run.id} className="grid min-h-10 grid-cols-[88px_8px_minmax(0,1fr)_64px_96px_28px_28px] items-center gap-3 border-b border-line pr-[9px] pl-[15px] last:border-b-0 hover:bg-hover max-[620px]:grid-cols-[8px_minmax(0,1fr)_28px_28px] max-[620px]:[&>.optional]:hidden" data-testid={`recent-run-${run.id}`}>
     <span className="optional font-mono text-[12px] text-muted">{time(run.started_at)}</span>
     <i className={cn('block size-2 rounded-full', runDot(run.status))} title={run.status} />
     <button type="button" className="command-link min-w-0 cursor-pointer border-0 bg-transparent p-0 text-left text-inherit" data-testid={`history-command-${run.id}`} title={run.command} onClick={() => onSelect(run, 'Logs')}><strong className="block truncate font-mono text-[12px] font-normal text-strong">{run.command}</strong></button>
     <span className="optional text-right font-mono text-[12px] text-muted">{duration(run.started_at, run.ended_at)}</span>
     <span className={cn('optional max-w-full justify-self-start truncate rounded border border-line bg-chip px-[5px] py-[2px] text-[11px] whitespace-nowrap', sourceTone(run.source))}>{run.source ?? 'User'}</span>
+    {onRunAgain && !running(run.status) ? <button type="button" className={cn(iconButtonGhost, '!size-7')} data-testid={`recent-rerun-${run.id}`} aria-label={`Run ${run.command} again`} title="Run again" onClick={() => onRunAgain(run)} disabled={!accepting}><Play /></button> : <span />}
     {run.command_definition_id ? <span className="flex justify-center text-green [&_svg]:size-3.5" title="Saved as a launcher"><Check /></span> : <button type="button" className={cn(iconButtonGhost, '!size-7')} data-testid={`history-promote-${run.id}`} aria-label={`Save ${run.command} as a launcher`} title="Save launcher" onClick={() => onPromote?.(run)}><BookmarkPlus /></button>}
   </li>)}</ul>
 }
@@ -583,7 +584,7 @@ function QuickLaunchPanel({ data, busy, accepting, commandAction, recreateComman
   </Panel>
 }
 
-function Dashboard({ data, select, runAction, busy, navigate, promote, accepting, commandAction, recreateCommand, stackAction, openCommand, openStack, workspaceName }: { data: Snapshot; select: (r: Run, tab?: DetailTab) => void; runAction: (r: Run, a: 'stop' | 'restart') => void; busy: string; navigate: (p: Page) => void; promote: (r: Run) => void; accepting: boolean; commandAction: (command: SavedCommand, action: 'start' | 'stop' | 'restart') => void; recreateCommand: (command: SavedCommand) => void; stackAction: (stack: Stack, action: 'start' | 'stop' | 'restart') => void; openCommand: (command: SavedCommand) => void; openStack: (stack: Stack) => void; workspaceName?: string }) {
+function Dashboard({ data, select, runAction, runAgain, busy, navigate, promote, accepting, commandAction, recreateCommand, stackAction, openCommand, openStack, workspaceName }: { data: Snapshot; select: (r: Run, tab?: DetailTab) => void; runAction: (r: Run, a: 'stop' | 'restart') => void; runAgain: (r: Run) => void; busy: string; navigate: (p: Page) => void; promote: (r: Run) => void; accepting: boolean; commandAction: (command: SavedCommand, action: 'start' | 'stop' | 'restart') => void; recreateCommand: (command: SavedCommand) => void; stackAction: (stack: Stack, action: 'start' | 'stop' | 'restart') => void; openCommand: (command: SavedCommand) => void; openStack: (stack: Stack) => void; workspaceName?: string }) {
   const activeRuns = data.runs.filter(r => running(r.status))
   const failures = data.history.filter(run => run.status === 'failed')
   if (workspaceName) {
@@ -607,10 +608,10 @@ function Dashboard({ data, select, runAction, busy, navigate, promote, accepting
       </Panel>}
       <QuickLaunchPanel data={data} busy={busy} accepting={accepting} commandAction={commandAction} recreateCommand={recreateCommand} stackAction={stackAction} openCommand={openCommand} openStack={openStack} manage={() => navigate('services')} />
       {!!failures.length && <Panel title="Recent failures" action={<button className={textButton} onClick={() => navigate('history')}>View all <ChevronRight /></button>}>
-        <RecentRunsList runs={failures} onSelect={select} onPromote={promote} limit={5} />
+        <RecentRunsList runs={failures} onSelect={select} onPromote={promote} onRunAgain={runAgain} accepting={accepting} limit={5} />
       </Panel>}
       <Panel title="Recent Runs" action={<button className={textButton} onClick={() => navigate('history')}>View all <ChevronRight /></button>}>
-        <RecentRunsList runs={data.history} onSelect={select} onPromote={promote} />
+        <RecentRunsList runs={data.history} onSelect={select} onPromote={promote} onRunAgain={runAgain} accepting={accepting} />
       </Panel>
     </>
   }
@@ -620,7 +621,7 @@ function Dashboard({ data, select, runAction, busy, navigate, promote, accepting
       <div>{activeRuns.slice(0, 3).map(run => <RunCard key={run.id} run={run} select={tab => select(run, tab)} act={a => runAction(run, a)} busy={busy === run.id} accepting={accepting} />)}</div>
     </Panel>}
     <div className="block">
-      <Panel title="Command History" action={<button className={textButton} onClick={() => navigate('history')}>View all <ChevronRight /></button>}><RecentRunsList runs={data.history} onSelect={select} onPromote={promote} /></Panel>
+      <Panel title="Command History" action={<button className={textButton} onClick={() => navigate('history')}>View all <ChevronRight /></button>}><RecentRunsList runs={data.history} onSelect={select} onPromote={promote} onRunAgain={runAgain} accepting={accepting} /></Panel>
       {!!data.ports.length && <Panel title="Port Overview" action={<button className={textButton} onClick={() => navigate('ports')}>View all <ChevronRight /></button>}><PortsTable ports={data.ports} /></Panel>}
     </div>
   </>
@@ -1874,7 +1875,7 @@ export default function App() {
       {error && <div className="mx-[26px] mb-[15px] flex items-center justify-between gap-2.5 rounded-md border border-red-border bg-red-soft px-3 py-[9px] text-[11px] text-red-text max-[620px]:mx-3.5 max-[620px]:mb-3" role="alert"><span>{error}</span><button className="border-0 bg-transparent text-inherit underline" onClick={reload}>Try again</button></div>}
       <div className="@container px-[26px] pb-[30px] max-[620px]:px-3.5 max-[620px]:pb-5">
 		{!loaded && !error ? <PageLoading /> : <>
-		{page === 'dashboard' && <Dashboard data={view} select={select} runAction={runAction} busy={busy} navigate={setPage} promote={setPromoteRun} accepting={accepting} commandAction={commandAction} recreateCommand={recreateCommand} stackAction={stackAction} openCommand={command => openCommand(command.id)} openStack={stack => setSelectedStackID(stack.id)} workspaceName={workspace?.name} />}
+		{page === 'dashboard' && <Dashboard data={view} select={select} runAction={runAction} runAgain={runAgain} busy={busy} navigate={setPage} promote={setPromoteRun} accepting={accepting} commandAction={commandAction} recreateCommand={recreateCommand} stackAction={stackAction} openCommand={command => openCommand(command.id)} openStack={stack => setSelectedStackID(stack.id)} workspaceName={workspace?.name} />}
         {page === 'runs' && <Panel title={`${filter(view.runs).filter(r => running(r.status)).length} active runs`}><div>{filter(view.runs).filter(r => running(r.status)).map(r => <RunCard key={r.id} run={r} select={tab => select(r, tab)} act={a => runAction(r, a)} busy={busy === r.id} accepting={accepting} />)}</div></Panel>}
         {page === 'ports' && <Panel title={`${view.ports.length} listening ports`}><PortsTable ports={view.ports} full /></Panel>}
         {page === 'logs' && api && <LogsPage data={view} api={api} workspaceLocked={!!workspaceID} />}
