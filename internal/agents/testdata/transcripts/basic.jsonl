@@ -1,0 +1,16 @@
+{"type":"queue-operation","operation":"enqueue","timestamp":"2026-12-09T10:00:00.000Z","sessionId":"s1","content":"merhaba"}
+{"type":"file-history-snapshot","messageId":"m0","snapshot":{},"isSnapshotUpdate":false}
+{"parentUuid":null,"isSidechain":false,"type":"attachment","attachment":{"type":"deferred_tools_delta"},"uuid":"a0","timestamp":"2026-12-09T10:00:01.000Z","sessionId":"s1"}
+{"parentUuid":"a0","isSidechain":false,"type":"user","message":{"role":"user","content":"Testleri çalıştır ve sonucu söyle"},"uuid":"u1","timestamp":"2026-12-09T10:00:02.000Z","sessionId":"s1"}
+{"parentUuid":"u1","isSidechain":false,"type":"assistant","message":{"role":"assistant","content":[{"type":"thinking","thinking":"gizli düşünce","signature":"x"}]},"uuid":"a1","timestamp":"2026-12-09T10:00:03.000Z","sessionId":"s1"}
+{"parentUuid":"a1","isSidechain":false,"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Testleri başlatıyorum."}]},"uuid":"a2","timestamp":"2026-12-09T10:00:04.000Z","sessionId":"s1"}
+{"parentUuid":"a2","isSidechain":false,"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"go test ./... API_TOKEN=supersecretvalue123","description":"Testleri çalıştır"}}]},"uuid":"a3","timestamp":"2026-12-09T10:00:05.000Z","sessionId":"s1"}
+{"type":"mystery-line-type","payload":{"x":1}}
+this line is not json at all
+{"parentUuid":"a3","isSidechain":false,"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_1","type":"tool_result","content":"ok  \texample/a\t0.2s\nok  \texample/b\t0.3s","is_error":false}]},"uuid":"u2","timestamp":"2026-12-09T10:00:07.000Z","toolUseResult":{"stdout":"ok","stderr":""},"sourceToolAssistantUUID":"a3"}
+{"parentUuid":"u2","isSidechain":false,"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_2","name":"Read","input":{"file_path":"/work/a.go"}},{"type":"text","text":"İki dosya okuyorum."}]},"uuid":"a4","timestamp":"2026-12-09T10:00:08.000Z","sessionId":"s1"}
+{"parentUuid":"a4","isSidechain":false,"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_2","type":"tool_result","content":[{"type":"text","text":"package a"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAAA"}}],"is_error":true}]},"uuid":"u3","timestamp":"2026-12-09T10:00:09.000Z"}
+{"parentUuid":"u3","isSidechain":false,"type":"user","message":{"role":"user","content":[{"type":"text","text":"Görseli de bak"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAAA"}}]},"uuid":"u4","timestamp":"2026-12-09T10:00:10.000Z"}
+{"parentUuid":"u4","isSidechain":false,"type":"user","isMeta":true,"message":{"role":"user","content":"<system-reminder>meta</system-reminder>"},"uuid":"u5","timestamp":"2026-12-09T10:00:11.000Z"}
+{"parentUuid":"u4","isSidechain":false,"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Bitti."}]},"uuid":"a5","timestamp":"2026-12-09T10:00:12.000Z","sessionId":"s1"}
+{"type":"last-prompt","lastPrompt":"Görseli de bak","leafUuid":"a5","sessionId":"s1"}

@@ -1,0 +1,8 @@
+{"parentUuid":null,"isSidechain":false,"type":"user","message":{"role":"user","content":"Alt ajana araştırt"},"uuid":"u1","timestamp":"2026-12-09T11:00:00.000Z"}
+{"parentUuid":"u1","isSidechain":false,"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_task","name":"Task","input":{"description":"Araştır","prompt":"şunu bul","subagent_type":"Explore"}}]},"uuid":"a1","timestamp":"2026-12-09T11:00:01.000Z"}
+{"parentUuid":"a1","isSidechain":true,"type":"user","message":{"role":"user","content":"şunu bul"},"uuid":"s1","timestamp":"2026-12-09T11:00:02.000Z"}
+{"parentUuid":"s1","isSidechain":true,"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_side","name":"Grep","input":{"pattern":"abc"}}]},"uuid":"s2","timestamp":"2026-12-09T11:00:03.000Z"}
+{"parentUuid":"s2","isSidechain":true,"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_side","type":"tool_result","content":"3 eşleşme"}]},"uuid":"s3","timestamp":"2026-12-09T11:00:04.000Z"}
+{"parentUuid":"s3","isSidechain":true,"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Buldum: abc üç yerde."}]},"uuid":"s4","timestamp":"2026-12-09T11:00:05.000Z"}
+{"parentUuid":"a1","isSidechain":false,"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_task","type":"tool_result","content":"abc üç yerde."}]},"uuid":"u2","timestamp":"2026-12-09T11:00:06.000Z"}
+{"parentUuid":"u2","isSidechain":false,"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Alt ajan abc'yi buldu."}]},"uuid":"a2","timestamp":"2026-12-09T11:00:07.000Z"}

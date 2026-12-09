@@ -1,0 +1,6 @@
+{"parentUuid":null,"isSidechain":false,"type":"user","message":{"role":"user","content":"Uzun bir iş"},"uuid":"u1","timestamp":"2026-12-09T12:00:00.000Z"}
+{"parentUuid":"u1","isSidechain":false,"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Başladım."}]},"uuid":"a1","timestamp":"2026-12-09T12:00:01.000Z"}
+{"parentUuid":null,"isSidechain":false,"type":"system","subtype":"compact_boundary","content":"Conversation compacted","uuid":"c1","timestamp":"2026-12-09T12:30:00.000Z","compactMetadata":{"trigger":"auto","preTokens":170000}}
+{"parentUuid":"c1","isSidechain":false,"type":"user","isCompactSummary":true,"message":{"role":"user","content":"Bu konuşmanın özeti: çok uzun bir özet metni burada yer alır"},"uuid":"u2","timestamp":"2026-12-09T12:30:01.000Z"}
+{"parentUuid":"u2","isSidechain":false,"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Devam ediyorum."}]},"uuid":"a2","timestamp":"2026-12-09T12:30:02.000Z"}
+{"parentUuid":null,"isSidechain":false,"type":"system","subtype":"turn_duration","uuid":"c2","timestamp":"2026-12-09T12:30:03.000Z"}
