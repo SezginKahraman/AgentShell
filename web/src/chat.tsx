@@ -17,12 +17,15 @@ export const resumeCommand = (agent: Pick<AgentSession, 'id'>) => `claude --resu
 // formatCost şimdiye dek maliyeti dolar olarak yazar; küçük tutarlar dört hane gösterilir.
 export const formatCost = (usd: number) => `$${usd < 1 ? usd.toFixed(4) : usd.toFixed(2)}`
 
-// activeElsewhere konuşmanın AgentShell dışında (ör. VS Code) sürdüğünü söyler (tek yazıcı kuralı). Yazma alanı yalnız AgentShell konuşmayı çalıştırıyorsa
-// (bizim süreç açık) ya da konuşma bittiyse / uykuya daldıysa açıktır; VS Code'da bekleyen (sırada sende) bir konuşma da "başka yerde açık" sayılır.
+// activeElsewhere konuşmanın AgentShell dışında (ör. VS Code) sürdüğünü söyler (tek yazıcı kuralı). Yazma alanı AgentShell konuşmayı çalıştırıyorsa (bizim süreç açık)
+// ya da konuşma bittiyse / uykuya daldıysa açıktır. Panelden başlatılmış (web_run) konuşmada, süreci AgentShell'in kapattığı (boşta) hâl de yazılabilirdir: yalnız
+// çalışıyor ya da onay bekliyor görünen konuşma başka yerde sayılır. Panelden başlatılmamış konuşmada VS Code'da bekleyen (sırada sende) hâl de "başka yerde açık"tır.
 // stateKnown false iken (sunucudan henüz durum gelmedi) uyarı gösterilmez.
-export function activeElsewhere(agent: Pick<AgentSession, 'effective_state'>, state: ChatState | null, stateKnown = true): boolean {
+export function activeElsewhere(agent: Pick<AgentSession, 'effective_state' | 'web_run'>, state: ChatState | null, stateKnown = true): boolean {
   if (!stateKnown || state?.running) return false
-  return agent.effective_state !== 'ended' && agent.effective_state !== 'dormant'
+  if (agent.effective_state === 'ended' || agent.effective_state === 'dormant') return false
+  if (agent.web_run) return agent.effective_state === 'working' || agent.effective_state === 'needs_approval'
+  return true
 }
 
 // LiveItem sayfa açıkken akıştan gelen satırdır; konuşma dosyasına yazılana dek geçici olarak gösterilir.

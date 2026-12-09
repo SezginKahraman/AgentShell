@@ -56,6 +56,16 @@ describe('helpers', () => {
     expect(activeElsewhere({ effective_state: 'working' }, null, false)).toBe(false)
   })
 
+  it('lets a web_run conversation be written to after AgentShell closed its idle process, unless it works or waits elsewhere', () => {
+    const idle: ChatState = { running: false, turn: false, pending_approvals: [], cost_usd: 0 }
+    expect(activeElsewhere({ effective_state: 'your_turn', web_run: true }, idle)).toBe(false)
+    expect(activeElsewhere({ effective_state: 'ended', web_run: true }, idle)).toBe(false)
+    expect(activeElsewhere({ effective_state: 'dormant', web_run: true }, idle)).toBe(false)
+    expect(activeElsewhere({ effective_state: 'working', web_run: true }, idle)).toBe(true)
+    expect(activeElsewhere({ effective_state: 'needs_approval', web_run: true }, idle)).toBe(true)
+    expect(activeElsewhere({ effective_state: 'your_turn', web_run: false }, idle)).toBe(true)
+  })
+
   it('folds sidechain rows and attaches streamed tool results to their call', () => {
     let model = emptyLive()
     for (const event of [
@@ -200,9 +210,9 @@ describe('ChatPage', () => {
     expect(screen.getByTestId('chat-input')).toBeEnabled()
   })
 
-  it('also closes the composer for an idle VS Code conversation, but not for an ended one or before the state arrives', async () => {
+  it('also closes the composer for an idle non-web (VS Code) conversation, but not for an ended one or before the state arrives', async () => {
     const idle = fakeApi()
-    render(<ChatPage api={idle.api} agent={agent({ effective_state: 'your_turn' })} onBack={() => undefined} now={now} />)
+    render(<ChatPage api={idle.api} agent={agent({ effective_state: 'your_turn', web_run: false })} onBack={() => undefined} now={now} />)
     expect(screen.getByTestId('chat-input')).toBeEnabled()
     await idle.state({ running: false })
     expect(await screen.findByTestId('chat-elsewhere')).toBeInTheDocument()
