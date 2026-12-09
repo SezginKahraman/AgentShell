@@ -126,6 +126,7 @@ type Run struct {
 	CheckOwnerID        string             `json:"check_owner_id,omitempty"`
 	Containers          []ContainerState   `json:"containers,omitempty"`
 	DockerNote          string             `json:"docker_note,omitempty"`
+	AgentSessionID      string             `json:"agent_session_id,omitempty"`
 }
 
 func (r Run) Active() bool {

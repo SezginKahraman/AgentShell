@@ -120,12 +120,32 @@ CREATE TABLE IF NOT EXISTS http_request_history (
  status INTEGER NOT NULL DEFAULT 0, duration_ms INTEGER NOT NULL DEFAULT 0, headers TEXT NOT NULL DEFAULT '{}',
  body TEXT NOT NULL DEFAULT '', truncated INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS agent_sessions (
+ id TEXT PRIMARY KEY, client TEXT NOT NULL DEFAULT '', title TEXT NOT NULL DEFAULT '', title_source TEXT NOT NULL DEFAULT '',
+ cwd TEXT NOT NULL DEFAULT '', repo_root TEXT NOT NULL DEFAULT '', branch TEXT NOT NULL DEFAULT '', worktree INTEGER NOT NULL DEFAULT 0,
+ model TEXT NOT NULL DEFAULT '', state TEXT NOT NULL DEFAULT '', state_since TEXT NOT NULL DEFAULT '', started_at TEXT NOT NULL DEFAULT '',
+ last_event_at TEXT NOT NULL DEFAULT '', ended_at TEXT, end_reason TEXT NOT NULL DEFAULT '', transcript_path TEXT NOT NULL DEFAULT '',
+ work_item TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS agent_session_repos (
+ session_id TEXT NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE, repo_root TEXT NOT NULL, branch TEXT NOT NULL DEFAULT '',
+ worktree INTEGER NOT NULL DEFAULT 0, last_seen_at TEXT NOT NULL DEFAULT '', PRIMARY KEY(session_id, repo_root)
+);
+CREATE TABLE IF NOT EXISTS agent_subagents (
+ session_id TEXT NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE, agent_id TEXT NOT NULL, agent_type TEXT NOT NULL DEFAULT '',
+ started_at TEXT NOT NULL DEFAULT '', stopped_at TEXT, tool_count INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(session_id, agent_id)
+);
+CREATE TABLE IF NOT EXISTS agent_events (
+ id TEXT PRIMARY KEY, session_id TEXT NOT NULL, agent_id TEXT NOT NULL DEFAULT '', at TEXT NOT NULL, hook_event TEXT NOT NULL DEFAULT '',
+ tool_name TEXT NOT NULL DEFAULT '', mcp_server TEXT NOT NULL DEFAULT '', ok INTEGER NOT NULL DEFAULT 1, duration_ms INTEGER NOT NULL DEFAULT 0,
+ kind TEXT NOT NULL DEFAULT 'activity', summary TEXT NOT NULL DEFAULT '', refs TEXT NOT NULL DEFAULT '{}', work_item TEXT NOT NULL DEFAULT ''
+);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);`)
 	if err != nil {
 		return err
 	}
 	columns := map[string][]string{
-		"runs":                {"project_id TEXT NOT NULL DEFAULT ''", "lifecycle_action TEXT NOT NULL DEFAULT ''", "port_verifications TEXT NOT NULL DEFAULT '[]'", "check_definition_id TEXT NOT NULL DEFAULT ''", "check_owner_type TEXT NOT NULL DEFAULT ''", "check_owner_id TEXT NOT NULL DEFAULT ''", "containers TEXT NOT NULL DEFAULT '[]'", "docker_note TEXT NOT NULL DEFAULT ''"},
+		"runs":                {"project_id TEXT NOT NULL DEFAULT ''", "lifecycle_action TEXT NOT NULL DEFAULT ''", "port_verifications TEXT NOT NULL DEFAULT '[]'", "check_definition_id TEXT NOT NULL DEFAULT ''", "check_owner_type TEXT NOT NULL DEFAULT ''", "check_owner_id TEXT NOT NULL DEFAULT ''", "containers TEXT NOT NULL DEFAULT '[]'", "docker_note TEXT NOT NULL DEFAULT ''", "agent_session_id TEXT NOT NULL DEFAULT ''"},
 		"projects":            {"kind TEXT NOT NULL DEFAULT 'product'", "archive_at TEXT NOT NULL DEFAULT ''"},
 		"commands":            {"collection_id TEXT NOT NULL DEFAULT ''", "description TEXT NOT NULL DEFAULT ''", "created_by TEXT NOT NULL DEFAULT ''", "created_from_run_id TEXT NOT NULL DEFAULT ''", "discovery_source TEXT NOT NULL DEFAULT ''", "fingerprint TEXT NOT NULL DEFAULT ''", "stable_key TEXT NOT NULL DEFAULT ''", "lifecycle_mode TEXT NOT NULL DEFAULT 'managed'", "stop_command TEXT NOT NULL DEFAULT ''", "restart_command TEXT NOT NULL DEFAULT ''", "parameters TEXT NOT NULL DEFAULT '[]'", "visible_in TEXT NOT NULL DEFAULT '[]'", "driver TEXT NOT NULL DEFAULT ''", "docker TEXT NOT NULL DEFAULT ''"},
 		"stacks":              {"project_id TEXT NOT NULL DEFAULT ''", "collection_id TEXT NOT NULL DEFAULT ''", "stable_key TEXT NOT NULL DEFAULT ''", "depends_on_stacks TEXT NOT NULL DEFAULT '[]'", "environment TEXT NOT NULL DEFAULT 'local'", "env TEXT NOT NULL DEFAULT '{}'", "visible_in TEXT NOT NULL DEFAULT '[]'"},
@@ -154,6 +174,9 @@ CREATE INDEX IF NOT EXISTS runs_check_idx ON runs(check_definition_id,created_at
 CREATE INDEX IF NOT EXISTS http_collections_sort_idx ON http_collections(sort_order,name);
 CREATE INDEX IF NOT EXISTS http_requests_collection_idx ON http_requests(collection_id,sort_order,name);
 CREATE INDEX IF NOT EXISTS http_request_history_request_idx ON http_request_history(request_id,created_at);
+CREATE INDEX IF NOT EXISTS agent_events_session_idx ON agent_events(session_id,at);
+CREATE INDEX IF NOT EXISTS agent_events_work_item_idx ON agent_events(work_item,at);
+CREATE INDEX IF NOT EXISTS agent_sessions_last_event_idx ON agent_sessions(last_event_at);
 INSERT OR IGNORE INTO environment_library(id, names, keys, value_json) VALUES('workspace', '["local","prod","stage","test"]', '[]', '{}');`)
 	if err != nil {
 		return err
@@ -258,7 +281,7 @@ func parseTimePtr(v sql.NullString) *time.Time {
 }
 
 func (s *Store) SaveRun(ctx context.Context, r *domain.Run) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO runs (`+runCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO runs (`+runCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(id) DO UPDATE SET label=excluded.label,command=excluded.command,cwd=excluded.cwd,shell=excluded.shell,
 kind=excluded.kind,source=excluded.source,status=excluded.status,readiness=excluded.readiness,root_pid=excluded.root_pid,
 pgid=excluded.pgid,process_start_token=excluded.process_start_token,exit_code=excluded.exit_code,stop_reason=excluded.stop_reason,
@@ -267,12 +290,13 @@ listeners=excluded.listeners,cpu_percent=excluded.cpu_percent,memory_bytes=exclu
 stderr_path=excluded.stderr_path,combined_path=excluded.combined_path,env=excluded.env,command_definition_id=excluded.command_definition_id,
 stack_run_id=excluded.stack_run_id,restart_of_run_id=excluded.restart_of_run_id,project_id=excluded.project_id,lifecycle_action=excluded.lifecycle_action,
 port_verifications=excluded.port_verifications,check_definition_id=excluded.check_definition_id,check_owner_type=excluded.check_owner_type,
-check_owner_id=excluded.check_owner_id,containers=excluded.containers,docker_note=excluded.docker_note`,
+check_owner_id=excluded.check_owner_id,containers=excluded.containers,docker_note=excluded.docker_note,
+agent_session_id=CASE WHEN excluded.agent_session_id<>'' THEN excluded.agent_session_id ELSE runs.agent_session_id END`,
 		r.ID, r.Label, r.Command, r.Cwd, r.Shell, r.Kind, r.Source, r.Status, r.Readiness, r.RootPID, r.ProcessGroupID,
 		r.ProcessStartToken, nullableInt(r.ExitCode), r.StopReason, ts(r.CreatedAt), tsp(r.StartedAt), tsp(r.EndedAt), js(r.ExpectedPorts),
 		js(r.Processes), js(r.Listeners), r.CPUPercent, r.MemoryBytes, r.StdoutPath, r.StderrPath, r.CombinedPath, js(r.Env),
 		r.CommandDefinitionID, r.StackRunID, r.RestartOfRunID, r.ProjectID, r.LifecycleAction, js(r.PortVerifications),
-		r.CheckDefinitionID, r.CheckOwnerType, r.CheckOwnerID, js(r.Containers), r.DockerNote)
+		r.CheckDefinitionID, r.CheckOwnerType, r.CheckOwnerID, js(r.Containers), r.DockerNote, r.AgentSessionID)
 	return err
 }
 
@@ -286,7 +310,7 @@ func nullableInt(v *int) any {
 const runCols = `id,label,command,cwd,shell,kind,source,status,readiness,root_pid,pgid,process_start_token,
 exit_code,stop_reason,created_at,started_at,ended_at,expected_ports,processes,listeners,cpu_percent,memory_bytes,
 stdout_path,stderr_path,combined_path,env,command_definition_id,stack_run_id,restart_of_run_id,project_id,lifecycle_action,port_verifications,
-check_definition_id,check_owner_type,check_owner_id,containers,docker_note`
+check_definition_id,check_owner_type,check_owner_id,containers,docker_note,agent_session_id`
 
 type scanner interface{ Scan(...any) error }
 
@@ -298,7 +322,7 @@ func scanRun(row scanner) (*domain.Run, error) {
 	err := row.Scan(&r.ID, &r.Label, &r.Command, &r.Cwd, &r.Shell, &r.Kind, &r.Source, &status, &ready, &r.RootPID,
 		&r.ProcessGroupID, &r.ProcessStartToken, &exit, &r.StopReason, &created, &started, &ended, &ports, &procs, &listeners,
 		&r.CPUPercent, &r.MemoryBytes, &r.StdoutPath, &r.StderrPath, &r.CombinedPath, &env, &r.CommandDefinitionID, &r.StackRunID, &r.RestartOfRunID, &r.ProjectID, &r.LifecycleAction, &portVerifications,
-		&r.CheckDefinitionID, &r.CheckOwnerType, &r.CheckOwnerID, &containers, &r.DockerNote)
+		&r.CheckDefinitionID, &r.CheckOwnerType, &r.CheckOwnerID, &containers, &r.DockerNote, &r.AgentSessionID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
