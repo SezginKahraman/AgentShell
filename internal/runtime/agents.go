@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -45,6 +46,13 @@ var agentStartingTools = map[string]bool{
 	"restart_stack": true, "run_check": true, "run_checks": true,
 }
 
+// agentTitleWatchEvery konuşma dosyalarının yeniden adlandırma için yoklanma aralığıdır: yeniden adlandırma hiçbir hook
+// tetiklemez, bu yüzden yeni olay gelmese de başlık izlenir.
+const agentTitleWatchEvery = 15 * time.Second
+
+// agentWatchWindow izleyicinin yoklayacağı oturumların son olay yaşıdır.
+const agentWatchWindow = 24 * time.Hour
+
 var agentRunIDPattern = regexp.MustCompile(`run_[0-9a-f]{20}`)
 
 // AgentStats hook alımının sayaçlarıdır (Ayarlar paneli okur).
@@ -57,6 +65,12 @@ type AgentStats struct {
 	Tracked int `json:"tracked"`
 	// LastEventAt ilk olaya kadar nil'dir ve JSON'da hiç yazılmaz.
 	LastEventAt *time.Time `json:"last_event_at,omitempty"`
+}
+
+// fileSig konuşma dosyasının son okunduğundaki değişim zamanı ve boyutudur.
+type fileSig struct {
+	mod  time.Time
+	size int64
 }
 
 type agentItem struct {
@@ -89,6 +103,8 @@ type agentIngest struct {
 	seq      atomic.Uint64
 
 	// Aşağıdakiler yalnız işçi goroutine'inden okunur ve yazılır.
+	readFacts     func(path string) (title, source, model string)
+	fileSigs      map[string]fileSig
 	pending       []domain.AgentEvent
 	touched       map[string]bool
 	titleReadAt   map[string]time.Time
@@ -105,6 +121,10 @@ func newAgentIngest(m *Manager) *agentIngest {
 	a := &agentIngest{
 		m: m, queue: make(chan agentItem, agentQueueSize), git: agents.NewGitResolver(run, agentGitTTL),
 		done: make(chan struct{}), touched: map[string]bool{}, titleReadAt: map[string]time.Time{}, tracked: map[string]bool{},
+		fileSigs: map[string]fileSig{}, readFacts: m.cfg.agentReadFacts,
+	}
+	if a.readFacts == nil {
+		a.readFacts = agents.ReadTranscriptFacts
 	}
 	if ids, err := m.store.TrackedAgentSessionIDs(context.Background()); err == nil {
 		for _, id := range ids {
@@ -252,8 +272,16 @@ func (a *agentIngest) run() {
 	}
 	ticker := time.NewTicker(agentFlushEvery)
 	defer ticker.Stop()
+	watchEvery := a.m.cfg.agentTitleWatch
+	if watchEvery <= 0 {
+		watchEvery = agentTitleWatchEvery
+	}
+	watch := time.NewTicker(watchEvery)
+	defer watch.Stop()
 	for {
 		select {
+		case <-watch.C:
+			a.watchTitles()
 		case item := <-a.queue:
 			a.process(item)
 			if len(a.pending) >= agentFlushBatch {
@@ -390,7 +418,7 @@ func (a *agentIngest) process(it agentItem) {
 	if h.SessionTitle != "" {
 		session.Title, session.TitleSource = capTitle(h.SessionTitle), "custom"
 	}
-	a.refreshFacts(&session, isNew, at)
+	a.refreshFacts(&session, isNew, at, h.SessionTitle != "")
 
 	next := agents.NextState(session.State, h)
 	if next == "" {
@@ -456,10 +484,28 @@ func capTitle(title string) string {
 	return title
 }
 
+// applyFacts konuşma dosyasından okunan başlığı ve modeli oturuma uygular ve bir şey değiştiyse true döner. Elle verilmiş
+// (custom) başlık dosyadaki yeni bir custom başlıkla değişir ama ai-title onu ezmez. titleLocked doluysa (hook'un
+// session_title'ı bu olayda geçerlidir) başlığa dokunulmaz.
+func applyFacts(s *domain.AgentSession, title, source, model string, titleLocked bool) bool {
+	changed := false
+	if title != "" && !titleLocked && (s.TitleSource != "custom" || source == "custom") {
+		if capped := capTitle(title); capped != s.Title || source != s.TitleSource {
+			s.Title, s.TitleSource = capped, source
+			changed = true
+		}
+	}
+	if model != "" && model != s.Model {
+		s.Model = model
+		changed = true
+	}
+	return changed
+}
+
 // refreshFacts yeni oturumda ve son okumadan sonra belli aralıkla konuşma dosyasından başlığı ve modeli okur.
-// Başlık elle verilmişse (custom) değişmez. Başlık ya da model henüz bulunamadıysa kısa aralıkla (agentTitleRetry)
-// yeniden denenir (SessionStart model taşımaz, ai-title ilk istemden sonra yazılır); ikisi de varsa 10 dakikada bir tazelenir.
-func (a *agentIngest) refreshFacts(s *domain.AgentSession, isNew bool, at time.Time) {
+// Başlık ya da model henüz bulunamadıysa kısa aralıkla (agentTitleRetry) yeniden denenir (SessionStart model taşımaz,
+// ai-title ilk istemden sonra yazılır); ikisi de varsa 10 dakikada bir tazelenir.
+func (a *agentIngest) refreshFacts(s *domain.AgentSession, isNew bool, at time.Time, titleLocked bool) {
 	if s.TranscriptPath == "" {
 		return
 	}
@@ -472,13 +518,47 @@ func (a *agentIngest) refreshFacts(s *domain.AgentSession, isNew bool, at time.T
 		return
 	}
 	a.titleReadAt[s.ID] = at
-	title, source, model := agents.ReadTranscriptFacts(s.TranscriptPath)
-	if title != "" && s.TitleSource != "custom" {
-		s.Title, s.TitleSource = capTitle(title), source
+	title, source, model := a.readFacts(s.TranscriptPath)
+	applyFacts(s, title, source, model, titleLocked)
+}
+
+// watchTitles takipteki, bitmemiş ve son 24 saatte olay almış oturumların konuşma dosyalarını yoklar. Değişim zamanı ya da
+// boyutu son okumadan beri değiştiyse başlığı ve modeli yeniden okur; fark varsa kaydeder ve panele bildirir.
+// Yeniden adlandırma hook tetiklemediği için bunu yalnızca bu yoklama yakalar. Takipsiz oturumlar listeye hiç girmez:
+// dosyalarına bakılmaz, okunmaz.
+func (a *agentIngest) watchTitles() {
+	ctx := context.Background()
+	listed, err := a.m.store.AgentSessions(ctx, store.AgentSessionFilter{Limit: 500})
+	if err != nil {
+		return
 	}
-	if model != "" {
-		s.Model = model
+	cutoff := time.Now().Add(-agentWatchWindow)
+	seen := make(map[string]fileSig, len(listed))
+	for _, candidate := range listed {
+		if candidate.TranscriptPath == "" || candidate.LastEventAt.Before(cutoff) || !a.isTracked(candidate.ID) {
+			continue
+		}
+		info, statErr := os.Stat(candidate.TranscriptPath)
+		if statErr != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		sig := fileSig{mod: info.ModTime(), size: info.Size()}
+		seen[candidate.ID] = sig
+		if previous, ok := a.fileSigs[candidate.ID]; ok && previous == sig {
+			continue
+		}
+		title, source, model := a.readFacts(candidate.TranscriptPath)
+		session, loadErr := a.m.store.AgentSession(ctx, candidate.ID)
+		if loadErr != nil {
+			continue
+		}
+		if applyFacts(&session, title, source, model, false) {
+			if a.m.store.UpsertAgentSession(ctx, &session) == nil {
+				a.touched[session.ID] = true
+			}
+		}
 	}
+	a.fileSigs = seen
 }
 
 // resolveRepos araç çağrısının dokunduğu dizinleri çözer. focus çağrının kendi dizinlerinden ilk repodur

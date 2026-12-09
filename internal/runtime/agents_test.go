@@ -9,7 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -820,5 +822,174 @@ func TestIngestReadsTheModelFromTheTranscript(t *testing.T) {
 	eventually(t, "model okundu", func() bool {
 		g, _ := s.AgentSession(context.Background(), "s1")
 		return g.Model == "claude-sonnet-5-5" && g.Title == "Başlık"
+	})
+}
+
+func appendLine(t *testing.T, path, line string) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err = f.WriteString(line + "\n"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func sessionTitle(s *store.Store, id string) (string, string) {
+	g, _ := s.AgentSession(context.Background(), id)
+	return g.Title, g.TitleSource
+}
+
+func TestTitleWatcherPicksUpARenameWithoutAnyEventAndPublishesIt(t *testing.T) {
+	m, s, bus := agentTestManager(t, Config{agentTitleWatch: 30 * time.Millisecond})
+	feed, cancel := bus.Subscribe()
+	defer cancel()
+	transcript := filepath.Join(t.TempDir(), "t.jsonl")
+	appendLine(t, transcript, `{"type":"custom-title","customTitle":"Birinci ad"}`)
+	h := toolHook("s1", "Read", map[string]any{"file_path": "/a/b"}, nil)
+	h.TranscriptPath = transcript
+	_, _ = m.IngestAgentEvent("claude", h)
+	eventually(t, "ilk başlık", func() bool { title, _ := sessionTitle(s, "s1"); return title == "Birinci ad" })
+	for len(feed) > 0 {
+		<-feed
+	}
+
+	// Kullanıcı Claude Code'da sohbeti yeniden adlandırır: hiçbir hook gelmez, yalnız konuşma dosyası değişir.
+	appendLine(t, transcript, `{"type":"custom-title","customTitle":"İkinci ad"}`)
+	eventually(t, "yeniden adlandırma izlendi", func() bool {
+		title, source := sessionTitle(s, "s1")
+		return title == "İkinci ad" && source == "custom"
+	})
+	published := false
+	deadline := time.Now().Add(2 * time.Second)
+	for !published && time.Now().Before(deadline) {
+		select {
+		case e := <-feed:
+			if ids, ok := e.Data.(map[string]any)["session_ids"].([]string); e.Type == "agent" && ok && len(ids) == 1 && ids[0] == "s1" {
+				published = true
+			}
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	if !published {
+		t.Fatal("başlık değişimi agent olayı yayımlamadı")
+	}
+
+	// Üçüncü ad da yakalanır; sonradan gelen ai-title elle verilen adı ezmez.
+	appendLine(t, transcript, `{"type":"custom-title","customTitle":"Üçüncü ad"}`)
+	eventually(t, "ikinci yeniden adlandırma", func() bool { title, _ := sessionTitle(s, "s1"); return title == "Üçüncü ad" })
+	appendLine(t, transcript, `{"type":"ai-title","aiTitle":"Yapay zeka başlığı"}`)
+	time.Sleep(300 * time.Millisecond)
+	if title, source := sessionTitle(s, "s1"); title != "Üçüncü ad" || source != "custom" {
+		t.Fatalf("ai-title elle verilen adı ezdi: %q %q", title, source)
+	}
+}
+
+func TestTitleWatcherAlsoFillsTheModelAndIgnoresUnchangedFiles(t *testing.T) {
+	var reads atomic.Int64
+	m, s, _ := agentTestManager(t, Config{agentTitleWatch: 20 * time.Millisecond, agentReadFacts: func(path string) (string, string, string) {
+		reads.Add(1)
+		return agents.ReadTranscriptFacts(path)
+	}})
+	transcript := filepath.Join(t.TempDir(), "t.jsonl")
+	appendLine(t, transcript, `{"type":"ai-title","aiTitle":"Başlık"}`)
+	h := toolHook("s1", "Read", map[string]any{"file_path": "/a/b"}, nil)
+	h.TranscriptPath = transcript
+	_, _ = m.IngestAgentEvent("claude", h)
+	eventually(t, "başlık", func() bool { title, _ := sessionTitle(s, "s1"); return title == "Başlık" })
+	appendLine(t, transcript, `{"type":"assistant","message":{"role":"assistant","model":"claude-sonnet-5-5","content":"x"}}`)
+	eventually(t, "model izlendi", func() bool { g, _ := s.AgentSession(context.Background(), "s1"); return g.Model == "claude-sonnet-5-5" })
+	// Dosya değişmedikçe yeniden okunmaz.
+	time.Sleep(150 * time.Millisecond)
+	settled := reads.Load()
+	time.Sleep(300 * time.Millisecond)
+	if reads.Load() != settled {
+		t.Fatalf("değişmeyen dosya yeniden okundu: %d -> %d", settled, reads.Load())
+	}
+}
+
+func TestTitleWatcherNeverReadsUntrackedEndedOrOldSessions(t *testing.T) {
+	var mu sync.Mutex
+	readPaths := map[string]int{}
+	m, s, _ := agentGateManager(t, Config{agentTitleWatch: 20 * time.Millisecond, agentReadFacts: func(path string) (string, string, string) {
+		mu.Lock()
+		readPaths[filepath.Base(path)]++
+		mu.Unlock()
+		return agents.ReadTranscriptFacts(path)
+	}})
+	ctx := context.Background()
+	dir := t.TempDir()
+	now := time.Now().UTC()
+	seed := func(id, state string, last time.Time) string {
+		path := filepath.Join(dir, id+".jsonl")
+		appendLine(t, path, `{"type":"custom-title","customTitle":"Ad `+id+`"}`)
+		sess := domain.AgentSession{ID: id, Client: "claude", State: state, StartedAt: last, LastEventAt: last, StateSince: last, TranscriptPath: path}
+		if state == domain.AgentEnded {
+			sess.EndedAt = &last
+		}
+		if err := s.UpsertAgentSession(ctx, &sess); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	seed("active", domain.AgentWorking, now)
+	seed("untracked", domain.AgentWorking, now)
+	seed("ended", domain.AgentEnded, now)
+	seed("old", domain.AgentWorking, now.Add(-25*time.Hour))
+	if err := s.SetAgentTracking(ctx, "untracked", false, now); err != nil {
+		t.Fatal(err)
+	}
+	// Takipsiz oturumun konuşma dosyası bir FIFO: açılsaydı izleyici takılırdı; yoklanmamalı.
+	fifo := filepath.Join(dir, "fifo.jsonl")
+	if err := syscall.Mkfifo(fifo, 0o600); err == nil {
+		fifoSession := domain.AgentSession{ID: "fifo-untracked", Client: "claude", State: domain.AgentWorking, StartedAt: now, LastEventAt: now, StateSince: now, TranscriptPath: fifo}
+		if err = s.UpsertAgentSession(ctx, &fifoSession); err != nil {
+			t.Fatal(err)
+		}
+		_ = s.SetAgentTracking(ctx, "fifo-untracked", false, now)
+	}
+	m.agent.markTracked("active")
+	eventually(t, "etkin oturumun başlığı okundu", func() bool { title, _ := sessionTitle(s, "active"); return title == "Ad active" })
+	time.Sleep(300 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	for _, name := range []string{"untracked.jsonl", "ended.jsonl", "old.jsonl", "fifo.jsonl"} {
+		if readPaths[name] != 0 {
+			t.Errorf("%s okundu (%d kez)", name, readPaths[name])
+		}
+	}
+	if readPaths["active.jsonl"] == 0 {
+		t.Error("takipteki etkin oturum okunmalıydı")
+	}
+	for _, id := range []string{"untracked", "ended", "old"} {
+		if title, _ := sessionTitle(s, id); title != "" {
+			t.Errorf("%s başlığı değişti: %q", id, title)
+		}
+	}
+}
+
+func TestTranscriptCustomTitleOverridesAStoredCustomOneButHookTitleStaysAuthoritative(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{})
+	transcript := filepath.Join(t.TempDir(), "t.jsonl")
+	appendLine(t, transcript, `{"type":"custom-title","customTitle":"Dosyadaki ad"}`)
+	// Hook session_title taşıyorsa o olayda hook'taki ad geçerlidir.
+	prompt := hook("s1", "UserPromptSubmit")
+	prompt.TranscriptPath, prompt.SessionTitle = transcript, "Hook'taki ad"
+	_, _ = m.IngestAgentEvent("claude", prompt)
+	eventually(t, "hook adı", func() bool { title, _ := sessionTitle(s, "s1"); return title == "Hook'taki ad" })
+	// Hook adı yokken (sıradan olay) konuşma dosyasındaki elle verilmiş ad, saklanan elle verilmiş adın yerine geçer.
+	appendLine(t, transcript, `{"type":"custom-title","customTitle":"Yeniden verilen ad"}`)
+	read := toolHook("s1", "Read", map[string]any{"file_path": "/a/b"}, nil)
+	read.TranscriptPath = transcript
+	time.Sleep(20 * time.Millisecond)
+	old := agentTitleRetry
+	agentTitleRetry = time.Millisecond // model yok, bu yüzden kısa aralık geçerli
+	defer func() { agentTitleRetry = old }()
+	_, _ = m.IngestAgentEvent("claude", read)
+	eventually(t, "dosyadaki ad", func() bool {
+		title, source := sessionTitle(s, "s1")
+		return title == "Yeniden verilen ad" && source == "custom"
 	})
 }

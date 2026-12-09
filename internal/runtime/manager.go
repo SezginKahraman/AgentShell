@@ -64,6 +64,9 @@ type Config struct {
 	freeSpace       func(path string) (free, total uint64, err error)
 	persistEvery    time.Duration
 	agentPaused     bool
+	// agentTitleWatch ve agentReadFacts yalnız testler içindir: başlık izleyicisinin aralığını ve konuşma dosyası okuyucusunu değiştirir.
+	agentTitleWatch time.Duration
+	agentReadFacts  func(path string) (title, source, model string)
 }
 
 // observationPersistEvery CPU ve bellek değişimlerinin en geç bu aralıkla diske yazılmasını sağlar.
