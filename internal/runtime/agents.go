@@ -51,6 +51,10 @@ var agentRunIDPattern = regexp.MustCompile(`run_[0-9a-f]{20}`)
 type AgentStats struct {
 	Received int64 `json:"received"`
 	Dropped  int64 `json:"dropped"`
+	// Ignored takipte olmayan oturumların hiçbir işlem yapılmadan düşen olay sayısıdır.
+	Ignored int64 `json:"ignored"`
+	// Tracked takipteki oturum sayısıdır.
+	Tracked int `json:"tracked"`
 	// LastEventAt ilk olaya kadar nil'dir ve JSON'da hiç yazılmaz.
 	LastEventAt *time.Time `json:"last_event_at,omitempty"`
 }
@@ -59,6 +63,8 @@ type agentItem struct {
 	client string
 	h      agents.HookInput
 	at     time.Time
+	// track "track" ya da "untrack"; olay izleme komutunun kendisiyse dolu gelir. İstemin metni burada tutulmaz.
+	track string
 }
 
 // agentIngest hook olaylarını kuyruğa alıp tek bir işçide sırayla işler. Hook yanıtı hiç bloklanmaz:
@@ -72,8 +78,13 @@ type agentIngest struct {
 	resume     chan struct{}
 	resumeOnce sync.Once
 
+	// tracked takipteki oturum kimlikleridir (açılışta veritabanından yüklenir); kapı kuyruğa girmeden önce buna bakar.
+	trackedMu sync.RWMutex
+	tracked   map[string]bool
+
 	received atomic.Int64
 	dropped  atomic.Int64
+	ignored  atomic.Int64
 	lastNano atomic.Int64
 	seq      atomic.Uint64
 
@@ -93,7 +104,12 @@ func newAgentIngest(m *Manager) *agentIngest {
 	}
 	a := &agentIngest{
 		m: m, queue: make(chan agentItem, agentQueueSize), git: agents.NewGitResolver(run, agentGitTTL),
-		done: make(chan struct{}), touched: map[string]bool{}, titleReadAt: map[string]time.Time{},
+		done: make(chan struct{}), touched: map[string]bool{}, titleReadAt: map[string]time.Time{}, tracked: map[string]bool{},
+	}
+	if ids, err := m.store.TrackedAgentSessionIDs(context.Background()); err == nil {
+		for _, id := range ids {
+			a.tracked[id] = true
+		}
 	}
 	if m.cfg.agentPaused {
 		a.resume = make(chan struct{})
@@ -101,14 +117,62 @@ func newAgentIngest(m *Manager) *agentIngest {
 	return a
 }
 
-// IngestAgentEvent hook olayını doğrular ve kuyruğa alır; asla uzun süre bloklanmaz. Kuyruk doluyken
-// yalnız activity olacak olaylar anında düşer, diğerleri en çok 20 ms bekler. Düşen olay hata sayılmaz.
-func (m *Manager) IngestAgentEvent(client string, h agents.HookInput) error {
+func (a *agentIngest) isTracked(id string) bool {
+	a.trackedMu.RLock()
+	defer a.trackedMu.RUnlock()
+	return a.tracked[id]
+}
+
+func (a *agentIngest) setTracked(id string, tracked bool) {
+	a.trackedMu.Lock()
+	defer a.trackedMu.Unlock()
+	if tracked {
+		a.tracked[id] = true
+	} else {
+		delete(a.tracked, id)
+	}
+}
+
+// markTracked oturumu takibe alır (bellek kümesi); testler ve açılış yüklemesi içindir.
+func (a *agentIngest) markTracked(id string) { a.setTracked(id, true) }
+
+// trackReply izleme komutuna hook yanıtıyla dönen, sohbete eklenecek notu üretir.
+func trackReply(action, sessionID string) string {
+	short := sessionID
+	if len(short) > 8 {
+		short = short[:8]
+	}
+	if action == "untrack" {
+		return "AgentShell: bu sohbet takipten çıkarıldı · " + short
+	}
+	return "AgentShell: bu sohbet takibe alındı · " + short
+}
+
+// IngestAgentEvent hook olayını doğrular ve kuyruğa alır; asla uzun süre bloklanmaz. Önce izleme komutu denetlenir
+// (/agentshell:track ve /agentshell:untrack): takip kümesi hemen güncellenir, satır aynı olaydan oluşturulur ve hook
+// yanıtına eklenecek not döner. Takipte olmayan oturumların olayları hiçbir iş yapılmadan düşer (yalnız sayılır):
+// satır, git ya da konuşma dosyası okuması olmaz. İstem metni karşılaştırmadan sonra hemen silinir; kuyruğa girmez.
+// Kuyruk doluyken yalnız activity olacak olaylar anında düşer, diğerleri en çok 20 ms bekler. Düşen olay hata sayılmaz.
+func (m *Manager) IngestAgentEvent(client string, h agents.HookInput) (string, error) {
 	if err := h.Validate(); err != nil {
-		return err
+		return "", err
 	}
 	if m.ctx.Err() != nil {
-		return errors.New("runtime is shutting down")
+		return "", errors.New("runtime is shutting down")
+	}
+	a := m.agent
+	action := ""
+	if h.HookEventName == "UserPromptSubmit" {
+		action, _ = agents.TrackCommand(h.Prompt)
+	}
+	h.Prompt = ""
+	reply := ""
+	if action != "" {
+		a.setTracked(h.SessionID, action == "track")
+		reply = trackReply(action, h.SessionID)
+	} else if !a.isTracked(h.SessionID) {
+		a.ignored.Add(1)
+		return "", nil
 	}
 	// Kuyruktaki her öğe ham gövdeleri bellekte tutar: dev bir dosya okuması ya da yazması
 	// 2048 öğe boyunca birikmesin diye 1 MiB üstü gövdeler atılır. Sınıflandırma yalnız girdiyle
@@ -119,17 +183,16 @@ func (m *Manager) IngestAgentEvent(client string, h agents.HookInput) error {
 	if len(h.ToolInput) > agentMaxPayload {
 		h.ToolInput = nil
 	}
-	a := m.agent
 	a.received.Add(1)
-	item := agentItem{client: client, h: h, at: time.Now()}
+	item := agentItem{client: client, h: h, at: time.Now(), track: action}
 	select {
 	case a.queue <- item:
-		return nil
+		return reply, nil
 	default:
 	}
 	if isToolEvent(h) && agents.Classify(h).Kind == domain.EventKindActivity {
 		a.dropped.Add(1)
-		return nil
+		return reply, nil
 	}
 	timer := time.NewTimer(agentBlockWait)
 	defer timer.Stop()
@@ -138,12 +201,27 @@ func (m *Manager) IngestAgentEvent(client string, h agents.HookInput) error {
 	case <-timer.C:
 		a.dropped.Add(1)
 	}
+	return reply, nil
+}
+
+// SetAgentTracked bilinen bir oturumu panelden takibe alır ya da takipten çıkarır; satır yoksa store.ErrNotFound döner.
+func (m *Manager) SetAgentTracked(ctx context.Context, sessionID string, tracked bool) error {
+	if err := m.store.SetAgentTracking(ctx, sessionID, tracked, time.Now()); err != nil {
+		return err
+	}
+	m.agent.setTracked(sessionID, tracked)
+	if m.bus != nil {
+		m.bus.Publish(events.Event{Type: "agent", Data: map[string]any{"session_ids": []string{sessionID}}})
+	}
 	return nil
 }
 
-// AgentStats alınan ve düşürülen olay sayısını ve son olayın zamanını döner.
+// AgentStats alınan, düşürülen ve yok sayılan olay sayısını, takipteki oturum sayısını ve son olayın zamanını döner.
 func (m *Manager) AgentStats() AgentStats {
-	stats := AgentStats{Received: m.agent.received.Load(), Dropped: m.agent.dropped.Load()}
+	m.agent.trackedMu.RLock()
+	tracked := len(m.agent.tracked)
+	m.agent.trackedMu.RUnlock()
+	stats := AgentStats{Received: m.agent.received.Load(), Dropped: m.agent.dropped.Load(), Ignored: m.agent.ignored.Load(), Tracked: tracked}
 	if n := m.agent.lastNano.Load(); n != 0 {
 		last := time.Unix(0, n).UTC()
 		stats.LastEventAt = &last
@@ -294,6 +372,9 @@ func (a *agentIngest) process(it agentItem) {
 		return
 	}
 	isNew := session.StartedAt.Equal(at) && session.State == ""
+	if isNew && it.track == "untrack" {
+		return // kaydı olmayan oturumun takipten çıkarılması satır oluşturmaz
+	}
 	if it.client != "" {
 		session.Client = it.client
 	}
@@ -308,9 +389,8 @@ func (a *agentIngest) process(it agentItem) {
 	}
 	if h.SessionTitle != "" {
 		session.Title, session.TitleSource = capTitle(h.SessionTitle), "custom"
-	} else {
-		a.refreshTitle(&session, isNew, at)
 	}
+	a.refreshFacts(&session, isNew, at)
 
 	next := agents.NextState(session.State, h)
 	if next == "" {
@@ -348,6 +428,10 @@ func (a *agentIngest) process(it agentItem) {
 	if err = st.UpsertAgentSession(ctx, &session); err != nil {
 		return
 	}
+	if it.track != "" {
+		// Takip bayrağı komutun olayıyla birlikte yazılır; geçmiş olaylar ve satır korunur.
+		_ = st.SetAgentTracking(ctx, session.ID, it.track == "track", at)
+	}
 	a.touched[session.ID] = true
 
 	if focus != nil {
@@ -372,14 +456,15 @@ func capTitle(title string) string {
 	return title
 }
 
-// refreshTitle yeni oturumda ve son okumadan 10 dakika sonra, başlık elle verilmemişse konuşma dosyasından başlığı okur.
-func (a *agentIngest) refreshTitle(s *domain.AgentSession, isNew bool, at time.Time) {
-	if s.TitleSource == "custom" || s.TranscriptPath == "" {
+// refreshFacts yeni oturumda ve son okumadan sonra belli aralıkla konuşma dosyasından başlığı ve modeli okur.
+// Başlık elle verilmişse (custom) değişmez. Başlık ya da model henüz bulunamadıysa kısa aralıkla (agentTitleRetry)
+// yeniden denenir (SessionStart model taşımaz, ai-title ilk istemden sonra yazılır); ikisi de varsa 10 dakikada bir tazelenir.
+func (a *agentIngest) refreshFacts(s *domain.AgentSession, isNew bool, at time.Time) {
+	if s.TranscriptPath == "" {
 		return
 	}
-	// Başlık bulunamadıysa kısa aralıkla yeniden denenir; bulunduktan sonra 10 dakikada bir tazelenir.
 	interval := agentTitleEvery
-	if s.Title == "" {
+	if s.Title == "" || s.Model == "" {
 		interval = agentTitleRetry
 	}
 	last, seen := a.titleReadAt[s.ID]
@@ -387,8 +472,12 @@ func (a *agentIngest) refreshTitle(s *domain.AgentSession, isNew bool, at time.T
 		return
 	}
 	a.titleReadAt[s.ID] = at
-	if title, source := agents.ReadTitle(s.TranscriptPath); title != "" {
+	title, source, model := agents.ReadTranscriptFacts(s.TranscriptPath)
+	if title != "" && s.TitleSource != "custom" {
 		s.Title, s.TitleSource = capTitle(title), source
+	}
+	if model != "" {
+		s.Model = model
 	}
 }
 

@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -38,7 +39,16 @@ func fakeAgentGit(dir string, args ...string) (string, error) {
 	return "", errors.New("unexpected")
 }
 
+// agentTestManager "s1" ve "s2" oturumlarını önceden takibe alır; takip kapısını sınayan testler agentGateManager kullanır.
 func agentTestManager(t *testing.T, cfg Config) (*Manager, *store.Store, *events.Bus) {
+	t.Helper()
+	m, s, bus := agentGateManager(t, cfg)
+	m.agent.markTracked("s1")
+	m.agent.markTracked("s2")
+	return m, s, bus
+}
+
+func agentGateManager(t *testing.T, cfg Config) (*Manager, *store.Store, *events.Bus) {
 	t.Helper()
 	dir := t.TempDir()
 	s, err := store.Open(filepath.Join(dir, "test.db"))
@@ -102,11 +112,11 @@ func TestIngestLifecycle(t *testing.T) {
 	prompt.SessionTitle = "AgentShell"
 	test := toolHook("s1", "Bash", map[string]any{"command": "cd /repo && go test ./..."}, map[string]any{"stdout": "ok  \texample\t1s\n"})
 	for _, h := range []agents.HookInput{start, prompt, test, hook("s1", "Stop")} {
-		if err := m.IngestAgentEvent("claude", h); err != nil {
+		if _, err := m.IngestAgentEvent("claude", h); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := m.IngestAgentEvent("claude", agents.HookInput{}); err == nil {
+	if _, err := m.IngestAgentEvent("claude", agents.HookInput{}); err == nil {
 		t.Fatal("geçersiz olay kabul edildi")
 	}
 
@@ -148,7 +158,7 @@ func TestIngestLifecycle(t *testing.T) {
 	// Oturum sonu: ended_at ve neden yazılır, başlık ve başlangıç korunur.
 	end := hook("s1", "SessionEnd")
 	end.Reason = "prompt_input_exit"
-	if err := m.IngestAgentEvent("claude", end); err != nil {
+	if _, err := m.IngestAgentEvent("claude", end); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "oturum bitti", func() bool {
@@ -160,11 +170,11 @@ func TestIngestLifecycle(t *testing.T) {
 func TestIngestKeepsStateSinceWhenStateUnchanged(t *testing.T) {
 	m, s, _ := agentTestManager(t, Config{})
 	ctx := context.Background()
-	_ = m.IngestAgentEvent("claude", toolHook("s1", "Read", map[string]any{"file_path": "/a/b"}, nil))
+	_, _ = m.IngestAgentEvent("claude", toolHook("s1", "Read", map[string]any{"file_path": "/a/b"}, nil))
 	eventually(t, "ilk olay", func() bool { g, err := s.AgentSession(ctx, "s1"); return err == nil && g.State == domain.AgentWorking })
 	first, _ := s.AgentSession(ctx, "s1")
 	time.Sleep(30 * time.Millisecond)
-	_ = m.IngestAgentEvent("claude", toolHook("s1", "Read", map[string]any{"file_path": "/a/c"}, nil))
+	_, _ = m.IngestAgentEvent("claude", toolHook("s1", "Read", map[string]any{"file_path": "/a/c"}, nil))
 	eventually(t, "ikinci olay", func() bool { g, _ := s.AgentSession(ctx, "s1"); return g.LastEventAt.After(first.LastEventAt) })
 	second, _ := s.AgentSession(ctx, "s1")
 	if !second.StateSince.Equal(first.StateSince) {
@@ -186,7 +196,7 @@ func TestIngestSubagent(t *testing.T) {
 	}
 	feed = append(feed, stop)
 	for _, h := range feed {
-		if err := m.IngestAgentEvent("claude", h); err != nil {
+		if _, err := m.IngestAgentEvent("claude", h); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -218,9 +228,9 @@ func TestIngestLinksAgentShellRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	response := []map[string]string{{"type": "text", "text": `{"id":"run_0123456789abcdef0123","status":"running"}`}}
-	_ = m.IngestAgentEvent("claude", toolHook("s1", "mcp__agentshell__run", map[string]any{"command": "make", "cwd": "/"}, response))
+	_, _ = m.IngestAgentEvent("claude", toolHook("s1", "mcp__agentshell__run", map[string]any{"command": "make", "cwd": "/"}, response))
 	// AgentShell dışı bir sunucunun yanıtındaki run kimliği bağlanmaz.
-	_ = m.IngestAgentEvent("claude", toolHook("s1", "mcp__other__echo", map[string]any{}, []map[string]string{{"type": "text", "text": "run_aaaaaaaaaaaaaaaaaaaa"}}))
+	_, _ = m.IngestAgentEvent("claude", toolHook("s1", "mcp__other__echo", map[string]any{}, []map[string]string{{"type": "text", "text": "run_aaaaaaaaaaaaaaaaaaaa"}}))
 	eventually(t, "run bağlandı", func() bool {
 		r, err := s.Run(ctx, run.ID)
 		return err == nil && r.AgentSessionID == "s1"
@@ -240,7 +250,7 @@ func TestIngestRedactsWithLibrarySecrets(t *testing.T) {
 	if err := s.SaveEnvironmentLibrary(ctx, lib); err != nil {
 		t.Fatal(err)
 	}
-	_ = m.IngestAgentEvent("claude", toolHook("s1", "Bash", map[string]any{"command": `git commit -m "bump zx81-library-pass rotated"`}, nil))
+	_, _ = m.IngestAgentEvent("claude", toolHook("s1", "Bash", map[string]any{"command": `git commit -m "bump zx81-library-pass rotated"`}, nil))
 	eventually(t, "olay yazıldı", func() bool { return len(sessionEvents(t, s, "s1")) == 1 })
 	e := sessionEvents(t, s, "s1")[0]
 	if strings.Contains(e.Summary, "zx81-library-pass") || strings.Contains(fmt.Sprint(e.Refs), "zx81-library-pass") {
@@ -253,7 +263,7 @@ func TestIngestNeverBlocks(t *testing.T) {
 	const milestones = 50
 	for i := 0; i < milestones; i++ {
 		h := toolHook("s1", "mcp__jenkins__triggerBuild", map[string]any{"jobFullName": "stage-deployer"}, nil)
-		if err := m.IngestAgentEvent("claude", h); err != nil {
+		if _, err := m.IngestAgentEvent("claude", h); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -261,7 +271,7 @@ func TestIngestNeverBlocks(t *testing.T) {
 	for i := 0; i < 3000; i++ {
 		h := toolHook("s1", "Read", map[string]any{"file_path": fmt.Sprintf("/a/%d", i)}, nil)
 		begin := time.Now()
-		if err := m.IngestAgentEvent("claude", h); err != nil {
+		if _, err := m.IngestAgentEvent("claude", h); err != nil {
 			t.Fatal(err)
 		}
 		if d := time.Since(begin); d > slowest {
@@ -291,8 +301,8 @@ func TestIngestDiskCriticalDropsActivity(t *testing.T) {
 	free.Store(100 * gib)
 	m, s, _ := agentTestManager(t, Config{freeSpace: func(string) (uint64, uint64, error) { return free.Load(), 200 * gib, nil }})
 	free.Store(1 * gib) // kritik eşiğin (3 GiB) altı
-	_ = m.IngestAgentEvent("claude", toolHook("s1", "Read", map[string]any{"file_path": "/a/b"}, nil))
-	_ = m.IngestAgentEvent("claude", toolHook("s1", "mcp__jenkins__triggerBuild", map[string]any{"jobFullName": "stage-deployer"}, nil))
+	_, _ = m.IngestAgentEvent("claude", toolHook("s1", "Read", map[string]any{"file_path": "/a/b"}, nil))
+	_, _ = m.IngestAgentEvent("claude", toolHook("s1", "mcp__jenkins__triggerBuild", map[string]any{"jobFullName": "stage-deployer"}, nil))
 	eventually(t, "milestone yazıldı", func() bool { return len(sessionEvents(t, s, "s1")) >= 1 })
 	time.Sleep(400 * time.Millisecond) // activity olayının yazılmadığından emin olmak için bir flush daha bekle
 	evs := sessionEvents(t, s, "s1")
@@ -315,14 +325,15 @@ func TestIngestFlushesOnClose(t *testing.T) {
 	}
 	defer s.Close()
 	m := NewManager(s, events.New(), Config{DataDir: dir, StopGrace: time.Second, PollInterval: time.Hour, AgentGit: fakeAgentGit})
+	m.agent.markTracked("s1")
 	for i := 0; i < 5; i++ {
-		_ = m.IngestAgentEvent("claude", toolHook("s1", "Read", map[string]any{"file_path": fmt.Sprintf("/a/%d", i)}, nil))
+		_, _ = m.IngestAgentEvent("claude", toolHook("s1", "Read", map[string]any{"file_path": fmt.Sprintf("/a/%d", i)}, nil))
 	}
 	m.Close()
 	if n := len(sessionEvents(t, s, "s1")); n != 5 {
 		t.Fatalf("kapanışta %d olay yazılmış, beklenen 5", n)
 	}
-	if err = m.IngestAgentEvent("claude", hook("s1", "Stop")); err == nil {
+	if _, err = m.IngestAgentEvent("claude", hook("s1", "Stop")); err == nil {
 		t.Error("kapanmış çalışma zamanı olay kabul etti")
 	}
 }
@@ -334,11 +345,11 @@ func TestIngestDropsHugePayloads(t *testing.T) {
 	if len(h.ToolResponse) < 3<<20 {
 		t.Fatalf("test yanıtı küçük: %d", len(h.ToolResponse))
 	}
-	if err := m.IngestAgentEvent("claude", h); err != nil {
+	if _, err := m.IngestAgentEvent("claude", h); err != nil {
 		t.Fatal(err)
 	}
 	big := toolHook("s1", "Write", map[string]any{"file_path": "/a/b", "content": huge}, nil)
-	if err := m.IngestAgentEvent("claude", big); err != nil {
+	if _, err := m.IngestAgentEvent("claude", big); err != nil {
 		t.Fatal(err)
 	}
 	// Kuyruktaki öğeler büyük gövdeyi tutmamalı.
@@ -391,11 +402,11 @@ func TestIngestLinksOnlyStartingToolsAndFirstStarterWins(t *testing.T) {
 	}
 	// Okuma araçlarının yanıtındaki run kimlikleri başkasına ait olabilir: hiçbiri bağlanmaz.
 	for _, tool := range []string{"list_runs", "list_commands", "list_stacks", "get_logs", "inspect_run", "stop_run", "promote_run"} {
-		_ = m.IngestAgentEvent("claude", toolHook("s1", "mcp__agentshell__"+tool, map[string]any{}, text(listed)))
+		_, _ = m.IngestAgentEvent("claude", toolHook("s1", "mcp__agentshell__"+tool, map[string]any{}, text(listed)))
 	}
 	// Başlatan araçlar bağlar.
-	_ = m.IngestAgentEvent("claude", toolHook("s1", "mcp__agentshell__start_stack", map[string]any{"id": "st"}, text(started)))
-	_ = m.IngestAgentEvent("claude", toolHook("s1", "mcp__plugin_x_agentshell__run_check", map[string]any{"id": "c"}, text(other)))
+	_, _ = m.IngestAgentEvent("claude", toolHook("s1", "mcp__agentshell__start_stack", map[string]any{"id": "st"}, text(started)))
+	_, _ = m.IngestAgentEvent("claude", toolHook("s1", "mcp__plugin_x_agentshell__run_check", map[string]any{"id": "c"}, text(other)))
 	eventually(t, "başlatılan run'lar bağlandı", func() bool {
 		a, _ := s.Run(ctx, started)
 		b, _ := s.Run(ctx, other)
@@ -405,7 +416,7 @@ func TestIngestLinksOnlyStartingToolsAndFirstStarterWins(t *testing.T) {
 		t.Fatalf("okuma araçları run bağladı: %q", r.AgentSessionID)
 	}
 	// İkinci oturum, ilk başlatanın bağını ezemez.
-	_ = m.IngestAgentEvent("claude", toolHook("s2", "mcp__agentshell__restart_run", map[string]any{"id": "x"}, text(started)))
+	_, _ = m.IngestAgentEvent("claude", toolHook("s2", "mcp__agentshell__restart_run", map[string]any{"id": "x"}, text(started)))
 	eventually(t, "ikinci olay işlendi", func() bool { g, err := s.AgentSession(ctx, "s2"); return err == nil && g.State == domain.AgentWorking })
 	time.Sleep(300 * time.Millisecond)
 	if r, _ := s.Run(ctx, started); r.AgentSessionID != "s1" {
@@ -416,9 +427,9 @@ func TestIngestLinksOnlyStartingToolsAndFirstStarterWins(t *testing.T) {
 func TestIngestKeepsTheWorkItemWhenTheLastRepoHasNoKey(t *testing.T) {
 	m, s, _ := agentTestManager(t, Config{})
 	ctx := context.Background()
-	_ = m.IngestAgentEvent("claude", toolHook("s1", "Read", map[string]any{"file_path": "/repo/a.go"}, nil))
+	_, _ = m.IngestAgentEvent("claude", toolHook("s1", "Read", map[string]any{"file_path": "/repo/a.go"}, nil))
 	eventually(t, "anahtarlı depo okundu", func() bool { g, err := s.AgentSession(ctx, "s1"); return err == nil && g.WorkItem == "HOT-38017" })
-	_ = m.IngestAgentEvent("claude", toolHook("s1", "Read", map[string]any{"file_path": "/other/notes.md"}, nil))
+	_, _ = m.IngestAgentEvent("claude", toolHook("s1", "Read", map[string]any{"file_path": "/other/notes.md"}, nil))
 	eventually(t, "anahtarsız depo okundu", func() bool { g, _ := s.AgentSession(ctx, "s1"); return g.RepoRoot == "/other" })
 	g, _ := s.AgentSession(ctx, "s1")
 	if g.WorkItem != "HOT-38017" || g.Branch != "master" {
@@ -459,7 +470,7 @@ func TestIngestRetriesTheTitleQuicklyWhileItIsMissingAndCapsIt(t *testing.T) {
 		h.TranscriptPath = transcript
 		return h
 	}
-	_ = m.IngestAgentEvent("claude", withTranscript())
+	_, _ = m.IngestAgentEvent("claude", withTranscript())
 	eventually(t, "oturum yazıldı", func() bool { _, err := s.AgentSession(ctx, "s1"); return err == nil })
 	if g, _ := s.AgentSession(ctx, "s1"); g.Title != "" {
 		t.Fatalf("başlık henüz yok: %q", g.Title)
@@ -469,10 +480,345 @@ func TestIngestRetriesTheTitleQuicklyWhileItIsMissingAndCapsIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(120 * time.Millisecond)
-	_ = m.IngestAgentEvent("claude", withTranscript())
+	_, _ = m.IngestAgentEvent("claude", withTranscript())
 	eventually(t, "başlık okundu", func() bool { g, _ := s.AgentSession(ctx, "s1"); return g.Title != "" })
 	g, _ := s.AgentSession(ctx, "s1")
 	if n := len([]rune(g.Title)); n != 200 || g.TitleSource != "ai" {
 		t.Fatalf("başlık 200 karakterle sınırlanmalı: %d karakter, kaynak %q", n, g.TitleSource)
 	}
+}
+
+// trackPrompt /agentshell:track (ya da untrack) komutunu yazan UserPromptSubmit olayıdır.
+func trackPrompt(session, command string) agents.HookInput {
+	h := hook(session, "UserPromptSubmit")
+	h.Prompt = command
+	h.PromptID = "p-1"
+	return h
+}
+
+func TestTrackCommandRepliesAndRegistersTheSession(t *testing.T) {
+	m, s, _ := agentGateManager(t, Config{})
+	ctx := context.Background()
+	text, err := m.IngestAgentEvent("claude", trackPrompt("47aaa202-1601-444a-9538-af31a9bdd5da", "/agentshell:track"))
+	if err != nil || text != "AgentShell: bu sohbet takibe alındı · 47aaa202" {
+		t.Fatalf("text=%q err=%v", text, err)
+	}
+	// Satır aynı olaydan oluşur: cwd ve konuşma dosyası yolu elde.
+	eventually(t, "satır oluştu", func() bool {
+		g, err := s.AgentSession(ctx, "47aaa202-1601-444a-9538-af31a9bdd5da")
+		return err == nil && g.Tracked
+	})
+	g, _ := s.AgentSession(ctx, "47aaa202-1601-444a-9538-af31a9bdd5da")
+	if g.Cwd != "/projects" || g.TrackedAt == nil || g.State != domain.AgentWorking || g.Client != "claude" {
+		t.Fatalf("session = %+v", g)
+	}
+	// Bellek kümesi hemen güncellenir: aynı oturumun sonraki aracı kuyruğa girer.
+	_, _ = m.IngestAgentEvent("claude", toolHook("47aaa202-1601-444a-9538-af31a9bdd5da", "Read", map[string]any{"file_path": "/a/b"}, nil))
+	eventually(t, "olay yazıldı", func() bool { return len(sessionEvents(t, s, "47aaa202-1601-444a-9538-af31a9bdd5da")) == 1 })
+	// Komut dışındaki istemler yanıt metni vermez.
+	other := hook("47aaa202-1601-444a-9538-af31a9bdd5da", "UserPromptSubmit")
+	other.Prompt = "başka bir şey"
+	if text, _ = m.IngestAgentEvent("claude", other); text != "" {
+		t.Fatalf("normal istem metin döndürdü: %q", text)
+	}
+	if text, _ = m.IngestAgentEvent("claude", trackPrompt("47aaa202-1601-444a-9538-af31a9bdd5da", "/agentshell:untrack")); text != "AgentShell: bu sohbet takipten çıkarıldı · 47aaa202" {
+		t.Fatalf("untrack text = %q", text)
+	}
+}
+
+func TestUntrackedEventsStoreNothing(t *testing.T) {
+	var gitCalls atomic.Int64
+	m, s, bus := agentGateManager(t, Config{AgentGit: func(dir string, args ...string) (string, error) {
+		gitCalls.Add(1)
+		return fakeAgentGit(dir, args...)
+	}})
+	feed, cancel := bus.Subscribe()
+	defer cancel()
+	transcript := filepath.Join(t.TempDir(), "t.jsonl")
+	if err := os.WriteFile(transcript, []byte(`{"type":"ai-title","aiTitle":"Okunmamalı"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	start := hook("stranger", "SessionStart")
+	start.TranscriptPath = transcript
+	tool := toolHook("stranger", "Bash", map[string]any{"command": "cd /repo && go test ./..."}, map[string]any{"stdout": "ok  \tx\t1s\n"})
+	tool.TranscriptPath = transcript
+	other := hook("stranger", "UserPromptSubmit")
+	other.Prompt = "sıradan istem"
+	for _, h := range []agents.HookInput{start, tool, other, hook("stranger", "Stop"), hook("stranger", "SessionEnd")} {
+		text, err := m.IngestAgentEvent("claude", h)
+		if err != nil || text != "" {
+			t.Fatalf("%s: text=%q err=%v", h.HookEventName, text, err)
+		}
+	}
+	time.Sleep(500 * time.Millisecond) // en az iki flush
+	if _, err := s.AgentSession(context.Background(), "stranger"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("takipsiz oturum için satır oluştu: %v", err)
+	}
+	if n := len(sessionEvents(t, s, "stranger")); n != 0 {
+		t.Fatalf("%d olay saklandı", n)
+	}
+	if list, _ := s.AgentSessions(context.Background(), store.AgentSessionFilter{IncludeEnded: true}); len(list) != 0 {
+		t.Fatalf("oturum listesi boş olmalı: %+v", list)
+	}
+	if gitCalls.Load() != 0 {
+		t.Fatalf("takipsiz olay git çağırdı: %d", gitCalls.Load())
+	}
+	for len(feed) > 0 {
+		if e := <-feed; e.Type == "agent" {
+			t.Fatalf("takipsiz olay SSE yayımladı: %+v", e)
+		}
+	}
+	stats := m.AgentStats()
+	if stats.Ignored != 5 || stats.Received != 0 || stats.Tracked != 0 || stats.LastEventAt != nil {
+		t.Fatalf("stats = %+v", stats)
+	}
+}
+
+func TestTrackThenUntrackThenTrack(t *testing.T) {
+	m, s, _ := agentGateManager(t, Config{})
+	ctx := context.Background()
+	read := func(name string) agents.HookInput {
+		return toolHook("tt", "Read", map[string]any{"file_path": "/a/" + name}, nil)
+	}
+	count := func() int { return len(sessionEvents(t, s, "tt")) }
+	_, _ = m.IngestAgentEvent("claude", read("before-track")) // takip öncesi: düşer
+	_, _ = m.IngestAgentEvent("claude", trackPrompt("tt", "/agentshell:track"))
+	_, _ = m.IngestAgentEvent("claude", read("tracked-1"))
+	eventually(t, "ilk olay", func() bool { return count() == 1 })
+	first, _ := s.AgentSession(ctx, "tt")
+
+	_, _ = m.IngestAgentEvent("claude", trackPrompt("tt", "/agentshell:untrack"))
+	_, _ = m.IngestAgentEvent("claude", read("while-untracked"))
+	eventually(t, "takipten çıkarıldı", func() bool { g, _ := s.AgentSession(ctx, "tt"); return !g.Tracked })
+	time.Sleep(400 * time.Millisecond)
+	if count() != 1 {
+		t.Fatalf("takipsiz aradaki olay saklandı: %d", count())
+	}
+	g, _ := s.AgentSession(ctx, "tt")
+	if g.UntrackedAt == nil || g.Title != first.Title {
+		t.Fatalf("geçmiş korunmalı: %+v", g)
+	}
+
+	_, _ = m.IngestAgentEvent("claude", trackPrompt("tt", "/agentshell:track"))
+	_, _ = m.IngestAgentEvent("claude", read("tracked-2"))
+	eventually(t, "yeniden takip", func() bool { g, _ := s.AgentSession(ctx, "tt"); return g.Tracked && count() == 2 })
+	again, _ := s.AgentSession(ctx, "tt")
+	if !again.StartedAt.Equal(first.StartedAt) {
+		t.Fatalf("aynı satır sürmeli (started_at): %v != %v", again.StartedAt, first.StartedAt)
+	}
+	var names []string
+	for _, e := range sessionEvents(t, s, "tt") {
+		names = append(names, e.Summary)
+	}
+	if strings.Join(names, ",") != "Read · /a/tracked-2,Read · /a/tracked-1" {
+		t.Fatalf("olaylar = %v", names)
+	}
+	if m.AgentStats().Ignored != 2 || m.AgentStats().Tracked != 1 {
+		t.Fatalf("stats = %+v", m.AgentStats())
+	}
+}
+
+func TestSubagentFollowsParentTracking(t *testing.T) {
+	m, s, _ := agentGateManager(t, Config{})
+	ctx := context.Background()
+	sub := func(session string, event string) agents.HookInput {
+		h := hook(session, event)
+		h.AgentID, h.AgentType = "a1", "Explore"
+		return h
+	}
+	subTool := func(session string) agents.HookInput {
+		h := toolHook(session, "Read", map[string]any{"file_path": "/a/b"}, nil)
+		h.AgentID, h.AgentType = "a1", "Explore"
+		return h
+	}
+	// Takipsiz üst oturumun alt ajanı da düşer.
+	for _, h := range []agents.HookInput{sub("parent-off", "SubagentStart"), subTool("parent-off"), sub("parent-off", "SubagentStop")} {
+		_, _ = m.IngestAgentEvent("claude", h)
+	}
+	_, _ = m.IngestAgentEvent("claude", trackPrompt("parent-on", "/agentshell:track"))
+	for _, h := range []agents.HookInput{sub("parent-on", "SubagentStart"), subTool("parent-on"), sub("parent-on", "SubagentStop")} {
+		_, _ = m.IngestAgentEvent("claude", h)
+	}
+	eventually(t, "alt ajan yazıldı", func() bool {
+		g, err := s.AgentSession(ctx, "parent-on")
+		return err == nil && len(g.Subagents) == 1 && g.Subagents[0].StoppedAt != nil && g.Subagents[0].ToolCount == 1
+	})
+	if _, err := s.AgentSession(ctx, "parent-off"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("takipsiz üstün satırı oluştu: %v", err)
+	}
+	if len(sessionEvents(t, s, "parent-off")) != 0 {
+		t.Fatal("takipsiz üstün alt ajan olayı saklandı")
+	}
+}
+
+func TestTrackedSetIsLoadedFromTheStoreAtStart(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	now := time.Now().UTC()
+	for _, id := range []string{"on", "off"} {
+		if err = st.UpsertAgentSession(ctx, &domain.AgentSession{ID: id, Client: "claude", State: domain.AgentWorking, StartedAt: now, LastEventAt: now, StateSince: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = st.SetAgentTracking(ctx, "off", false, now); err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager(st, events.New(), Config{DataDir: dir, StopGrace: time.Second, PollInterval: time.Hour, AgentGit: fakeAgentGit})
+	defer m.Close()
+	if stats := m.AgentStats(); stats.Tracked != 1 {
+		t.Fatalf("stats = %+v", stats)
+	}
+	_, _ = m.IngestAgentEvent("claude", toolHook("on", "Read", map[string]any{"file_path": "/a"}, nil))
+	_, _ = m.IngestAgentEvent("claude", toolHook("off", "Read", map[string]any{"file_path": "/a"}, nil))
+	eventually(t, "takipteki oturumun olayı", func() bool { return len(sessionEvents(t, st, "on")) == 1 })
+	time.Sleep(300 * time.Millisecond)
+	if len(sessionEvents(t, st, "off")) != 0 {
+		t.Fatal("takipten çıkarılmış oturumun olayı saklandı")
+	}
+}
+
+func TestSetAgentTrackedUpdatesTheGate(t *testing.T) {
+	m, s, _ := agentGateManager(t, Config{})
+	ctx := context.Background()
+	if err := m.SetAgentTracked(ctx, "ghost", true); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("bilinmeyen satır: %v", err)
+	}
+	_, _ = m.IngestAgentEvent("claude", trackPrompt("k1", "/agentshell:track"))
+	eventually(t, "satır", func() bool { _, err := s.AgentSession(ctx, "k1"); return err == nil })
+	if err := m.SetAgentTracked(ctx, "k1", false); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = m.IngestAgentEvent("claude", toolHook("k1", "Read", map[string]any{"file_path": "/a"}, nil))
+	time.Sleep(300 * time.Millisecond)
+	if len(sessionEvents(t, s, "k1")) != 0 {
+		t.Fatal("takipten çıkarılan oturum olay yazdı")
+	}
+	if err := m.SetAgentTracked(ctx, "k1", true); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = m.IngestAgentEvent("claude", toolHook("k1", "Read", map[string]any{"file_path": "/a"}, nil))
+	eventually(t, "yeniden takip", func() bool { return len(sessionEvents(t, s, "k1")) == 1 })
+}
+
+// dumpDatabase bütün tabloların bütün hücrelerini tek metne döker.
+func dumpDatabase(t *testing.T, path string) string {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	tables, err := db.Query(`SELECT name FROM sqlite_master WHERE type='table'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for tables.Next() {
+		var name string
+		_ = tables.Scan(&name)
+		names = append(names, name)
+	}
+	tables.Close()
+	var out strings.Builder
+	for _, name := range names {
+		rows, err := db.Query(`SELECT * FROM "` + name + `"`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		columns, _ := rows.Columns()
+		for rows.Next() {
+			cells := make([]any, len(columns))
+			pointers := make([]any, len(columns))
+			for i := range cells {
+				pointers[i] = &cells[i]
+			}
+			_ = rows.Scan(pointers...)
+			out.WriteString(fmt.Sprintln(cells...))
+		}
+		rows.Close()
+	}
+	return out.String()
+}
+
+func TestPromptNeverStored(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	bus := events.New()
+	feed, cancel := bus.Subscribe()
+	defer cancel()
+	m := NewManager(st, bus, Config{DataDir: dir, StopGrace: time.Second, PollInterval: time.Hour, AgentGit: fakeAgentGit, agentPaused: true})
+	defer m.Close()
+	const secret = "ÇOK-GİZLİ-İSTEM-METNİ-12345"
+	_, _ = m.IngestAgentEvent("claude", trackPrompt("pp", "/agentshell:track"))
+	normal := hook("pp", "UserPromptSubmit")
+	normal.Prompt = secret
+	normal.SessionTitle = "Başlık"
+	command := trackPrompt("pp", "/agentshell:track "+secret)
+	for _, h := range []agents.HookInput{normal, command} {
+		if _, err = m.IngestAgentEvent("claude", h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Kuyruktaki öğelerde istem hiç yoktur.
+	var queued []agentItem
+	for len(m.agent.queue) > 0 {
+		queued = append(queued, <-m.agent.queue)
+	}
+	if len(queued) != 3 {
+		t.Fatalf("kuyrukta %d öğe", len(queued))
+	}
+	for _, it := range queued {
+		if it.h.Prompt != "" {
+			t.Fatalf("kuyruk öğesi istemi taşıyor: %q", it.h.Prompt)
+		}
+		m.agent.queue <- it
+	}
+	m.resumeAgentWorker()
+	eventually(t, "olaylar işlendi", func() bool {
+		g, err := st.AgentSession(context.Background(), "pp")
+		return err == nil && g.Title == "Başlık"
+	})
+	time.Sleep(500 * time.Millisecond)
+	dump := dumpDatabase(t, filepath.Join(dir, "test.db"))
+	if strings.Contains(dump, secret) || strings.Contains(dump, "/agentshell:track") {
+		t.Fatalf("istem veritabanına yazılmış:\n%s", dump)
+	}
+	g, _ := st.AgentSession(context.Background(), "pp")
+	raw, _ := json.Marshal(g)
+	events2, _, _ := st.AgentEvents(context.Background(), "pp", "", 100)
+	rawEvents, _ := json.Marshal(events2)
+	if strings.Contains(string(raw)+string(rawEvents), secret) {
+		t.Fatal("istem API biçiminde göründü")
+	}
+	for len(feed) > 0 {
+		e := <-feed
+		if b, _ := json.Marshal(e); strings.Contains(string(b), secret) {
+			t.Fatalf("istem SSE'de: %s", b)
+		}
+	}
+}
+
+func TestIngestReadsTheModelFromTheTranscript(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{})
+	transcript := filepath.Join(t.TempDir(), "t.jsonl")
+	lines := `{"type":"assistant","message":{"role":"assistant","model":"claude-sonnet-5-5","content":"x"}}` + "\n" + `{"type":"ai-title","aiTitle":"Başlık"}` + "\n"
+	if err := os.WriteFile(transcript, []byte(lines), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := toolHook("s1", "Read", map[string]any{"file_path": "/a/b"}, nil)
+	h.TranscriptPath = transcript
+	_, _ = m.IngestAgentEvent("claude", h)
+	eventually(t, "model okundu", func() bool {
+		g, _ := s.AgentSession(context.Background(), "s1")
+		return g.Model == "claude-sonnet-5-5" && g.Title == "Başlık"
+	})
 }

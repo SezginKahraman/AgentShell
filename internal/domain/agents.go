@@ -37,25 +37,30 @@ const (
 
 // AgentSession bir kodlama ajanı oturumudur (ör. bir Claude Code oturumu).
 type AgentSession struct {
-	ID             string             `json:"id"`
-	Client         string             `json:"client"`
-	Title          string             `json:"title"`
-	TitleSource    string             `json:"title_source,omitempty"`
-	Cwd            string             `json:"cwd,omitempty"`
-	RepoRoot       string             `json:"repo_root,omitempty"`
-	Branch         string             `json:"branch,omitempty"`
-	Worktree       bool               `json:"worktree"`
-	Model          string             `json:"model,omitempty"`
-	State          string             `json:"state"`
-	StateSince     time.Time          `json:"state_since"`
-	StartedAt      time.Time          `json:"started_at"`
-	LastEventAt    time.Time          `json:"last_event_at"`
-	EndedAt        *time.Time         `json:"ended_at,omitempty"`
-	EndReason      string             `json:"end_reason,omitempty"`
-	TranscriptPath string             `json:"-"`
-	WorkItem       string             `json:"work_item,omitempty"`
-	Repos          []AgentSessionRepo `json:"repos,omitempty"`
-	Subagents      []AgentSubagent    `json:"subagents,omitempty"`
+	ID             string     `json:"id"`
+	Client         string     `json:"client"`
+	Title          string     `json:"title"`
+	TitleSource    string     `json:"title_source,omitempty"`
+	Cwd            string     `json:"cwd,omitempty"`
+	RepoRoot       string     `json:"repo_root,omitempty"`
+	Branch         string     `json:"branch,omitempty"`
+	Worktree       bool       `json:"worktree"`
+	Model          string     `json:"model,omitempty"`
+	State          string     `json:"state"`
+	StateSince     time.Time  `json:"state_since"`
+	StartedAt      time.Time  `json:"started_at"`
+	LastEventAt    time.Time  `json:"last_event_at"`
+	EndedAt        *time.Time `json:"ended_at,omitempty"`
+	EndReason      string     `json:"end_reason,omitempty"`
+	TranscriptPath string     `json:"-"`
+	WorkItem       string     `json:"work_item,omitempty"`
+	// Tracked oturumun kullanıcı tarafından takibe alındığını söyler; takipsiz oturumun olayları saklanmaz.
+	// Takip öncesinde yazılmış satırlar takipte sayılır.
+	Tracked     bool               `json:"tracked"`
+	TrackedAt   *time.Time         `json:"tracked_at,omitempty"`
+	UntrackedAt *time.Time         `json:"untracked_at,omitempty"`
+	Repos       []AgentSessionRepo `json:"repos,omitempty"`
+	Subagents   []AgentSubagent    `json:"subagents,omitempty"`
 }
 
 // AgentSessionRepo oturumun dokunduğu bir repoyu ve o andaki dalı tutar.

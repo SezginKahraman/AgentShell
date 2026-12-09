@@ -35,11 +35,13 @@ func boolInt(v bool) int {
 	return 0
 }
 
-const agentSessionCols = `id,client,title,title_source,cwd,repo_root,branch,worktree,model,state,state_since,started_at,last_event_at,ended_at,end_reason,transcript_path,work_item`
+// agentSessionWriteCols UpsertAgentSession'ın yazdığı sütunlardır; takip sütunlarını yalnız SetAgentTracking değiştirir.
+const agentSessionWriteCols = `id,client,title,title_source,cwd,repo_root,branch,worktree,model,state,state_since,started_at,last_event_at,ended_at,end_reason,transcript_path,work_item`
+const agentSessionCols = agentSessionWriteCols + `,tracked,tracked_at,untracked_at`
 
 // UpsertAgentSession oturumu id'ye göre yazar. Gelen Title boşsa saklı başlık korunur.
 func (s *Store) UpsertAgentSession(ctx context.Context, v *domain.AgentSession) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO agent_sessions (`+agentSessionCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO agent_sessions (`+agentSessionWriteCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(id) DO UPDATE SET client=excluded.client,
 title=CASE WHEN excluded.title<>'' THEN excluded.title ELSE agent_sessions.title END,
 title_source=CASE WHEN excluded.title<>'' THEN excluded.title_source ELSE agent_sessions.title_source END,
@@ -55,16 +57,18 @@ func scanAgentSession(row scanner) (domain.AgentSession, error) {
 	var v domain.AgentSession
 	var worktree int
 	var stateSince, started, last string
-	var ended sql.NullString
+	var ended, trackedAt, untrackedAt sql.NullString
+	var tracked int
 	err := row.Scan(&v.ID, &v.Client, &v.Title, &v.TitleSource, &v.Cwd, &v.RepoRoot, &v.Branch, &worktree, &v.Model, &v.State,
-		&stateSince, &started, &last, &ended, &v.EndReason, &v.TranscriptPath, &v.WorkItem)
+		&stateSince, &started, &last, &ended, &v.EndReason, &v.TranscriptPath, &v.WorkItem, &tracked, &trackedAt, &untrackedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return v, ErrNotFound
 	}
 	if err != nil {
 		return v, err
 	}
-	v.Worktree = worktree != 0
+	v.Worktree, v.Tracked = worktree != 0, tracked != 0
+	v.TrackedAt, v.UntrackedAt = parseTimePtr(trackedAt), parseTimePtr(untrackedAt)
 	v.StateSince, v.StartedAt, v.LastEventAt, v.EndedAt = parseTime(stateSince), parseTime(started), parseTime(last), parseTimePtr(ended)
 	return v, nil
 }
@@ -306,4 +310,31 @@ func (s *Store) AgentEventRetentionDays(ctx context.Context) int {
 		return defaultAgentRetentionDays
 	}
 	return days
+}
+
+// SetAgentTracking oturumun takip bayrağını değiştirir. Takibe alma tracked_at'i, bırakma untracked_at'i yazar;
+// karşı zaman damgası geçmiş olarak kalır. Oturum satırı yoksa ErrNotFound döner.
+func (s *Store) SetAgentTracking(ctx context.Context, sessionID string, tracked bool, at time.Time) error {
+	if tracked {
+		return affected(s.db.ExecContext(ctx, `UPDATE agent_sessions SET tracked=1,tracked_at=? WHERE id=?`, agentTS(at), sessionID))
+	}
+	return affected(s.db.ExecContext(ctx, `UPDATE agent_sessions SET tracked=0,untracked_at=? WHERE id=?`, agentTS(at), sessionID))
+}
+
+// TrackedAgentSessionIDs takipteki oturumların kimliklerini döner (çalışma zamanı açılışta bellek kümesini bundan kurar).
+func (s *Store) TrackedAgentSessionIDs(ctx context.Context) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM agent_sessions WHERE tracked=1 ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }

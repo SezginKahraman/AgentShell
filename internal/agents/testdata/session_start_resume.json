@@ -1,0 +1,13 @@
+{
+  "session_id": "5713d0cc-423c-4903-b705-e36d5ee087ac",
+  "transcript_path": "/Users/user/.claude/projects/-Users-user-projects/5713d0cc-423c-4903-b705-e36d5ee087ac.jsonl",
+  "cwd": "/Users/user/projects",
+  "scratchpad_dir": "/private/tmp/claude/scratchpad",
+  "hook_event_name": "SessionStart",
+  "source": "resume",
+  "session_title": "AgentShell",
+  "seconds_since_last_response": 6204,
+  "context_tokens": 278056,
+  "prompt_cache_likely_expired": true,
+  "estimated_cache_write_usd": 2.2244
+}

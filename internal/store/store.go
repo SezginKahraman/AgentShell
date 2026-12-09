@@ -125,7 +125,7 @@ CREATE TABLE IF NOT EXISTS agent_sessions (
  cwd TEXT NOT NULL DEFAULT '', repo_root TEXT NOT NULL DEFAULT '', branch TEXT NOT NULL DEFAULT '', worktree INTEGER NOT NULL DEFAULT 0,
  model TEXT NOT NULL DEFAULT '', state TEXT NOT NULL DEFAULT '', state_since TEXT NOT NULL DEFAULT '', started_at TEXT NOT NULL DEFAULT '',
  last_event_at TEXT NOT NULL DEFAULT '', ended_at TEXT, end_reason TEXT NOT NULL DEFAULT '', transcript_path TEXT NOT NULL DEFAULT '',
- work_item TEXT NOT NULL DEFAULT ''
+ work_item TEXT NOT NULL DEFAULT '', tracked INTEGER NOT NULL DEFAULT 1, tracked_at TEXT, untracked_at TEXT
 );
 CREATE TABLE IF NOT EXISTS agent_session_repos (
  session_id TEXT NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE, repo_root TEXT NOT NULL, branch TEXT NOT NULL DEFAULT '',
@@ -154,6 +154,8 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 		"http_collections":    {"project_id TEXT NOT NULL DEFAULT ''", "folder_id TEXT NOT NULL DEFAULT ''"},
 		"http_folders":        {"parent_id TEXT NOT NULL DEFAULT ''"},
 		"environment_library": {"secret_keys TEXT NOT NULL DEFAULT '[]'"},
+		// Takip öncesi satırlar DEFAULT 1 ile takipte kalır.
+		"agent_sessions": {"tracked INTEGER NOT NULL DEFAULT 1", "tracked_at TEXT", "untracked_at TEXT"},
 	}
 	for table, defs := range columns {
 		for _, def := range defs {

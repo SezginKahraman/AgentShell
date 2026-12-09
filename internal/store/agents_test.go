@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -251,5 +252,73 @@ func TestLinkRunToAgentSessionFirstStarterWins(t *testing.T) {
 	}
 	if err := s.LinkRunToAgentSession(ctx, "missing", "s1"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("olmayan run: %v", err)
+	}
+}
+
+func TestAgentTrackingFlagsAndMigrationKeepOldRowsTracked(t *testing.T) {
+	ctx := context.Background()
+	// Takip öncesi şemayla yazılmış bir veritabanı: yeni sütunlar eklenince eski satır takipte sayılır.
+	path := filepath.Join(t.TempDir(), "old.db")
+	raw, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = raw.Exec(`CREATE TABLE agent_sessions (
+ id TEXT PRIMARY KEY, client TEXT NOT NULL DEFAULT '', title TEXT NOT NULL DEFAULT '', title_source TEXT NOT NULL DEFAULT '',
+ cwd TEXT NOT NULL DEFAULT '', repo_root TEXT NOT NULL DEFAULT '', branch TEXT NOT NULL DEFAULT '', worktree INTEGER NOT NULL DEFAULT 0,
+ model TEXT NOT NULL DEFAULT '', state TEXT NOT NULL DEFAULT '', state_since TEXT NOT NULL DEFAULT '', started_at TEXT NOT NULL DEFAULT '',
+ last_event_at TEXT NOT NULL DEFAULT '', ended_at TEXT, end_reason TEXT NOT NULL DEFAULT '', transcript_path TEXT NOT NULL DEFAULT '', work_item TEXT NOT NULL DEFAULT '');
+INSERT INTO agent_sessions(id,client,state) VALUES('old1','claude-code','working');`); err != nil {
+		t.Fatal(err)
+	}
+	raw.Close()
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	ids, err := s.TrackedAgentSessionIDs(ctx)
+	if err != nil || len(ids) != 1 || ids[0] != "old1" {
+		t.Fatalf("eski satır takipte olmalı: %v %v", ids, err)
+	}
+	got, _ := s.AgentSession(ctx, "old1")
+	if !got.Tracked || got.TrackedAt != nil || got.UntrackedAt != nil {
+		t.Fatalf("old1 = %+v", got)
+	}
+
+	at := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	if err = s.SetAgentTracking(ctx, "old1", false, at); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = s.AgentSession(ctx, "old1")
+	if got.Tracked || got.UntrackedAt == nil || !got.UntrackedAt.Equal(at) {
+		t.Fatalf("takipten çıkarılmış olmalı: %+v", got)
+	}
+	if ids, _ = s.TrackedAgentSessionIDs(ctx); len(ids) != 0 {
+		t.Fatalf("takipteki oturum kalmamalı: %v", ids)
+	}
+	later := at.Add(time.Hour)
+	if err = s.SetAgentTracking(ctx, "old1", true, later); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = s.AgentSession(ctx, "old1")
+	if !got.Tracked || got.TrackedAt == nil || !got.TrackedAt.Equal(later) || got.UntrackedAt == nil || !got.UntrackedAt.Equal(at) {
+		t.Fatalf("yeniden takip: tracked_at yazılmalı, untracked_at geçmişi kalmalı: %+v", got)
+	}
+	if err = s.SetAgentTracking(ctx, "missing", true, at); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("olmayan oturum: %v", err)
+	}
+	// Çalışanın oturum yazması takip bayrağını ezmez.
+	if err = s.UpsertAgentSession(ctx, &domain.AgentSession{ID: "old1", Client: "claude-code", State: domain.AgentWorking, StartedAt: at, LastEventAt: at, StateSince: at}); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SetAgentTracking(ctx, "old1", false, later); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.UpsertAgentSession(ctx, &domain.AgentSession{ID: "old1", Client: "claude-code", State: domain.AgentWorking, StartedAt: at, LastEventAt: later, StateSince: at}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ = s.AgentSession(ctx, "old1"); got.Tracked {
+		t.Fatal("UpsertAgentSession takipten çıkarılmış oturumu yeniden takibe aldı")
 	}
 }

@@ -72,8 +72,14 @@ func (s *Server) agentEventsAPI(w http.ResponseWriter, r *http.Request, rest []s
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := s.manager.IngestAgentEvent(rest[0], h); err != nil {
+	reply, err := s.manager.IngestAgentEvent(rest[0], h)
+	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	if reply != "" {
+		// İzleme komutu: Claude Code, 2xx JSON gövdesindeki additionalContext'i istemin yanına bağlama ekler.
+		writeJSON(w, http.StatusOK, map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": "UserPromptSubmit", "additionalContext": reply}})
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -81,6 +87,10 @@ func (s *Server) agentEventsAPI(w http.ResponseWriter, r *http.Request, rest []s
 
 // agentsAPI /api/agents yollarını sunar: liste, tek oturum, olaylar ve ekran görüntüsü.
 func (s *Server) agentsAPI(w http.ResponseWriter, r *http.Request, rest []string) {
+	if len(rest) == 2 && (rest[1] == "track" || rest[1] == "untrack") {
+		s.agentTracking(w, r, rest[0], rest[1] == "track")
+		return
+	}
 	if r.Method != http.MethodGet {
 		method(w)
 		return
@@ -102,6 +112,24 @@ func (s *Server) agentsAPI(w http.ResponseWriter, r *http.Request, rest []string
 	default:
 		writeError(w, http.StatusNotFound, "not found")
 	}
+}
+
+// agentTracking POST /api/agents/{id}/track ve /untrack: bilinen bir konuşmayı panelden takibe alır ya da bırakır.
+func (s *Server) agentTracking(w http.ResponseWriter, r *http.Request, id string, tracked bool) {
+	if r.Method != http.MethodPost {
+		method(w)
+		return
+	}
+	if err := s.manager.SetAgentTracked(r.Context(), id, tracked); err != nil {
+		fail(w, err)
+		return
+	}
+	session, err := s.store.AgentSession(r.Context(), id)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, newAgentView(session, time.Now()))
 }
 
 func (s *Server) agentList(w http.ResponseWriter, r *http.Request) {

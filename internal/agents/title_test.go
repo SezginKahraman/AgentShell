@@ -2,6 +2,7 @@ package agents
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,7 +29,7 @@ func TestReadTitlePrefersCustom(t *testing.T) {
 		`{"type":"custom-title","customTitle":"Elle verilen ad","sessionId":"s"}`,
 		`{"type":"ai-title","aiTitle":"Sonraki yapay zeka başlığı","sessionId":"s"}`,
 	)
-	if title, source := ReadTitle(path); title != "Elle verilen ad" || source != "custom" {
+	if title, source := titleOnly(path); title != "Elle verilen ad" || source != "custom" {
 		t.Fatalf("title=%q source=%q", title, source)
 	}
 }
@@ -41,19 +42,19 @@ func TestReadTitleLastAITitleWins(t *testing.T) {
 		`{bozuk json "ai-title"`,
 		filler,
 	)
-	if title, source := ReadTitle(path); title != "Son" || source != "ai" {
+	if title, source := titleOnly(path); title != "Son" || source != "ai" {
 		t.Fatalf("title=%q source=%q", title, source)
 	}
 }
 
 func TestReadTitleNoTitleOrMissingFile(t *testing.T) {
-	if title, source := ReadTitle(filepath.Join(t.TempDir(), "yok.jsonl")); title != "" || source != "" {
+	if title, source := titleOnly(filepath.Join(t.TempDir(), "yok.jsonl")); title != "" || source != "" {
 		t.Fatalf("eksik dosya: %q %q", title, source)
 	}
-	if title, source := ReadTitle(writeTranscript(t, filler, "not json")); title != "" || source != "" {
+	if title, source := titleOnly(writeTranscript(t, filler, "not json")); title != "" || source != "" {
 		t.Fatalf("başlıksız dosya: %q %q", title, source)
 	}
-	if title, source := ReadTitle(""); title != "" || source != "" {
+	if title, source := titleOnly(""); title != "" || source != "" {
 		t.Fatalf("boş yol: %q %q", title, source)
 	}
 }
@@ -77,7 +78,7 @@ func TestReadTitleLargeFile(t *testing.T) {
 	}
 	buf.WriteString(`{"type":"ai-title","aiTitle":"Sondaki başlık","sessionId":"s"}` + "\n")
 	reader := &countingReader{Reader: bytes.NewReader(buf.Bytes())}
-	title, source := readTitleFrom(reader, int64(buf.Len()))
+	title, source := titleFrom(reader, int64(buf.Len()))
 	if title != "Sondaki başlık" || source != "ai" {
 		t.Fatalf("title=%q source=%q", title, source)
 	}
@@ -93,14 +94,14 @@ func TestReadTitleIgnoresTitleOutsideTail(t *testing.T) {
 	for buf.Len() < titleTailBytes+1000 {
 		buf.WriteString(filler + "\n")
 	}
-	if title, source := readTitleFrom(bytes.NewReader(buf.Bytes()), int64(buf.Len())); title != "" || source != "" {
+	if title, source := titleFrom(bytes.NewReader(buf.Bytes()), int64(buf.Len())); title != "" || source != "" {
 		t.Fatalf("title=%q source=%q", title, source)
 	}
 }
 
 func TestReadTitleSkipsNonRegularFiles(t *testing.T) {
 	dir := t.TempDir()
-	if title, source := ReadTitle(dir); title != "" || source != "" {
+	if title, source := titleOnly(dir); title != "" || source != "" {
 		t.Fatalf("dizin: %q %q", title, source)
 	}
 	fifo := filepath.Join(dir, "pipe.jsonl")
@@ -108,10 +109,55 @@ func TestReadTitleSkipsNonRegularFiles(t *testing.T) {
 		t.Skip("mkfifo yok")
 	}
 	done := make(chan struct{})
-	go func() { ReadTitle(fifo); close(done) }()
+	go func() { titleOnly(fifo); close(done) }()
 	select {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("FIFO okuması takıldı")
+	}
+}
+
+// titleOnly ve titleFrom eski başlık-yalnız çağrıların biçimini koruyan test yardımcılarıdır.
+func titleOnly(path string) (string, string) {
+	title, source, _ := ReadTranscriptFacts(path)
+	return title, source
+}
+
+func titleFrom(r io.ReadSeeker, size int64) (string, string) {
+	title, source, _ := readFactsFrom(r, size)
+	return title, source
+}
+
+func TestReadTranscriptFactsModel(t *testing.T) {
+	assistant := func(model string) string {
+		return `{"type":"assistant","message":{"id":"m","role":"assistant","model":"` + model + `","content":[{"type":"text","text":"merhaba"}]}}`
+	}
+	path := writeTranscript(t,
+		assistant("claude-opus-4-5"),
+		`{"type":"user","message":{"role":"user","content":"selam"}}`,
+		`{"type":"ai-title","aiTitle":"Başlık","sessionId":"s"}`,
+		assistant("claude-sonnet-5-5"),
+		`{"type":"assistant","message":{"role":"assistant","content":"modelsiz satır"}}`,
+		`{"type":"user","message":{"role":"user","content":"\"model\":\"claude-yanlis\" assistant"}}`,
+	)
+	title, source, model := ReadTranscriptFacts(path)
+	if title != "Başlık" || source != "ai" || model != "claude-sonnet-5-5" {
+		t.Fatalf("title=%q source=%q model=%q", title, source, model)
+	}
+	// Başlık yok, model var: yalnız model döner.
+	if title, source, model = ReadTranscriptFacts(writeTranscript(t, assistant("claude-haiku-4-5"))); title != "" || source != "" || model != "claude-haiku-4-5" {
+		t.Fatalf("yalnız model: %q %q %q", title, source, model)
+	}
+	// Model son 256 KiB'ın dışında kaldıysa okunmaz; düz olmayan dosya boş döner.
+	var buf bytes.Buffer
+	buf.WriteString(assistant("claude-eski") + "\n")
+	for buf.Len() < titleTailBytes+1000 {
+		buf.WriteString(filler + "\n")
+	}
+	if _, _, model = readFactsFrom(bytes.NewReader(buf.Bytes()), int64(buf.Len())); model != "" {
+		t.Fatalf("kuyruk dışındaki model okundu: %q", model)
+	}
+	if title, source, model = ReadTranscriptFacts(t.TempDir()); title != "" || source != "" || model != "" {
+		t.Fatalf("dizin: %q %q %q", title, source, model)
 	}
 }

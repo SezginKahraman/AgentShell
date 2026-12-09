@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -40,6 +41,20 @@ func postRaw(t *testing.T, url, body string) int {
 	return resp.StatusCode
 }
 
+// trackOverHTTP konuşmayı gerçek hook yoluyla (/agentshell:track istemi) takibe alır.
+func trackOverHTTP(t *testing.T, base, session string) {
+	t.Helper()
+	body := fmt.Sprintf(`{"session_id":%q,"hook_event_name":"UserPromptSubmit","cwd":"/p","prompt":"/agentshell:track"}`, session)
+	resp, err := http.Post(base+"/api/agent-events/claude-code", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("track %s: %d", session, resp.StatusCode)
+	}
+}
+
 func seedAgent(t *testing.T, m *runtimepkg.Manager, s domain.AgentSession, repos ...string) {
 	t.Helper()
 	ctx := context.Background()
@@ -65,6 +80,7 @@ func seedAgent(t *testing.T, m *runtimepkg.Manager, s domain.AgentSession, repos
 
 func TestAgentEventEndpointAccepts(t *testing.T) {
 	srv, _ := testServer(t)
+	trackOverHTTP(t, srv.URL, "s1")
 	body := `{"session_id":"s1","hook_event_name":"SessionStart","cwd":"/projects","source":"startup","model":"claude-sonnet-5-5","brand_new_field":{"a":1}}`
 	if status := postRaw(t, srv.URL+"/api/agent-events/claude-code", body); status != http.StatusNoContent {
 		t.Fatalf("status %d", status)
@@ -90,6 +106,7 @@ func TestAgentEventEndpointAccepts(t *testing.T) {
 
 func TestAgentEventEndpointLargeBody(t *testing.T) {
 	srv, m := testServer(t)
+	trackOverHTTP(t, srv.URL, "s1")
 	huge := strings.Repeat("x", 5<<20)
 	body := fmt.Sprintf(`{"session_id":"s1","hook_event_name":"PostToolUse","cwd":"/p","tool_name":"Bash","tool_input":{"command":"cat big"},"tool_response":{"stdout":%q}}`, huge)
 	if status := postRaw(t, srv.URL+"/api/agent-events/claude-code", body); status != http.StatusNoContent {
@@ -453,6 +470,7 @@ func TestClaudeHookURL(t *testing.T) {
 
 func TestAgentEventEndpointToleratesWrongTypes(t *testing.T) {
 	srv, m := testServer(t)
+	trackOverHTTP(t, srv.URL, "s1")
 	url := srv.URL + "/api/agent-events/claude-code"
 	bodies := []string{
 		`{"session_id":"s1","hook_event_name":"PostToolUse","cwd":"/p","tool_name":"Read","tool_input":{"file_path":"/a/b"},"duration_ms":12.7}`,
@@ -636,5 +654,91 @@ func TestAgentScreenshotDoesNotOpenNonRegularFiles(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("FIFO açılırken istek takıldı")
+	}
+}
+
+func postFixture(t *testing.T, url, name string) (int, string, string) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "agents", "testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.Post(url+"/api/agent-events/claude-code", "application/json", bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, resp.Header.Get("Content-Type"), string(body)
+}
+
+func TestTrackResponseBody(t *testing.T) {
+	srv, _ := testServer(t)
+	// Gerçek (redakte) takip istemi: 200 ve Claude Code'un additionalContext olarak okuyacağı JSON.
+	status, contentType, body := postFixture(t, srv.URL, "user_prompt_submit_track.json")
+	if status != http.StatusOK || !strings.HasPrefix(contentType, "application/json") {
+		t.Fatalf("status %d type %q body %q", status, contentType, body)
+	}
+	var reply struct {
+		Output struct {
+			EventName string `json:"hookEventName"`
+			Context   string `json:"additionalContext"`
+		} `json:"hookSpecificOutput"`
+	}
+	if err := json.Unmarshal([]byte(body), &reply); err != nil {
+		t.Fatalf("gövde JSON değil: %v: %s", err, body)
+	}
+	if reply.Output.EventName != "UserPromptSubmit" || reply.Output.Context != "AgentShell: bu sohbet takibe alındı · 47aaa202" {
+		t.Fatalf("reply = %+v", reply)
+	}
+	// Diğer her olay 204 ve boş gövde döner: izlenen sohbetin SessionStart'ı da, izlenmeyen sohbetinki de.
+	if status, _, body = postFixture(t, srv.URL, "session_start_startup.json"); status != http.StatusNoContent || body != "" {
+		t.Fatalf("takipteki oturumun SessionStart'ı: %d %q", status, body)
+	}
+	if status, _, body = postFixture(t, srv.URL, "session_start_resume.json"); status != http.StatusNoContent || body != "" {
+		t.Fatalf("takipsiz oturumun SessionStart'ı: %d %q", status, body)
+	}
+	normal := `{"session_id":"47aaa202-1601-444a-9538-af31a9bdd5da","hook_event_name":"UserPromptSubmit","prompt":"merhaba"}`
+	if status = postRaw(t, srv.URL+"/api/agent-events/claude-code", normal); status != http.StatusNoContent {
+		t.Fatalf("normal istem: %d", status)
+	}
+	untrack := `{"session_id":"47aaa202-1601-444a-9538-af31a9bdd5da","hook_event_name":"UserPromptSubmit","prompt":"/agentshell:untrack"}`
+	resp, err := http.Post(srv.URL+"/api/agent-events/claude-code", "application/json", strings.NewReader(untrack))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || !strings.Contains(string(raw), "takipten çıkarıldı · 47aaa202") {
+		t.Fatalf("untrack: %d %s", resp.StatusCode, raw)
+	}
+}
+
+func TestAgentTrackEndpoints(t *testing.T) {
+	srv, m := testServer(t)
+	seedAgent(t, m, domain.AgentSession{ID: "k1"})
+	var view struct {
+		domain.AgentSession
+		EffectiveState string `json:"effective_state"`
+	}
+	if code := request(t, srv.Client(), "POST", srv.URL+"/api/agents/k1/untrack", nil, &view); code != 200 || view.Tracked || view.UntrackedAt == nil {
+		t.Fatalf("untrack: %d %+v", code, view.AgentSession)
+	}
+	// Takipten çıkarılan oturumun olayı alınmaz.
+	if status := postRaw(t, srv.URL+"/api/agent-events/claude-code", `{"session_id":"k1","hook_event_name":"PostToolUse","tool_name":"Read","tool_input":{"file_path":"/a"}}`); status != http.StatusNoContent {
+		t.Fatalf("olay: %d", status)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if events, _, _ := m.Store().AgentEvents(context.Background(), "k1", "", 10); len(events) != 0 {
+		t.Fatalf("takipsiz oturum olay yazdı: %+v", events)
+	}
+	if code := request(t, srv.Client(), "POST", srv.URL+"/api/agents/k1/track", nil, &view); code != 200 || !view.Tracked || view.TrackedAt == nil {
+		t.Fatalf("track: %d %+v", code, view.AgentSession)
+	}
+	if code := request(t, srv.Client(), "POST", srv.URL+"/api/agents/ghost/track", nil, nil); code != 404 {
+		t.Errorf("bilinmeyen oturum: %d", code)
+	}
+	if code := request(t, srv.Client(), "GET", srv.URL+"/api/agents/k1/track", nil, nil); code != http.StatusMethodNotAllowed {
+		t.Errorf("GET: %d", code)
 	}
 }

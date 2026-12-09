@@ -1,0 +1,10 @@
+{
+  "session_id": "47aaa202-1601-444a-9538-af31a9bdd5da",
+  "transcript_path": "/Users/user/.claude/projects/-Users-user-projects/47aaa202-1601-444a-9538-af31a9bdd5da.jsonl",
+  "cwd": "/Users/user/projects",
+  "scratchpad_dir": "/private/tmp/claude/scratchpad",
+  "prompt_id": "d6fe2823-c693-46a9-a2ff-39b96da3c889",
+  "permission_mode": "auto",
+  "hook_event_name": "UserPromptSubmit",
+  "prompt": "/agentshell:track"
+}

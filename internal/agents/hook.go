@@ -36,6 +36,9 @@ type HookInput struct {
 	NotificationType string          `json:"notification_type"`
 	Reason           string          `json:"reason"`
 	Message          string          `json:"message"`
+	// Prompt yalnız iki izleme komutuyla karşılaştırılmak için çözülür; çalışma zamanı bunu hemen siler,
+	// kuyruğa, veritabanına, SSE'ye ya da günlüğe hiçbir zaman girmez.
+	Prompt string `json:"prompt"`
 }
 
 // lenientString yalnız JSON string değerini kabul eder; başka bir tür gelirse boş kalır, çözme hata vermez.
@@ -95,6 +98,7 @@ type hookWire struct {
 	NotificationType lenientString   `json:"notification_type"`
 	Reason           lenientString   `json:"reason"`
 	Message          lenientString   `json:"message"`
+	Prompt           lenientString   `json:"prompt"`
 }
 
 // UnmarshalJSON olayı hoşgörülü çözer: gövde bir JSON nesnesi olmalıdır, ama alanların türü gevşektir.
@@ -109,7 +113,7 @@ func (h *HookInput) UnmarshalJSON(data []byte) error {
 		PromptID: string(w.PromptID), AgentID: string(w.AgentID), AgentType: string(w.AgentType), ToolName: string(w.ToolName),
 		ToolInput: w.ToolInput, ToolResponse: w.ToolResponse, ToolUseID: string(w.ToolUseID), DurationMS: int64(w.DurationMS),
 		MCPServer: string(w.MCPServer), Error: string(w.Error), Source: string(w.Source), Model: string(w.Model),
-		SessionTitle: string(w.SessionTitle), NotificationType: string(w.NotificationType), Reason: string(w.Reason), Message: string(w.Message),
+		SessionTitle: string(w.SessionTitle), NotificationType: string(w.NotificationType), Reason: string(w.Reason), Message: string(w.Message), Prompt: string(w.Prompt),
 	}
 	return nil
 }
