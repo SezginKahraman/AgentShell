@@ -155,7 +155,11 @@ func serverCommand(args []string) error {
 			return fmt.Errorf("load embedded dashboard: %w", e)
 		}
 	}
-	srv := &http.Server{Addr: listenAddress, Handler: httpapi.New(manager, webFS, httpapi.WithRuntime(runtimeLifecycle)), ReadHeaderTimeout: 5 * time.Second}
+	apiOptions := []httpapi.Option{httpapi.WithRuntime(runtimeLifecycle), httpapi.WithListenAddr(listenAddress)}
+	if home, homeErr := os.UserHomeDir(); homeErr == nil {
+		apiOptions = append(apiOptions, httpapi.WithClaudeSettingsPath(filepath.Join(home, ".claude", "settings.json")))
+	}
+	srv := &http.Server{Addr: listenAddress, Handler: httpapi.New(manager, webFS, apiOptions...), ReadHeaderTimeout: 5 * time.Second}
 	errCh := make(chan error, 1)
 	go func() { errCh <- srv.Serve(listener) }()
 	fmt.Printf("\nAgentShell\n\nRuntime started\nPID: %d\n\nDashboard:\nhttp://%s\n\nDatabase:\n%s\n\nPress Ctrl+C or use Stop AgentShell from the dashboard to stop the runtime.\n\n", record.PID, listenAddress, databasePath)

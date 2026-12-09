@@ -190,13 +190,39 @@ func (s *Store) InsertAgentEvents(ctx context.Context, events []domain.AgentEven
 	return tx.Commit()
 }
 
+const agentEventCols = `id,session_id,agent_id,at,hook_event,tool_name,mcp_server,ok,duration_ms,kind,summary,refs,work_item`
+
+func scanAgentEvent(row scanner) (domain.AgentEvent, error) {
+	var e domain.AgentEvent
+	var at, refs string
+	var ok int
+	if err := row.Scan(&e.ID, &e.SessionID, &e.AgentID, &at, &e.HookEvent, &e.ToolName, &e.MCPServer, &ok, &e.DurationMS, &e.Kind, &e.Summary, &refs, &e.WorkItem); err != nil {
+		return e, err
+	}
+	e.At, e.OK = parseTime(at), ok != 0
+	_ = json.Unmarshal([]byte(refs), &e.Refs)
+	if len(e.Refs) == 0 {
+		e.Refs = nil
+	}
+	return e, nil
+}
+
+// AgentEvent oturuma ait tek bir olayı döner; başka oturumun olayı bulunamamış sayılır.
+func (s *Store) AgentEvent(ctx context.Context, sessionID, eventID string) (domain.AgentEvent, error) {
+	e, err := scanAgentEvent(s.db.QueryRowContext(ctx, `SELECT `+agentEventCols+` FROM agent_events WHERE id=? AND session_id=?`, eventID, sessionID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return e, ErrNotFound
+	}
+	return e, err
+}
+
 // AgentEvents oturumun olaylarını yeniden eskiye döner. cursor önceki sayfanın son olay id'sidir;
 // dönen ikinci değer sonraki sayfa varsa o sayfanın cursor'ı, yoksa boştur.
 func (s *Store) AgentEvents(ctx context.Context, sessionID, cursor string, limit int) ([]domain.AgentEvent, string, error) {
 	if limit <= 0 {
 		limit = 100
 	}
-	query := `SELECT id,session_id,agent_id,at,hook_event,tool_name,mcp_server,ok,duration_ms,kind,summary,refs,work_item FROM agent_events WHERE session_id=?`
+	query := `SELECT ` + agentEventCols + ` FROM agent_events WHERE session_id=?`
 	args := []any{sessionID}
 	if cursor != "" {
 		var at string
@@ -218,16 +244,9 @@ func (s *Store) AgentEvents(ctx context.Context, sessionID, cursor string, limit
 	defer rows.Close()
 	out := []domain.AgentEvent{}
 	for rows.Next() {
-		var e domain.AgentEvent
-		var at, refs string
-		var ok int
-		if err = rows.Scan(&e.ID, &e.SessionID, &e.AgentID, &at, &e.HookEvent, &e.ToolName, &e.MCPServer, &ok, &e.DurationMS, &e.Kind, &e.Summary, &refs, &e.WorkItem); err != nil {
-			return nil, "", err
-		}
-		e.At, e.OK = parseTime(at), ok != 0
-		_ = json.Unmarshal([]byte(refs), &e.Refs)
-		if len(e.Refs) == 0 {
-			e.Refs = nil
+		e, scanErr := scanAgentEvent(rows)
+		if scanErr != nil {
+			return nil, "", scanErr
 		}
 		out = append(out, e)
 	}

@@ -27,12 +27,26 @@ type Server struct {
 	bus     *events.Bus
 	web     fs.FS
 	runtime *lifecycle.Controller
+	// listenAddr kurulacak hook adresini türetmek için dinlenen adrestir (host:port).
+	listenAddr string
+	// claudeSettingsPath hook kurulumunun yazdığı Claude Code ayar dosyasıdır (~/.claude/settings.json).
+	claudeSettingsPath string
 }
 
 type Option func(*Server)
 
 func WithRuntime(runtime *lifecycle.Controller) Option {
 	return func(server *Server) { server.runtime = runtime }
+}
+
+// WithListenAddr Runtime'ın dinlediği adresi (host:port) bildirir; hook kurulumu bu adresi kullanır.
+func WithListenAddr(addr string) Option {
+	return func(server *Server) { server.listenAddr = addr }
+}
+
+// WithClaudeSettingsPath hook kurulumunun okuyup yazacağı Claude Code ayar dosyasını belirler.
+func WithClaudeSettingsPath(path string) Option {
+	return func(server *Server) { server.claudeSettingsPath = path }
 }
 
 func New(m *runtimepkg.Manager, web fs.FS, options ...Option) http.Handler {
@@ -150,6 +164,15 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.settingsAPI(w, r)
+		return
+	case "agent-events":
+		s.agentEventsAPI(w, r, parts[2:])
+		return
+	case "agents":
+		s.agentsAPI(w, r, parts[2:])
+		return
+	case "integrations":
+		s.integrationsAPI(w, r, parts[2:])
 		return
 	case "http-collections":
 		s.httpCollectionsAPI(w, r, parts[2:])

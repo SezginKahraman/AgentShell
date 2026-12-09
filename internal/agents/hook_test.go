@@ -128,3 +128,46 @@ func TestNextState(t *testing.T) {
 		}
 	}
 }
+
+func TestHookInputToleratesWrongTypes(t *testing.T) {
+	decode := func(payload string) HookInput {
+		t.Helper()
+		var h HookInput
+		if err := json.Unmarshal([]byte(payload), &h); err != nil {
+			t.Fatalf("%s: %v", payload, err)
+		}
+		return h
+	}
+	base := `"session_id":"s","hook_event_name":"PostToolUse"`
+	durations := map[string]int64{
+		`12.7`: 12, `4210`: 4210, `"42"`: 42, `" 7.9 "`: 7, `"abc"`: 0, `{"a":1}`: 0, `null`: 0, `true`: 0, `1e3`: 1000, `-5.5`: -5, `1e30`: 0, `[1]`: 0,
+	}
+	for in, want := range durations {
+		if got := decode(`{` + base + `,"duration_ms":` + in + `}`).DurationMS; got != want {
+			t.Errorf("duration_ms %s: %d, want %d", in, got, want)
+		}
+	}
+	wrong := decode(`{` + base + `,"error":{"code":1},"source":5,"model":["x"],"reason":true,"notification_type":1.5,"message":{"a":"b"},"session_title":null,"mcp_server":12,"tool_name":"Bash","cwd":"/p"}`)
+	if wrong.Error != "" || wrong.Source != "" || wrong.Model != "" || wrong.Reason != "" || wrong.NotificationType != "" || wrong.Message != "" || wrong.SessionTitle != "" || wrong.MCPServer != "" {
+		t.Errorf("yanlış türlü alanlar boş kalmalı: %+v", wrong)
+	}
+	if wrong.SessionID != "s" || wrong.ToolName != "Bash" || wrong.Cwd != "/p" || wrong.Validate() != nil {
+		t.Errorf("doğru türlü alanlar korunmalı: %+v", wrong)
+	}
+	// Zorunlu alanlar yanlış türdeyse olay doğrulamada reddedilir, çözmede değil.
+	if h := decode(`{"session_id":5,"hook_event_name":"Stop"}`); h.Validate() == nil {
+		t.Error("sayısal session_id kabul edildi")
+	}
+	// Ham gövdeler olduğu gibi kalır.
+	raw := decode(`{` + base + `,"tool_input":[1,2],"tool_response":"düz metin"}`)
+	if string(raw.ToolInput) != "[1,2]" || string(raw.ToolResponse) != `"düz metin"` {
+		t.Errorf("ham gövdeler: %s %s", raw.ToolInput, raw.ToolResponse)
+	}
+	var h HookInput
+	if err := json.Unmarshal([]byte(`[1]`), &h); err == nil {
+		t.Error("nesne olmayan gövde kabul edildi")
+	}
+	if err := json.Unmarshal([]byte(`{bozuk`), &h); err == nil {
+		t.Error("bozuk JSON kabul edildi")
+	}
+}

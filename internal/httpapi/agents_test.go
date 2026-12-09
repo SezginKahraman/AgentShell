@@ -1,0 +1,476 @@
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/agentshell/agentshell/internal/agents"
+	"github.com/agentshell/agentshell/internal/domain"
+	"github.com/agentshell/agentshell/internal/events"
+	runtimepkg "github.com/agentshell/agentshell/internal/runtime"
+	"github.com/agentshell/agentshell/internal/store"
+)
+
+type agentListResponse struct {
+	Agents []struct {
+		domain.AgentSession
+		EffectiveState string `json:"effective_state"`
+		Color          int    `json:"color"`
+	} `json:"agents"`
+}
+
+func postRaw(t *testing.T, url, body string) int {
+	t.Helper()
+	resp, err := http.Post(url, "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	return resp.StatusCode
+}
+
+func seedAgent(t *testing.T, m *runtimepkg.Manager, s domain.AgentSession, repos ...string) {
+	t.Helper()
+	ctx := context.Background()
+	if s.StartedAt.IsZero() {
+		s.StartedAt = time.Now().UTC().Add(-time.Hour)
+	}
+	if s.LastEventAt.IsZero() {
+		s.LastEventAt = time.Now().UTC()
+	}
+	if s.State == "" {
+		s.State = domain.AgentWorking
+	}
+	s.StateSince = s.StartedAt
+	if err := m.Store().UpsertAgentSession(ctx, &s); err != nil {
+		t.Fatal(err)
+	}
+	for _, root := range repos {
+		if err := m.Store().UpsertAgentSessionRepo(ctx, s.ID, domain.AgentSessionRepo{RepoRoot: root, Branch: "master", LastSeenAt: time.Now().UTC()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestAgentEventEndpointAccepts(t *testing.T) {
+	srv, _ := testServer(t)
+	body := `{"session_id":"s1","hook_event_name":"SessionStart","cwd":"/projects","source":"startup","model":"claude-sonnet-5-5","brand_new_field":{"a":1}}`
+	if status := postRaw(t, srv.URL+"/api/agent-events/claude-code", body); status != http.StatusNoContent {
+		t.Fatalf("status %d", status)
+	}
+	var list agentListResponse
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		list = agentListResponse{}
+		request(t, srv.Client(), "GET", srv.URL+"/api/agents", nil, &list)
+		if len(list.Agents) == 1 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if len(list.Agents) != 1 {
+		t.Fatal("oturum listede görünmedi")
+	}
+	a := list.Agents[0]
+	if a.ID != "s1" || a.Client != "claude-code" || a.EffectiveState != domain.AgentYourTurn || a.Color < 0 || a.Color > 7 || a.Model != "claude-sonnet-5-5" {
+		t.Fatalf("agent = %+v", a)
+	}
+}
+
+func TestAgentEventEndpointLargeBody(t *testing.T) {
+	srv, m := testServer(t)
+	huge := strings.Repeat("x", 5<<20)
+	body := fmt.Sprintf(`{"session_id":"s1","hook_event_name":"PostToolUse","cwd":"/p","tool_name":"Bash","tool_input":{"command":"cat big"},"tool_response":{"stdout":%q}}`, huge)
+	if status := postRaw(t, srv.URL+"/api/agent-events/claude-code", body); status != http.StatusNoContent {
+		t.Fatalf("status %d", status)
+	}
+	var events []domain.AgentEvent
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) && len(events) == 0 {
+		events, _, _ = m.Store().AgentEvents(context.Background(), "s1", "", 10)
+		time.Sleep(20 * time.Millisecond)
+	}
+	if len(events) != 1 {
+		t.Fatalf("%d olay yazıldı", len(events))
+	}
+	e := events[0]
+	for name, value := range map[string]string{"summary": e.Summary, "tool_name": e.ToolName, "work_item": e.WorkItem, "kind": e.Kind, "refs": fmt.Sprint(e.Refs)} {
+		if len(value) > 300 {
+			t.Errorf("%s %d karakter", name, len(value))
+		}
+	}
+}
+
+func TestAgentEventEndpointRejects(t *testing.T) {
+	srv, _ := testServer(t)
+	url := srv.URL + "/api/agent-events/claude-code"
+	if status := postRaw(t, url, `{"hook_event_name":"Stop"}`); status != http.StatusBadRequest {
+		t.Errorf("session_id yok: %d", status)
+	}
+	if status := postRaw(t, url, `{"session_id":"s"}`); status != http.StatusBadRequest {
+		t.Errorf("hook_event_name yok: %d", status)
+	}
+	if status := postRaw(t, url, `{not json`); status != http.StatusBadRequest {
+		t.Errorf("bozuk JSON: %d", status)
+	}
+	tooBig := `{"session_id":"s","hook_event_name":"Stop","pad":"` + strings.Repeat("x", 17<<20) + `"}`
+	if status := postRaw(t, url, tooBig); status != http.StatusRequestEntityTooLarge {
+		t.Errorf("17 MiB: %d", status)
+	}
+	resp, err := http.Get(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusMethodNotAllowed {
+		t.Errorf("GET: %d", resp.StatusCode)
+	}
+	if status := postRaw(t, srv.URL+"/api/agent-events/unknown-client", `{}`); status != http.StatusNotFound {
+		t.Errorf("bilinmeyen istemci: %d", status)
+	}
+}
+
+func TestAgentsListAndEvents(t *testing.T) {
+	srv, m := testServer(t)
+	ended := time.Now().UTC().Add(-time.Hour)
+	seedAgent(t, m, domain.AgentSession{ID: "s1", Client: "claude-code", Title: "Biri", State: domain.AgentWorking, LastEventAt: time.Now().UTC().Add(-2 * time.Hour)}, "/work/a")
+	seedAgent(t, m, domain.AgentSession{ID: "s2", Client: "claude-code", State: domain.AgentEnded, EndedAt: &ended, EndReason: "exit", LastEventAt: ended})
+	base := time.Now().UTC().Add(-time.Hour)
+	var events []domain.AgentEvent
+	for i := 1; i <= 5; i++ {
+		events = append(events, domain.AgentEvent{ID: fmt.Sprintf("e%d", i), SessionID: "s1", At: base.Add(time.Duration(i) * time.Minute), Kind: domain.EventKindActivity, OK: true, Summary: fmt.Sprintf("olay %d", i)})
+	}
+	if err := m.Store().InsertAgentEvents(context.Background(), events); err != nil {
+		t.Fatal(err)
+	}
+
+	var list agentListResponse
+	request(t, srv.Client(), "GET", srv.URL+"/api/agents", nil, &list)
+	if len(list.Agents) != 1 || list.Agents[0].ID != "s1" {
+		t.Fatalf("bitmiş oturum gizli olmalı: %+v", list.Agents)
+	}
+	// 2 saattir sessiz çalışan oturum takılmış görünür; renk kimlikten kararlı türetilir.
+	if list.Agents[0].EffectiveState != domain.AgentStale || len(list.Agents[0].Repos) != 1 {
+		t.Fatalf("agent = %+v", list.Agents[0])
+	}
+	first := list.Agents[0].Color
+	list = agentListResponse{}
+	request(t, srv.Client(), "GET", srv.URL+"/api/agents?include_ended=true", nil, &list)
+	// Son olay zamanına göre yeniden eskiye: bitmiş s2 (1 saat önce) s1'den (2 saat önce) önce gelir.
+	if len(list.Agents) != 2 || list.Agents[0].ID != "s2" || list.Agents[0].EffectiveState != domain.AgentEnded || list.Agents[1].Color != first {
+		t.Fatalf("include_ended: %+v", list.Agents)
+	}
+	list = agentListResponse{}
+	request(t, srv.Client(), "GET", srv.URL+"/api/agents?include_ended=true&limit=1", nil, &list)
+	if len(list.Agents) != 1 {
+		t.Fatalf("limit: %d", len(list.Agents))
+	}
+
+	var one struct {
+		domain.AgentSession
+		EffectiveState string `json:"effective_state"`
+	}
+	if status := request(t, srv.Client(), "GET", srv.URL+"/api/agents/s1", nil, &one); status != 200 || one.ID != "s1" || len(one.Repos) != 1 {
+		t.Fatalf("tek oturum: %d %+v", status, one)
+	}
+	if status := request(t, srv.Client(), "GET", srv.URL+"/api/agents/missing", nil, nil); status != 404 {
+		t.Fatalf("olmayan oturum: %d", status)
+	}
+
+	type page struct {
+		Events     []domain.AgentEvent `json:"events"`
+		NextCursor string              `json:"next_cursor"`
+	}
+	var p1, p2, p3 page
+	request(t, srv.Client(), "GET", srv.URL+"/api/agents/s1/events?limit=2", nil, &p1)
+	if len(p1.Events) != 2 || p1.Events[0].ID != "e5" || p1.NextCursor != "e4" {
+		t.Fatalf("sayfa 1: %+v", p1)
+	}
+	request(t, srv.Client(), "GET", srv.URL+"/api/agents/s1/events?limit=2&cursor="+p1.NextCursor, nil, &p2)
+	if len(p2.Events) != 2 || p2.Events[0].ID != "e3" || p2.NextCursor != "e2" {
+		t.Fatalf("sayfa 2: %+v", p2)
+	}
+	request(t, srv.Client(), "GET", srv.URL+"/api/agents/s1/events?limit=2&cursor="+p2.NextCursor, nil, &p3)
+	if len(p3.Events) != 1 || p3.NextCursor != "" {
+		t.Fatalf("sayfa 3: %+v", p3)
+	}
+	var def page
+	request(t, srv.Client(), "GET", srv.URL+"/api/agents/s1/events", nil, &def)
+	if len(def.Events) != 5 {
+		t.Fatalf("varsayılan limit: %d", len(def.Events))
+	}
+	var empty page
+	request(t, srv.Client(), "GET", srv.URL+"/api/agents/s2/events", nil, &empty)
+	if empty.Events == nil {
+		t.Error("olaysız oturumda events null döndü")
+	}
+}
+
+func TestAgentsProjectFilter(t *testing.T) {
+	srv, m := testServer(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	if err := m.Store().SaveProject(ctx, &domain.Project{ID: "p1", Name: "Proje", RootPath: "/work/proj", Kind: "product", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	seedAgent(t, m, domain.AgentSession{ID: "in-repo"}, "/work/proj/hotel")
+	seedAgent(t, m, domain.AgentSession{ID: "prefix-trap"}, "/work/projx")
+	seedAgent(t, m, domain.AgentSession{ID: "cwd-only", Cwd: "/work/proj/sub"})
+	seedAgent(t, m, domain.AgentSession{ID: "root-itself"}, "/work/proj")
+	seedAgent(t, m, domain.AgentSession{ID: "elsewhere", Cwd: "/work/proj/ignored-because-repo"}, "/other/repo")
+	seedAgent(t, m, domain.AgentSession{ID: "nowhere"})
+
+	var list agentListResponse
+	if status := request(t, srv.Client(), "GET", srv.URL+"/api/agents?project_id=p1", nil, &list); status != 200 {
+		t.Fatalf("status %d", status)
+	}
+	got := map[string]bool{}
+	for _, a := range list.Agents {
+		got[a.ID] = true
+	}
+	want := map[string]bool{"in-repo": true, "cwd-only": true, "root-itself": true}
+	if len(got) != len(want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	for id := range want {
+		if !got[id] {
+			t.Errorf("%s eksik: %v", id, got)
+		}
+	}
+	if status := request(t, srv.Client(), "GET", srv.URL+"/api/agents?project_id=missing", nil, nil); status != 404 {
+		t.Errorf("olmayan proje: %d", status)
+	}
+}
+
+func TestAgentScreenshotOnlyServesRecordedPath(t *testing.T) {
+	srv, m := testServer(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	png := append([]byte("\x89PNG\r\n\x1a\n"), []byte("fake image body")...)
+	shot := filepath.Join(dir, "shot.png")
+	if err := os.WriteFile(shot, png, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	secret := filepath.Join(dir, "notes.txt")
+	if err := os.WriteFile(secret, []byte("gizli"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	seedAgent(t, m, domain.AgentSession{ID: "s1"})
+	seedAgent(t, m, domain.AgentSession{ID: "s2"})
+	at := time.Now().UTC()
+	events := []domain.AgentEvent{
+		{ID: "ok", SessionID: "s1", At: at, Kind: domain.EventKindBrowserTest, Refs: map[string]any{"screenshot": shot}},
+		{ID: "text", SessionID: "s1", At: at, Kind: domain.EventKindBrowserTest, Refs: map[string]any{"screenshot": secret}},
+		{ID: "relative", SessionID: "s1", At: at, Kind: domain.EventKindBrowserTest, Refs: map[string]any{"screenshot": "shot.png"}},
+		{ID: "gone", SessionID: "s1", At: at, Kind: domain.EventKindBrowserTest, Refs: map[string]any{"screenshot": filepath.Join(dir, "gone.png")}},
+		{ID: "dir", SessionID: "s1", At: at, Kind: domain.EventKindBrowserTest, Refs: map[string]any{"screenshot": dir + ".png"}},
+		{ID: "none", SessionID: "s1", At: at, Kind: domain.EventKindActivity},
+	}
+	if err := m.Store().InsertAgentEvents(ctx, events); err != nil {
+		t.Fatal(err)
+	}
+	get := func(path string) (*http.Response, []byte) {
+		resp, err := http.Get(srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		return resp, body
+	}
+	resp, body := get("/api/agents/s1/events/ok/screenshot")
+	if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "image/png" || !bytes.Equal(body, png) {
+		t.Fatalf("status %d type %q", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+	for _, path := range []string{
+		"/api/agents/s1/events/missing/screenshot",
+		"/api/agents/s2/events/ok/screenshot", // başka oturumun olayı
+		"/api/agents/s1/events/text/screenshot",
+		"/api/agents/s1/events/relative/screenshot",
+		"/api/agents/s1/events/gone/screenshot",
+		"/api/agents/s1/events/dir/screenshot",
+		"/api/agents/s1/events/none/screenshot",
+		"/api/agents/s1/events/ok/screenshot?path=" + secret,
+	} {
+		if resp, _ := get(path); resp.StatusCode != 404 {
+			t.Errorf("%s: %d, beklenen 404", path, resp.StatusCode)
+		}
+	}
+	// Yalnız GET.
+	if status := postRaw(t, srv.URL+"/api/agents/s1/events/ok/screenshot", "{}"); status != http.StatusMethodNotAllowed {
+		t.Errorf("POST: %d", status)
+	}
+}
+
+func integrationServer(t *testing.T, settingsPath, listenAddr string) *httptest.Server {
+	t.Helper()
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := runtimepkg.NewManager(st, events.New(), runtimepkg.Config{DataDir: dir, StopGrace: 100 * time.Millisecond, PollInterval: time.Hour})
+	srv := httptest.NewServer(New(m, nil, WithListenAddr(listenAddr), WithClaudeSettingsPath(settingsPath)))
+	t.Cleanup(func() { srv.Close(); m.Close(); st.Close() })
+	return srv
+}
+
+func TestClaudeCodeIntegrationDryRunThenApply(t *testing.T) {
+	settings := filepath.Join(t.TempDir(), "settings.json")
+	original := "{\n  \"theme\": \"dark\"\n}\n"
+	if err := os.WriteFile(settings, []byte(original), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv := integrationServer(t, settings, "0.0.0.0:4242")
+	base := srv.URL + "/api/integrations/claude-code"
+	client := srv.Client()
+
+	var status struct {
+		Status       agents.HookStatus `json:"status"`
+		SettingsPath string            `json:"settings_path"`
+		HookURL      string            `json:"hook_url"`
+		Stats        map[string]any    `json:"stats"`
+	}
+	if code := request(t, client, "GET", base, nil, &status); code != 200 || status.Status.Installed || status.SettingsPath != settings || status.Stats == nil {
+		t.Fatalf("durum: %d %+v", code, status)
+	}
+	if status.HookURL != "http://127.0.0.1:4242/api/agent-events/claude-code" {
+		t.Fatalf("0.0.0.0 için 127.0.0.1 beklenirdi: %s", status.HookURL)
+	}
+
+	var diff struct{ Before, After string }
+	// Gövdesiz ve dry_run vermeyen istek de kuru çalıştırmadır: yanlışlıkla yazılmaz.
+	if code := request(t, client, "POST", base+"/install", map[string]any{}, &diff); code != 200 || diff.Before != original || !strings.Contains(diff.After, "agent-events/claude-code") {
+		t.Fatalf("dry run: %d %+v", code, diff)
+	}
+	diff = struct{ Before, After string }{}
+	request(t, client, "POST", base+"/install", map[string]any{"dry_run": true}, &diff)
+	if got, _ := os.ReadFile(settings); string(got) != original {
+		t.Fatal("dry run dosyayı değiştirdi")
+	}
+
+	var applied struct{ Backup string }
+	if code := request(t, client, "POST", base+"/install", map[string]any{"dry_run": false}, &applied); code != 200 || applied.Backup == "" {
+		t.Fatalf("uygula: %d %+v", code, applied)
+	}
+	if got, _ := os.ReadFile(applied.Backup); string(got) != original {
+		t.Fatal("yedek özgün içerik değil")
+	}
+	if got, _ := os.ReadFile(settings); string(got) != diff.After {
+		t.Fatal("yazılan içerik kuru çalıştırmada gösterilenle aynı olmalı")
+	}
+	request(t, client, "GET", base, nil, &status)
+	if !status.Status.Installed || len(status.Status.Events) != len(agents.HookEvents) {
+		t.Fatalf("kurulumdan sonra: %+v", status.Status)
+	}
+
+	var undo struct{ Before, After string }
+	request(t, client, "POST", base+"/uninstall", map[string]any{"dry_run": true}, &undo)
+	if strings.Contains(undo.After, "agent-events/claude-code") || undo.Before != diff.After {
+		t.Fatalf("uninstall dry run: %+v", undo)
+	}
+	if code := request(t, client, "POST", base+"/uninstall", map[string]any{"dry_run": false}, &applied); code != 200 {
+		t.Fatalf("uninstall: %d", code)
+	}
+	request(t, client, "GET", base, nil, &status)
+	if status.Status.Installed {
+		t.Fatal("kaldırmadan sonra hâlâ kurulu")
+	}
+}
+
+func TestClaudeCodeIntegrationErrors(t *testing.T) {
+	bad := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(bad, []byte("{bozuk"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv := integrationServer(t, bad, "127.0.0.1:4242")
+	base := srv.URL + "/api/integrations/claude-code"
+	if code := request(t, srv.Client(), "POST", base+"/install", map[string]any{"dry_run": false}, nil); code != http.StatusUnprocessableEntity {
+		t.Errorf("bozuk ayar dosyası: %d", code)
+	}
+	if got, _ := os.ReadFile(bad); string(got) != "{bozuk" {
+		t.Error("bozuk dosya değişti")
+	}
+	if code := request(t, srv.Client(), "GET", base, nil, nil); code != http.StatusUnprocessableEntity {
+		t.Errorf("durum, bozuk dosya: %d", code)
+	}
+	if code := request(t, srv.Client(), "GET", srv.URL+"/api/integrations/other", nil, nil); code != 404 {
+		t.Errorf("bilinmeyen entegrasyon: %d", code)
+	}
+	if code := request(t, srv.Client(), "PUT", base+"/install", nil, nil); code != http.StatusMethodNotAllowed {
+		t.Errorf("PUT: %d", code)
+	}
+	unset := integrationServer(t, "", "127.0.0.1:4242")
+	if code := request(t, unset.Client(), "GET", unset.URL+"/api/integrations/claude-code", nil, nil); code != http.StatusServiceUnavailable {
+		t.Errorf("ayar yolu tanımsız: %d", code)
+	}
+}
+
+func TestClaudeHookURL(t *testing.T) {
+	cases := map[string]string{
+		"127.0.0.1:4242": "http://127.0.0.1:4242/api/agent-events/claude-code",
+		"0.0.0.0:4242":   "http://127.0.0.1:4242/api/agent-events/claude-code",
+		":4242":          "http://127.0.0.1:4242/api/agent-events/claude-code",
+		"[::]:4242":      "http://127.0.0.1:4242/api/agent-events/claude-code",
+		"localhost:9000": "http://localhost:9000/api/agent-events/claude-code",
+	}
+	for addr, want := range cases {
+		if got, err := claudeHookURL(addr); err != nil || got != want {
+			t.Errorf("%q: %q %v", addr, got, err)
+		}
+	}
+	for _, bad := range []string{"", "no-port"} {
+		if _, err := claudeHookURL(bad); err == nil {
+			t.Errorf("%q kabul edildi", bad)
+		}
+	}
+}
+
+func TestAgentEventEndpointToleratesWrongTypes(t *testing.T) {
+	srv, m := testServer(t)
+	url := srv.URL + "/api/agent-events/claude-code"
+	bodies := []string{
+		`{"session_id":"s1","hook_event_name":"PostToolUse","cwd":"/p","tool_name":"Read","tool_input":{"file_path":"/a/b"},"duration_ms":12.7}`,
+		`{"session_id":"s1","hook_event_name":"PostToolUseFailure","cwd":"/p","tool_name":"Bash","tool_input":{"command":"false"},"error":{"code":1},"source":5,"model":["x"]}`,
+		`{"session_id":"s1","hook_event_name":"Notification","message":{"a":1},"notification_type":3}`,
+	}
+	for _, body := range bodies {
+		if status := postRaw(t, url, body); status != http.StatusNoContent {
+			t.Fatalf("%s -> %d", body, status)
+		}
+	}
+	var events []domain.AgentEvent
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) && len(events) < 2 {
+		events, _, _ = m.Store().AgentEvents(context.Background(), "s1", "", 10)
+		time.Sleep(20 * time.Millisecond)
+	}
+	if len(events) != 2 {
+		t.Fatalf("%d olay yazıldı, beklenen 2 (Notification satır yazmaz)", len(events))
+	}
+	var read, failed domain.AgentEvent
+	for _, e := range events {
+		if e.ToolName == "Read" {
+			read = e
+		} else {
+			failed = e
+		}
+	}
+	if read.DurationMS != 12 || failed.ToolName != "Bash" || failed.OK {
+		t.Fatalf("read=%+v failed=%+v", read, failed)
+	}
+	// Zorunlu alan yanlış türdeyse 400 (olay tanımlanamaz).
+	if status := postRaw(t, url, `{"session_id":7,"hook_event_name":"Stop"}`); status != http.StatusBadRequest {
+		t.Errorf("sayısal session_id: %d", status)
+	}
+}

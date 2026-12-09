@@ -209,3 +209,21 @@ func TestAgentEventRetentionDays(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentEventLookupIsScopedToTheSession(t *testing.T) {
+	s := agentStore(t)
+	ctx := context.Background()
+	if err := s.InsertAgentEvents(ctx, agentEvents(1, time.Now())); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.AgentEvent(ctx, "s1", "e01")
+	if err != nil || got.Refs["n"] != float64(1) {
+		t.Fatalf("got %+v err=%v", got, err)
+	}
+	if _, err = s.AgentEvent(ctx, "other", "e01"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("başka oturum: %v", err)
+	}
+	if _, err = s.AgentEvent(ctx, "s1", "nope"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("olmayan olay: %v", err)
+	}
+}
