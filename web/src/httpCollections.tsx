@@ -257,7 +257,7 @@ function CurlStrip({ curl, testId, copied, onCopy, dark = false }: { curl: strin
   useEffect(() => { setOpen(false) }, [curl])
   const shown = collapsible && !open ? curlPreviewLine(curl) : curl
   const curlText = cn(responsePre, dark ? 'text-terminal-text' : 'text-strong', collapsible && !open ? '!max-h-none !overflow-hidden !text-ellipsis !whitespace-nowrap' : 'max-h-[7.25em]')
-  return <div className={cn('grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2.5 px-3 py-2 max-[880px]:grid-cols-[auto_minmax(0,1fr)]', dark ? 'border-b border-terminal-line bg-terminal' : 'border-t border-line-soft bg-surface')}>
+  return <div className={cn('grid shrink-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2.5 px-3 py-2 max-[880px]:grid-cols-[auto_minmax(0,1fr)]', dark ? 'border-b border-terminal-line bg-terminal' : 'border-t border-line-soft bg-surface')}>
     <span className={cn('font-mono text-[12px] leading-[1.45] font-bold', dark ? 'text-terminal-green' : 'text-green')} aria-hidden="true">$</span>
     {collapsible ? <button type="button" className="grid min-w-0 cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-start gap-2 border-0 bg-transparent p-0 text-left text-inherit max-[880px]:col-start-2" data-testid={`${testId}-curl`} aria-expanded={open} aria-label={open ? 'Collapse curl' : 'Expand curl'} onClick={() => setOpen(current => !current)}>
       <pre className={curlText}>{shown}</pre>
@@ -332,7 +332,7 @@ export function HTTPResponsePane({ result, sending, pendingLabel, testId, empty,
   const copyBody = 'inline-flex cursor-pointer items-center gap-[5px] rounded-full border border-terminal-muted/40 bg-transparent px-[9px] py-[5px] font-mono text-[11px] leading-none tracking-[.04em] text-terminal-muted hover:border-green-border hover:text-terminal-text focus-visible:!border-green-border focus-visible:!text-terminal-text focus-visible:!outline-2 focus-visible:!outline-offset-2 focus-visible:!outline-green disabled:!cursor-default disabled:opacity-[.45] disabled:hover:border-terminal-line disabled:hover:text-terminal-muted [&_svg]:size-[11px]'
   const pane = <section className={cn('flex min-w-0 flex-col overflow-hidden rounded-xl border border-terminal-line bg-terminal p-0', fill && 'min-h-0 flex-1', expanded && 'fixed inset-4 z-50 shadow-float', className)} data-testid={testId} aria-busy={sending || undefined}>
     {curl ? <CurlStrip dark curl={curl} testId={testId} copied={copied === 'request'} onCopy={() => copy('request', curl)} /> : null}
-    <header className="flex min-h-[44px] min-w-0 flex-wrap items-center gap-x-2.5 gap-y-2 border-b border-terminal-line px-4 py-1.5">
+    <header className="flex min-h-[44px] min-w-0 shrink-0 flex-wrap items-center gap-x-2.5 gap-y-2 border-b border-terminal-line px-4 py-1.5">
       <div className="grid min-w-0 flex-[1_1_120px] gap-0.5">
         <strong className="text-[13px] text-white">Response</strong>
         <small className="truncate font-mono text-[11px] leading-[1.3] text-terminal-muted" title={sending ? pendingLabel || undefined : summary || undefined}>{sending ? (pendingLabel || 'Sending…') : (summary || 'idle')}</small>
@@ -343,13 +343,13 @@ export function HTTPResponsePane({ result, sending, pendingLabel, testId, empty,
         <button type="button" className={paneIconButton} data-testid={`${testId}-fullscreen`} aria-pressed={expanded} aria-label={expanded ? 'Exit full screen' : 'Full screen'} title={expanded ? 'Exit full screen (Esc)' : 'Full screen'} onClick={() => setExpanded(value => !value)}>{expanded ? <Minimize2 /> : <Maximize2 />}</button>
       </div>
     </header>
-    {sending ? <div className="flex flex-wrap items-center gap-1.5 border-b border-terminal-line px-4 py-2"><span className={cn(pill, statusToneClass.sending)}>Sending</span></div> : result ? <div className="flex flex-wrap items-center gap-1.5 border-b border-terminal-line px-4 py-2" data-testid={`${testId}-meta`}>
+    {sending ? <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-terminal-line px-4 py-2"><span className={cn(pill, statusToneClass.sending)}>Sending</span></div> : result ? <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-terminal-line px-4 py-2" data-testid={`${testId}-meta`}>
       <span className={cn(pill, statusToneClass[tone])}>{result.status || 'error'}</span>
       {result.duration_ms ? <span className={cn(pill, paneNeutralPill)}>{result.duration_ms} ms</span> : null}
       {rawBody ? <span className={cn(pill, paneNeutralPill)}>{formatBytes(new TextEncoder().encode(rawBody).length)}</span> : null}
       {result.environment ? <span className={cn(pill, paneNeutralPill)}>{result.environment}</span> : null}
     </div> : null}
-    {result && !sending ? <div className="flex items-center gap-1 border-b border-terminal-line px-3" role="tablist" aria-label="Response">
+    {result && !sending ? <div className="flex shrink-0 items-center gap-1 border-b border-terminal-line px-3" role="tablist" aria-label="Response">
       {tabs.map(item => <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} data-testid={`${testId}-tab-${item.id}`} className={cn(tabButtonClass, '-mb-px h-10', tab === item.id ? 'border-b-accent font-bold text-white' : 'border-b-transparent font-semibold text-terminal-muted hover:text-white')} onClick={() => setTab(item.id)}>{item.label}{item.count ? <span className="rounded-full bg-terminal-line px-1.5 text-[11px] leading-[18px] font-semibold text-terminal-muted">{item.count}</span> : null}</button>)}
     </div> : null}
     <div className={cn('http-response-screen grid min-h-[168px] min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-3 overflow-auto bg-terminal px-4 py-3.5 text-terminal-text', fill || expanded ? 'min-h-0 flex-1' : 'max-h-[min(52vh,520px)]')}>
