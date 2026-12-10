@@ -165,10 +165,15 @@ func (in WorkItemTimelineInput) validate() error {
 
 // WorkItemRefInput bir maddenin linkidir; url yerel dosya yolu da olabilir.
 type WorkItemRefInput struct {
-	URL   string `json:"url" jsonschema:"Link address, or a local file path (shown as text)"`
-	Label string `json:"label,omitempty" jsonschema:"Short link text"`
-	Kind  string `json:"kind,omitempty" jsonschema:"One of jira, mr, build, env, snippet, doc, other; defaults to other"`
-	Note  string `json:"note,omitempty" jsonschema:"What the link is useful for, in one short Turkish sentence"`
+	URL      string `json:"url,omitempty" jsonschema:"Link address, or a local file path (shown as text); may be empty only for kind external (then label is required)"`
+	Label    string `json:"label,omitempty" jsonschema:"Short link text"`
+	Kind     string `json:"kind,omitempty" jsonschema:"One of jira, mr, build, env, snippet, doc, analysis, external, other; defaults to other. external is a team, role or outside job without an address"`
+	Note     string `json:"note,omitempty" jsonschema:"What the link is useful for, in one short Turkish sentence"`
+	Relation string `json:"relation,omitempty" jsonschema:"blocked_by (what holds this item; also marks it blocked), blocks, related (sibling issue, analysis card) or source (a file you read); defaults to related"`
+	Owner    string `json:"owner,omitempty" jsonschema:"Who owns it: a team or role, at most 80 characters (avoid personal names)"`
+	Since    string `json:"since,omitempty" jsonschema:"Since when it waits: ISO date 2026-12-02 or RFC3339"`
+	Status   string `json:"status,omitempty" jsonschema:"Short status of the other side, at most 60 characters, e.g. in_review"`
+	Title    string `json:"title,omitempty" jsonschema:"Node title, at most 200 characters"`
 }
 
 const maxRecordText = 50000
@@ -184,8 +189,8 @@ type UpdateWorkItemInput struct {
 	BlockedBy     *string            `json:"blocked_by,omitempty" jsonschema:"Kim blokluyor: an issue key, a role or a team; non-empty also blocks the item"`
 	OpenPoints    *string            `json:"open_points,omitempty" jsonschema:"Açık konular: a Markdown list"`
 	Details       *string            `json:"details,omitempty" jsonschema:"Ayrıntılar: free Markdown for anything else"`
-	AddRefs       []WorkItemRefInput `json:"add_refs,omitempty" jsonschema:"Links to add; the same url updates its label, kind and note"`
-	RemoveRefs    []string           `json:"remove_refs,omitempty" jsonschema:"URLs of links to remove"`
+	AddRefs       []WorkItemRefInput `json:"add_refs,omitempty" jsonschema:"Links to add; the same url (or label for external) updates the existing link; empty owner, since, status, title and relation keep the stored value"`
+	RemoveRefs    []string           `json:"remove_refs,omitempty" jsonschema:"URLs or ref_ids of links to remove"`
 }
 
 func (in UpdateWorkItemInput) validate() error {
@@ -201,11 +206,17 @@ func (in UpdateWorkItemInput) validate() error {
 		return fmt.Errorf("add_refs and remove_refs take at most 50 entries")
 	}
 	for _, ref := range in.AddRefs {
-		if strings.TrimSpace(ref.URL) == "" || len(ref.URL) > 2000 || len(ref.Label) > 500 || len(ref.Note) > 2000 {
-			return fmt.Errorf("every add_refs entry needs a url (at most 2000 characters) and a short label and note")
+		if len(ref.URL) > 2000 || len(ref.Label) > 500 || len(ref.Note) > 2000 {
+			return fmt.Errorf("every add_refs entry needs a short label and note (url at most 2000 characters)")
 		}
-		if err := oneOf("add_refs kind", ref.Kind, "", "jira", "mr", "build", "env", "snippet", "doc", "other"); err != nil {
+		if err := oneOf("add_refs kind", ref.Kind, "", "jira", "mr", "build", "env", "snippet", "doc", "analysis", "external", "other"); err != nil {
 			return err
+		}
+		if err := oneOf("add_refs relation", ref.Relation, "", "blocked_by", "blocks", "related", "source"); err != nil {
+			return err
+		}
+		if _, err := domain.NormalizeRef(domain.WorkItemRef{URL: ref.URL, Label: ref.Label, Kind: ref.Kind, Note: ref.Note, Relation: ref.Relation, Owner: ref.Owner, Since: ref.Since, Status: ref.Status, Title: ref.Title}); err != nil {
+			return fmt.Errorf("add_refs: %v", err)
 		}
 	}
 	return nil

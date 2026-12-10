@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ArrowLeft, ArrowRight, ChevronRight, ClipboardList, Clock, Columns3, Diamond, ExternalLink, FileCode, FileText, GitMerge, Hammer, Hourglass, Link2, List, MessageSquare, MessageSquarePlus, OctagonAlert, Plus, Server } from 'lucide-react'
+import { ArrowLeft, ArrowRight, ChevronRight, Copy, ClipboardList, Clock, Columns3, Diamond, ExternalLink, FileCode, FileText, GitMerge, Hammer, Hourglass, Link2, List, MessageSquare, MessageSquarePlus, OctagonAlert, Plus, Server } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { AgentShellApi } from './api/client'
 import { agentColor, agoText, clientLabel, clock, dayKey, dayLabel, folderOf, latestRepo, shortDuration, shortId, stateText, stateTone } from './agents'
 import { Markdown, safeHref } from './markdown'
 import { ModalClose } from './modalClose'
 import { CollapsibleList, InfoTip, PageActions, StatCard } from './pageKit'
-import type { AgentEvent, AgentSession, AgentState, BoardConversation, BoardGroup, BoardItem, PhaseDuration, TimelineEntry, WorkAgent, WorkBoard, WorkFieldChange, WorkGroupID, WorkItemConversation, WorkItemDetail, WorkItemPatch, WorkPhase, WorkRef, WorkRefInput, WorkRefKind, WorkUpdateSource } from './types'
+import { buildItemNetwork, journeyLanes, JourneyPanel, journeySummary, NetworkSection, REF_RELATION_LABEL, refRelation, reminderDraft } from './workNetwork'
+import type { AgentEvent, AgentSession, AgentState, BoardConversation, BoardGroup, BoardItem, PhaseDuration, TimelineEntry, WorkAgent, WorkBoard, WorkFieldChange, WorkGroupID, WorkItemConversation, WorkItemDetail, WorkItemPatch, WorkPhase, WorkRef, WorkRefInput, WorkRefRelation, WorkRefKind, WorkUpdateSource } from './types'
 import { button, buttonPrimary, buttonDangerSubtle, buttonSmall, card, cn, field as fieldControl, fieldSmall, modalControl, modalCopy, modalFoot, modalIcon, modalIconSafe, modalLabel, modalScrim, modalShell as baseModalShell, modalTitle, segmentItem, segmentItemActive, segmented } from './ui'
 
 // Pano boşken gösterilen metin: madde bir sohbetten ya da "Madde ekle" ile eklenir (notlar okunmaz).
@@ -515,8 +516,9 @@ export function RecordText({ label, field, value, save, rows = 4, collapsible = 
 
 // RecordBlocked blokaj bandıdır: yalnız madde bloklu olduğunda (ya da düzenlenirken) görünür. Bloklu değilken yalnız küçük bir "Blokaj ekle" bağlantısı kalır.
 // kim (anahtar, rol ya da ekip) ve neden alanları ikisi de boşaltılırsa blokaj kalkar.
-export function RecordBlocked({ blockedBy, reason, blocked = false, save }: { blockedBy: string; reason: string; blocked?: boolean; save: SaveFn }) {
+export function RecordBlocked({ blockedBy, reason, blocked = false, blockerRef, itemKey = '', itemTitle = '', save }: { blockedBy: string; reason: string; blocked?: boolean; blockerRef?: WorkRef; itemKey?: string; itemTitle?: string; save: SaveFn }) {
   const section = useSection(save)
+  const [toast, setToast] = useState('')
   const [by, setBy] = useState(blockedBy)
   const [why, setWhy] = useState(reason)
   const filled = blocked || Boolean(blockedBy || reason)
@@ -524,6 +526,12 @@ export function RecordBlocked({ blockedBy, reason, blocked = false, save }: { bl
     const patch: WorkItemPatch = { blocked_by: by, blocked_reason: why }
     patch.blocked = by.trim() !== '' || why.trim() !== ''
     void section.run(patch)
+  }
+  // Hatırlatma yaz: bloklayana gidecek kısa Türkçe taslağı panoya kopyalar; hiçbir şey göndermez, hiçbir uç çağırmaz.
+  const remind = async () => {
+    const draft = reminderDraft({ key: itemKey, title: itemTitle, waitingFor: blockerRef?.label || blockerRef?.title || blockedBy || 'bir blokaj', owner: blockerRef?.owner, since: blockerRef?.since, note: blockerRef?.note, reason })
+    try { await navigator.clipboard.writeText(draft); setToast('Hatırlatma taslağı panoya kopyalandı') } catch { setToast('Pano kullanılamadı: taslak kopyalanamadı') }
+    window.setTimeout(() => setToast(''), 3500)
   }
   if (!filled && !section.editing) return <div><button type="button" className={editLink} data-testid="record-blocked-add" onClick={() => { setBy(''); setWhy(''); section.setEditing(true) }}>+ Blokaj ekle</button></div>
   return <div className={cn(filled ? 'rounded-xl border border-red-border bg-red-soft px-5 py-4' : cn(card, 'px-5 py-3'))} data-testid="record-blocked">
@@ -538,13 +546,23 @@ export function RecordBlocked({ blockedBy, reason, blocked = false, save }: { bl
           {section.error && <div className="text-[13px] text-red-text" role="alert">{section.error}</div>}
           <SectionEditorButtons busy={section.busy} onCancel={() => { section.setEditing(false); section.setError('') }} testid="record-blocked" />
         </form>
-      : <div className="mt-1 text-[15px] leading-[22px]" data-testid="record-blocked-view">{blockedBy && <strong className="font-bold text-red-text">{blockedBy}</strong>}{blockedBy && reason && ' · '}{reason || (!blockedBy && 'Bloklu')}</div>}
+      : <>
+          <div className="mt-1 text-[15px] leading-[22px]" data-testid="record-blocked-view">{blockedBy && <strong className="font-bold text-red-text">{blockedBy}</strong>}{blockedBy && reason && ' · '}{reason || (!blockedBy && 'Bloklu')}</div>
+          {blockerRef && (blockerRef.owner || blockerRef.since || blockerRef.note) && <div className="mt-1 text-[13px] leading-[19px] text-secondary" data-testid="record-blocked-waiting">Bekleniyor: {[blockerRef.label || blockerRef.title, blockerRef.owner, blockerRef.since && `${blockerRef.since.slice(0, 10)}'den beri`, blockerRef.note].filter(Boolean).join(' · ')}</div>}
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <button type="button" className={cn(button, buttonSmall)} data-testid="record-blocked-remind" onClick={() => void remind()}><Copy /> Hatırlatma yaz</button>
+            {toast && <span className="text-[12px] font-semibold text-green-strong" role="status" data-testid="record-blocked-toast">{toast}</span>}
+          </div>
+        </>}
   </div>
 }
 
-const REF_KINDS: [WorkRefKind, string][] = [['jira', 'Jira'], ['mr', 'MR'], ['build', 'Build'], ['env', 'Ortam'], ['snippet', 'Snippet'], ['doc', 'Doküman'], ['other', 'Diğer']]
+const REF_KINDS: [WorkRefKind, string][] = [['jira', 'Jira'], ['mr', 'MR'], ['build', 'Build'], ['env', 'Ortam'], ['snippet', 'Snippet'], ['doc', 'Doküman'], ['analysis', 'Analiz'], ['external', 'Dış'], ['other', 'Diğer']]
+const REF_RELATIONS: [WorkRefRelation, string][] = [['related', 'İlişkili'], ['blocked_by', 'Bloklayan'], ['blocks', 'Bloklar'], ['source', 'Kaynak']]
 const kindLabel = (kind: string) => REF_KINDS.find(([id]) => id === kind)?.[1] ?? 'Diğer'
 const refLook: Record<WorkRefKind, { icon: ReactNode; tone: string }> = {
+  analysis: { icon: <FileText />, tone: 'bg-amber-soft text-amber-text' },
+  external: { icon: <Link2 />, tone: 'bg-red-soft text-red-text' },
   jira: { icon: <Diamond />, tone: 'bg-blue-soft text-blue-text' },
   mr: { icon: <GitMerge />, tone: 'bg-purple-soft text-purple-text' },
   build: { icon: <Hammer />, tone: 'bg-amber-soft text-amber-text' },
@@ -556,6 +574,7 @@ const refLook: Record<WorkRefKind, { icon: ReactNode; tone: string }> = {
 
 // RefLabel linkin adıdır: http(s) adresi yeni sekmede açılan bağlantı, yerel yol ya da başka şema düz kod metnidir.
 function RefLabel({ reference }: { reference: WorkRef }) {
+  if (!reference.url) return <strong className="font-bold text-strong" data-testid="ref-external">{reference.label || reference.title || 'Adressiz bağ'}</strong>
   const href = safeHref(reference.url)
   const text = reference.label || reference.url
   if (!href) return <code className="rounded bg-inset px-1 py-0.5 font-mono text-[12px] font-normal [overflow-wrap:anywhere]" data-testid="ref-path" title={reference.url}>{reference.label && reference.label !== reference.url ? `${reference.label} · ${reference.url}` : reference.url}</code>
@@ -569,28 +588,35 @@ export function RecordRefs({ refs, save }: { refs: WorkRef[]; save: SaveFn }) {
   const [label, setLabel] = useState('')
   const [kind, setKind] = useState<WorkRefKind>('other')
   const [note, setNote] = useState('')
-  const reset = () => { setUrl(''); setLabel(''); setKind('other'); setNote(''); section.setError('') }
+  const [relation, setRelation] = useState<WorkRefRelation>('related')
+  const [owner, setOwner] = useState('')
+  const [since, setSince] = useState('')
+  const reset = () => { setUrl(''); setLabel(''); setKind('other'); setNote(''); setRelation('related'); setOwner(''); setSince(''); section.setError('') }
   const add = () => {
-    const input: WorkRefInput = { url: url.trim(), label: label.trim(), kind, note: note.trim() }
-    if (!input.url) { section.setError('Adres boş olamaz'); return }
+    const input: WorkRefInput = { url: url.trim(), label: label.trim(), kind, note: note.trim(), relation, ...(owner.trim() ? { owner: owner.trim() } : {}), ...(since.trim() ? { since: since.trim() } : {}) }
+    // Adres yalnız "Dış" türünde (kişi, ekip, dış iş) boş olabilir; o zaman ad zorunludur.
+    if (!input.url && !(kind === 'external' && input.label)) { section.setError(kind === 'external' ? 'Ad boş olamaz' : 'Adres boş olamaz'); return }
+    if (since.trim() && !/^\d{4}-\d{2}-\d{2}(T.*)?$/.test(since.trim())) { section.setError('Tarih 2026-12-02 biçiminde olmalı'); return }
     void section.run({ add_refs: [input] }).then(ok => { if (ok) reset() })
   }
   return <div className={cn(asideCard, 'px-5')} data-testid="record-refs">
     <div className="mb-1 flex items-center justify-between gap-2"><h3 className={asideTitle}>Linkler</h3>{!section.editing && <button type="button" className={editLink} data-testid="record-refs-add" onClick={() => section.setEditing(true)}>+ Link ekle</button>}</div>
     {refs.length > 0
-      ? <CollapsibleList items={refs} limit={5} testId="record-refs" render={reference => <div key={reference.url} className="flex items-start gap-3 border-t border-line-soft py-2.5 first:border-t-0" data-testid="record-ref-row">
+      ? <CollapsibleList items={refs} limit={5} testId="record-refs" render={reference => <div key={reference.ref_id ?? reference.url} className="flex items-start gap-3 border-t border-line-soft py-2.5 first:border-t-0" data-testid="record-ref-row">
           <span className={cn('flex size-8 shrink-0 items-center justify-center rounded-lg [&_svg]:size-4', refLook[reference.kind]?.tone ?? refLook.other.tone)} aria-hidden="true">{(refLook[reference.kind] ?? refLook.other).icon}</span>
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="min-w-0 text-[14px] leading-5"><RefLabel reference={reference} /></span>
-            <span className="flex flex-wrap items-center gap-1.5 text-[12px] leading-[18px] text-muted"><span className="rounded bg-chip px-1.5 font-semibold text-secondary" data-testid="ref-kind">{kindLabel(reference.kind)}</span>{reference.note && <span>{reference.note}</span>}</span>
+            <span className="flex flex-wrap items-center gap-1.5 text-[12px] leading-[18px] text-muted"><span className="rounded bg-chip px-1.5 font-semibold text-secondary" data-testid="ref-kind">{kindLabel(reference.kind)}</span>{refRelation(reference) !== 'related' && <span className={cn('rounded px-1.5 font-semibold', refRelation(reference) === 'blocked_by' ? 'bg-red-soft text-red-text' : 'bg-inset text-secondary')} data-testid="ref-relation">{REF_RELATION_LABEL[refRelation(reference)]}</span>}{reference.status && <span>{reference.status}</span>}{reference.note && <span>{reference.note}</span>}</span>
           </div>
-          <button type="button" className={cn(editLink, 'h-7 shrink-0 px-1.5 text-[12px] text-muted')} aria-label={`${reference.label || reference.url} linkini kaldır`} data-testid="ref-remove" disabled={section.busy} onClick={() => void section.run({ remove_refs: [reference.url] })}>Kaldır</button>
+          <button type="button" className={cn(editLink, 'h-7 shrink-0 px-1.5 text-[12px] text-muted')} aria-label={`${reference.label || reference.url} linkini kaldır`} data-testid="ref-remove" disabled={section.busy} onClick={() => void section.run({ remove_refs: [reference.ref_id || reference.url] })}>Kaldır</button>
         </div>} />
       : !section.editing && <div className="flex items-center gap-1 text-[13px] leading-[19px] text-faint" data-testid="record-refs-empty">Henüz link yok<InfoTip text={EMPTY_HINT} label="Linkler nasıl dolar" /></div>}
     {section.editing && <form className="mt-2 grid gap-2" onSubmit={event => { event.preventDefault(); add() }}>
-      <input className={textInput} value={url} placeholder="https://… ya da yerel yol" data-testid="ref-url-input" onChange={event => setUrl(event.target.value)} autoFocus />
+      <input className={textInput} value={url} placeholder={kind === 'external' ? 'Adres (isteğe bağlı)' : 'https://… ya da yerel yol'} data-testid="ref-url-input" onChange={event => setUrl(event.target.value)} autoFocus />
       <div className="grid grid-cols-[1fr_130px] gap-2 max-[620px]:grid-cols-1"><input className={textInput} value={label} placeholder="Ad" data-testid="ref-label-input" onChange={event => setLabel(event.target.value)} /><select className={textInput} value={kind} data-testid="ref-kind-select" onChange={event => setKind(event.target.value as WorkRefKind)}>{REF_KINDS.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></div>
       <input className={textInput} value={note} placeholder="Ne işe yarıyor" data-testid="ref-note-input" onChange={event => setNote(event.target.value)} />
+      <select className={textInput} value={relation} aria-label="İlişki" data-testid="ref-relation-select" onChange={event => setRelation(event.target.value as WorkRefRelation)}>{REF_RELATIONS.map(([id, text]) => <option key={id} value={id}>{text}</option>)}</select>
+      {relation === 'blocked_by' && <div className="grid grid-cols-2 gap-2 max-[620px]:grid-cols-1"><input className={textInput} value={owner} placeholder="Sahibi (ekip ya da rol)" data-testid="ref-owner-input" onChange={event => setOwner(event.target.value)} /><input className={textInput} value={since} placeholder="Ne zamandan beri (2026-12-02)" data-testid="ref-since-input" onChange={event => setSince(event.target.value)} /></div>}
       {section.error && <div className="text-[13px] text-red-text" role="alert" data-testid="ref-error">{section.error}</div>}
       <SectionEditorButtons busy={section.busy} onCancel={() => { section.setEditing(false); reset() }} testid="ref" />
     </form>}
@@ -599,18 +625,27 @@ export function RecordRefs({ refs, save }: { refs: WorkRef[]; save: SaveFn }) {
 
 // WorkItemPage madde sayfasıdır: başlık, faz çubuğu, kayıt bölümleri, konuşma satırları (tıklayınca çizelgeyi o konuşmaya daraltır, yeniden tıklayınca kaldırır) ve gün gün çizelge.
 // refreshToken değişince (agent olayları) madde ve çizelgenin ilk sayfası yeniden okunur.
-export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged, onOpenChat, onNewChat, now = new Date(), screenshotHref }: { api: Pick<AgentShellApi, 'getWorkItem' | 'workItemTimeline' | 'updateWorkItem'>; itemKey: string; refreshToken?: number; onBack: () => void; onChanged?: () => void; onOpenChat?: (agent: WorkAgent) => void; onNewChat?: () => void; now?: Date; screenshotHref?: (event: AgentEvent) => string }) {
+export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged, onOpenChat, onNewChat, titleOf, now = new Date(), screenshotHref }: { api: Pick<AgentShellApi, 'getWorkItem' | 'workItemTimeline' | 'updateWorkItem'>; itemKey: string; refreshToken?: number; onBack: () => void; onChanged?: () => void; onOpenChat?: (agent: WorkAgent) => void; onNewChat?: () => void; titleOf?: (key: string) => string | undefined; now?: Date; screenshotHref?: (event: AgentEvent) => string }) {
   const [detail, setDetail] = useState<WorkItemDetail | null>(null)
   const [entries, setEntries] = useState<TimelineEntry[]>([])
   const [next, setNext] = useState('')
   const [session, setSession] = useState('')
   const [error, setError] = useState('')
   const [edits, setEdits] = useState(0)
+  const [siblings, setSiblings] = useState<string[]>([])
   useEffect(() => {
     let cancelled = false
     api.getWorkItem(itemKey).then(value => { if (!cancelled) { setDetail(value); setError('') } }).catch((reason: unknown) => { if (!cancelled) setError(reason instanceof Error ? reason.message : 'Madde okunamadı') })
     return () => { cancelled = true }
   }, [api, itemKey, refreshToken])
+  // Kardeşler: üst maddenin çocukları (kendisi hariç). Üst madde okunamazsa (panoda yoksa) kardeş gösterilmez.
+  const parentKey = detail?.item.parent_key
+  useEffect(() => {
+    let cancelled = false
+    if (!parentKey) { setSiblings([]); return }
+    api.getWorkItem(parentKey).then(parent => { if (!cancelled) setSiblings(parent.children.filter(key => key !== itemKey)) }).catch(() => { if (!cancelled) setSiblings([]) })
+    return () => { cancelled = true }
+  }, [api, itemKey, parentKey])
   useEffect(() => {
     let cancelled = false
     api.workItemTimeline(itemKey, { session: session || undefined, limit: TIMELINE_PAGE }).then(page => { if (!cancelled) { setEntries(page.entries); setNext(page.next_cursor) } }).catch(() => undefined)
@@ -628,6 +663,8 @@ export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged
   const agents = useMemo(() => (detail?.conversations ?? []).map(conversation => conversation.agent), [detail])
   if (!detail) return <section className={cn(card, 'p-6 text-center text-[13px] text-muted')} data-testid="work-item-page">{error || 'Yükleniyor…'}<div className="mt-3"><button type="button" className={button} onClick={onBack}><ArrowLeft /> Work items</button></div></section>
   const item = detail.item
+  const network = buildItemNetwork({ item, refs: detail.refs, conversations: detail.conversations, children: detail.children, siblings, journey: detail.journey, titleOf, now, onOpenChat: onOpenChat ? id => { const found = detail.conversations.find(conversation => conversation.agent.id === id); if (found) onOpenChat(found.agent) } : undefined })
+  const lanes = journeyLanes({ item, refs: detail.refs, blockedBy: detail.record.blocked_by, journey: detail.journey, now })
   const meta = [item.parent_key && `üst madde ${item.parent_key}`, detail.children.length > 0 && `alt maddeler ${detail.children.join(', ')}`].filter(Boolean)
   return <div className="flex flex-col gap-5" data-testid="work-item-page">
     <button type="button" className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 self-start border-0 bg-transparent p-0 text-[14px] font-semibold text-secondary hover:text-strong [&_svg]:size-4" data-testid="work-item-back" onClick={onBack}><ArrowLeft /> Work items</button>
@@ -648,7 +685,8 @@ export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged
     </header>
     <PhaseBar phase={item.phase} durations={detail.phase_durations} labels />
     <div className="flex flex-col gap-5" data-testid="work-record">
-      <RecordBlocked blockedBy={detail.record.blocked_by} reason={item.blocked_reason ?? ''} blocked={item.blocked} save={save} />
+      <RecordBlocked blockedBy={detail.record.blocked_by} reason={item.blocked_reason ?? ''} blocked={item.blocked} blockerRef={detail.refs.find(ref => refRelation(ref) === 'blocked_by')} itemKey={item.key} itemTitle={item.title} save={save} />
+      <NetworkSection network={network} />
       <div className="grid items-start gap-5 @[960px]:grid-cols-[minmax(0,1fr)_minmax(320px,380px)]">
         <div className="flex min-w-0 flex-col gap-5">
           <section className={cn(card, 'grid grid-cols-1 overflow-hidden @[640px]:grid-cols-2')}>
@@ -659,6 +697,7 @@ export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged
           <RecordText label="Ayrıntılar" field="details" value={detail.record.details} save={save} rows={10} collapsible testid="record-details" />
         </div>
         <aside className="flex min-w-0 flex-col gap-5">
+          <JourneyPanel lanes={lanes} summary={journeySummary(detail.journey)} />
           <RecordRefs refs={detail.refs} save={save} />
           <section className={asideCard} data-testid="work-conversations">
             <div className="mb-1 flex items-center gap-2 px-5"><h3 className={asideTitle}>Konuşmalar</h3><span className={countPill}>{detail.conversations.length}</span></div>

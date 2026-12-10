@@ -2181,7 +2181,7 @@ export default function App() {
 		{!loaded && !error ? <PageLoading /> : <>
 		{page === 'dashboard' && <Dashboard data={view} select={select} runAction={runAction} runAgain={runAgain} busy={busy} navigate={setPage} promote={setPromoteRun} accepting={accepting} commandAction={commandAction} recreateCommand={recreateCommand} stackAction={stackAction} openCommand={command => openCommand(command.id)} openStack={stack => setSelectedStackID(stack.id)} workspaceName={workspace?.name} />}
         {page === 'work-items' && api && (workItemKey
-          ? <WorkItemPage api={api} itemKey={workItemKey} refreshToken={workTick} onBack={() => setWorkItemKey('')} onChanged={() => void reloadBoard()} onOpenChat={agent => openChat(agent.id, 'work-items')} onNewChat={() => setNewChat({ workItem: workItemKey, from: 'work-items' })} screenshotHref={api.mode === 'demo' ? demoScreenshotHref : undefined} />
+          ? <WorkItemPage api={api} itemKey={workItemKey} titleOf={key => workItemSuggestions(board).find(item => item.key === key)?.title} refreshToken={workTick} onBack={() => setWorkItemKey('')} onChanged={() => void reloadBoard()} onOpenChat={agent => openChat(agent.id, 'work-items')} onNewChat={() => setNewChat({ workItem: workItemKey, from: 'work-items' })} screenshotHref={api.mode === 'demo' ? demoScreenshotHref : undefined} />
           : <WorkBoardPage board={board} onOpen={setWorkItemKey} onLink={agent => setLinkTarget({ agent, canRemove: false })} onCreate={() => setCreateWorkOpen(true)} onNewChat={() => setNewChat({ from: 'work-items' })} onOpenChat={agent => openChat(agent.id, 'work-items')} />)}
         {page === 'agents' && (chatID
           ? chatAgent

@@ -204,3 +204,30 @@ func (s *Store) SetClaudeCLIPath(ctx context.Context, path string) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, claudeCLIPathKey, path)
 	return err
 }
+
+// WorkItemJourneyEvents maddenin ve çocuklarının MR, pipeline ve deploy olaylarından en yenileri yeniden eskiye (en çok limit); Yolculuk paneli bunlardan
+// son MR'ı, son pipeline'ı ve ortam başına son deploy'u seçer.
+func (s *Store) WorkItemJourneyEvents(ctx context.Context, keys []string, limit int) ([]domain.AgentEvent, error) {
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	args := []any{}
+	for _, k := range keys {
+		args = append(args, k)
+	}
+	args = append(args, limit)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+agentEventCols+` FROM agent_events WHERE kind IN ('mr','pipeline','deploy') AND work_item IN (?`+strings.Repeat(`,?`, len(keys)-1)+`) ORDER BY at DESC, id DESC LIMIT ?`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.AgentEvent
+	for rows.Next() {
+		e, scanErr := scanAgentEvent(rows)
+		if scanErr != nil {
+			return nil, scanErr
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}

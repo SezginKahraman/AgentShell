@@ -454,8 +454,27 @@ export interface WorkItemLink { id: number; session_id: string; key: string; sou
 export interface WorkItemConversation { links: WorkItemLink[]; agent: WorkAgent }
 export interface PhaseDuration { phase: WorkPhase; label: string; seconds: number; current: boolean }
 export interface WorkRecord { status_note: string; next_step: string; blocked_by: string; open_points: string; details: string }
-export type WorkRefKind = 'jira' | 'mr' | 'build' | 'env' | 'snippet' | 'doc' | 'other'
-export interface WorkRef { key: string; url: string; label?: string; kind: WorkRefKind; note?: string; added_at: string; session_id?: string }
+export type WorkRefKind = 'jira' | 'mr' | 'build' | 'env' | 'snippet' | 'doc' | 'other' | 'analysis' | 'external'
+export type WorkRefRelation = 'blocked_by' | 'blocks' | 'related' | 'source'
+// ref_id linkin kararlı kimliğidir; url yalnız external türünde boş olabilir. relation madde sayfasındaki ağın kenar türüdür.
+export interface WorkRef {
+  ref_id?: string
+  key: string
+  url: string
+  label?: string
+  kind: WorkRefKind
+  note?: string
+  relation?: WorkRefRelation
+  owner?: string
+  since?: string
+  status?: string
+  title?: string
+  added_at: string
+  session_id?: string
+}
+// Yolculuk panelinin son MR, pipeline ve ortam başına son deploy olayı.
+export interface JourneyEvent { at: string; summary: string; ok: boolean; version?: string; url?: string }
+export type WorkJourney = Partial<Record<'mr' | 'pipeline' | 'deploy_stage' | 'deploy_prod', JourneyEvent>>
 export type WorkUpdateSource = 'agent' | 'user'
 export interface WorkFieldChange { field: string; before: string; after: string }
 export interface WorkUpdate { id: number; key: string; at: string; session_id?: string; source: WorkUpdateSource; changes: WorkFieldChange[]; summary: string }
@@ -469,6 +488,7 @@ export interface WorkItemDetail {
   record: WorkRecord
   refs: WorkRef[]
   updates: WorkUpdate[]
+  journey?: WorkJourney
 }
 export interface WorkItemTransition { id: number; key: string; at: string; from_status?: string; to_status: string; actor?: string; source: string }
 export interface TimelineSession { id: string; title: string; color: number }
@@ -477,8 +497,8 @@ export type TimelineEntry =
   | { type: 'transition'; id: string; at: string; transition: WorkItemTransition }
   | { type: 'update'; id: string; at: string; session: TimelineSession | null; source: WorkUpdateSource; summary: string; changes: WorkFieldChange[] }
 export interface TimelinePage { entries: TimelineEntry[]; next_cursor: string }
-export interface WorkRefInput { url: string; label?: string; kind?: WorkRefKind; note?: string }
-// Madde düzenlemesi: verilmeyen alana dokunulmaz, boş metin alanı temizler. add_refs aynı URL'yi günceller, remove_refs URL ile siler.
+export interface WorkRefInput { url: string; label?: string; kind?: WorkRefKind; note?: string; relation?: WorkRefRelation; owner?: string; since?: string; status?: string; title?: string }
+// Madde düzenlemesi: verilmeyen alana dokunulmaz, boş metin alanı temizler. add_refs aynı URL'yi (adressizde etiketi) günceller, remove_refs URL ya da ref_id ile siler.
 export interface WorkItemPatch {
   title?: string
   status_note?: string

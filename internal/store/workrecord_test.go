@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -408,6 +409,167 @@ func TestRecordWritePromotesObservedItemsToManual(t *testing.T) {
 	for key, source := range want {
 		if got, _ := s.WorkItem(ctx, key); got.Source != source {
 			t.Errorf("%s kaynağı %q, beklenen %q", key, got.Source, source)
+		}
+	}
+}
+
+func TestRefsCarryRelationOwnerSinceStatusTitleAndStableIDs(t *testing.T) {
+	s := agentStore(t)
+	ctx := context.Background()
+	apply := func(patch domain.WorkItemRecordPatch) {
+		t.Helper()
+		if _, _, err := s.ApplyWorkItemRecord(ctx, "HOT-1", patch, "agent", "", workNow); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply(domain.WorkItemRecordPatch{AddRefs: []domain.WorkItemRef{
+		{URL: "https://jira/AIHOT-912", Label: "AIHOT-912", Kind: "analysis", Relation: "related", Status: "in_review", Title: "AIDLC analiz kartı"},
+		{URL: "/Users/x/sms.tr.yaml", Label: "sms.tr.yaml", Kind: "doc", Relation: "source"},
+		{Label: "WhatsApp şablonları", Kind: "external", Relation: "blocked_by", Owner: "Meta onay ekibi", Since: "2026-12-02", Note: "Slack'ten soruldu"},
+		{URL: "https://jira/HOT-2", Label: "HOT-2", Kind: "jira"},
+	}})
+	refs, _ := s.WorkItemRefs(ctx, "HOT-1")
+	by := map[string]domain.WorkItemRef{}
+	for _, r := range refs {
+		by[r.Label] = r
+		if r.RefID == "" || len(r.RefID) != 12 {
+			t.Errorf("ref_id eksik: %+v", r)
+		}
+	}
+	blocker := by["WhatsApp şablonları"]
+	if blocker.URL != "" || blocker.Relation != "blocked_by" || blocker.Owner != "Meta onay ekibi" || blocker.Since != "2026-12-02" || blocker.Kind != "external" {
+		t.Errorf("adressiz bloklayan = %+v", blocker)
+	}
+	if by["AIHOT-912"].Status != "in_review" || by["AIHOT-912"].Title != "AIDLC analiz kartı" || by["sms.tr.yaml"].Relation != "source" || by["HOT-2"].Relation != "related" {
+		t.Errorf("ilişkiler = %+v", by)
+	}
+	// Bloklayan bağ maddeyi bloklu yapar ve boş "kim blokluyor"u doldurur.
+	item, _ := s.WorkItem(ctx, "HOT-1")
+	if !item.Blocked || item.BlockedBy != "WhatsApp şablonları" {
+		t.Errorf("madde = %+v", item)
+	}
+	// Aynı ref_id kararlı: aynı adressiz etiket yeni satır açmaz, boş verilen alanlar korunur, verilenler güncellenir.
+	apply(domain.WorkItemRecordPatch{AddRefs: []domain.WorkItemRef{{Label: "whatsapp şablonları", Kind: "external", Status: "bekliyor"}}})
+	refs, _ = s.WorkItemRefs(ctx, "HOT-1")
+	if len(refs) != 4 {
+		t.Fatalf("yeni satır açıldı: %d", len(refs))
+	}
+	for _, r := range refs {
+		if r.RefID == blocker.RefID && (r.Owner != "Meta onay ekibi" || r.Status != "bekliyor" || r.Relation != "blocked_by") {
+			t.Errorf("güncellenen = %+v", r)
+		}
+	}
+	// ref_id ile silinir; bloklayanı silmek blokajı kaldırmaz.
+	apply(domain.WorkItemRecordPatch{RemoveRefs: []string{blocker.RefID}})
+	refs, _ = s.WorkItemRefs(ctx, "HOT-1")
+	if len(refs) != 3 {
+		t.Fatalf("ref_id ile silinmedi: %d", len(refs))
+	}
+	item, _ = s.WorkItem(ctx, "HOT-1")
+	if !item.Blocked {
+		t.Error("bağı silmek maddeyi kendiliğinden açmamalı")
+	}
+	// URL ile silme eskisi gibi çalışır.
+	apply(domain.WorkItemRecordPatch{RemoveRefs: []string{"https://jira/HOT-2"}})
+	if refs, _ = s.WorkItemRefs(ctx, "HOT-1"); len(refs) != 2 {
+		t.Errorf("url ile silinmedi: %d", len(refs))
+	}
+}
+
+func TestBlockedByRefRespectsAnExplicitUnblockAndAnExistingBlockedByText(t *testing.T) {
+	s := agentStore(t)
+	ctx := context.Background()
+	no, text := false, "DEV-21407"
+	if _, _, err := s.ApplyWorkItemRecord(ctx, "HOT-1", domain.WorkItemRecordPatch{BlockedBy: &text, AddRefs: []domain.WorkItemRef{{Label: "DevOps", Kind: "external", Relation: "blocked_by"}}}, "agent", "", workNow); err != nil {
+		t.Fatal(err)
+	}
+	item, _ := s.WorkItem(ctx, "HOT-1")
+	if !item.Blocked || item.BlockedBy != "DEV-21407" {
+		t.Errorf("var olan blocked_by metni korunmalı: %+v", item)
+	}
+	if _, _, err := s.ApplyWorkItemRecord(ctx, "HOT-2", domain.WorkItemRecordPatch{Blocked: &no, AddRefs: []domain.WorkItemRef{{Label: "Ekip", Kind: "external", Relation: "blocked_by"}}}, "user", "", workNow); err != nil {
+		t.Fatal(err)
+	}
+	other, _ := s.WorkItem(ctx, "HOT-2")
+	if other.Blocked {
+		t.Errorf("açık blocked=false korunmalı: %+v", other)
+	}
+}
+
+func TestRefValidationRejectsBadInput(t *testing.T) {
+	s := agentStore(t)
+	for name, ref := range map[string]domain.WorkItemRef{
+		"urlsiz jira":        {Label: "x", Kind: "jira"},
+		"etiketsiz external": {Kind: "external"},
+		"geçersiz ilişki":    {URL: "https://a", Relation: "parent"},
+		"uzun owner":         {URL: "https://a", Owner: strings.Repeat("o", 81)},
+		"uzun status":        {URL: "https://a", Status: strings.Repeat("s", 61)},
+		"uzun title":         {URL: "https://a", Title: strings.Repeat("t", 201)},
+		"kötü since":         {URL: "https://a", Since: "dün"},
+	} {
+		// Boş adresli external olmayan girdi sessizce atlanır; bu yüzden adres dolu olanlar ve external için hata beklenir.
+		if name == "urlsiz jira" {
+			continue
+		}
+		if _, _, err := s.ApplyWorkItemRecord(context.Background(), "HOT-9", domain.WorkItemRecordPatch{AddRefs: []domain.WorkItemRef{ref}}, "agent", "", workNow); !errors.Is(err, domain.ErrWorkItemRef) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for _, ok := range []string{"2026-12-02", "2026-12-02T10:30:00Z"} {
+		if _, _, err := s.ApplyWorkItemRecord(context.Background(), "HOT-9", domain.WorkItemRecordPatch{AddRefs: []domain.WorkItemRef{{URL: "https://a/" + ok, Since: ok}}}, "agent", "", workNow); err != nil {
+			t.Errorf("since %s: %v", ok, err)
+		}
+	}
+}
+
+func TestOldRefsMigrateOnceToRelations(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if _, err = s.db.ExecContext(ctx, `INSERT INTO work_items(key,source,updated_at) VALUES('HOT-1','manual','2026-12-01T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	// Eski satırlar: ilişki ve ref_id boş.
+	for _, r := range [][]string{{"/Users/x/a.md", "doc"}, {"~/notes/b.md", "doc"}, {"https://git/mr/1", "mr"}, {"https://doc/x", "doc"}, {"/Users/x/c.sh", "other"}} {
+		if _, err = s.db.ExecContext(ctx, `INSERT INTO work_item_refs(key,url,label,kind,added_at) VALUES('HOT-1',?,?,?,'2026-12-01T00:00:00Z')`, r[0], r[0], r[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.Close()
+	s, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	refs, _ := s.WorkItemRefs(ctx, "HOT-1")
+	got := map[string]string{}
+	for _, r := range refs {
+		got[r.URL] = r.Relation
+		if r.RefID == "" {
+			t.Errorf("ref_id doldurulmalı: %+v", r)
+		}
+	}
+	want := map[string]string{"/Users/x/a.md": "source", "~/notes/b.md": "source", "https://git/mr/1": "related", "https://doc/x": "related", "/Users/x/c.sh": "related"}
+	for url, relation := range want {
+		if got[url] != relation {
+			t.Errorf("%s = %q, istenen %q", url, got[url], relation)
+		}
+	}
+	// İkinci açılış hiçbir şeye dokunmaz: elle değiştirilen ilişki korunur.
+	if _, err = s.db.ExecContext(ctx, `UPDATE work_item_refs SET relation='blocks' WHERE url='https://doc/x'`); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	if s, err = Open(path); err != nil {
+		t.Fatal(err)
+	}
+	refs, _ = s.WorkItemRefs(ctx, "HOT-1")
+	for _, r := range refs {
+		if r.URL == "https://doc/x" && r.Relation != "blocks" {
+			t.Errorf("geçiş ikinci kez çalıştı: %+v", r)
 		}
 	}
 }

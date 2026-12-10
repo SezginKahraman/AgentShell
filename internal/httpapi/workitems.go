@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"sort"
@@ -399,7 +400,13 @@ func (s *Server) writeWorkItemDetail(w http.ResponseWriter, r *http.Request, key
 		fail(w, err)
 		return
 	}
+	journeyEvents, err := s.store.WorkItemJourneyEvents(ctx, keys, 60)
+	if err != nil {
+		fail(w, err)
+		return
+	}
 	response := map[string]any{
+		"journey":  journeyOf(journeyEvents),
 		"item":     workItemView{WorkItem: item, Phase: string(phase), PhaseLabel: phase.Label(), URL: workItemURL(s.store.WorkItemURLTemplate(ctx), key)},
 		"children": children, "conversations": conversations, "phase_durations": durations, "waiting_reason": wait.Reason,
 		"record": recordOf(item), "refs": refs, "updates": updates,
@@ -408,6 +415,48 @@ func (s *Server) writeWorkItemDetail(w http.ResponseWriter, r *http.Request, key
 		response["quiet_since"] = wait.QuietSince
 	}
 	writeJSON(w, status, response)
+}
+
+// journeyEvent Yolculuk panelinde gösterilen son MR, pipeline ve deploy olayının özetidir.
+type journeyEvent struct {
+	At      time.Time `json:"at"`
+	Summary string    `json:"summary"`
+	OK      bool      `json:"ok"`
+	Version string    `json:"version,omitempty"`
+	URL     string    `json:"url,omitempty"`
+}
+
+// journeyOf yeniden eskiye sıralı olaylardan son MR'ı, son pipeline'ı ve ortam başına son deploy'u seçer. Deploy ortamı olayın env ref'inden gelir; eski olaylarda
+// (env yok) özetteki "Stage" ve iş adındaki stage/prod ipucu kullanılır, bilinmeyen ortamdaki deploy hiçbir şeride konmaz (uydurma yok).
+func journeyOf(events []domain.AgentEvent) map[string]*journeyEvent {
+	out := map[string]*journeyEvent{}
+	view := func(e domain.AgentEvent) *journeyEvent {
+		version, _ := e.Refs["version"].(string)
+		url, _ := e.Refs["url"].(string)
+		return &journeyEvent{At: e.At, Summary: e.Summary, OK: e.OK, Version: version, URL: url}
+	}
+	for _, e := range events {
+		switch e.Kind {
+		case domain.EventKindMR, domain.EventKindPipeline:
+			if out[e.Kind] == nil {
+				out[e.Kind] = view(e)
+			}
+		case domain.EventKindDeploy:
+			env, _ := e.Refs["env"].(string)
+			job, _ := e.Refs["job"].(string)
+			switch {
+			case env != "":
+			case strings.Contains(strings.ToLower(job), "prod"):
+				env = "prod"
+			case strings.Contains(e.Summary, "Stage") || strings.Contains(strings.ToLower(job), "stage"):
+				env = "stage"
+			}
+			if env != "" && out["deploy_"+env] == nil {
+				out["deploy_"+env] = view(e)
+			}
+		}
+	}
+	return out
 }
 
 // workItemTimeline GET /api/work-items/{key}/timeline: maddenin ve çocuklarının olayları ile geçişleri, yeniden eskiye, imleçli sayfalar.
@@ -493,10 +542,15 @@ func (s *Server) timelineEntries(ctx context.Context, entries []store.TimelineEn
 
 // recordRef bir linkin istekteki biçimidir; session_id istekle verilemez (konuşmayı sunucu yazar).
 type recordRef struct {
-	URL   string `json:"url"`
-	Label string `json:"label"`
-	Kind  string `json:"kind"`
-	Note  string `json:"note"`
+	URL      string `json:"url"`
+	Label    string `json:"label"`
+	Kind     string `json:"kind"`
+	Note     string `json:"note"`
+	Relation string `json:"relation"`
+	Owner    string `json:"owner"`
+	Since    string `json:"since"`
+	Status   string `json:"status"`
+	Title    string `json:"title"`
 }
 
 // recordFields madde kaydını değiştiren istek alanlarıdır; nil alana dokunulmaz, boş metin alanı temizler.
@@ -513,15 +567,20 @@ type recordFields struct {
 	RemoveRefs    []string    `json:"remove_refs"`
 }
 
-func (f recordFields) patch() domain.WorkItemRecordPatch {
+func (f recordFields) patch() (domain.WorkItemRecordPatch, error) {
 	patch := domain.WorkItemRecordPatch{
 		Title: f.Title, StatusNote: f.StatusNote, NextStep: f.NextStep, Blocked: f.Blocked, BlockedReason: f.BlockedReason,
 		BlockedBy: f.BlockedBy, OpenPoints: f.OpenPoints, Details: f.Details, RemoveRefs: f.RemoveRefs,
 	}
 	for _, ref := range f.AddRefs {
-		patch.AddRefs = append(patch.AddRefs, domain.WorkItemRef{URL: ref.URL, Label: ref.Label, Kind: ref.Kind, Note: ref.Note})
+		add := domain.WorkItemRef{URL: ref.URL, Label: ref.Label, Kind: ref.Kind, Note: ref.Note, Relation: ref.Relation, Owner: ref.Owner, Since: ref.Since, Status: ref.Status, Title: ref.Title}
+		// Girdi burada doğrulanır (hata 400); depo aynı kuralları yazarken yeniden uygular.
+		if _, err := domain.NormalizeRef(add); err != nil {
+			return patch, fmt.Errorf("%w: %v", domain.ErrWorkItemRef, err)
+		}
+		patch.AddRefs = append(patch.AddRefs, add)
 	}
-	return patch
+	return patch, nil
 }
 
 // recordOf maddenin kayıt alanlarını (Durum, Sıradaki, Kim blokluyor, Açık konular, Ayrıntılar) boş olsalar da sunar.
@@ -558,7 +617,12 @@ func (s *Server) workItemPatch(w http.ResponseWriter, r *http.Request, key strin
 			return
 		}
 	}
-	if _, _, err := s.store.ApplyWorkItemRecord(ctx, key, input.patch(), domain.UpdateSourceUser, "", time.Now()); err != nil {
+	patch, err := input.patch()
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if _, _, err = s.store.ApplyWorkItemRecord(ctx, key, patch, domain.UpdateSourceUser, "", time.Now()); err != nil {
 		fail(w, err)
 		return
 	}
@@ -579,7 +643,12 @@ func (s *Server) workItemAgentUpdate(w http.ResponseWriter, r *http.Request, key
 		return
 	}
 	ctx := r.Context()
-	update, changed, err := s.store.ApplyWorkItemRecord(ctx, key, input.patch(), domain.UpdateSourceAgent, "", time.Now())
+	patch, err := input.patch()
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	update, changed, err := s.store.ApplyWorkItemRecord(ctx, key, patch, domain.UpdateSourceAgent, "", time.Now())
 	if err != nil {
 		fail(w, err)
 		return

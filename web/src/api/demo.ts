@@ -648,6 +648,11 @@ export class DemoApi implements AgentShellApi {
     return structuredClone({ ...board, groups, unlinked: board.unlinked.filter(agent => inProject(agent.id)), waiting_count: groups.flatMap(group => group.items).filter(card => card.waiting_reason).length })
   }
   async getWorkItem(key: string): Promise<WorkItemDetail> {
+    // Panoda olmayan üst madde: yalnız çocuk anahtarlarını bilir (madde sayfası kardeşleri buradan çıkarır).
+    if (key === 'HOT-39700') {
+      const detail = await this.getWorkItem('HOT-39734')
+      return { ...detail, item: { ...detail.item, key, title: 'NEXO uluslararası bildirimler', parent_key: undefined }, children: ['HOT-39734', 'HOT-39735', 'HOT-39736'], conversations: [], refs: [], updates: [] }
+    }
     const item = this.workItems().find(entry => entry.key === key)
     if (!item) throw demoError('not found', 404)
     const sessions = this.workSessions()
@@ -667,7 +672,7 @@ export class DemoApi implements AgentShellApi {
     if (patch.title !== undefined && !patch.title.trim()) throw demoError('başlık boş olamaz', 400)
     const state = this.recordOf(key)
     const title = { value: item.title }
-    const update = applyDemoPatch(state, patch, title, new Date().toISOString())
+    const update = applyDemoPatch(state, patch, title, new Date().toISOString(), key)
     const blockedPatch = this.itemPatches.get(key) ?? {}
     // Kim blokluyor doluysa madde bloklu olur; açık blocked=false hepsini temizler (sunucudaki kural).
     if (patch.blocked === false) { state.record.blocked_by = ''; this.itemPatches.set(key, { ...blockedPatch, blocked: false }) }

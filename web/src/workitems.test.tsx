@@ -564,7 +564,7 @@ describe('item record', () => {
     fireEvent.change(screen.getByTestId('ref-kind-select'), { target: { value: 'mr' } })
     fireEvent.change(screen.getByTestId('ref-note-input'), { target: { value: 'Kod' } })
     fireEvent.click(screen.getByTestId('ref-save'))
-    await waitFor(() => expect(updateWorkItem).toHaveBeenLastCalledWith('HOT-1', { add_refs: [{ url: 'https://git.example.com/hotel/-/merge_requests/1', label: 'hotel !1', kind: 'mr', note: 'Kod' }] }))
+    await waitFor(() => expect(updateWorkItem).toHaveBeenLastCalledWith('HOT-1', { add_refs: [{ url: 'https://git.example.com/hotel/-/merge_requests/1', label: 'hotel !1', kind: 'mr', note: 'Kod', relation: 'related' }] }))
   })
 })
 

@@ -785,10 +785,57 @@ func isDeploy(c *toolCall) bool {
 	return false
 }
 
+var deployVersionPattern = regexp.MustCompile(`v\d+\.\d+\.\d+(?:[-.][A-Za-z0-9]+)*`)
+
+// deployEnvVersion deploy çağrısından ortamı (stage ya da prod) ve sürümü çıkarır; bilemediğini boş bırakır, uydurmaz. Ortam: iş adı "prod" ya da "stage"
+// içeriyorsa o; değilse sürüm etiketinin son eki (-stage, -prod). Sürüm: Jenkins parametrelerindeki ("tag", "version" ve benzeri) ya da çıktıdaki ilk v1.2.3[-ek] kalıbı.
+func deployEnvVersion(c *toolCall, job string) (env, version string) {
+	var texts []string
+	if params, ok := c.input["parameters"].(map[string]any); ok {
+		for _, key := range []string{"tag", "version", "image_tag", "TAG", "VERSION"} {
+			if v, ok := params[key].(string); ok {
+				texts = append(texts, v)
+			}
+		}
+		for _, v := range params {
+			if text, ok := v.(string); ok {
+				texts = append(texts, text)
+			}
+		}
+	}
+	texts = append(texts, c.output)
+	for _, text := range texts {
+		if match := deployVersionPattern.FindString(text); match != "" {
+			version = match
+			break
+		}
+	}
+	lower := strings.ToLower(job)
+	switch {
+	case strings.Contains(lower, "prod"):
+		env = "prod"
+	case strings.Contains(lower, "stage"):
+		env = "stage"
+	case strings.Contains(version, "-prod"):
+		env = "prod"
+	case strings.Contains(version, "-stage"):
+		env = "stage"
+	}
+	return env, version
+}
+
 func buildDeploy(c *toolCall) Classification {
 	job := str(c.input, "jobFullName")
 	stage := strings.Contains(job, "stage")
 	refs := map[string]any{"job": job}
+	if env, version := deployEnvVersion(c, job); env != "" || version != "" {
+		if env != "" {
+			refs["env"] = env
+		}
+		if version != "" {
+			refs["version"] = version
+		}
+	}
 	build := ""
 	if n, ok := c.response["number"].(float64); ok {
 		refs["build"] = int(n)

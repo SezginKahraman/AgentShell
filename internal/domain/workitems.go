@@ -1,6 +1,14 @@
 package domain
 
-import "time"
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+)
 
 // İş maddesinin kaynakları (WorkItem.Source), başlık kaynakları (TitleSource), bağ kaynakları ve geçiş kaynakları.
 const (
@@ -36,10 +44,33 @@ const (
 	RefKindSnippet = "snippet"
 	RefKindDoc     = "doc"
 	RefKindOther   = "other"
+	// RefKindAnalysis bir analiz kartıdır (ör. AIDLC); RefKindExternal adresi olmayan bir kişi, ekip ya da dış iştir (yalnız bu türde url boş olabilir).
+	RefKindAnalysis = "analysis"
+	RefKindExternal = "external"
+
+	// Link ilişkileri (WorkItemRef.Relation): madde sayfasındaki ağın kenar türü.
+	RelationBlockedBy = "blocked_by"
+	RelationBlocks    = "blocks"
+	RelationRelated   = "related"
+	RelationSource    = "source"
+
+	// Alan sınırları (karakter).
+	RefOwnerMax  = 80
+	RefStatusMax = 60
+	RefTitleMax  = 200
 )
 
 // WorkItemRefKinds geçerli link türleridir; tanınmayan tür "other" sayılır.
-var WorkItemRefKinds = []string{RefKindJira, RefKindMR, RefKindBuild, RefKindEnv, RefKindSnippet, RefKindDoc, RefKindOther}
+var WorkItemRefKinds = []string{RefKindJira, RefKindMR, RefKindBuild, RefKindEnv, RefKindSnippet, RefKindDoc, RefKindOther, RefKindAnalysis, RefKindExternal}
+
+// RefURLPrefix adressiz (external) linklerin saklanan sentetik adresinin önekidir.
+const RefURLPrefix = "urn:agentshell:ref:"
+
+// ErrWorkItemRef geçersiz link girdisi hatasıdır (HTTP katmanı 400 yazar).
+var ErrWorkItemRef = errors.New("geçersiz link")
+
+// WorkItemRefRelations geçerli ilişkilerdir; boş ilişki "related" sayılır.
+var WorkItemRefRelations = []string{RelationBlockedBy, RelationBlocks, RelationRelated, RelationSource}
 
 // WorkItem panodaki bir iş maddesidir (Jira anahtarıyla). Bir konuşmanın bağlandığı anahtardan (observed) ya da
 // elle (manual: kullanıcı ya da bir sohbet) oluşur.
@@ -93,13 +124,68 @@ type WorkItemTransition struct {
 // WorkItemRef bir maddenin bir linkidir (Jira, MR, build, ortam, snippet, doküman ya da yerel yol). (Key, URL) tekildir.
 // SessionID linki ekleyen konuşmadır; kullanıcı eklediyse boştur.
 type WorkItemRef struct {
-	Key       string    `json:"key"`
-	URL       string    `json:"url"`
-	Label     string    `json:"label,omitempty"`
-	Kind      string    `json:"kind"`
-	Note      string    `json:"note,omitempty"`
+	// RefID linkin kararlı kimliğidir (anahtar ve adres, adressizde etiketten türer); remove_refs url yerine bunu da kabul eder.
+	RefID string `json:"ref_id"`
+	Key   string `json:"key"`
+	// URL yalnız external türünde boş olabilir.
+	URL   string `json:"url"`
+	Label string `json:"label,omitempty"`
+	Kind  string `json:"kind"`
+	Note  string `json:"note,omitempty"`
+	// Relation ağdaki kenar türüdür (blocked_by, blocks, related, source). Owner kişi ya da (tercihen) ekip/rol, Since beklemenin başladığı gün ya da an
+	// (ISO), Status dış düğümün kısa durumu, Title düğüm başlığıdır.
+	Relation  string    `json:"relation"`
+	Owner     string    `json:"owner,omitempty"`
+	Since     string    `json:"since,omitempty"`
+	Status    string    `json:"status,omitempty"`
+	Title     string    `json:"title,omitempty"`
 	AddedAt   time.Time `json:"added_at"`
 	SessionID string    `json:"session_id,omitempty"`
+}
+
+// RefID anahtar ve kimlikten (adres, adressizde küçük harfli etiket) kararlı bir kısa kimlik üretir.
+func RefID(key, identity string) string {
+	sum := sha256.Sum256([]byte(key + "\x00" + identity))
+	return hex.EncodeToString(sum[:])[:12]
+}
+
+// RefIdentity bir linkin kimlik metnidir: adres varsa adres, yoksa küçük harfli etiket.
+func RefIdentity(url, label string) string {
+	if strings.TrimSpace(url) != "" {
+		return strings.TrimSpace(url)
+	}
+	return "label:" + strings.ToLower(strings.TrimSpace(label))
+}
+
+// NormalizeRef linki doğrular ve alanları temizler: ilişki boşsa related, tür tanınmıyorsa other; external dışında adres zorunlu, external'da etiket zorunlu;
+// owner, status, title ve since sınırları denetlenir (since ISO tarih ya da RFC3339 an olmalı). Hata Türkçe mesajdır.
+func NormalizeRef(ref WorkItemRef) (WorkItemRef, error) {
+	ref.URL, ref.Label, ref.Note = strings.TrimSpace(ref.URL), strings.TrimSpace(ref.Label), strings.TrimSpace(ref.Note)
+	ref.Owner, ref.Status, ref.Title, ref.Since = strings.TrimSpace(ref.Owner), strings.TrimSpace(ref.Status), strings.TrimSpace(ref.Title), strings.TrimSpace(ref.Since)
+	if !slices.Contains(WorkItemRefKinds, ref.Kind) {
+		ref.Kind = RefKindOther
+	}
+	if ref.Relation == "" {
+		ref.Relation = RelationRelated
+	}
+	if !slices.Contains(WorkItemRefRelations, ref.Relation) {
+		return ref, fmt.Errorf("relation %s geçersiz: blocked_by, blocks, related ya da source olmalı", ref.Relation)
+	}
+	if ref.URL == "" && (ref.Kind != RefKindExternal || ref.Label == "") {
+		return ref, errors.New("link adresi boş olamaz; yalnız external türünde adres boş olabilir ve etiket zorunludur")
+	}
+	if len([]rune(ref.Owner)) > RefOwnerMax || len([]rune(ref.Status)) > RefStatusMax || len([]rune(ref.Title)) > RefTitleMax {
+		return ref, fmt.Errorf("owner en çok %d, status en çok %d, title en çok %d karakter olabilir", RefOwnerMax, RefStatusMax, RefTitleMax)
+	}
+	if ref.Since != "" {
+		if _, err := time.Parse("2006-01-02", ref.Since); err != nil {
+			if _, err = time.Parse(time.RFC3339, ref.Since); err != nil {
+				return ref, errors.New("since ISO tarih (2026-12-02) ya da RFC3339 an olmalı")
+			}
+		}
+	}
+	ref.RefID = RefID(ref.Key, RefIdentity(ref.URL, ref.Label))
+	return ref, nil
 }
 
 // WorkItemFieldChange bir alanın önceki ve sonraki değeridir (her değer 300 karaktere kesilir).

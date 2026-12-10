@@ -1,5 +1,5 @@
 import { effectiveAgentState } from '../agents'
-import type { AgentEvent, AgentEventKind, AgentSession, BoardConversation, BoardGroup, BoardItem, PhaseDuration, TimelineEntry, TimelinePage, WorkAgent, WorkBoard, WorkFieldChange, WorkGroupID, WorkItem, WorkItemConversation, WorkItemDetail, WorkItemPatch, WorkPhase, WorkRecord, WorkRef, WorkUpdate } from '../types'
+import type { JourneyEvent, WorkJourney, AgentEvent, AgentEventKind, AgentSession, BoardConversation, BoardGroup, BoardItem, PhaseDuration, TimelineEntry, TimelinePage, WorkAgent, WorkBoard, WorkFieldChange, WorkGroupID, WorkItem, WorkItemConversation, WorkItemDetail, WorkItemPatch, WorkPhase, WorkRecord, WorkRef, WorkUpdate } from '../types'
 
 // Demo iş maddesi verisi: iki onaylı taslağı (tahta ve madde sayfası) yansıtır. Tüm zamanlar `now`a göredir.
 
@@ -15,15 +15,19 @@ export interface DemoWorkItem {
   // Madde kaydından gelen kart alanları (demoyu kuran DemoApi doldurur).
   statusNote?: string
   blockedBy?: string
+  // parent üst maddenin anahtarı (sayfada üst madde ve kardeş düğümü); journey Yolculuk panelinin son MR/deploy olayları.
+  parent?: string
+  journey?: WorkJourney
   // last_milestone `minutes` dakika önce `summary` ile gerçekleşmiştir.
   milestone?: { minutes: number; kind: AgentEventKind; summary: string; ok?: boolean }
 }
 
 export const demoWorkItems: DemoWorkItem[] = [
-  { key: 'HOT-39734', title: 'NEXO webhook', status: 'Development', phase: 'development', blocked: true, blocked_reason: 'DevOps SQL Request bekliyor' },
+  { key: 'HOT-39734', title: 'NEXO webhook', status: 'Development', phase: 'development', blocked: true, blocked_reason: 'DevOps SQL Request bekliyor', parent: 'HOT-39700' },
   { key: 'HOT-40480', title: 'White label affiliate', status: 'Code Review', phase: 'review', milestone: { minutes: 60, kind: 'mr', summary: 'MR !7861 açıldı' } },
   { key: 'HOT-40093', title: 'Alt bölge vitrin sıralaması', status: 'In Development', phase: 'development', milestone: { minutes: 20, kind: 'browser_test', summary: 'Playwright 5/5 ✓' } },
-  { key: 'HOT-38017', title: 'Yatak tipi ve adedi', status: 'Testing', phase: 'testing', milestone: { minutes: 180, kind: 'deploy', summary: "stage'e deploy · v16.3.42-stage" } },
+  { key: 'HOT-38017', title: 'Yatak tipi ve adedi', status: 'Testing', phase: 'testing', milestone: { minutes: 180, kind: 'deploy', summary: "stage'e deploy · v16.3.42-stage" },
+    journey: { mr: { at: new Date(Date.now() - 30 * 3600_000).toISOString(), summary: 'MR açtı: hotel !7840', ok: true, url: 'https://git.example.com/EnuygunCom/hotel/-/merge_requests/7840' }, deploy_stage: { at: new Date(Date.now() - 3 * 3600_000).toISOString(), summary: "Stage'e deploy etti: stage-deployer #1288 ✓", ok: true, version: 'v16.3.42-stage' } } },
   { key: 'HOT-40499', title: 'Misafir badge', status: 'UAT', phase: 'uat', milestone: { minutes: 1500, kind: 'deploy', summary: 'canlıda · v14.112.0' } },
   { key: 'HOT-39880', title: 'Kampanya e-posta şablonu', status: '', phase: 'unknown' },
   { key: 'HOT-39200', title: 'Dil seçici düzeltmesi', status: 'Done', phase: 'live', milestone: { minutes: 3 * 24 * 60, kind: 'deploy', summary: 'canlıda · v14.109.2' } },
@@ -129,11 +133,11 @@ export function demoDetail(item: DemoWorkItem, sessions: DemoSession[], links: M
   const phaseLabel = { unknown: 'Durum bilinmiyor', todo: 'Yapılacak', development: 'Geliştirme', review: 'Code Review', testing: 'Testing', uat: 'UAT', live: 'Canlı' }[phase]
   const work: WorkItem = {
     key: item.key, title: item.title, status: item.status, blocked: !!item.blocked, blocked_reason: item.blocked_reason, hidden: false, in_notes: true, source: 'note',
-    updated_at: now.toISOString(), phase, phase_label: phaseLabel, url: `https://jira.example.com/browse/${item.key}`,
+    updated_at: now.toISOString(), phase, phase_label: phaseLabel, url: `https://jira.example.com/browse/${item.key}`, ...(item.parent ? { parent_key: item.parent } : {}),
   }
   return {
     item: work, children: [], conversations: mine, phase_durations: demoDurations(item), ...(card?.waiting_reason ? { waiting_reason: card.waiting_reason } : {}),
-    record: state.record, refs: state.refs, updates: state.updates.slice(0, 20),
+    record: state.record, refs: state.refs, updates: state.updates.slice(0, 20), ...(item.journey ? { journey: item.journey } : {}),
   }
 }
 
@@ -197,7 +201,13 @@ export function demoItemTimeline(item: DemoWorkItem, sessionID: string, now: Dat
 
 export const emptyRecord = (): WorkRecord => ({ status_note: '', next_step: '', blocked_by: '', open_points: '', details: '' })
 
-const refSeed = (key: string, url: string, label: string, kind: WorkRef['kind'], note: string, at: string, session = ''): WorkRef => ({ key, url, label, kind, note, added_at: at, ...(session ? { session_id: session } : {}) })
+// demoRefID sunucudaki kararlı ref_id'nin yerini tutar: anahtar ve kimlikten (adres, adressizde etiket) 12 karakterlik bir özet.
+export const demoRefID = (key: string, identity: string) => {
+  let hash = 5381
+  for (const char of `${key}\u0000${identity}`) hash = ((hash << 5) + hash + char.charCodeAt(0)) >>> 0
+  return hash.toString(16).padStart(8, '0') + (hash ^ 0x5bd1e995).toString(16).slice(-4).padStart(4, '0')
+}
+const refSeed = (key: string, url: string, label: string, kind: WorkRef['kind'], note: string, at: string, session = '', extra: Partial<WorkRef> = {}): WorkRef => ({ ref_id: demoRefID(key, url || `label:${label.toLowerCase()}`), key, url, label, kind, note, relation: 'related', added_at: at, ...(session ? { session_id: session } : {}), ...extra })
 
 // demoRecords HOT-38017'nin dolu kaydını (taslaktaki yolculuk), HOT-39734'ün blokajını ve diğer maddelerin boş kaydını kurar.
 export function demoRecords(now: Date): Map<string, DemoRecordState> {
@@ -232,14 +242,24 @@ export function demoRecords(now: Date): Map<string, DemoRecordState> {
       ] },
     ],
   })
-  states.set('HOT-39734', { record: { ...emptyRecord(), status_note: 'Webhook gövdesi tamam; mutabakat tablosu için SQL bekleniyor.', blocked_by: 'DEV-21407' }, refs: [], updates: [] })
+  states.set('HOT-39734', {
+    record: { ...emptyRecord(), status_note: 'Webhook gövdesi tamam; mutabakat tablosu için SQL bekleniyor.', blocked_by: 'DEV-21407' },
+    refs: [
+      refSeed('HOT-39734', '', 'DevOps SQL Request', 'external', "Slack'ten soruldu 02.12", at(8 * 24 * 60), CHAT1, { relation: 'blocked_by', owner: 'DevOps ekibi', since: '2026-12-02' }),
+      refSeed('HOT-39734', 'https://jira.example.com/browse/AIHOT-912', 'AIHOT-912', 'analysis', 'AIDLC analiz kartı', at(9 * 24 * 60), '', { relation: 'related', status: 'in_review', title: 'NEXO analiz kartı' }),
+      refSeed('HOT-39734', 'https://jira.example.com/browse/HOT-39741', 'HOT-39741', 'jira', 'Mutabakat tablosu işi', at(9 * 24 * 60), '', { relation: 'related', title: 'NEXO mutabakat tablosu' }),
+      refSeed('HOT-39734', '~/projects/hotel/src/Nexo/WebhookHandler.php', 'WebhookHandler.php', 'doc', 'Webhook gövdesi buradan okundu', at(7 * 24 * 60), CHAT1, { relation: 'source' }),
+      refSeed('HOT-39734', '~/projects/hotel/translations/sms.tr.yaml', 'sms.tr.yaml', 'doc', 'Bugünkü Türkçe metinler', at(7 * 24 * 60), CHAT1, { relation: 'source' }),
+    ],
+    updates: [],
+  })
   return states
 }
 
 const fieldLabels: [string, string][] = [['Başlık', 'title'], ['Durum', 'status_note'], ['Sıradaki', 'next_step'], ['Blokaj', 'blocked'], ['Kim blokluyor', 'blocked_by'], ['Açık konular', 'open_points'], ['Ayrıntılar', 'details'], ['Linkler', 'refs']]
 
 // applyDemoPatch sunucudaki ApplyWorkItemRecord gibi çalışır: yalnız değişen alanları yazar, değişiklik listesini ve "<Alanlar> güncellendi" özetini döner.
-export function applyDemoPatch(state: DemoRecordState, patch: WorkItemPatch, title: { value: string }, at: string): WorkUpdate | null {
+export function applyDemoPatch(state: DemoRecordState, patch: WorkItemPatch, title: { value: string }, at: string, key = ''): WorkUpdate | null {
   const changes: WorkFieldChange[] = []
   const text = (field: keyof WorkRecord, value: string | undefined) => {
     if (value === undefined) return
@@ -256,18 +276,29 @@ export function applyDemoPatch(state: DemoRecordState, patch: WorkItemPatch, tit
   text('details', patch.details)
   const before = state.refs.length
   let refsChanged = false
+  let blockedByRef = ''
   for (const add of patch.add_refs ?? []) {
     const url = add.url.trim()
-    if (!url) continue
-    const existing = state.refs.find(ref => ref.url === url)
+    const label = (add.label ?? '').trim()
+    if (!url && !(add.kind === 'external' && label)) continue
+    const refID = demoRefID(key, url || `label:${label.toLowerCase()}`)
+    const existing = state.refs.find(ref => ref.ref_id === refID)
+    const fields = { label, kind: add.kind ?? 'other', note: add.note ?? '' }
     if (existing) {
-      if (existing.label !== (add.label ?? '') || existing.kind !== (add.kind ?? 'other') || existing.note !== (add.note ?? '')) { Object.assign(existing, { label: add.label ?? '', kind: add.kind ?? 'other', note: add.note ?? '' }); refsChanged = true }
-    } else { state.refs.push({ key: '', url, label: add.label ?? '', kind: add.kind ?? 'other', note: add.note ?? '', added_at: at }); refsChanged = true }
+      const next = { ...fields, relation: add.relation ?? existing.relation ?? 'related', owner: add.owner || existing.owner, since: add.since || existing.since, status: add.status || existing.status, title: add.title || existing.title }
+      if (JSON.stringify(Object.entries(next).map(([k, v]) => [k, v ?? ''])) !== JSON.stringify(Object.entries(next).map(([k]) => [k, (existing as unknown as Record<string, unknown>)[k] ?? '']))) { Object.assign(existing, next); refsChanged = true }
+    } else {
+      state.refs.push({ ref_id: refID, key, url, ...fields, relation: add.relation ?? 'related', ...(add.owner ? { owner: add.owner } : {}), ...(add.since ? { since: add.since } : {}), ...(add.status ? { status: add.status } : {}), ...(add.title ? { title: add.title } : {}), added_at: at })
+      refsChanged = true
+      if (add.relation === 'blocked_by') blockedByRef = label || add.title || ''
+    }
   }
-  for (const url of patch.remove_refs ?? []) {
-    const index = state.refs.findIndex(ref => ref.url === url)
+  for (const id of patch.remove_refs ?? []) {
+    const index = state.refs.findIndex(ref => ref.ref_id === id || (ref.url !== '' && ref.url === id))
     if (index >= 0) { state.refs.splice(index, 1); refsChanged = true }
   }
+  // Bloklayan bir bağ eklenince boş "kim blokluyor" metni bağın adıyla dolar (sunucudaki kural); bağı silmek blokajı kaldırmaz.
+  if (blockedByRef && !state.record.blocked_by && patch.blocked_by === undefined) { changes.push({ field: 'blocked_by', before: '', after: blockedByRef }); state.record.blocked_by = blockedByRef }
   if (refsChanged) changes.push({ field: 'refs', before: `${before} link`, after: `${state.refs.length} link` })
   if (!changes.length) return null
   const names = fieldLabels.filter(([, field]) => changes.some(change => change.field === field || (field === 'blocked' && change.field === 'blocked_reason'))).map(([label]) => label)

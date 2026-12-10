@@ -49,7 +49,7 @@ export interface GraphOptions {
 }
 
 export interface PlacedNode { id: string; x: number; y: number; layer: number }
-export interface PlacedEdge { from: string; to: string; path: string; labelX: number; labelY: number; index: number }
+export interface PlacedEdge { from: string; to: string; path: string; labelX: number; labelY: number; labelAnchor: 'center' | 'end'; index: number }
 export interface GraphLayout {
   width: number
   height: number
@@ -112,14 +112,14 @@ export function layoutGraph(nodes: GraphNodeModel[], edges: GraphEdgeModel[], op
       const tx = target.x + nodeWidth * enterSlot
       const ty = target.y
       const mid = sy + gapMain / 2
-      out.push({ from: edge.from, to: edge.to, index, path: `M ${sx} ${sy} V ${mid} H ${tx} V ${ty - 2}`, labelX: tx, labelY: ty - gapMain / 4 })
+      out.push({ from: edge.from, to: edge.to, index, path: `M ${sx} ${sy} V ${mid} H ${tx} V ${ty - 2}`, labelX: tx, labelY: ty - gapMain / 4, labelAnchor: 'center' })
     } else {
       const sx = source.x + nodeWidth
       const sy = source.y + nodeHeight * exitSlot
       const tx = target.x
       const ty = target.y + nodeHeight * enterSlot
       const mid = sx + gapMain / 2
-      out.push({ from: edge.from, to: edge.to, index, path: `M ${sx} ${sy} H ${mid} V ${ty} H ${tx - 2}`, labelX: tx - gapMain / 4, labelY: ty })
+      out.push({ from: edge.from, to: edge.to, index, path: `M ${sx} ${sy} H ${mid} V ${ty} H ${tx - 2}`, labelX: tx - 8, labelY: ty, labelAnchor: 'end' })
     }
   })
   return { width, height, nodes: placed, edges: out, layers }
@@ -159,7 +159,7 @@ export function GraphCanvas({ nodes, edges, options, layerLabels, ariaLabel, tes
       </svg>
       {layout.edges.map(placed => {
         const edge = edges[placed.index]
-        return edge.label ? <span key={`label-${edge.from}>${edge.to}`} className="absolute -translate-x-1/2 -translate-y-1/2 rounded-full border border-line bg-surface px-1.5 text-[10px] leading-4 font-semibold whitespace-nowrap text-secondary" style={{ left: placed.labelX, top: placed.labelY }} aria-hidden="true" data-testid={testId ? `${testId}-label-${edge.from}-${edge.to}` : undefined}>{edge.label}</span> : null
+        return edge.label ? <span key={`label-${edge.from}>${edge.to}`} className={cn('absolute -translate-y-1/2 rounded-full border border-line bg-surface px-1.5 text-[10px] leading-4 font-semibold whitespace-nowrap text-secondary', placed.labelAnchor === 'end' ? '-translate-x-full' : '-translate-x-1/2')} style={{ left: placed.labelX, top: placed.labelY }} aria-hidden="true" data-testid={testId ? `${testId}-label-${edge.from}-${edge.to}` : undefined}>{edge.label}</span> : null
       })}
       {nodes.map(node => {
         const spot = layout.nodes[node.id]

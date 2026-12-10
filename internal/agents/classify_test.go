@@ -438,3 +438,36 @@ func TestItemUpdateClassifiedInEveryResponseShape(t *testing.T) {
 		t.Errorf("başarısız çağrı milestone olmamalı: %+v", got)
 	}
 }
+
+func TestDeployEventsCarryEnvAndVersionWhenKnown(t *testing.T) {
+	cases := []struct {
+		name         string
+		input        map[string]any
+		response     any
+		env, version string
+	}{
+		{"stage-deployer job with a tag parameter", map[string]any{"jobFullName": "stage-deployer", "parameters": map[string]any{"tag": "v16.3.42-stage - HOT-38017 stage"}}, mcpText(map[string]any{"number": 7, "result": "SUCCESS"}), "stage", "v16.3.42-stage"},
+		{"php84 tag suffix", map[string]any{"jobFullName": "hot/deployer", "parameters": map[string]any{"tag": "v14.109.3-stage-php84.9"}}, mcpText(map[string]any{"number": 1, "result": "SUCCESS"}), "stage", "v14.109.3-stage-php84.9"},
+		{"prod job", map[string]any{"jobFullName": "prod-deployer", "parameters": map[string]any{"tag": "v16.3.42"}}, mcpText(map[string]any{"number": 2, "result": "SUCCESS"}), "prod", "v16.3.42"},
+		{"prod tag suffix on a generic job", map[string]any{"jobFullName": "hot/deployer", "parameters": map[string]any{"version": "v13.27.4-prod"}}, mcpText(map[string]any{"number": 3, "result": "SUCCESS"}), "prod", "v13.27.4-prod"},
+		{"version only in the build text", map[string]any{"jobFullName": "stage-deployer"}, mcpText(map[string]any{"number": 4, "result": "SUCCESS", "description": "deployed v2.28.6-stage"}), "stage", "v2.28.6-stage"},
+		{"unknown env and version are left out", map[string]any{"jobFullName": "hot/deployer"}, mcpText(map[string]any{"number": 5, "result": "SUCCESS"}), "", ""},
+	}
+	for _, c := range cases {
+		got := Classify(call(t, "mcp__jenkins__getBuild", c.input, c.response))
+		if got.Kind != "deploy" {
+			t.Errorf("%s: %+v", c.name, got)
+			continue
+		}
+		env, _ := got.Refs["env"].(string)
+		version, _ := got.Refs["version"].(string)
+		if env != c.env || version != c.version {
+			t.Errorf("%s: env=%q version=%q, istenen %q %q (%v)", c.name, env, version, c.env, c.version, got.Refs)
+		}
+	}
+	// Özet ve tür değişmedi.
+	plain := Classify(call(t, "mcp__jenkins__getBuild", map[string]any{"jobFullName": "stage-deployer"}, mcpText(map[string]any{"number": 1288, "result": "SUCCESS"})))
+	if plain.Summary != "Stage'e deploy etti: stage-deployer #1288 ✓" || plain.Refs["env"] != "stage" {
+		t.Errorf("plain = %+v", plain)
+	}
+}

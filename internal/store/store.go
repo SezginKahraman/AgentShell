@@ -179,7 +179,9 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 		"environment_library": {"secret_keys TEXT NOT NULL DEFAULT '[]'"},
 		"agent_session_repos": {"wrote_at TEXT"},
 		// Madde kaydı (Phase 2b): konuşmaların ve kullanıcının yazdığı alanlar.
-		"work_items": {"status_note TEXT NOT NULL DEFAULT ''", "next_step TEXT NOT NULL DEFAULT ''", "blocked_by TEXT NOT NULL DEFAULT ''", "open_points TEXT NOT NULL DEFAULT ''", "details TEXT NOT NULL DEFAULT ''"},
+		// Linkler ağı (Task 33): ilişki, sahip, bekleme başlangıcı, dış durum, başlık ve kararlı kimlik.
+		"work_item_refs": {"ref_id TEXT NOT NULL DEFAULT ''", "relation TEXT NOT NULL DEFAULT ''", "owner TEXT NOT NULL DEFAULT ''", "since TEXT NOT NULL DEFAULT ''", "status TEXT NOT NULL DEFAULT ''", "title TEXT NOT NULL DEFAULT ''"},
+		"work_items":     {"status_note TEXT NOT NULL DEFAULT ''", "next_step TEXT NOT NULL DEFAULT ''", "blocked_by TEXT NOT NULL DEFAULT ''", "open_points TEXT NOT NULL DEFAULT ''", "details TEXT NOT NULL DEFAULT ''"},
 		// Eski veritabanlarına eklenen sütun SQLite kuralı gereği DEFAULT 1 alır; takip öncesi satırları aşağıdaki tek seferlik
 		// geçiş takipten çıkarır. Yeni satırların takip durumunu çalışma zamanı açıkça yazar (SetAgentTracking).
 		"agent_sessions": {"tracked INTEGER NOT NULL DEFAULT 1", "tracked_at TEXT", "untracked_at TEXT", "web_run INTEGER NOT NULL DEFAULT 0"},
@@ -217,10 +219,56 @@ INSERT OR IGNORE INTO environment_library(id, names, keys, value_json) VALUES('w
 	if err = s.migrateLegacyAgentTracking(); err != nil {
 		return err
 	}
+	if err = s.migrateWorkItemRefRelations(); err != nil {
+		return err
+	}
 	if err = s.backfillHTTPCollectionProjects(); err != nil {
 		return err
 	}
 	return s.ensureSeededEnvironmentNames()
+}
+
+// migrateWorkItemRefRelations ilişkisi boş eski linkleri bir kez sınıflar: yerel yola (/ ya da ~ ile başlayan) giden doküman kaynak, geri kalanı ilişkili olur;
+// ref_id boşsa türetir. İlişki dolduktan sonra satırlar bir daha seçilmez, geçiş tekrar çalıştığında hiçbir şeye dokunmaz.
+func (s *Store) migrateWorkItemRefRelations() error {
+	rows, err := s.db.Query(`SELECT key,url,label,kind FROM work_item_refs WHERE relation='' OR ref_id=''`)
+	if err != nil {
+		return err
+	}
+	type row struct{ key, url, label, kind string }
+	var pending []row
+	for rows.Next() {
+		var r row
+		if err = rows.Scan(&r.key, &r.url, &r.label, &r.kind); err != nil {
+			rows.Close()
+			return err
+		}
+		pending = append(pending, r)
+	}
+	rows.Close()
+	if len(pending) == 0 {
+		return nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, r := range pending {
+		relation := domain.RelationRelated
+		if r.kind == domain.RefKindDoc && (strings.HasPrefix(r.url, "/") || strings.HasPrefix(r.url, "~")) {
+			relation = domain.RelationSource
+		}
+		url := r.url
+		if strings.HasPrefix(url, domain.RefURLPrefix) {
+			url = ""
+		}
+		if _, err = tx.Exec(`UPDATE work_item_refs SET relation=CASE WHEN relation='' THEN ? ELSE relation END, ref_id=CASE WHEN ref_id='' THEN ? ELSE ref_id END WHERE key=? AND url=?`,
+			relation, domain.RefID(r.key, domain.RefIdentity(url, r.label)), r.key, r.url); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 const legacyAgentTrackingKey = "agent_tracking_migrated"

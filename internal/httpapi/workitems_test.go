@@ -1058,3 +1058,89 @@ func TestBoardMembershipAndCardRecordFields(t *testing.T) {
 		t.Errorf("içe aktarma ucu kalmamalı: %d", status)
 	}
 }
+
+func TestWorkItemRefsCarryRelationsOverHTTP(t *testing.T) {
+	srv, m := testServer(t)
+	seedItem(t, m, domain.WorkItem{Key: "HOT-3", Title: "Madde", Source: domain.WorkItemSourceManual})
+	var detail struct {
+		Item struct {
+			Blocked   bool   `json:"blocked"`
+			BlockedBy string `json:"blocked_by"`
+		} `json:"item"`
+		Refs []struct {
+			RefID    string `json:"ref_id"`
+			URL      string `json:"url"`
+			Label    string `json:"label"`
+			Kind     string `json:"kind"`
+			Relation string `json:"relation"`
+			Owner    string `json:"owner"`
+			Since    string `json:"since"`
+			Status   string `json:"status"`
+		} `json:"refs"`
+	}
+	status := request(t, srv.Client(), "PUT", srv.URL+"/api/work-items/HOT-3", map[string]any{"add_refs": []map[string]string{
+		{"label": "Meta onayı", "kind": "external", "relation": "blocked_by", "owner": "WhatsApp ekibi", "since": "2026-12-02"},
+		{"url": "https://jira/AIHOT-912", "kind": "analysis", "relation": "related", "status": "in_review"},
+	}}, &detail)
+	if status != http.StatusOK || len(detail.Refs) != 2 {
+		t.Fatalf("status %d refs %+v", status, detail.Refs)
+	}
+	var blocker string
+	for _, ref := range detail.Refs {
+		if ref.Kind == "external" {
+			blocker = ref.RefID
+			if ref.URL != "" || ref.Relation != "blocked_by" || ref.Owner != "WhatsApp ekibi" || ref.Since != "2026-12-02" {
+				t.Errorf("bloklayan = %+v", ref)
+			}
+		}
+	}
+	if !detail.Item.Blocked || detail.Item.BlockedBy != "Meta onayı" || blocker == "" {
+		t.Fatalf("madde = %+v blocker=%q", detail.Item, blocker)
+	}
+	// Geçersiz girdi 400: ilişki, since biçimi ve uzunluk sınırı.
+	for _, ref := range []map[string]string{{"url": "https://a", "relation": "parent"}, {"url": "https://a", "since": "dün"}, {"url": "https://a", "owner": strings.Repeat("o", 81)}, {"kind": "external"}} {
+		if status = request(t, srv.Client(), "PUT", srv.URL+"/api/work-items/HOT-3", map[string]any{"add_refs": []map[string]string{ref}}, nil); status != http.StatusBadRequest {
+			t.Errorf("%v: %d", ref, status)
+		}
+	}
+	// ref_id ile silinir (adressiz bağ için tek yol); agent ucu da aynı alanları taşır.
+	status = request(t, srv.Client(), "PUT", srv.URL+"/api/work-items/HOT-3", map[string]any{"remove_refs": []string{blocker}}, &detail)
+	if status != http.StatusOK || len(detail.Refs) != 1 || !detail.Item.Blocked {
+		t.Fatalf("silme: %d %+v", status, detail)
+	}
+	var agent struct {
+		Refs []struct {
+			Relation string `json:"relation"`
+			Owner    string `json:"owner"`
+		} `json:"refs"`
+	}
+	status = request(t, srv.Client(), "POST", srv.URL+"/api/work-items/HOT-3/agent-update", map[string]any{"add_refs": []map[string]string{{"label": "DevOps", "kind": "external", "relation": "blocked_by", "owner": "DevOps"}}}, &agent)
+	if status != http.StatusOK || len(agent.Refs) != 2 {
+		t.Fatalf("agent: %d %+v", status, agent)
+	}
+}
+
+func TestJourneyPicksTheLatestMRPipelineAndDeployPerEnvironment(t *testing.T) {
+	at := func(m int) time.Time { return time.Date(2026, 12, 10, 12, m, 0, 0, time.UTC) }
+	// Yeniden eskiye sıralı.
+	got := journeyOf([]domain.AgentEvent{
+		{Kind: "deploy", At: at(50), OK: true, Summary: "Deploy etti: prod-deployer #9 ✓", Refs: map[string]any{"job": "prod-deployer", "version": "v16.3.43"}},
+		{Kind: "mr", At: at(40), OK: true, Summary: "MR açtı: hotel !7861", Refs: map[string]any{"url": "https://git/mr/7861"}},
+		{Kind: "deploy", At: at(30), OK: false, Summary: "Stage deploy düştü: stage-deployer #8 ✗", Refs: map[string]any{"job": "stage-deployer", "env": "stage", "version": "v16.3.42-stage"}},
+		{Kind: "deploy", At: at(20), OK: true, Summary: "Stage'e deploy etti: stage-deployer #7 ✓", Refs: map[string]any{"job": "stage-deployer"}},
+		{Kind: "mr", At: at(10), OK: true, Summary: "MR açtı: hotel !7000"},
+		{Kind: "deploy", At: at(5), OK: true, Summary: "Deploy etti: bilinmeyen #1 ✓", Refs: map[string]any{"job": "hot/deployer"}},
+	})
+	if got["mr"] == nil || got["mr"].Summary != "MR açtı: hotel !7861" || got["mr"].URL != "https://git/mr/7861" {
+		t.Errorf("mr = %+v", got["mr"])
+	}
+	if got["deploy_prod"] == nil || got["deploy_prod"].Version != "v16.3.43" {
+		t.Errorf("prod = %+v", got["deploy_prod"])
+	}
+	if got["deploy_stage"] == nil || got["deploy_stage"].OK || got["deploy_stage"].Version != "v16.3.42-stage" {
+		t.Errorf("stage son olay (düşen) olmalı: %+v", got["deploy_stage"])
+	}
+	if got["pipeline"] != nil || len(got) != 3 {
+		t.Errorf("olmayan ve bilinmeyen ortamlar şeride konmamalı: %+v", got)
+	}
+}

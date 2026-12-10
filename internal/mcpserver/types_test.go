@@ -124,3 +124,32 @@ func TestApplyCatalogRejectsCyclesDuplicatesAndUnknownKeys(t *testing.T) {
 }
 
 func stringPointer(value string) *string { return &value }
+
+func TestUpdateWorkItemInputValidatesRelationFields(t *testing.T) {
+	ok := UpdateWorkItemInput{Key: "HOT-41274", AddRefs: []WorkItemRefInput{
+		{Label: "WhatsApp şablonları", Kind: "external", Relation: "blocked_by", Owner: "Meta onay ekibi", Since: "2026-12-02", Note: "Slack'ten soruldu"},
+		{URL: "https://jira/AIHOT-912", Kind: "analysis", Relation: "related", Status: "in_review", Title: "AIDLC analiz kartı"},
+		{URL: "/Users/x/sms.tr.yaml", Kind: "doc", Relation: "source"},
+	}, RemoveRefs: []string{"3f2a9c1b7d44"}}
+	if err := ok.validate(); err != nil {
+		t.Fatal(err)
+	}
+	payload := ok.payload()
+	refs, _ := payload["add_refs"].([]WorkItemRefInput)
+	if len(refs) != 3 || refs[0].Relation != "blocked_by" || refs[0].Owner != "Meta onay ekibi" || refs[1].Status != "in_review" {
+		t.Errorf("payload = %+v", payload)
+	}
+	for name, ref := range map[string]WorkItemRefInput{
+		"geçersiz ilişki":    {URL: "https://a", Relation: "parent"},
+		"geçersiz tür":       {URL: "https://a", Kind: "person"},
+		"adressiz jira":      {Label: "x", Kind: "jira"},
+		"etiketsiz external": {Kind: "external"},
+		"uzun owner":         {URL: "https://a", Owner: strings.Repeat("o", 81)},
+		"geçersiz since":     {URL: "https://a", Since: "02.12.2026"},
+		"uzun status":        {URL: "https://a", Status: strings.Repeat("s", 61)},
+	} {
+		if err := (UpdateWorkItemInput{Key: "HOT-1", AddRefs: []WorkItemRefInput{ref}}).validate(); err == nil {
+			t.Errorf("%s: doğrulama hatası beklenirdi", name)
+		}
+	}
+}
