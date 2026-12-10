@@ -31,7 +31,7 @@ func Board(now time.Time, items []domain.WorkItem, active map[string]bool) []Boa
 		if item.Hidden || !(IsRecordItem(item) || active[item.Key]) {
 			continue
 		}
-		phase := PhaseOf(item.Status, item.StatusCategory)
+		phase := EffectivePhase(item)
 		entry := BoardEntry{Item: item, Phase: phase, Blocked: item.Blocked, Completed: phase == PhaseLive}
 		if entry.Completed {
 			changed := item.StatusChangedAt

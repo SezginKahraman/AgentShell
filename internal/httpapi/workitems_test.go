@@ -50,15 +50,17 @@ type boardView struct {
 		ID    string `json:"id"`
 		Label string `json:"label"`
 		Items []struct {
-			Key           string   `json:"key"`
-			Title         string   `json:"title"`
-			Phase         string   `json:"phase"`
-			Children      []string `json:"children"`
-			URL           string   `json:"url"`
-			Blocked       bool     `json:"blocked"`
-			WaitingReason string   `json:"waiting_reason"`
-			QuietSince    *string  `json:"quiet_since"`
-			LastMilestone *struct {
+			Key             string   `json:"key"`
+			Title           string   `json:"title"`
+			Phase           string   `json:"phase"`
+			AgentShellPhase string   `json:"agentshell_phase"`
+			JiraPhase       string   `json:"jira_phase"`
+			Children        []string `json:"children"`
+			URL             string   `json:"url"`
+			Blocked         bool     `json:"blocked"`
+			WaitingReason   string   `json:"waiting_reason"`
+			QuietSince      *string  `json:"quiet_since"`
+			LastMilestone   *struct {
 				At      time.Time `json:"at"`
 				Summary string    `json:"summary"`
 				Kind    string    `json:"kind"`
@@ -1142,5 +1144,77 @@ func TestJourneyPicksTheLatestMRPipelineAndDeployPerEnvironment(t *testing.T) {
 	}
 	if got["pipeline"] != nil || len(got) != 3 {
 		t.Errorf("olmayan ve bilinmeyen ortamlar şeride konmamalı: %+v", got)
+	}
+}
+
+// AgentShell fazı doluysa tahta ve madde sayfası onu kullanır, boşsa Jira'dan türer; ikisi ayrı sunulur ve geçersiz faz 400 alır.
+func TestAgentShellPhaseOverridesJiraPhaseOverHTTP(t *testing.T) {
+	srv, m := testServer(t)
+	seedItem(t, m, domain.WorkItem{Key: "HOT-9", Title: "Backlog'daki ama kodlanan", Status: "Backlog", Source: domain.WorkItemSourceManual})
+	var detail struct {
+		Item struct {
+			Phase           string `json:"phase"`
+			AgentShellPhase string `json:"agentshell_phase"`
+			JiraPhase       string `json:"jira_phase"`
+			JiraPhaseLabel  string `json:"jira_phase_label"`
+		} `json:"item"`
+		Updates []struct {
+			Source  string `json:"source"`
+			Summary string `json:"summary"`
+			Changes []struct {
+				Field  string `json:"field"`
+				Before string `json:"before"`
+				After  string `json:"after"`
+			} `json:"changes"`
+		} `json:"updates"`
+	}
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-items/HOT-9", nil, &detail)
+	if detail.Item.Phase != "todo" || detail.Item.AgentShellPhase != "" || detail.Item.JiraPhase != "todo" {
+		t.Fatalf("boş faz Jira'dan türemeli: %+v", detail.Item)
+	}
+	if status := request(t, srv.Client(), "PUT", srv.URL+"/api/work-items/HOT-9", map[string]any{"phase": "development"}, &detail); status != http.StatusOK {
+		t.Fatalf("status %d", status)
+	}
+	if detail.Item.Phase != "development" || detail.Item.AgentShellPhase != "development" || detail.Item.JiraPhase != "todo" || detail.Item.JiraPhaseLabel != "Yapılacak" {
+		t.Fatalf("override kazanmalı, Jira fazı ayrı kalmalı: %+v", detail.Item)
+	}
+	if len(detail.Updates) != 1 || detail.Updates[0].Source != "user" || detail.Updates[0].Summary != "Faz güncellendi" || detail.Updates[0].Changes[0].Field != "phase" || detail.Updates[0].Changes[0].After != "development" {
+		t.Fatalf("faz güncelleme satırı: %+v", detail.Updates)
+	}
+	var board boardView
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-items", nil, &board)
+	if keys := board.keys("development"); len(keys) != 1 || keys[0] != "HOT-9" {
+		t.Fatalf("tahta override ile gruplanmalı: %+v", board)
+	}
+	for _, group := range board.Groups {
+		for _, item := range group.Items {
+			if item.Key == "HOT-9" && (item.Phase != "development" || item.AgentShellPhase != "development" || item.JiraPhase != "todo") {
+				t.Fatalf("kart iki fazı da taşımalı: %+v", item)
+			}
+		}
+	}
+	// Geçersiz faz 400 (PUT ve ajan ucu); ajan ucu kaynağı agent yazar; boş faz Jira'ya döner.
+	for _, path := range []string{"/api/work-items/HOT-9", "/api/work-items/HOT-9/agent-update"} {
+		method := "PUT"
+		if strings.HasSuffix(path, "agent-update") {
+			method = "POST"
+		}
+		if status := request(t, srv.Client(), method, srv.URL+path, map[string]any{"phase": "done"}, nil); status != http.StatusBadRequest {
+			t.Errorf("%s geçersiz faz: %d", path, status)
+		}
+	}
+	var agent struct {
+		Phase string `json:"phase"`
+	}
+	request(t, srv.Client(), "POST", srv.URL+"/api/work-items/HOT-9/agent-update", map[string]any{"phase": ""}, &agent)
+	if agent.Phase != "todo" {
+		t.Errorf("boş faz Jira'ya dönmeli: %q", agent.Phase)
+	}
+	cleared := detail
+	cleared.Item.AgentShellPhase = ""
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-items/HOT-9", nil, &cleared)
+	detail = cleared
+	if detail.Item.Phase != "todo" || detail.Item.AgentShellPhase != "" || len(detail.Updates) != 2 || detail.Updates[0].Source != "agent" {
+		t.Fatalf("temizleme: %+v", detail)
 	}
 }

@@ -412,7 +412,10 @@ export interface BoardItem {
   key: string
   title: string
   status: string
+  // phase etkin fazdır (tahta bununla gruplanır); agentshell_phase kullanıcının/sohbetin yazdığı faz (boşsa yok), jira_phase Jira durumundan türeyen faz.
   phase: WorkPhase
+  agentshell_phase?: WorkPhase | ''
+  jira_phase?: WorkPhase
   issue_type?: string
   parent_key?: string
   children: string[]
@@ -448,6 +451,9 @@ export interface WorkItem {
   updated_at: string
   phase: WorkPhase
   phase_label: string
+  agentshell_phase?: WorkPhase | ''
+  jira_phase?: WorkPhase
+  jira_phase_label?: string
   url?: string
 }
 export interface WorkItemLink { id: number; session_id: string; key: string; source: string; from: string; to?: string }
@@ -508,6 +514,8 @@ export interface WorkItemPatch {
   blocked_by?: string
   open_points?: string
   details?: string
+  // phase AgentShell fazıdır; boş metin Jira'dan türetmeye döner.
+  phase?: WorkPhase | ''
   hidden?: boolean
   add_refs?: WorkRefInput[]
   remove_refs?: string[]

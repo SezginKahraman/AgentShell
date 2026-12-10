@@ -225,7 +225,7 @@ const HISTORY_PAGE = 40
 
 // ChatPage bir konuşmanın sayfasıdır: geçmiş konuşma dosyasından (yukarı kaydırınca eski sayfalar), canlı olaylar akıştan gelir.
 // Onaylar satır içi çözülür, Durdur turu keser; konuşma başka yerde açık görünüyorsa yazma alanı kapalıdır (tek yazıcı kuralı).
-export function ChatPage({ api, agent, backLabel = 'Agents', onBack, onDetails, now = new Date() }: { api: ChatApi; agent: AgentSession; backLabel?: string; onBack: () => void; onDetails?: () => void; now?: Date }) {
+export function ChatPage({ api, agent, backLabel = 'Agents', onBack, onDetails, onOpenItem, now = new Date() }: { api: ChatApi; agent: AgentSession; backLabel?: string; onBack: () => void; onDetails?: () => void; onOpenItem?: () => void; now?: Date }) {
   const [history, setHistory] = useState<ChatMessage[]>([])
   const [next, setNext] = useState('')
   const [historyError, setHistoryError] = useState('')
@@ -347,6 +347,7 @@ export function ChatPage({ api, agent, backLabel = 'Agents', onBack, onDetails, 
           {agent.model && <span className="rounded bg-chip px-1.5 py-px font-mono">{agent.model}</span>}
           {cwd && <span className="inline-flex items-center gap-1 font-mono [&_svg]:size-[13px]" data-testid="chat-cwd" title={cwd}><Folder aria-hidden="true" />{folderOf(agent) || baseName(cwd)}</span>}
           {repo?.branch && <span className="inline-flex items-center gap-1 font-mono [&_svg]:size-[13px]"><GitBranch aria-hidden="true" />{repo.branch}</span>}
+          {agent.work_item && onOpenItem && <button type="button" className="inline-flex cursor-pointer items-center gap-1 rounded border-0 bg-blue-soft px-1.5 py-px font-mono font-bold text-blue-text hover:underline" data-testid="chat-item-link" onClick={onOpenItem} title="Madde sayfasını aç">{agent.work_item}</button>}
         </div>
       </div>
       <div className="flex flex-wrap gap-2">

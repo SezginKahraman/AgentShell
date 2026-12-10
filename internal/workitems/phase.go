@@ -1,7 +1,11 @@
 // Package workitems iş maddelerinin pano üyeliğini, fazlarını, bekleme nedenlerini ve Jira yanıtlarının ayrıştırılmasını yönetir.
 package workitems
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/agentshell/agentshell/internal/domain"
+)
 
 // Phase tahtadaki bir grubu (maddenin iş akışındaki aşamasını) adlandırır.
 type Phase string
@@ -37,6 +41,30 @@ var defaultPhaseMap = map[string]Phase{
 	"testing":     PhaseTesting,
 	"uat":         PhaseUAT, "ready for deployment": PhaseUAT, "control": PhaseUAT, "w4d": PhaseUAT,
 	"done": PhaseLive, "closed": PhaseLive, "resolved": PhaseLive,
+}
+
+// ParsePhase kullanıcının ya da bir sohbetin verdiği AgentShell fazını doğrular: todo, development, review, testing, uat, live ya da boş (Jira'dan türet).
+// Boşluklar ve büyük harf önemsizdir; geçersiz değerde false döner. unknown bir AgentShell fazı değildir.
+func ParsePhase(value string) (Phase, bool) {
+	value = strings.ToLower(strings.TrimSpace(value))
+	if value == "" {
+		return "", true
+	}
+	for _, phase := range Phases {
+		if string(phase) == value {
+			return phase, true
+		}
+	}
+	return "", false
+}
+
+// EffectivePhase maddenin tahtada ve faz çubuğunda kullanılan fazıdır: AgentShell fazı (kullanıcının ya da bir sohbetin onaylı kararı) doluysa o,
+// değilse Jira durumundan türeyen faz.
+func EffectivePhase(item domain.WorkItem) Phase {
+	if phase, ok := ParsePhase(item.Phase); ok && phase != "" {
+		return phase
+	}
+	return PhaseOf(item.Status, item.StatusCategory)
 }
 
 // PhaseOf durum adını (büyük küçük harf ve kenar boşlukları önemsiz) varsayılan haritayla faza çevirir. Tanınmayan ad

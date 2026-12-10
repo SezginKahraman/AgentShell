@@ -180,7 +180,7 @@ describe('Aktivite placement', () => {
     const activity = await screen.findByTestId('work-activity')
     const graph = screen.getByTestId('work-network')
     expect(graph.compareDocumentPosition(activity) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    for (const id of ['record-status', 'record-next', 'record-open', 'record-details', 'record-refs', 'work-conversations', 'work-journey']) {
+    for (const id of ['record-status', 'record-next', 'record-open', 'record-details', 'record-refs', 'work-conversations']) {
       expect(activity.compareDocumentPosition(screen.getByTestId(id)) & Node.DOCUMENT_POSITION_FOLLOWING, id).toBeTruthy()
     }
     expect(activity.closest('aside')).toBeNull()

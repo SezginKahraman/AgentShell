@@ -69,6 +69,9 @@ const RefURLPrefix = "urn:agentshell:ref:"
 // ErrWorkItemRef geçersiz link girdisi hatasıdır (HTTP katmanı 400 yazar).
 var ErrWorkItemRef = errors.New("geçersiz link")
 
+// ErrWorkItemPhase geçersiz AgentShell fazı hatasıdır (HTTP katmanı 400 yazar).
+var ErrWorkItemPhase = errors.New("geçersiz faz")
+
 // WorkItemRefRelations geçerli ilişkilerdir; boş ilişki "related" sayılır.
 var WorkItemRefRelations = []string{RelationBlockedBy, RelationBlocks, RelationRelated, RelationSource}
 
@@ -87,6 +90,9 @@ type WorkItem struct {
 	BlockedReason  string `json:"blocked_reason,omitempty"`
 	Hidden         bool   `json:"hidden"`
 	Source         string `json:"source"`
+	// Phase maddenin AgentShell fazıdır (todo, development, review, testing, uat, live); boşsa faz Jira durumundan türer. Kullanıcı ya da bir sohbet
+	// (kullanıcıya sorduktan sonra) yazar. JSON'da agentshell_phase adını taşır: phase alanı API'de etkin fazdır.
+	Phase string `json:"agentshell_phase,omitempty"`
 	// Madde kaydı alanları (Markdown olabilir): Durum, Sıradaki, Kim blokluyor, Açık konular, Ayrıntılar.
 	StatusNote string `json:"status_note,omitempty"`
 	NextStep   string `json:"next_step,omitempty"`
@@ -217,6 +223,8 @@ type WorkItemRecordPatch struct {
 	BlockedBy     *string
 	OpenPoints    *string
 	Details       *string
-	AddRefs       []WorkItemRef
-	RemoveRefs    []string
+	// Phase AgentShell fazıdır; boş metin fazı Jira'dan türetmeye döndürür. Geçerli değerleri çağıran doğrular (workitems.ParsePhase), depo yeniden doğrular.
+	Phase      *string
+	AddRefs    []WorkItemRef
+	RemoveRefs []string
 }

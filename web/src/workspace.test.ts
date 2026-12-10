@@ -134,3 +134,18 @@ describe('stack graph routes', () => {
     expect(buildPath(null, 'logs', undefined, 'abc')).toBe('/logs')
   })
 })
+
+describe('work item routes', () => {
+  it('parses and builds /work-items/{KEY}', () => {
+    expect(parseLocation('/work-items/HOT-39734')).toEqual({ page: 'work-items', workspaceSlug: null, workItemKey: 'HOT-39734' })
+    expect(parseLocation('/w/hotel/work-items/HOT-1/')).toEqual({ page: 'work-items', workspaceSlug: 'hotel', workItemKey: 'HOT-1' })
+    expect(parseLocation('/work-items')).toEqual({ page: 'work-items', workspaceSlug: null })
+    expect(parseLocation('/work-items/HOT-1/extra')).toEqual({ page: 'dashboard', workspaceSlug: null })
+    expect(buildPath(null, 'work-items', undefined, undefined, 'HOT-39734')).toBe('/work-items/HOT-39734')
+    expect(buildPath('hotel', 'work-items', undefined, undefined, 'HOT-1')).toBe('/w/hotel/work-items/HOT-1')
+    expect(buildPath('hotel', 'work-items')).toBe('/w/hotel/work-items')
+    expect(buildPath(null, 'agents', undefined, undefined, 'HOT-1')).toBe('/agents')
+    // Anahtar yolda kodlanır ve geri çözülür.
+    expect(parseLocation(buildPath(null, 'work-items', undefined, undefined, 'A B/1')).workItemKey).toBe('A B/1')
+  })
+})

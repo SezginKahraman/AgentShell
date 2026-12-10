@@ -573,3 +573,29 @@ func TestOldRefsMigrateOnceToRelations(t *testing.T) {
 		}
 	}
 }
+
+func TestApplyRecordPhaseSetsClearsAndRejectsInvalid(t *testing.T) {
+	s := agentStore(t)
+	ctx := context.Background()
+	update, changed, err := s.ApplyWorkItemRecord(ctx, "HOT-8", domain.WorkItemRecordPatch{Phase: sp(" Development ")}, domain.UpdateSourceUser, "", workNow)
+	if err != nil || !changed || update.Summary != "Faz güncellendi" || len(update.Changes) != 1 || update.Changes[0].After != "development" {
+		t.Fatalf("update = %+v changed=%v err=%v", update, changed, err)
+	}
+	if got, _ := s.WorkItem(ctx, "HOT-8"); got.Phase != "development" {
+		t.Fatalf("phase = %q", got.Phase)
+	}
+	// Aynı faz satır eklemez; geçersiz faz hata verir ve kaydı bozmaz.
+	if _, changed, err = s.ApplyWorkItemRecord(ctx, "HOT-8", domain.WorkItemRecordPatch{Phase: sp("development")}, domain.UpdateSourceUser, "", workNow); err != nil || changed {
+		t.Fatalf("aynı faz: changed=%v err=%v", changed, err)
+	}
+	if _, _, err = s.ApplyWorkItemRecord(ctx, "HOT-8", domain.WorkItemRecordPatch{Phase: sp("unknown")}, domain.UpdateSourceUser, "", workNow); !errors.Is(err, domain.ErrWorkItemPhase) {
+		t.Fatalf("geçersiz faz: %v", err)
+	}
+	// Boş metin Jira'dan türetmeye döndürür.
+	if _, changed, err = s.ApplyWorkItemRecord(ctx, "HOT-8", domain.WorkItemRecordPatch{Phase: sp("")}, domain.UpdateSourceAgent, "s1", workNow); err != nil || !changed {
+		t.Fatalf("temizleme: changed=%v err=%v", changed, err)
+	}
+	if got, _ := s.WorkItem(ctx, "HOT-8"); got.Phase != "" {
+		t.Fatalf("phase = %q", got.Phase)
+	}
+}

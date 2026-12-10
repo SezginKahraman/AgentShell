@@ -1,5 +1,5 @@
 import type { AgentShellApi } from './client'
-import type { ChatDecision, ChatEvent, ChatStartInput, AgentEvent, AgentEventKind, AgentSession, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, ComposeInspectInput, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, WorkItemPatch, WorkspaceSettings } from '../types'
+import type { ChatDecision, ChatEvent, ChatStartInput, AgentEvent, AgentEventKind, AgentSession, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, ComposeInspectInput, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, WorkItemPatch, WorkPhase, WorkspaceSettings } from '../types'
 import { httpCollectionVars, interpolateTemplate } from '../httpInterpolate'
 import { exportPostmanCollectionDocument, parseHTTPCollectionDocument } from '../httpCollectionTransfer'
 import { importPostmanEnvironmentDocument, postmanEnvironmentDocument } from '../environmentTransfer'
@@ -632,7 +632,7 @@ export class DemoApi implements AgentShellApi {
       const patch = this.itemPatches.get(item.key)
       const record = this.records.get(item.key)?.record
       const blockedBy = record?.blocked_by ?? ''
-      const merged = patch ? { ...item, title: patch.title ?? item.title, blocked: patch.blocked ?? item.blocked, blocked_reason: patch.blocked ? (patch.blocked_reason ?? item.blocked_reason) : patch.blocked === false ? undefined : item.blocked_reason } : item
+      const merged = patch ? { ...item, agentshellPhase: patch.phase ?? item.agentshellPhase, title: patch.title ?? item.title, blocked: patch.blocked ?? item.blocked, blocked_reason: patch.blocked ? (patch.blocked_reason ?? item.blocked_reason) : patch.blocked === false ? undefined : item.blocked_reason } : item
       return { ...merged, statusNote: record?.status_note || undefined, blockedBy: blockedBy || undefined, blocked: merged.blocked || blockedBy !== '' }
     })
   }
@@ -672,13 +672,15 @@ export class DemoApi implements AgentShellApi {
     if (patch.title !== undefined && !patch.title.trim()) throw demoError('başlık boş olamaz', 400)
     const state = this.recordOf(key)
     const title = { value: item.title }
-    const update = applyDemoPatch(state, patch, title, new Date().toISOString(), key)
+    const agentPhase = { value: item.agentshellPhase ?? '' }
+    const update = applyDemoPatch(state, patch, title, new Date().toISOString(), key, agentPhase)
     const blockedPatch = this.itemPatches.get(key) ?? {}
     // Kim blokluyor doluysa madde bloklu olur; açık blocked=false hepsini temizler (sunucudaki kural).
     if (patch.blocked === false) { state.record.blocked_by = ''; this.itemPatches.set(key, { ...blockedPatch, blocked: false }) }
     else if (patch.blocked_by !== undefined && state.record.blocked_by) this.itemPatches.set(key, { ...blockedPatch, blocked: true, blocked_reason: patch.blocked_reason ?? blockedPatch.blocked_reason })
     else if (patch.blocked_reason !== undefined) this.itemPatches.set(key, { ...blockedPatch, blocked_reason: patch.blocked_reason })
     if (title.value !== item.title) this.itemPatches.set(key, { ...(this.itemPatches.get(key) ?? {}), title: title.value })
+    if (agentPhase.value !== (item.agentshellPhase ?? '')) this.itemPatches.set(key, { ...(this.itemPatches.get(key) ?? {}), phase: agentPhase.value as WorkPhase | '' })
     if (update) state.updates.unshift({ ...update, id: ++this.nextUpdateID, key })
     this.emit()
     return this.getWorkItem(key)

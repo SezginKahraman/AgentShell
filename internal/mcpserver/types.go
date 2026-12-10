@@ -189,6 +189,7 @@ type UpdateWorkItemInput struct {
 	BlockedBy     *string            `json:"blocked_by,omitempty" jsonschema:"Kim blokluyor: an issue key, a role or a team; non-empty also blocks the item"`
 	OpenPoints    *string            `json:"open_points,omitempty" jsonschema:"Açık konular: a Markdown list"`
 	Details       *string            `json:"details,omitempty" jsonschema:"Ayrıntılar: free Markdown for anything else"`
+	Phase         *string            `json:"phase,omitempty" jsonschema:"AgentShell phase: todo, development, review, testing, uat or live; empty derives it from Jira again. Set only after the user said yes"`
 	AddRefs       []WorkItemRefInput `json:"add_refs,omitempty" jsonschema:"Links to add; the same url (or label for external) updates the existing link; empty owner, since, status, title and relation keep the stored value"`
 	RemoveRefs    []string           `json:"remove_refs,omitempty" jsonschema:"URLs or ref_ids of links to remove"`
 }
@@ -200,6 +201,11 @@ func (in UpdateWorkItemInput) validate() error {
 	for name, value := range map[string]*string{"title": in.Title, "status_note": in.StatusNote, "next_step": in.NextStep, "blocked_reason": in.BlockedReason, "blocked_by": in.BlockedBy, "open_points": in.OpenPoints, "details": in.Details} {
 		if value != nil && len(*value) > maxRecordText {
 			return fmt.Errorf("%s is too long (at most %d bytes)", name, maxRecordText)
+		}
+	}
+	if in.Phase != nil {
+		if err := oneOf("phase", *in.Phase, "", "todo", "development", "review", "testing", "uat", "live"); err != nil {
+			return err
 		}
 	}
 	if len(in.AddRefs) > 50 || len(in.RemoveRefs) > 50 {
@@ -232,6 +238,9 @@ func (in UpdateWorkItemInput) payload() map[string]any {
 	}
 	if in.Blocked != nil {
 		out["blocked"] = *in.Blocked
+	}
+	if in.Phase != nil {
+		out["phase"] = *in.Phase
 	}
 	if len(in.AddRefs) > 0 {
 		out["add_refs"] = in.AddRefs

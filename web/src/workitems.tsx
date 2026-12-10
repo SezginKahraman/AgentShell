@@ -32,6 +32,23 @@ export function workItemSuggestions(board: WorkBoard | null): { key: string; tit
   return (board?.groups ?? []).flatMap(group => group.items.map(item => ({ key: item.key, title: item.title })))
 }
 
+// PHASE_LABELS fazların Türkçe adlarıdır (sunucudaki Phase.Label ile aynı).
+export const PHASE_LABELS: Record<WorkPhase, string> = { unknown: 'Durum bilinmiyor', todo: 'Yapılacak', development: 'Geliştirme', review: 'Code Review', testing: 'Testing', uat: 'UAT', live: 'Canlı' }
+const SELECTABLE_PHASES: WorkPhase[] = ['todo', 'development', 'review', 'testing', 'uat', 'live']
+
+// phaseMismatchText AgentShell fazı ile Jira fazı ikisi de biliniyorsa ve farklıysa "AgentShell: Geliştirme · Jira: Backlog" yazısıdır (Jira tarafında durum adı varsa o), yoksa boş.
+export function phaseMismatchText(item: { agentshell_phase?: WorkPhase | ''; jira_phase?: WorkPhase; status?: string }): string {
+  const own = item.agentshell_phase
+  const jira = item.jira_phase
+  if (!own || !jira || jira === 'unknown' || own === jira) return ''
+  return `AgentShell: ${PHASE_LABELS[own]} · Jira: ${item.status || PHASE_LABELS[jira]}`
+}
+
+function PhaseMismatch({ item }: { item: { agentshell_phase?: WorkPhase | ''; jira_phase?: WorkPhase; status?: string } }) {
+  const text = phaseMismatchText(item)
+  return text ? <span className="w-fit max-w-full truncate rounded-full bg-amber-soft px-2 py-0.5 text-[11px] leading-4 font-semibold text-amber-text" data-testid="phase-mismatch" title={text}>{text}</span> : null
+}
+
 const WORK_PHASES: [WorkPhase, string][] = [['development', 'Geliştirme'], ['review', 'Code Review'], ['testing', 'Testing'], ['uat', 'UAT'], ['live', 'Canlı']]
 
 export interface PhaseSegment { phase: WorkPhase; label: string; state: 'done' | 'current' | 'todo'; seconds?: number }
@@ -128,7 +145,7 @@ function BoardRow({ item, onOpen, now }: { item: BoardItem; onOpen: (key: string
       {!item.blocked && <Milestone item={item} now={now} />}
     </span>
     <span className="ml-auto flex flex-wrap items-center justify-end gap-x-5 gap-y-3 max-[620px]:ml-0 max-[620px]:w-full max-[620px]:justify-start">
-      <span className="flex w-[190px] flex-col gap-1.5 max-[620px]:w-full"><PhaseBar phase={item.phase} /><StageLabel phase={item.phase} /></span>
+      <span className="flex w-[190px] flex-col gap-1.5 max-[620px]:w-full"><PhaseBar phase={item.phase} /><StageLabel phase={item.phase} /><PhaseMismatch item={item} /></span>
       <ChatPill conversations={item.conversations} className="max-w-[260px]" />
       <ChevronRight className="size-[18px] shrink-0 text-faint max-[620px]:ml-auto" aria-hidden="true" />
     </span>
@@ -143,7 +160,7 @@ function BoardCard({ item, onOpen, now }: { item: BoardItem; onOpen: (key: strin
     {item.status_note && <span className="line-clamp-3 text-[13px] leading-[19px] text-muted" data-testid="work-status-note" title={item.status_note}>{item.status_note}</span>}
     <BlockedNote item={item} />
     {!item.blocked && item.waiting_reason && <span className="text-[12px] leading-[18px] font-semibold text-amber-text" data-testid="work-waiting">{item.waiting_reason}</span>}
-    <span className="flex flex-col gap-1.5 border-t border-line-soft pt-3"><PhaseBar phase={item.phase} /><StageLabel phase={item.phase} /></span>
+    <span className="flex flex-col gap-1.5 border-t border-line-soft pt-3"><PhaseBar phase={item.phase} /><StageLabel phase={item.phase} /><PhaseMismatch item={item} /></span>
     {!item.blocked && <Milestone item={item} now={now} />}
   </button>
 }
@@ -277,7 +294,10 @@ export interface TimelineDayModel { key: string; label: string; rows: TimelineRo
 export const updateActor = (update: { source: WorkUpdateSource; session: { title: string } | null }) =>
   update.session ? (update.session.title.trim() || 'Bir sohbet') : update.source === 'user' ? 'Sen' : 'Bir sohbet'
 
-const fieldNames: Record<string, string> = { title: 'Başlık', status_note: 'Durum', next_step: 'Sıradaki', blocked: 'Blokaj', blocked_reason: 'Blokaj nedeni', blocked_by: 'Kim blokluyor', open_points: 'Açık konular', details: 'Ayrıntılar', refs: 'Linkler' }
+const fieldNames: Record<string, string> = { title: 'Başlık', phase: 'Faz', status_note: 'Durum', next_step: 'Sıradaki', blocked: 'Blokaj', blocked_reason: 'Blokaj nedeni', blocked_by: 'Kim blokluyor', open_points: 'Açık konular', details: 'Ayrıntılar', refs: 'Linkler' }
+
+// changeText bir değişikliğin önceki/sonraki değerini gösterir: faz kimliği Türkçe ad olur, boş faz "Jira'dan" (AgentShell fazı yok) demektir.
+const changeText = (field: string, value: string) => field === 'phase' ? (PHASE_LABELS[value as WorkPhase] ?? "Jira'dan") : value || '(boş)'
 
 export const transitionText = (transition: { from_status?: string; to_status: string }) =>
   !transition.to_status ? 'Jira geçişi yapıldı' : transition.from_status ? `Jira: ${transition.from_status} → ${transition.to_status}` : `Jira: ${transition.to_status}`
@@ -393,8 +413,8 @@ function TimelineUpdate({ row }: { row: Extract<TimelineRowModel, { type: 'updat
       {open && <div className="mt-2 grid gap-2" data-testid="timeline-update-changes">{row.changes.map(change => <div key={change.field} className="rounded-lg border border-line bg-surface p-2.5">
         <div className="mb-1 text-[12px] font-bold text-muted">{fieldNames[change.field] ?? change.field}</div>
         <div className="grid gap-1 text-[13px]">
-          <div><span className="mr-1 text-[12px] text-muted">Önce</span><span className="whitespace-pre-wrap text-red-text" data-testid="update-before">{change.before || '(boş)'}</span></div>
-          <div><span className="mr-1 text-[12px] text-muted">Sonra</span><span className="whitespace-pre-wrap text-green-strong" data-testid="update-after">{change.after || '(boş)'}</span></div>
+          <div><span className="mr-1 text-[12px] text-muted">Önce</span><span className="whitespace-pre-wrap text-red-text" data-testid="update-before">{changeText(change.field, change.before)}</span></div>
+          <div><span className="mr-1 text-[12px] text-muted">Sonra</span><span className="whitespace-pre-wrap text-green-strong" data-testid="update-after">{changeText(change.field, change.after)}</span></div>
         </div>
       </div>)}</div>}
     </TimelineRow>
@@ -620,6 +640,27 @@ export function RecordRefs({ refs, save }: { refs: WorkRef[]; save: SaveFn }) {
   </div>
 }
 
+// PhaseSelector AgentShell fazını seçtirir: boş seçenek fazı Jira durumundan türetir. Seçim kaynağı "user" olarak yazılır (PUT); hata satırda gösterilir.
+function PhaseSelector({ item, onChange }: { item: { agentshell_phase?: WorkPhase | ''; jira_phase?: WorkPhase; jira_phase_label?: string; status?: string }; onChange: (phase: WorkPhase | '') => Promise<unknown> }) {
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const change = (value: WorkPhase | '') => {
+    setBusy(true); setError('')
+    onChange(value).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : 'Faz yazılamadı')).finally(() => setBusy(false))
+  }
+  const jira = item.status ? `${item.status} · ${item.jira_phase_label ?? ''}`.replace(/ · $/, '') : (item.jira_phase_label ?? 'Durum bilinmiyor')
+  return <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[13px]" data-testid="work-phase-control">
+    <label className="flex items-center gap-2 font-semibold text-secondary">Faz
+      <select className={cn(fieldControl, fieldSmall, 'w-auto min-w-[200px] font-normal')} value={item.agentshell_phase ?? ''} disabled={busy} data-testid="work-phase-select" onChange={event => change(event.target.value as WorkPhase | '')}>
+        <option value="">{`Jira'dan türet (${jira})`}</option>
+        {SELECTABLE_PHASES.map(phase => <option key={phase} value={phase}>{PHASE_LABELS[phase]}</option>)}
+      </select>
+    </label>
+    <span className="text-muted">{item.agentshell_phase ? 'AgentShell fazı elle seçildi; Jira durumunu değiştirmez.' : 'Faz Jira durumundan geliyor.'}</span>
+    {error && <span className="text-red-text" role="alert" data-testid="work-phase-error">{error}</span>}
+  </div>
+}
+
 // ActivitySection Bağlantılar ağının hemen altındaki tam genişlikli Aktivite bölümüdür: konuşma süzgeci çipleri ve gün gün çizelge, daha eski olaylar sayfalanır.
 function ActivitySection({ entries, itemKey, agents, session, onFilter, now, complete, hasMore, onMore, screenshotHref }: { entries: TimelineEntry[]; itemKey: string; agents: AgentSession[]; session: string; onFilter: (id: string) => void; now: Date; complete: boolean; hasMore: boolean; onMore: () => void; screenshotHref?: (event: AgentEvent) => string }) {
   return <section className={cn(card, 'flex flex-col gap-3 px-6 py-5')} data-testid="work-activity">
@@ -647,7 +688,7 @@ export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged
   const [notice, setNotice] = useState('')
   useEffect(() => {
     let cancelled = false
-    api.getWorkItem(itemKey).then(value => { if (!cancelled) { setDetail(value); setError('') } }).catch((reason: unknown) => { if (!cancelled) setError(reason instanceof Error ? reason.message : 'Madde okunamadı') })
+    api.getWorkItem(itemKey).then(value => { if (!cancelled) { setDetail(value); setError('') } }).catch((reason: unknown) => { if (!cancelled) setError((reason as { status?: number } | null)?.status === 404 || (reason instanceof Error && /not found|bulunamad/i.test(reason.message)) ? 'Madde bulunamadı' : reason instanceof Error ? reason.message : 'Madde okunamadı') })
     return () => { cancelled = true }
   }, [api, itemKey, refreshToken])
   // Kardeşler: üst maddenin çocukları (kendisi hariç). Üst madde okunamazsa (panoda yoksa) kardeş gösterilmez.
@@ -678,7 +719,7 @@ export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged
     window.setTimeout(() => setNotice(''), 3500)
   }, [])
   const agents = useMemo(() => (detail?.conversations ?? []).map(conversation => conversation.agent), [detail])
-  if (!detail) return <section className={cn(card, 'p-6 text-center text-[13px] text-muted')} data-testid="work-item-page">{error || 'Yükleniyor…'}<div className="mt-3"><button type="button" className={button} onClick={onBack}><ArrowLeft /> Work items</button></div></section>
+  if (!detail) return <section className={cn(card, 'p-6 text-center text-[13px] text-muted')} data-testid="work-item-page"><span data-testid={error === 'Madde bulunamadı' ? 'work-item-missing' : undefined}>{error ? (error === 'Madde bulunamadı' ? `Madde bulunamadı: ${itemKey}` : error) : 'Yükleniyor…'}</span><div className="mt-3"><button type="button" className={button} onClick={onBack}><ArrowLeft /> Work items</button></div></section>
   const item = detail.item
   const network = buildItemNetwork({ item, refs: detail.refs, conversations: detail.conversations, children: detail.children, siblings, journey: detail.journey, titleOf, now, onOpenItem, onCopy: copyPath, onOpenChat: onOpenChat ? id => { const found = detail.conversations.find(conversation => conversation.agent.id === id); if (found) onOpenChat(found.agent) } : undefined })
   const lanes = journeyLanes({ item, refs: detail.refs, blockedBy: detail.record.blocked_by, journey: detail.journey, now })
@@ -688,7 +729,7 @@ export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged
     <header className="flex flex-wrap items-start justify-between gap-4">
       <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-2.5">
         <div className="flex flex-wrap items-center gap-2 text-[13px] text-muted">
-          <span className={cn('rounded-full px-2.5 py-0.5 text-[12px] leading-5 font-semibold', item.status ? 'bg-amber-soft text-amber-text' : 'bg-chip text-muted')} data-testid="work-item-status">{item.status || 'Durum bilinmiyor'}</span>
+          <span className={cn('rounded-full px-2.5 py-0.5 text-[12px] leading-5 font-semibold', item.status ? 'bg-amber-soft text-amber-text' : 'bg-chip text-muted')} data-testid="work-item-status" title={phaseMismatchText(item)}>{phaseMismatchText(item) || item.status || 'Durum bilinmiyor'}</span>
           {item.blocked && <span className="inline-flex items-center gap-1.5 rounded-full bg-red-soft px-2.5 py-0.5 text-[12px] leading-5 font-bold text-red-text"><span className="size-[7px] rounded-full bg-red" />Bloklu</span>}
           {!item.blocked && detail.waiting_reason && <span className="rounded-full bg-amber-soft px-2.5 py-0.5 text-[12px] leading-5 font-semibold text-amber-text" data-testid="work-item-waiting">{detail.waiting_reason}</span>}
           {meta.map(part => <span key={String(part)}>{part}</span>)}
@@ -701,10 +742,14 @@ export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged
       </div>
     </header>
     <PhaseBar phase={item.phase} durations={detail.phase_durations} labels />
+    <PhaseSelector item={item} onChange={phase => save({ phase })} />
     <div className="flex flex-col gap-5" data-testid="work-record">
       <RecordBlocked blockedBy={detail.record.blocked_by} reason={item.blocked_reason ?? ''} blocked={item.blocked} blockerRef={detail.refs.find(ref => refRelation(ref) === 'blocked_by')} itemKey={item.key} itemTitle={item.title} save={save} />
       <NetworkSection network={network} notice={notice} />
-      <ActivitySection entries={entries} itemKey={itemKey} agents={agents} session={session} onFilter={toggle} now={now} complete={!next} hasMore={!!next} onMore={() => void more()} screenshotHref={screenshotHref} />
+      <div className="grid items-start gap-5 min-[1200px]:grid-cols-2" data-testid="work-journey-activity">
+        <JourneyPanel lanes={lanes} summary={journeySummary(detail.journey)} />
+        <ActivitySection entries={entries} itemKey={itemKey} agents={agents} session={session} onFilter={toggle} now={now} complete={!next} hasMore={!!next} onMore={() => void more()} screenshotHref={screenshotHref} />
+      </div>
       <div className="grid items-start gap-5 @[960px]:grid-cols-[minmax(0,1fr)_minmax(320px,380px)]">
         <div className="flex min-w-0 flex-col gap-5">
           <section className={cn(card, 'grid grid-cols-1 overflow-hidden @[640px]:grid-cols-2')}>
@@ -715,7 +760,6 @@ export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged
           <RecordText label="Ayrıntılar" field="details" value={detail.record.details} save={save} rows={10} collapsible testid="record-details" />
         </div>
         <aside className="flex min-w-0 flex-col gap-5">
-          <JourneyPanel lanes={lanes} summary={journeySummary(detail.journey)} />
           <RecordRefs refs={detail.refs} save={save} />
           <section className={asideCard} data-testid="work-conversations">
             <div className="mb-1 flex items-center gap-2 px-5"><h3 className={asideTitle}>Konuşmalar</h3><span className={countPill}>{detail.conversations.length}</span></div>

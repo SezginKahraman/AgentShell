@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/agentshell/agentshell/internal/domain"
+	"github.com/agentshell/agentshell/internal/workitems"
 )
 
 // changeTextLimit changes JSON'daki önceki/sonraki değerlerin en fazla karakteri; saklanan alan değerleri kesilmez.
@@ -20,6 +21,7 @@ var recordFieldLabels = []struct {
 	fields []string
 }{
 	{"Başlık", []string{"title"}},
+	{"Faz", []string{"phase"}},
 	{"Durum", []string{"status_note"}},
 	{"Sıradaki", []string{"next_step"}},
 	{"Blokaj", []string{"blocked", "blocked_reason"}},
@@ -67,6 +69,7 @@ type recordState struct {
 	title, titleSource                 string
 	statusNote, nextStep, blockedBy    string
 	openPoints, details, blockedReason string
+	phase                              string
 	blocked                            bool
 }
 
@@ -86,8 +89,8 @@ func (s *Store) ApplyWorkItemRecord(ctx context.Context, key string, patch domai
 	var cur recordState
 	var blocked int
 	var itemSource string
-	err = tx.QueryRowContext(ctx, `SELECT title,title_source,status_note,next_step,blocked,blocked_reason,blocked_by,open_points,details,source FROM work_items WHERE key=?`, key).
-		Scan(&cur.title, &cur.titleSource, &cur.statusNote, &cur.nextStep, &blocked, &cur.blockedReason, &cur.blockedBy, &cur.openPoints, &cur.details, &itemSource)
+	err = tx.QueryRowContext(ctx, `SELECT title,title_source,status_note,next_step,blocked,blocked_reason,blocked_by,open_points,details,source,phase FROM work_items WHERE key=?`, key).
+		Scan(&cur.title, &cur.titleSource, &cur.statusNote, &cur.nextStep, &blocked, &cur.blockedReason, &cur.blockedBy, &cur.openPoints, &cur.details, &itemSource, &cur.phase)
 	switch {
 	case err == sql.ErrNoRows:
 		itemSource = domain.WorkItemSourceManual
@@ -113,6 +116,14 @@ func (s *Store) ApplyWorkItemRecord(ctx context.Context, key string, patch domai
 		assign(v)
 	}
 	text("title", cur.title, patch.Title, func(v string) { next.title = v })
+	if patch.Phase != nil {
+		phase, ok := workitems.ParsePhase(*patch.Phase)
+		if !ok {
+			return domain.WorkItemUpdate{}, false, fmt.Errorf("%w: %q", domain.ErrWorkItemPhase, *patch.Phase)
+		}
+		value := string(phase)
+		text("phase", cur.phase, &value, func(v string) { next.phase = v })
+	}
 	text("status_note", cur.statusNote, patch.StatusNote, func(v string) { next.statusNote = v })
 	text("next_step", cur.nextStep, patch.NextStep, func(v string) { next.nextStep = v })
 	// Açık blocked=false aynı yazımda verilmediyse blocked_by'ı da temizler (kullanıcı artık kimsenin bloklamadığını söylüyor).
@@ -264,8 +275,8 @@ func (s *Store) ApplyWorkItemRecord(ctx context.Context, key string, patch domai
 	if itemSource == domain.WorkItemSourceObserved {
 		itemSource = domain.WorkItemSourceManual
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE work_items SET title=?,title_source=?,status_note=?,next_step=?,blocked=?,blocked_reason=?,blocked_by=?,open_points=?,details=?,source=?,updated_at=? WHERE key=?`,
-		next.title, titleSource, next.statusNote, next.nextStep, boolInt(next.blocked), next.blockedReason, next.blockedBy, next.openPoints, next.details, itemSource, agentTS(at), key); err != nil {
+	if _, err = tx.ExecContext(ctx, `UPDATE work_items SET phase=?,title=?,title_source=?,status_note=?,next_step=?,blocked=?,blocked_reason=?,blocked_by=?,open_points=?,details=?,source=?,updated_at=? WHERE key=?`,
+		next.phase, next.title, titleSource, next.statusNote, next.nextStep, boolInt(next.blocked), next.blockedReason, next.blockedBy, next.openPoints, next.details, itemSource, agentTS(at), key); err != nil {
 		return domain.WorkItemUpdate{}, false, err
 	}
 	raw, err := json.Marshal(changes)

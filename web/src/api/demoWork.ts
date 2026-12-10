@@ -9,7 +9,9 @@ export interface DemoWorkItem {
   key: string
   title: string
   status: string
+  // phase Jira durumundan türeyen fazdır; agentshellPhase kullanıcının seçtiği fazdır (doluysa tahta onu kullanır).
   phase: WorkPhase
+  agentshellPhase?: WorkPhase | ''
   blocked?: boolean
   blocked_reason?: string
   // Madde kaydından gelen kart alanları (demoyu kuran DemoApi doldurur).
@@ -56,10 +58,14 @@ export const demoWorkLinks = (): Map<string, string> => new Map([
 
 const shortId = (id: string) => id.slice(0, 8)
 
+// effectivePhase sunucudaki EffectivePhase gibi: AgentShell fazı doluysa o, değilse Jira fazı.
+const effectivePhase = (item: DemoWorkItem): WorkPhase => item.agentshellPhase || item.phase
+
 const groupOf = (item: DemoWorkItem): WorkGroupID => {
-  if (item.phase === 'live') return 'done'
+  const phase = effectivePhase(item)
+  if (phase === 'live') return 'done'
   if (item.blocked) return 'blocked'
-  switch (item.phase) {
+  switch (phase) {
     case 'development': case 'review': return 'development'
     case 'testing': return 'testing'
     case 'uat': return 'uat'
@@ -84,7 +90,7 @@ export function demoBoard(items: DemoWorkItem[], sessions: DemoSession[], links:
     const mine = effective.filter(candidate => links.get(candidate.id) === item.key)
     const live = mine.filter(candidate => candidate.state !== 'ended')
     const card: BoardItem = {
-      key: item.key, title: item.title, status: item.status, phase: item.phase, children: [], blocked: !!item.blocked, blocked_reason: item.blocked_reason,
+      key: item.key, title: item.title, status: item.status, phase: effectivePhase(item), jira_phase: item.phase, ...(item.agentshellPhase ? { agentshell_phase: item.agentshellPhase } : {}), children: [], blocked: !!item.blocked, blocked_reason: item.blocked_reason,
       url: `https://jira.example.com/browse/${item.key}`,
       ...(item.statusNote ? { status_note: item.statusNote.split('\n').find(line => line.trim())?.trim() ?? '' } : {}),
       ...(item.blockedBy ? { blocked_by: item.blockedBy } : {}),
@@ -129,11 +135,12 @@ export function demoDetail(item: DemoWorkItem, sessions: DemoSession[], links: M
   }))
   // Etkin olanlar önce, sonra son olaya göre yeniden eskiye.
   mine.sort((a, b) => Number(a.agent.effective_state === 'ended') - Number(b.agent.effective_state === 'ended') || b.agent.last_event_at.localeCompare(a.agent.last_event_at))
-  const phase = item.phase
-  const phaseLabel = { unknown: 'Durum bilinmiyor', todo: 'Yapılacak', development: 'Geliştirme', review: 'Code Review', testing: 'Testing', uat: 'UAT', live: 'Canlı' }[phase]
+  const phaseLabels = { unknown: 'Durum bilinmiyor', todo: 'Yapılacak', development: 'Geliştirme', review: 'Code Review', testing: 'Testing', uat: 'UAT', live: 'Canlı' }
+  const phase = effectivePhase(item)
+  const phaseLabel = phaseLabels[phase]
   const work: WorkItem = {
     key: item.key, title: item.title, status: item.status, blocked: !!item.blocked, blocked_reason: item.blocked_reason, hidden: false, in_notes: true, source: 'note',
-    updated_at: now.toISOString(), phase, phase_label: phaseLabel, url: `https://jira.example.com/browse/${item.key}`, ...(item.parent ? { parent_key: item.parent } : {}),
+    updated_at: now.toISOString(), phase, phase_label: phaseLabel, jira_phase: item.phase, jira_phase_label: phaseLabels[item.phase], ...(item.agentshellPhase ? { agentshell_phase: item.agentshellPhase } : {}), url: `https://jira.example.com/browse/${item.key}`, ...(item.parent ? { parent_key: item.parent } : {}),
   }
   return {
     item: work, children: [], conversations: mine, phase_durations: demoDurations(item), ...(card?.waiting_reason ? { waiting_reason: card.waiting_reason } : {}),
@@ -256,10 +263,10 @@ export function demoRecords(now: Date): Map<string, DemoRecordState> {
   return states
 }
 
-const fieldLabels: [string, string][] = [['Başlık', 'title'], ['Durum', 'status_note'], ['Sıradaki', 'next_step'], ['Blokaj', 'blocked'], ['Kim blokluyor', 'blocked_by'], ['Açık konular', 'open_points'], ['Ayrıntılar', 'details'], ['Linkler', 'refs']]
+const fieldLabels: [string, string][] = [['Başlık', 'title'], ['Faz', 'phase'], ['Durum', 'status_note'], ['Sıradaki', 'next_step'], ['Blokaj', 'blocked'], ['Kim blokluyor', 'blocked_by'], ['Açık konular', 'open_points'], ['Ayrıntılar', 'details'], ['Linkler', 'refs']]
 
 // applyDemoPatch sunucudaki ApplyWorkItemRecord gibi çalışır: yalnız değişen alanları yazar, değişiklik listesini ve "<Alanlar> güncellendi" özetini döner.
-export function applyDemoPatch(state: DemoRecordState, patch: WorkItemPatch, title: { value: string }, at: string, key = ''): WorkUpdate | null {
+export function applyDemoPatch(state: DemoRecordState, patch: WorkItemPatch, title: { value: string }, at: string, key = '', agentPhase: { value: string } = { value: '' }): WorkUpdate | null {
   const changes: WorkFieldChange[] = []
   const text = (field: keyof WorkRecord, value: string | undefined) => {
     if (value === undefined) return
@@ -269,6 +276,7 @@ export function applyDemoPatch(state: DemoRecordState, patch: WorkItemPatch, tit
     state.record[field] = next
   }
   if (patch.title !== undefined && patch.title.trim() !== title.value) { changes.push({ field: 'title', before: title.value, after: patch.title.trim() }); title.value = patch.title.trim() }
+  if (patch.phase !== undefined && patch.phase !== agentPhase.value) { changes.push({ field: 'phase', before: agentPhase.value, after: patch.phase }); agentPhase.value = patch.phase }
   text('status_note', patch.status_note)
   text('next_step', patch.next_step)
   text('blocked_by', patch.blocked_by)

@@ -1,6 +1,10 @@
 package workitems
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/agentshell/agentshell/internal/domain"
+)
 
 func TestPhaseOfDefaultMap(t *testing.T) {
 	cases := []struct {
@@ -61,5 +65,30 @@ func TestPhaseOrderAndLabels(t *testing.T) {
 	}
 	if PhaseLive.Label() != "Canlı" || PhaseDevelopment.Label() != "Geliştirme" || PhaseReview.Label() != "Code Review" {
 		t.Errorf("etiketler: %q %q %q", PhaseLive.Label(), PhaseDevelopment.Label(), PhaseReview.Label())
+	}
+}
+
+func TestParsePhaseAndEffectivePhase(t *testing.T) {
+	for value, want := range map[string]Phase{"": "", " Development ": PhaseDevelopment, "live": PhaseLive, "todo": PhaseTodo} {
+		if got, ok := ParsePhase(value); !ok || got != want {
+			t.Errorf("ParsePhase(%q) = %q, %v", value, got, ok)
+		}
+	}
+	for _, value := range []string{"unknown", "done", "In Development", "backlog"} {
+		if _, ok := ParsePhase(value); ok {
+			t.Errorf("ParsePhase(%q) geçerli sayılmamalı", value)
+		}
+	}
+	// AgentShell fazı kazanır, boşsa Jira durumu (ve kategorisi) kullanılır.
+	item := domain.WorkItem{Status: "Backlog"}
+	if got := EffectivePhase(item); got != PhaseTodo {
+		t.Errorf("boş faz Jira'dan türemeli: %q", got)
+	}
+	item.Phase = "development"
+	if got := EffectivePhase(item); got != PhaseDevelopment {
+		t.Errorf("override kazanmalı: %q", got)
+	}
+	if got := EffectivePhase(domain.WorkItem{}); got != PhaseUnknown {
+		t.Errorf("hiçbiri yoksa unknown: %q", got)
 	}
 }

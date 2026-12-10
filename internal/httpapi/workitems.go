@@ -60,16 +60,20 @@ type boardMilestone struct {
 }
 
 type boardItem struct {
-	Key           string   `json:"key"`
-	Title         string   `json:"title"`
-	Status        string   `json:"status"`
-	Phase         string   `json:"phase"`
-	IssueType     string   `json:"issue_type,omitempty"`
-	ParentKey     string   `json:"parent_key,omitempty"`
-	Children      []string `json:"children"`
-	Blocked       bool     `json:"blocked"`
-	BlockedReason string   `json:"blocked_reason,omitempty"`
-	URL           string   `json:"url,omitempty"`
+	Key    string `json:"key"`
+	Title  string `json:"title"`
+	Status string `json:"status"`
+	// Phase etkin fazdır (tahta bununla gruplanır): AgentShell fazı doluysa o, değilse Jira durumundan türeyen. AgentShellPhase ve JiraPhase ikisini ayrı verir;
+	// kart farklıysa "AgentShell: Geliştirme · Jira: Backlog" yazar.
+	Phase           string   `json:"phase"`
+	AgentShellPhase string   `json:"agentshell_phase,omitempty"`
+	JiraPhase       string   `json:"jira_phase"`
+	IssueType       string   `json:"issue_type,omitempty"`
+	ParentKey       string   `json:"parent_key,omitempty"`
+	Children        []string `json:"children"`
+	Blocked         bool     `json:"blocked"`
+	BlockedReason   string   `json:"blocked_reason,omitempty"`
+	URL             string   `json:"url,omitempty"`
 	// StatusNote maddenin Durum alanının ilk satırıdır; BlockedBy Kim blokluyor alanıdır (Bloklu grubunda gösterilir).
 	StatusNote    string              `json:"status_note,omitempty"`
 	BlockedBy     string              `json:"blocked_by,omitempty"`
@@ -195,7 +199,7 @@ func (s *Server) workItemBoard(w http.ResponseWriter, r *http.Request) {
 	for _, entry := range top {
 		keys := append([]string{entry.Item.Key}, childKeys[entry.Item.Key]...)
 		item := boardItem{
-			Key: entry.Item.Key, Title: entry.Item.Title, Status: entry.Item.Status, Phase: string(entry.Phase), IssueType: entry.Item.IssueType,
+			Key: entry.Item.Key, Title: entry.Item.Title, Status: entry.Item.Status, Phase: string(entry.Phase), AgentShellPhase: entry.Item.Phase, JiraPhase: string(workitems.PhaseOf(entry.Item.Status, entry.Item.StatusCategory)), IssueType: entry.Item.IssueType,
 			ParentKey: entry.Item.ParentKey, Children: append([]string{}, childKeys[entry.Item.Key]...), Blocked: entry.Blocked,
 			BlockedReason: entry.Item.BlockedReason, URL: workItemURL(template, entry.Item.Key), Conversations: []boardConversation{},
 			StatusNote: firstLine(entry.Item.StatusNote), BlockedBy: entry.Item.BlockedBy,
@@ -282,7 +286,10 @@ type workItemView struct {
 	domain.WorkItem
 	Phase      string `json:"phase"`
 	PhaseLabel string `json:"phase_label"`
-	URL        string `json:"url,omitempty"`
+	// JiraPhase Jira durumundan türeyen fazdır (AgentShell fazından bağımsız); AgentShell fazı gömülü WorkItem'dan agentshell_phase olarak gelir.
+	JiraPhase      string `json:"jira_phase"`
+	JiraPhaseLabel string `json:"jira_phase_label"`
+	URL            string `json:"url,omitempty"`
 }
 
 type phaseDurationView struct {
@@ -371,7 +378,8 @@ func (s *Server) writeWorkItemDetail(w http.ResponseWriter, r *http.Request, key
 		return a.LastEventAt.After(b.LastEventAt)
 	})
 
-	phase := workitems.PhaseOf(item.Status, item.StatusCategory)
+	phase := workitems.EffectivePhase(item)
+	jiraPhase := workitems.PhaseOf(item.Status, item.StatusCategory)
 	durations := []phaseDurationView{}
 	for _, span := range workitems.PhaseDurations(item.Status, item.StatusCategory, transitions, now) {
 		durations = append(durations, phaseDurationView{Phase: string(span.Phase), Label: span.Phase.Label(), Seconds: span.Seconds, Current: span.Current})
@@ -407,7 +415,7 @@ func (s *Server) writeWorkItemDetail(w http.ResponseWriter, r *http.Request, key
 	}
 	response := map[string]any{
 		"journey":  journeyOf(journeyEvents),
-		"item":     workItemView{WorkItem: item, Phase: string(phase), PhaseLabel: phase.Label(), URL: workItemURL(s.store.WorkItemURLTemplate(ctx), key)},
+		"item":     workItemView{WorkItem: item, Phase: string(phase), PhaseLabel: phase.Label(), JiraPhase: string(jiraPhase), JiraPhaseLabel: jiraPhase.Label(), URL: workItemURL(s.store.WorkItemURLTemplate(ctx), key)},
 		"children": children, "conversations": conversations, "phase_durations": durations, "waiting_reason": wait.Reason,
 		"record": recordOf(item), "refs": refs, "updates": updates,
 	}
@@ -555,22 +563,29 @@ type recordRef struct {
 
 // recordFields madde kaydını değiştiren istek alanlarıdır; nil alana dokunulmaz, boş metin alanı temizler.
 type recordFields struct {
-	Title         *string     `json:"title"`
-	StatusNote    *string     `json:"status_note"`
-	NextStep      *string     `json:"next_step"`
-	Blocked       *bool       `json:"blocked"`
-	BlockedReason *string     `json:"blocked_reason"`
-	BlockedBy     *string     `json:"blocked_by"`
-	OpenPoints    *string     `json:"open_points"`
-	Details       *string     `json:"details"`
-	AddRefs       []recordRef `json:"add_refs"`
-	RemoveRefs    []string    `json:"remove_refs"`
+	Title         *string `json:"title"`
+	StatusNote    *string `json:"status_note"`
+	NextStep      *string `json:"next_step"`
+	Blocked       *bool   `json:"blocked"`
+	BlockedReason *string `json:"blocked_reason"`
+	BlockedBy     *string `json:"blocked_by"`
+	OpenPoints    *string `json:"open_points"`
+	Details       *string `json:"details"`
+	// Phase AgentShell fazıdır (todo, development, review, testing, uat, live); boş metin Jira'dan türetmeye döner.
+	Phase      *string     `json:"phase"`
+	AddRefs    []recordRef `json:"add_refs"`
+	RemoveRefs []string    `json:"remove_refs"`
 }
 
 func (f recordFields) patch() (domain.WorkItemRecordPatch, error) {
 	patch := domain.WorkItemRecordPatch{
 		Title: f.Title, StatusNote: f.StatusNote, NextStep: f.NextStep, Blocked: f.Blocked, BlockedReason: f.BlockedReason,
-		BlockedBy: f.BlockedBy, OpenPoints: f.OpenPoints, Details: f.Details, RemoveRefs: f.RemoveRefs,
+		BlockedBy: f.BlockedBy, OpenPoints: f.OpenPoints, Details: f.Details, Phase: f.Phase, RemoveRefs: f.RemoveRefs,
+	}
+	if f.Phase != nil {
+		if _, ok := workitems.ParsePhase(*f.Phase); !ok {
+			return patch, fmt.Errorf("%w: faz todo, development, review, testing, uat, live ya da boş olmalı", domain.ErrWorkItemPhase)
+		}
 	}
 	for _, ref := range f.AddRefs {
 		add := domain.WorkItemRef{URL: ref.URL, Label: ref.Label, Kind: ref.Kind, Note: ref.Note, Relation: ref.Relation, Owner: ref.Owner, Since: ref.Since, Status: ref.Status, Title: ref.Title}
@@ -667,7 +682,7 @@ func (s *Server) workItemAgentUpdate(w http.ResponseWriter, r *http.Request, key
 		s.publishWorkItem(key)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"key": key, "title": item.Title, "blocked": item.Blocked, "blocked_reason": item.BlockedReason, "record": recordOf(item), "refs": refs,
+		"key": key, "title": item.Title, "phase": string(workitems.EffectivePhase(item)), "blocked": item.Blocked, "blocked_reason": item.BlockedReason, "record": recordOf(item), "refs": refs,
 		"update_id": update.ID, "summary": update.Summary,
 	})
 }

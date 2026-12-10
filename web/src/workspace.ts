@@ -3,7 +3,7 @@ import { isVisibleIn } from './visibility'
 
 export type AppPage = 'dashboard' | 'work-items' | 'agents' | 'runs' | 'ports' | 'logs' | 'history' | 'services' | 'tasks' | 'tests' | 'http' | 'stacks' | 'settings'
 
-export type Route = { page: AppPage; workspaceSlug: string | null; agentID?: string; stackGraphID?: string }
+export type Route = { page: AppPage; workspaceSlug: string | null; agentID?: string; stackGraphID?: string; workItemKey?: string }
 
 const pageSegment: Record<AppPage, string> = {
   dashboard: '',
@@ -65,10 +65,12 @@ export function projectForSlug(projects: Project[], slug: string | null): Projec
   return candidates.length === 1 ? candidates[0] : undefined
 }
 
-// agentSegment "agents/<kimlik>" biçimindeki sohbet sayfası yolunu çözer.
-const agentRoute = (rest: string): { page: AppPage; agentID?: string; stackGraphID?: string } | null => {
+// agentRoute "agents/<kimlik>" (sohbet), "work-items/<ANAHTAR>" (madde sayfası) ve "stacks/<kimlik>/graph" (yığın grafı) biçimindeki iç sayfa yollarını çözer.
+const agentRoute = (rest: string): { page: AppPage; agentID?: string; stackGraphID?: string; workItemKey?: string } | null => {
   const match = rest.match(/^agents\/([^/]+)$/)
   if (match) return { page: 'agents', agentID: decodeURIComponent(match[1]) }
+  const item = rest.match(/^work-items\/([^/]+)$/)
+  if (item) return { page: 'work-items', workItemKey: decodeURIComponent(item[1]) }
   const graph = rest.match(/^stacks\/([^/]+)\/graph$/)
   return graph ? { page: 'stacks', stackGraphID: decodeURIComponent(graph[1]) } : null
 }
@@ -90,8 +92,8 @@ export function parseLocation(pathname: string): Route {
   return { page: page ?? 'dashboard', workspaceSlug: null }
 }
 
-export function buildPath(workspaceSlug: string | null, page: AppPage, agentID?: string, stackGraphID?: string): string {
-  const segment = agentID && page === 'agents' ? `agents/${encodeURIComponent(agentID)}` : stackGraphID && page === 'stacks' ? `stacks/${encodeURIComponent(stackGraphID)}/graph` : pageSegment[page]
+export function buildPath(workspaceSlug: string | null, page: AppPage, agentID?: string, stackGraphID?: string, workItemKey?: string): string {
+  const segment = agentID && page === 'agents' ? `agents/${encodeURIComponent(agentID)}` : stackGraphID && page === 'stacks' ? `stacks/${encodeURIComponent(stackGraphID)}/graph` : workItemKey && page === 'work-items' ? `work-items/${encodeURIComponent(workItemKey)}` : pageSegment[page]
   if (!workspaceSlug) return segment ? `/${segment}` : '/'
   return segment ? `/w/${workspaceSlug}/${segment}` : `/w/${workspaceSlug}`
 }
