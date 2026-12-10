@@ -2,12 +2,10 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import { Trash2 } from 'lucide-react'
 import { TemplateField } from './httpTemplate'
 import { headerJSONFromRows, headerNameSuggestions, headerValueSuggestions, nextHeaderID, rowsFromHeaderJSON, withTrailingHeaderRow, type HeaderRow } from './httpHeaders'
-import { button, buttonSmall, cn, iconButton } from './ui'
+import { button, buttonSmall, cn, field, fieldSmall, iconButtonGhost } from './ui'
 
-const press = 'enabled:active:!translate-y-px disabled:!translate-none disabled:!opacity-[.48]'
-const btnSmall = cn(button, buttonSmall, press, '!min-h-[31px] !px-[11px] !text-[11px]')
-const iconBtn = cn(iconButton, press)
-const nameField = 'w-full rounded-md border border-line-strong bg-inset px-[9px] py-2 font-mono !text-[12px] !leading-[1.45] text-strong ![outline:0]'
+const btnSmall = cn(button, buttonSmall)
+const nameField = cn(field, fieldSmall, 'w-full font-mono')
 
 function SuggestBox({
   value,
@@ -49,13 +47,13 @@ function SuggestBox({
   }
   return <div className="relative min-w-0" onKeyDown={onKeyDown}>
     <div onFocus={onOpen} onBlur={onClose}>{children}</div>
-    {open && !!matches.length && <div className="absolute top-[calc(100%+4px)] right-0 left-0 z-[8] grid max-h-[180px] overflow-auto rounded-lg border border-line-strong bg-surface p-1 shadow-[0_10px_28px_rgba(0,0,0,.16)]" role="listbox" onMouseDown={event => event.preventDefault()}>
+    {open && !!matches.length && <div className="absolute top-[calc(100%+4px)] right-0 left-0 z-[8] grid max-h-[180px] overflow-auto rounded-lg border border-line bg-surface p-1 shadow-float" role="listbox" onMouseDown={event => event.preventDefault()}>
       {matches.map((option, index) => <button
         key={option}
         type="button"
         role="option"
         aria-selected={index === active}
-        className={cn('w-full cursor-pointer rounded-md border-0 bg-transparent px-2.5 py-[7px] text-left font-mono !text-[12px] !leading-[1.35] text-inherit hover:bg-blue-soft', index === active && 'bg-blue-soft')}
+        className={cn('w-full cursor-pointer rounded-md border-0 bg-transparent px-2.5 py-[7px] text-left font-mono text-[13px] leading-[1.35] text-inherit hover:bg-blue-soft', index === active && 'bg-blue-soft')}
         onMouseEnter={() => onActive(index)}
         onClick={() => onPick(option)}
       >{option}</button>)}
@@ -114,7 +112,7 @@ export function HeaderEditor({
 
   if (bulk) {
     return <div className="grid gap-2">
-      <div className="flex items-center justify-between text-[12px] text-muted">
+      <div className="flex items-center justify-between text-[12px] font-semibold text-muted">
         <span>JSON</span>
         <button type="button" className={btnSmall} data-testid="http-headers-rows" disabled={rowsFromHeaderJSON(value) == null} onClick={() => setBulk(false)}>Key-value</button>
       </div>
@@ -123,7 +121,7 @@ export function HeaderEditor({
   }
 
   return <div className="grid gap-2">
-    <div className="flex items-center justify-between text-[12px] text-muted">
+    <div className="flex items-center justify-between text-[12px] font-semibold text-muted">
       <span>Headers</span>
       <button type="button" className={btnSmall} data-testid="http-headers-bulk" onClick={() => setBulk(true)}>Bulk edit</button>
     </div>
@@ -133,7 +131,7 @@ export function HeaderEditor({
         const valueOpen = suggest?.id === row.id && suggest.field === 'value'
         const names = headerNameSuggestions(row.name)
         const values = headerValueSuggestions(row.name, row.value)
-        return <div className="grid grid-cols-[minmax(0,0.9fr)_minmax(0,1.3fr)_28px] items-start gap-1.5" key={row.id}>
+        return <div className="grid grid-cols-[minmax(0,0.9fr)_minmax(0,1.3fr)_36px] items-start gap-1.5" key={row.id}>
           <SuggestBox
             value={row.name}
             suggestions={names}
@@ -164,7 +162,7 @@ export function HeaderEditor({
           >
             <TemplateField ariaLabel={`Header value ${index + 1}`} testId={`http-header-value-${index}`} value={row.value} vars={vars} envName={envName} onDefineVar={onDefineVar} placeholder="application/json" onChange={headerValue => updateRow(row.id, { value: headerValue })} />
           </SuggestBox>
-          <button type="button" className={cn(iconBtn, 'mt-px !h-8 !min-h-8 !w-7 [&_svg]:!size-3.5')} aria-label={`Remove header ${index + 1}`} data-testid={`http-header-remove-${index}`} disabled={!row.name && !row.value} onClick={() => removeRow(row.id)}><Trash2 /></button>
+          <button type="button" className={cn(iconButtonGhost, 'size-9 hover:bg-red-soft hover:text-red-text')} aria-label={`Remove header ${index + 1}`} data-testid={`http-header-remove-${index}`} disabled={!row.name && !row.value} onClick={() => removeRow(row.id)}><Trash2 /></button>
         </div>
       })}
     </div>

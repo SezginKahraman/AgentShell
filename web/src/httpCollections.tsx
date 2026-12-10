@@ -1,24 +1,33 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { GitCompare, Maximize2, Minimize2, X, ChevronDown, ChevronsDownUp, ChevronsUpDown, Copy, CopyPlus, Download, Folder, FolderInput, FolderPlus, Globe2, Pencil, Upload, GripVertical, Loader2, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Play, Plus, Save, SquareTerminal, TestTube2, Trash2 } from 'lucide-react'
+import { GitCompare, Maximize2, Minimize2, X, ChevronDown, ChevronsDownUp, ChevronsUpDown, Copy, CopyPlus, Download, Folder, FolderInput, FolderPlus, Globe2, Pencil, Upload, GripVertical, Loader2, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Play, Plus, Save, SquareTerminal, TestTube2, Trash2, TriangleAlert } from 'lucide-react'
 import type { AgentShellApi } from './api/client'
-import { EnvPicker, setLibraryValue } from './environments'
-import { button, buttonPrimary, buttonSmall, cn, iconButton, iconButtonGhost } from './ui'
+import { EnvPicker, envTone, setLibraryValue } from './environments'
+import { button, buttonPrimary, buttonSmall, cn, field, fieldSmall, iconButton, iconButtonGhost, modalCopy, modalControl, modalFoot, modalIcon, modalIconSafe, modalLabel, modalScrim, modalShell, modalTitle } from './ui'
 
 const btn = button
 const btnSmall = cn(button, buttonSmall)
 const btnPrimary = cn(button, buttonPrimary)
 const btnSmallPrimary = cn(btnSmall, buttonPrimary)
-const iconBtn = iconButton
 const iconBtn28 = iconButtonGhost
 const spin = 'animate-[spin_0.8s_linear_infinite] motion-reduce:animate-none'
-const field = 'w-full rounded-md border border-line-strong bg-inset px-[9px] py-2 font-mono !text-[13px] !leading-[1.45] text-strong ![outline:0]'
-const field32 = cn(field, 'h-8 min-h-8 py-0')
-const editorLabel = 'grid gap-[5px] text-[12px] text-muted'
+const field32 = cn(field, fieldSmall, 'w-full font-mono')
+const editorLabel = 'grid gap-1.5 text-[12px] font-semibold text-muted'
 const modKey = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+'
-// Başlık çubuğu tek satıra sığsın diye alan adı görünmez; ad ekran okuyucuya ve tooltip'e kalır.
-const collectionField = 'flex min-w-0 items-center'
-const collectionSelect = 'h-8 w-[140px] max-w-full min-w-0 rounded-md border border-line bg-surface px-2 !text-[13px] text-strong'
+// Başlık çubuğu tek satıra sığsın diye alan adı yalnız geniş çubukta görünür; dar çubukta ad ekran okuyucuya ve tooltip'e kalır.
+const collectionField = 'flex h-9 min-w-0 items-center gap-1.5 rounded-lg border border-line bg-surface pl-2.5 text-[13px] text-muted'
+const collectionSelect = 'h-full w-[112px] max-w-full min-w-0 border-0 bg-transparent text-[13px] font-semibold text-strong outline-none'
+const collectionFieldLabel = 'hidden @min-[1100px]/http:inline'
+// Yöntem seçicisinin zemini yöntem rengine göre hafifçe boyanır.
+const methodSoft: Record<string, string> = {
+  GET: 'bg-green-soft',
+  POST: 'bg-amber-soft',
+  PUT: 'bg-blue-soft',
+  PATCH: 'bg-purple-soft',
+  DELETE: 'bg-red-soft',
+}
+const tabButtonClass = 'inline-flex h-[42px] cursor-pointer items-center gap-1.5 border-0 border-b-2 border-solid bg-transparent px-2.5 text-[13px] leading-none'
+const tabBadge = 'rounded-full bg-chip px-1.5 text-[11px] leading-[18px] font-semibold text-secondary'
 export const methodTone: Record<string, string> = {
   GET: 'text-green-strong',
   POST: 'text-amber-text',
@@ -28,6 +37,7 @@ export const methodTone: Record<string, string> = {
 }
 const responsePre = 'm-0 overflow-visible font-mono text-[12.5px] leading-[1.55] wrap-anywhere whitespace-pre-wrap [word-break:break-word]'
 const pill = 'rounded-full border px-2 py-1 font-mono text-[11px] leading-none'
+const paneNeutralPill = 'border-terminal-muted/50 text-terminal-muted'
 const statusToneClass = {
   ok: 'border-green-border bg-green-soft text-green-strong',
   warn: 'border-amber-border bg-amber-soft text-amber-text',
@@ -37,7 +47,7 @@ const statusToneClass = {
 
 function railPane(collapsed: boolean) {
   return cn(
-    'flex min-h-0 min-w-0 flex-col border-r border-line bg-subtle',
+    'flex min-h-0 min-w-0 flex-col border-r border-line-soft bg-subtle',
     'max-[880px]:max-h-[180px] max-[880px]:border-b max-[880px]:!border-r-0',
     collapsed ? '!overflow-hidden max-[880px]:!max-h-12' : 'overflow-auto',
   )
@@ -47,7 +57,7 @@ import { curlCanCollapse, curlFromHTTPRequest, curlPreviewLine } from './httpCur
 import { collectionDeletePrompt, confirmedHTTPCollectionDelete, requestDeleteWarning } from './httpDeleteConfirm'
 import { addBodyTemplate, applyCurlToDraft, curlFromDraft, draftFromRequest, isDraftDirty, MAX_BODY_TEMPLATES, newBodyTemplateID, removeBodyTemplate, renameBodyTemplate, switchBodyTemplate, type HTTPRequestDraft } from './httpDraft'
 import { HTTPCompareView } from './httpCompare'
-import { HistoryViewing, HTTPHistoryControl, historyResult } from './httpHistory'
+import { HistoryViewing, HTTPHistoryControl, historyResult, paneButton, paneIconButton } from './httpHistory'
 import { SaveAsTestDialog } from './saveAsTest'
 import { HeaderEditor } from './httpHeaderEditor'
 import { httpCollectionVars, interpolateTemplate, maskSecretVars } from './httpInterpolate'
@@ -153,8 +163,8 @@ function RowMenu({ testId, label, items, flush = false, className }: { testId: s
     <button type="button" className={cn(iconBtn28, !flush && 'mr-1')} data-testid={testId} aria-label={label} aria-expanded={open} title={label} onClick={event => { event.stopPropagation(); setOpen(current => !current) }}>
       <MoreHorizontal />
     </button>
-    {open && <div className="absolute top-[30px] right-1 z-[6] grid min-w-[168px] rounded-lg border border-line-strong bg-surface p-1 shadow-[0_10px_28px_rgba(0,0,0,.16)]" role="menu">
-      {items.map(item => <button key={item.id} type="button" role="menuitem" className={cn('flex cursor-pointer items-center gap-2 rounded-md border-0 bg-transparent px-2.5 py-[7px] text-left text-[13px] leading-[1.35] text-inherit hover:bg-subtle [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-muted', item.id === 'delete' && 'text-red-text hover:bg-red-soft [&_svg]:text-red-text')} data-testid={item.testId ?? `${testId}-${item.id}`} onClick={event => { event.stopPropagation(); setOpen(false); item.onSelect() }}>{menuIcon(item.id)}{item.label}</button>)}
+    {open && <div className="absolute top-[30px] right-1 z-[6] grid min-w-[168px] rounded-lg border border-line bg-surface p-1 shadow-float" role="menu">
+      {items.map(item => <button key={item.id} type="button" role="menuitem" className={cn('flex cursor-pointer items-center gap-2 rounded-md border-0 bg-transparent px-2.5 py-[7px] text-left text-[13px] leading-[1.35] text-inherit hover:bg-hover [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-muted', item.id === 'delete' && 'text-red-text hover:bg-red-soft [&_svg]:text-red-text')} data-testid={item.testId ?? `${testId}-${item.id}`} onClick={event => { event.stopPropagation(); setOpen(false); item.onSelect() }}>{menuIcon(item.id)}{item.label}</button>)}
     </div>}
   </div>
 }
@@ -189,7 +199,7 @@ function SortableRow({
   const dragging = drag?.id === id && drag.kind === kind
   const drop = !!drag && drag.kind === kind && drag.id !== id && drag.overID === id && drag.overKind === kind
   return <div
-    className={cn('group/row relative flex w-full min-w-0 items-stretch border-b border-line', indented && 'pl-2', active && 'bg-selected', dragging && 'opacity-[.45]', drop && 'bg-blue-soft shadow-[inset_0_2px_0_var(--blue)]')}
+    className={cn('group/row relative my-px flex w-auto min-w-0 items-stretch rounded-md mx-2', indented && 'pl-1', active && 'bg-green-soft shadow-[inset_0_0_0_1px_var(--green-border)]', dragging && 'opacity-[.45]', drop && 'bg-blue-soft shadow-[inset_0_2px_0_var(--blue)]')}
     data-drag-id={id}
     data-drag-kind={kind}
     onPointerDown={event => {
@@ -215,7 +225,7 @@ function SortableRow({
   >
     <button
       type="button"
-      className="http-drag-handle flex shrink-0 cursor-grab items-center justify-center border-0 bg-transparent py-[10px] pr-0.5 pl-2 text-muted opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100 active:cursor-grabbing [&_svg]:size-3.5"
+      className="http-drag-handle flex w-4 shrink-0 cursor-grab items-center justify-center border-0 bg-transparent p-0 text-muted opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100 active:cursor-grabbing [&_svg]:size-3.5"
       data-testid={dragTestId}
       aria-label={`Reorder ${title}`}
       title={`Reorder ${title}`}
@@ -227,7 +237,7 @@ function SortableRow({
     >
       <GripVertical />
     </button>
-    <button type="button" className="http-rail-pick flex min-w-0 flex-1 cursor-pointer items-center gap-3 border-0 bg-transparent py-2.5 pr-3.5 pl-1.5 text-left text-inherit [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted" title={title} data-testid={testId} onClick={onSelect}>
+    <button type="button" className="http-rail-pick flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 border-0 bg-transparent py-1.5 pr-2 pl-1 text-left text-inherit [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted" title={title} data-testid={testId} onClick={onSelect}>
       {children}
     </button>
     {menu}
@@ -241,20 +251,31 @@ function responseStatusTone(status?: number, error?: string) {
   return 'ok'
 }
 
-function CurlStrip({ curl, testId, copied, onCopy }: { curl: string; testId: string; copied: boolean; onCopy: () => void }) {
+function CurlStrip({ curl, testId, copied, onCopy, dark = false }: { curl: string; testId: string; copied: boolean; onCopy: () => void; dark?: boolean }) {
   const collapsible = curlCanCollapse(curl)
   const [open, setOpen] = useState(false)
   useEffect(() => { setOpen(false) }, [curl])
   const shown = collapsible && !open ? curlPreviewLine(curl) : curl
-  const curlText = cn(responsePre, 'text-strong', collapsible && !open ? '!max-h-none !overflow-hidden !text-ellipsis !whitespace-nowrap' : 'max-h-[7.25em]')
-  return <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-2.5 border-b border-line bg-raised px-3 py-2 max-[880px]:grid-cols-[auto_minmax(0,1fr)]">
-    <span className="pt-px font-mono text-[11px] leading-[1.45] text-green-strong" aria-hidden="true">$</span>
+  const curlText = cn(responsePre, dark ? 'text-terminal-text' : 'text-strong', collapsible && !open ? '!max-h-none !overflow-hidden !text-ellipsis !whitespace-nowrap' : 'max-h-[7.25em]')
+  return <div className={cn('grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2.5 px-3 py-2 max-[880px]:grid-cols-[auto_minmax(0,1fr)]', dark ? 'border-b border-terminal-line bg-terminal' : 'border-t border-line-soft bg-surface')}>
+    <span className={cn('font-mono text-[12px] leading-[1.45] font-bold', dark ? 'text-terminal-green' : 'text-green')} aria-hidden="true">$</span>
     {collapsible ? <button type="button" className="grid min-w-0 cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-start gap-2 border-0 bg-transparent p-0 text-left text-inherit max-[880px]:col-start-2" data-testid={`${testId}-curl`} aria-expanded={open} aria-label={open ? 'Collapse curl' : 'Expand curl'} onClick={() => setOpen(current => !current)}>
       <pre className={curlText}>{shown}</pre>
-      <ChevronDown aria-hidden="true" className={cn('mt-px size-3.5 shrink-0 text-muted transition-transform duration-150 ease-[ease] motion-reduce:transition-none', open && 'rotate-180')} />
+      <ChevronDown aria-hidden="true" className={cn('mt-px size-3.5 shrink-0 transition-transform duration-150 ease-[ease] motion-reduce:transition-none', dark ? 'text-terminal-muted' : 'text-muted', open && 'rotate-180')} />
     </button> : <pre className={curlText} data-testid={`${testId}-curl`}>{curl}</pre>}
-    <button type="button" className={cn(btnSmall, 'max-[880px]:col-span-full max-[880px]:justify-self-end')} data-testid={`${testId}-copy-request`} onClick={onCopy}>{copied ? 'Copied' : 'Copy request'}</button>
+    <button type="button" className={cn(dark ? paneButton : btnSmall, 'max-[880px]:col-span-full max-[880px]:justify-self-end')} data-testid={`${testId}-copy-request`} onClick={onCopy}>{copied ? 'Copied' : 'Copy request'}</button>
   </div>
+}
+
+// İstek kartının altındaki curl şeridi: kopyalama durumunu kendi tutar.
+function RequestCurl({ curl, testId }: { curl: string; testId: string }) {
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    if (!copied) return
+    const timer = window.setTimeout(() => setCopied(false), 1400)
+    return () => window.clearTimeout(timer)
+  }, [copied])
+  return <CurlStrip curl={curl} testId={testId} copied={copied} onCopy={() => { void navigator.clipboard?.writeText(curl).then(() => setCopied(true)).catch(() => undefined) }} />
 }
 
 function formatBytes(size: number) {
@@ -265,7 +286,7 @@ function formatBytes(size: number) {
 
 type ResponseTab = 'body' | 'headers' | 'log'
 
-export function HTTPResponsePane({ result, sending, pendingLabel, testId, empty, headerTestId, actions, curl, fill = false }: {
+export function HTTPResponsePane({ result, sending, pendingLabel, testId, empty, headerTestId, actions, curl, fill = false, className }: {
   result?: HTTPResult
   sending?: boolean
   pendingLabel?: string
@@ -276,6 +297,7 @@ export function HTTPResponsePane({ result, sending, pendingLabel, testId, empty,
   curl?: string
   // Sayfada kalan yüksekliği doldurur; yoksa yükseklik ekranın yarısıyla sınırlı.
   fill?: boolean
+  className?: string
 }) {
   const headers = Object.entries(result?.headers ?? {})
   const rawBody = result?.body ?? ''
@@ -307,35 +329,39 @@ export function HTTPResponsePane({ result, sending, pendingLabel, testId, empty,
     { id: 'headers', label: 'Headers', count: headers.length },
     ...(result?.script_log ? [{ id: 'log' as const, label: 'Script log' }] : []),
   ]
-  const copyBody = 'inline-flex cursor-pointer items-center gap-[5px] rounded-full border border-terminal-line bg-[color-mix(in_srgb,var(--terminal-surface)_88%,#000)] px-[9px] py-[5px] font-mono text-[11px] leading-none tracking-[.04em] text-terminal-muted hover:border-green-border hover:text-terminal-text focus-visible:!border-green-border focus-visible:!text-terminal-text focus-visible:!outline-2 focus-visible:!outline-offset-2 focus-visible:!outline-green disabled:!cursor-default disabled:opacity-[.45] disabled:hover:border-terminal-line disabled:hover:text-terminal-muted [&_svg]:size-[11px]'
-  const pane = <section className={cn('flex min-w-0 flex-col overflow-hidden rounded-lg border border-line bg-terminal p-0', fill && 'min-h-0 flex-1', expanded && 'fixed inset-4 z-50 shadow-float')} data-testid={testId} aria-busy={sending || undefined}>
-    {curl ? <CurlStrip curl={curl} testId={testId} copied={copied === 'request'} onCopy={() => copy('request', curl)} /> : null}
-    <header className="flex min-h-11 min-w-0 items-center gap-2.5 border-b border-line bg-linear-to-b from-raised to-surface px-3 py-[7px] max-[880px]:flex-wrap max-[880px]:items-start">
-      <div className="grid min-w-0 flex-1 gap-0.5">
-        <strong className="text-[13px]">Response</strong>
-        <small className="truncate font-mono text-[11px] leading-[1.3] text-faint" title={sending ? pendingLabel || undefined : summary || undefined}>{sending ? (pendingLabel || 'Sending…') : (summary || 'idle')}</small>
+  const copyBody = 'inline-flex cursor-pointer items-center gap-[5px] rounded-full border border-terminal-muted/40 bg-transparent px-[9px] py-[5px] font-mono text-[11px] leading-none tracking-[.04em] text-terminal-muted hover:border-green-border hover:text-terminal-text focus-visible:!border-green-border focus-visible:!text-terminal-text focus-visible:!outline-2 focus-visible:!outline-offset-2 focus-visible:!outline-green disabled:!cursor-default disabled:opacity-[.45] disabled:hover:border-terminal-line disabled:hover:text-terminal-muted [&_svg]:size-[11px]'
+  const pane = <section className={cn('flex min-w-0 flex-col overflow-hidden rounded-xl border border-terminal-line bg-terminal p-0', fill && 'min-h-0 flex-1', expanded && 'fixed inset-4 z-50 shadow-float', className)} data-testid={testId} aria-busy={sending || undefined}>
+    {curl ? <CurlStrip dark curl={curl} testId={testId} copied={copied === 'request'} onCopy={() => copy('request', curl)} /> : null}
+    <header className="flex min-h-[44px] min-w-0 flex-wrap items-center gap-x-2.5 gap-y-2 border-b border-terminal-line px-4 py-1.5">
+      <div className="grid min-w-0 flex-[1_1_120px] gap-0.5">
+        <strong className="text-[13px] text-white">Response</strong>
+        <small className="truncate font-mono text-[11px] leading-[1.3] text-terminal-muted" title={sending ? pendingLabel || undefined : summary || undefined}>{sending ? (pendingLabel || 'Sending…') : (summary || 'idle')}</small>
       </div>
-      {sending ? <div className="flex flex-[0_1_auto] flex-wrap items-center justify-end gap-1.5 max-[880px]:w-full"><span className={cn(pill, statusToneClass.sending)}>Sending</span></div> : result ? <div className="flex flex-[0_1_auto] flex-wrap items-center justify-end gap-1.5 max-[880px]:w-full" data-testid={`${testId}-meta`}>
-        <span className={cn(pill, statusToneClass[tone])}>{result.status || 'error'}</span>
-        {result.duration_ms ? <span className={cn(pill, 'border-line bg-inset text-muted')}>{result.duration_ms} ms</span> : null}
-        {rawBody ? <span className={cn(pill, 'border-line bg-inset text-muted')}>{formatBytes(new TextEncoder().encode(rawBody).length)}</span> : null}
-        {result.environment ? <span className={cn(pill, 'border-line bg-inset text-muted')}>{result.environment}</span> : null}
-      </div> : null}
-      <div className="flex shrink-0 items-center gap-1.5 max-[880px]:w-full max-[880px]:justify-end">
-        {dump && !sending ? <button type="button" className={btnSmall} data-testid={`${testId}-copy-response`} onClick={() => copy('response', dump)}>{copied === 'response' ? 'Copied' : 'Copy response'}</button> : null}
+      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+        {dump && !sending ? <button type="button" className={paneButton} data-testid={`${testId}-copy-response`} onClick={() => copy('response', dump)}>{copied === 'response' ? 'Copied' : 'Copy response'}</button> : null}
         {actions}
-        <button type="button" className={iconButtonGhost} data-testid={`${testId}-fullscreen`} aria-pressed={expanded} aria-label={expanded ? 'Exit full screen' : 'Full screen'} title={expanded ? 'Exit full screen (Esc)' : 'Full screen'} onClick={() => setExpanded(value => !value)}>{expanded ? <Minimize2 /> : <Maximize2 />}</button>
+        <button type="button" className={paneIconButton} data-testid={`${testId}-fullscreen`} aria-pressed={expanded} aria-label={expanded ? 'Exit full screen' : 'Full screen'} title={expanded ? 'Exit full screen (Esc)' : 'Full screen'} onClick={() => setExpanded(value => !value)}>{expanded ? <Minimize2 /> : <Maximize2 />}</button>
       </div>
     </header>
-    {result && !sending ? <div className="flex items-center gap-1 border-b border-line bg-surface px-2" role="tablist" aria-label="Response">
-      {tabs.map(item => <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} data-testid={`${testId}-tab-${item.id}`} className={cn('-mb-px cursor-pointer border-0 border-b-2 border-solid bg-transparent px-2.5 py-2 text-[13px] leading-none text-muted hover:text-strong', tab === item.id ? '!border-b-green font-medium text-strong' : '!border-b-transparent')} onClick={() => setTab(item.id)}>{item.label}{item.count ? <span className="ml-1.5 text-[11px] text-faint">{item.count}</span> : null}</button>)}
+    {sending ? <div className="flex flex-wrap items-center gap-1.5 border-b border-terminal-line px-4 py-2"><span className={cn(pill, statusToneClass.sending)}>Sending</span></div> : result ? <div className="flex flex-wrap items-center gap-1.5 border-b border-terminal-line px-4 py-2" data-testid={`${testId}-meta`}>
+      <span className={cn(pill, statusToneClass[tone])}>{result.status || 'error'}</span>
+      {result.duration_ms ? <span className={cn(pill, paneNeutralPill)}>{result.duration_ms} ms</span> : null}
+      {rawBody ? <span className={cn(pill, paneNeutralPill)}>{formatBytes(new TextEncoder().encode(rawBody).length)}</span> : null}
+      {result.environment ? <span className={cn(pill, paneNeutralPill)}>{result.environment}</span> : null}
     </div> : null}
-    <div className={cn('http-response-screen grid min-h-[168px] min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-3 overflow-auto bg-[radial-gradient(circle_at_50%_0,var(--terminal-surface)_0,var(--terminal-bg)_58%)] px-4 py-3.5 text-terminal-text', fill || expanded ? 'min-h-0 flex-1' : 'max-h-[min(52vh,520px)]')}>
+    {result && !sending ? <div className="flex items-center gap-1 border-b border-terminal-line px-3" role="tablist" aria-label="Response">
+      {tabs.map(item => <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} data-testid={`${testId}-tab-${item.id}`} className={cn(tabButtonClass, '-mb-px h-10', tab === item.id ? 'border-b-accent font-bold text-white' : 'border-b-transparent font-semibold text-terminal-muted hover:text-white')} onClick={() => setTab(item.id)}>{item.label}{item.count ? <span className="rounded-full bg-terminal-line px-1.5 text-[11px] leading-[18px] font-semibold text-terminal-muted">{item.count}</span> : null}</button>)}
+    </div> : null}
+    <div className={cn('http-response-screen grid min-h-[168px] min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-3 overflow-auto bg-terminal px-4 py-3.5 text-terminal-text', fill || expanded ? 'min-h-0 flex-1' : 'max-h-[min(52vh,520px)]')}>
       {sending ? <div className="flex min-h-[140px] flex-col items-center justify-center gap-2.5 text-center text-terminal-muted" data-testid={`${testId}-pending`}>
         <Loader2 className={cn('size-[18px]', spin)} aria-hidden="true" />
         <p className="m-0 font-mono text-[13px] leading-[1.4] text-terminal-text">Waiting for response…</p>
         {pendingLabel ? <small className="font-mono text-[11px] leading-[1.4]">{pendingLabel}</small> : null}
-      </div> : !result ? <p className="m-0 font-mono text-[12px] leading-[1.5] text-terminal-muted">{empty}</p> : <>
+      </div> : !result ? <div className="flex min-h-[200px] flex-col items-center justify-center gap-3 p-6 text-center">
+        <span className="flex size-[52px] items-center justify-center rounded-[14px] bg-terminal-line text-terminal-muted [&_svg]:size-6" aria-hidden="true"><Play /></span>
+        <span className="text-[14px] leading-5 font-semibold text-white">No response yet</span>
+        <p className="m-0 text-[13px] leading-[19px] text-terminal-muted">{empty}</p>
+      </div> : <>
         {result.error && <pre className={cn(responsePre, 'text-terminal-red')}>{result.error}</pre>}
         {tab === 'log' && <pre className={cn(responsePre, 'text-terminal-muted')} data-testid={`${testId}-script-log`}>{result.script_log}</pre>}
         {tab === 'headers' && (headers.length ? <dl className="m-0 grid gap-1 p-0" data-testid={headerTestId}>{headers.map(([key, value]) => <div className="grid grid-cols-[minmax(80px,220px)_minmax(0,1fr)] gap-3 font-mono text-[12px] leading-[1.5]" key={key}><dt className="font-medium text-terminal-muted">{key}</dt><dd className="m-0 wrap-anywhere text-terminal-text">{value}</dd></div>)}</dl> : <p className="m-0 font-mono text-[12px] text-terminal-muted">No headers</p>)}
@@ -345,7 +371,7 @@ export function HTTPResponsePane({ result, sending, pendingLabel, testId, empty,
             <button type="button" className={copyBody} data-testid={`${testId}-copy-body`} aria-label={copied === 'body' ? 'Copied response body' : 'Copy response body'} onClick={() => copy('body', body)}><Copy />{copied === 'body' ? 'Copied' : 'Copy body'}</button>
             <button type="button" className={copyBody} data-testid={`${testId}-beautify`} disabled={!canBeautify} onClick={() => setBeautified(true)}>Beautify</button>
           </div>
-          <pre className={cn('http-response-body', responsePre, 'text-terminal-text [text-shadow:0_0_10px_var(--green-glow)]')}>{body}</pre>
+          <pre className={cn('http-response-body', responsePre, 'text-terminal-text')}>{body}</pre>
         </div>}
         {result.truncated && <p className="m-0 font-mono text-[11px] leading-[1.5] text-terminal-muted">Body truncated</p>}
       </>}
@@ -353,7 +379,7 @@ export function HTTPResponsePane({ result, sending, pendingLabel, testId, empty,
   </section>
   if (!expanded) return pane
   return createPortal(<>
-    <button type="button" className="modal-scrim fixed inset-0 z-[49] border-0 bg-overlay-strong" aria-label="Exit full screen" onClick={() => setExpanded(false)} />
+    <button type="button" className={modalScrim} aria-label="Exit full screen" onClick={() => setExpanded(false)} />
     {pane}
   </>, document.body)
 }
@@ -547,8 +573,8 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
     try { return Object.keys(JSON.parse(draft.headers || '{}') as object).length } catch { return 0 }
   })()
   const editorTabs: { id: typeof editorTab; label: string; badge?: string | number }[] = [
-    { id: 'headers', label: 'Headers', badge: headerCount || undefined },
     { id: 'body', label: 'Body' },
+    { id: 'headers', label: 'Headers', badge: headerCount || undefined },
     { id: 'scripts', label: 'Scripts', badge: draft.preScript.trim() || draft.postScript.trim() ? '●' : undefined },
     { id: 'settings', label: 'Settings' },
   ]
@@ -1139,7 +1165,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
     const home = workspaceProjects.find(project => project.id === item.project_id)
     return <SortableRow key={item.id} id={item.id} kind="collection" indented={indented} testId={`http-collection-${item.id}`} dragTestId={`http-collection-drag-${item.id}`} active={item.id === collection?.id} title={item.name} drag={drag} onDragStart={beginDrag('collection', item.name)} onSelect={() => selectCollection(item.id)} menu={<RowMenu testId={`http-collection-menu-${item.id}`} label={`Actions for ${item.name}`} items={collectionMenu(item)} />}>
       <Globe2 />
-      <span className="grid min-w-0 gap-1"><strong className="truncate text-[13px] leading-[1.35]">{item.name}</strong><small className="truncate text-[11px] leading-[1.4] text-muted">{bound ? bound.name : home?.name ?? 'All Workspaces'} · {item.requests?.length ?? 0} request{(item.requests?.length ?? 0) === 1 ? '' : 's'}</small></span>
+      <span className="grid min-w-0"><strong className={cn('truncate text-[13px] leading-[18px]', item.id === collection?.id ? 'font-bold' : 'font-semibold')}>{item.name}</strong><small className="truncate text-[11px] leading-4 text-muted">{bound ? bound.name : home?.name ?? 'All Workspaces'} · {item.requests?.length ?? 0} request{(item.requests?.length ?? 0) === 1 ? '' : 's'}</small></span>
     </SortableRow>
   }
   const renderFolder = (folder: HTTPFolder): ReactNode => {
@@ -1148,9 +1174,9 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
     const dropHere = !!drag && drag.id !== folder.id && drag.overKind === 'folder' && drag.overID === folder.id
     const children = folders.filter(item => item.parent_id === folder.id)
     const inside = collections.filter(item => item.folder_id === folder.id)
-    return <div key={folder.id} className="border-b border-line" data-testid={`http-folder-${folder.id}`}>
+    return <div key={folder.id} data-testid={`http-folder-${folder.id}`}>
       <div
-        className={cn('group/row flex min-w-0 items-center gap-1.5 py-1 pr-1 pl-0', dragging && 'opacity-[.45]', dropHere && 'bg-blue-soft shadow-[inset_0_2px_0_var(--blue)]')}
+        className={cn('group/row mx-2 flex min-w-0 items-center gap-1.5 rounded-md py-0.5 pr-1 pl-0', dragging && 'opacity-[.45]', dropHere && 'bg-blue-soft shadow-[inset_0_2px_0_var(--blue)]')}
         data-folder-drop={folder.id}
         data-drag-id={folder.id}
         data-drag-kind="folder"
@@ -1177,7 +1203,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
       >
         <button
           type="button"
-          className="http-drag-handle flex shrink-0 cursor-grab items-center justify-center border-0 bg-transparent py-1.5 pr-0.5 pl-1.5 text-muted opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100 active:cursor-grabbing [&_svg]:size-3.5"
+          className="http-drag-handle flex w-4 shrink-0 cursor-grab items-center justify-center border-0 bg-transparent p-0 text-muted opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100 active:cursor-grabbing [&_svg]:size-3.5"
           data-testid={`http-folder-drag-${folder.id}`}
           aria-label={`Reorder ${folder.name}`}
           title={`Reorder ${folder.name}`}
@@ -1192,16 +1218,16 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
         <button type="button" className={cn(iconButtonGhost, 'http-folder-toggle size-6')} aria-expanded={open} aria-label={open ? `Collapse ${folder.name}` : `Expand ${folder.name}`} onClick={() => setOpenFolders(current => ({ ...current, [folder.id]: !open }))}>
           <ChevronDown className={cn('transition-transform duration-[120ms] ease-[ease]', !open && '-rotate-90')} />
         </button>
-        <Folder className="size-4 shrink-0 text-muted" />
-        <strong className="min-w-0 flex-1 truncate text-[13px]">{folder.name}</strong>
-        <small className="text-[11px] text-muted">{inside.length + children.length}</small>
+        <Folder className="size-4 shrink-0 text-faint" />
+        <strong className="min-w-0 flex-1 truncate text-[13px] font-bold">{folder.name}</strong>
+        <small className="text-[12px] font-semibold text-muted">{inside.length + children.length}</small>
         <RowMenu testId={`http-folder-menu-${folder.id}`} label={`Actions for ${folder.name}`} items={[
           { id: 'folder', label: 'Folder', testId: `http-folder-create-${folder.id}`, onSelect: () => setFolderDraft({ name: '', parentID: folder.id }) },
           { id: 'rename', label: 'Rename', onSelect: () => setFolderDraft({ id: folder.id, name: folder.name }) },
           { id: 'delete', label: 'Delete', onSelect: () => { void removeFolder(folder) } },
         ]} />
       </div>
-      {open && (children.length > 0 || inside.length > 0) && <div className="ml-8 border-l border-line-strong">
+      {open && (children.length > 0 || inside.length > 0) && <div className="ml-[22px] border-l border-line-soft">
         {children.map(renderFolder)}
         {inside.map(item => renderCollection(item, true))}
       </div>}
@@ -1213,17 +1239,14 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
     setOpenFolders(allFoldersClosed ? Object.fromEntries(folders.map(folder => [folder.id, true])) : {})
   }
 
-  const railHead = (isCollapsed: boolean) => cn('flex flex-nowrap items-center gap-2', isCollapsed ? 'justify-center px-1.5 py-2.5' : 'justify-between py-2.5 pr-2 pl-3')
+  const railHead = (isCollapsed: boolean) => cn('flex flex-nowrap items-center gap-1', isCollapsed ? 'justify-center px-1.5 py-3' : 'justify-between pt-4 pr-3 pb-2 pl-4')
   const oneColumn = 'max-[880px]:!grid-cols-1 @max-[880px]:!grid-cols-1'
   // Görünen kısım tek bir çizgi: üstüne gelince, klavyeyle odaklanınca ya da sürüklerken 3px vurgu rengine döner. Tutma alanı görünmez.
-  const railSplitter = 'relative z-20 hidden h-full min-h-full w-1.5 cursor-col-resize touch-none self-stretch border-0 bg-transparent p-0 outline-none before:absolute before:inset-y-0 before:-inset-x-1 before:content-[""] after:pointer-events-none after:absolute after:inset-y-0 after:left-1/2 after:w-px after:-translate-x-1/2 after:bg-line after:transition-colors hover:after:w-[3px] hover:after:bg-blue focus-visible:after:w-[3px] focus-visible:after:bg-blue data-[active=true]:after:w-[3px] data-[active=true]:after:bg-blue min-[881px]:block'
-  return <section className={cn('grid min-h-[calc(100vh-120px)] min-w-0 min-[881px]:h-[calc(100vh-120px)] gap-0 overflow-hidden rounded-[10px] border border-line bg-surface', collapsed.collections ? 'grid-cols-[44px_minmax(0,1fr)]' : 'grid-cols-[var(--http-collections)_6px_minmax(0,1fr)]', oneColumn)} style={{ ['--http-collections' as string]: `${railWidths.collections}px` }} data-testid="http-page">
-    <aside className={cn('http-rail', railPane(collapsed.collections), !collapsed.collections && 'min-[881px]:border-r-0')}>
+  const railSplitter = 'relative z-20 hidden h-full min-h-full w-1.5 cursor-col-resize touch-none self-stretch border-0 bg-transparent p-0 outline-none before:absolute before:inset-y-0 before:-inset-x-1 before:content-[""] after:pointer-events-none after:absolute after:inset-y-0 after:left-1/2 after:w-px after:-translate-x-1/2 after:bg-line-soft after:transition-colors hover:after:w-[3px] hover:after:bg-blue focus-visible:after:w-[3px] focus-visible:after:bg-blue data-[active=true]:after:w-[3px] data-[active=true]:after:bg-blue min-[881px]:block'
+  return <section className={cn('grid min-h-[calc(100vh-120px)] min-w-0 min-[881px]:h-[calc(100vh-120px)] gap-0 overflow-hidden rounded-xl border border-line bg-surface', collapsed.collections ? 'grid-cols-[44px_minmax(0,1fr)]' : 'grid-cols-[var(--http-collections)_6px_minmax(0,1fr)]', oneColumn)} style={{ ['--http-collections' as string]: `${railWidths.collections}px` }} data-testid="http-page">
+    <aside className={cn('http-rail', railPane(collapsed.collections), !collapsed.collections && 'pb-3 min-[881px]:border-r-0')}>
       <div className={railHead(collapsed.collections)}>
-        <button type="button" className={cn(iconBtn28, 'shrink-0')} data-testid="http-toggle-collections" aria-expanded={!collapsed.collections} aria-label={collapsed.collections ? 'Show collections' : 'Hide collections'} title={collapsed.collections ? 'Show collections' : 'Hide collections'} onClick={() => togglePanel('collections')}>
-          {collapsed.collections ? <PanelLeftOpen /> : <PanelLeftClose />}
-        </button>
-        <strong className={cn('min-w-0 flex-[1_1_auto] truncate text-[13px]', collapsed.collections && 'hidden')}>Collections</strong>
+        <strong className={cn('min-w-0 flex-[1_1_auto] truncate text-[15px] leading-[22px] font-bold', collapsed.collections && 'hidden')}>Collections</strong>
         {!!folders.length && <button type="button" className={cn(iconBtn28, 'shrink-0', collapsed.collections && 'hidden')} data-testid="http-toggle-all-folders" aria-pressed={allFoldersClosed} aria-label={allFoldersClosed ? 'Expand all folders' : 'Collapse all folders'} title={allFoldersClosed ? 'Expand all folders' : 'Collapse all folders'} onClick={toggleAllFolders}>{allFoldersClosed ? <ChevronsUpDown /> : <ChevronsDownUp />}</button>}
         <input ref={fileInputRef} type="file" accept="application/json,.json" hidden data-testid="import-http-collection" onChange={event => { void importCollectionFile(event.target.files?.[0]) }} />
         <RowMenu flush className={cn(collapsed.collections && 'hidden')} testId="http-collections-menu" label="Collection actions" items={[
@@ -1231,35 +1254,38 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
           { id: 'new', label: 'New', testId: 'new-http-collection', onSelect: () => { void createCollection() } },
           { id: 'folder', label: 'Folder', testId: 'new-http-folder', onSelect: () => setFolderDraft({ name: '' }) },
         ]} />
+        <button type="button" className={cn(iconBtn28, 'shrink-0')} data-testid="http-toggle-collections" aria-expanded={!collapsed.collections} aria-label={collapsed.collections ? 'Show collections' : 'Hide collections'} title={collapsed.collections ? 'Show collections' : 'Hide collections'} onClick={() => togglePanel('collections')}>
+          {collapsed.collections ? <PanelLeftOpen /> : <PanelLeftClose />}
+        </button>
       </div>
-      {!collapsed.collections && !!notice && <p className="p-4 text-[11px] leading-[1.5] text-muted" data-testid="http-workspace-notice">{notice}</p>}
-      {!collapsed.collections && !collections.length && !folders.length && <p className="p-4 text-[11px] leading-[1.5] text-muted">No HTTP collections yet. Create one to save independent requests.</p>}
+      {!collapsed.collections && !!notice && <p className="p-4 text-[12px] leading-[1.5] text-muted" data-testid="http-workspace-notice">{notice}</p>}
+      {!collapsed.collections && !collections.length && !folders.length && <p className="p-4 text-[12px] leading-[1.5] text-muted">No HTTP collections yet. Create one to save independent requests.</p>}
       {!collapsed.collections && rootFolders.map(renderFolder)}
       {!collapsed.collections && looseCollections.map(item => renderCollection(item))}
     </aside>
     {!collapsed.collections && <div role="separator" aria-orientation="vertical" aria-label="Resize collections" aria-valuemin={MIN_RAIL} aria-valuemax={MAX_RAIL} aria-valuenow={railWidths.collections} tabIndex={0} data-testid="resize-http-collections" title="Drag to resize" className={railSplitter} onPointerDown={event => resizeRail('collections', event)} onKeyDown={event => { if (event.key === 'ArrowLeft') nudgeRail('collections', -16); if (event.key === 'ArrowRight') nudgeRail('collections', 16) }} />}
-    {!collection ? <div className="grid place-content-center gap-2 p-4 text-center text-[13px] leading-[1.5] text-muted"><strong>HTTP collections</strong><span>Saved API requests, separate from Tests. Assign a workspace to keep a collection in that Project; a stack bind is optional.</span></div> : <div className="flex min-h-0 min-w-0 flex-col">
-      <header className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-2 border-b border-line px-4 py-2.5">
-        <input className="max-w-[260px] min-w-[110px] flex-[1_1_140px] rounded-md border border-transparent bg-transparent px-1.5 py-1 !text-[15px] !leading-[1.3] font-semibold text-strong hover:border-line-strong focus:border-line-strong" aria-label="Collection name" data-testid="http-collection-name" value={collectionName} onChange={event => setCollectionName(event.target.value)} onBlur={saveCollectionName} />
-        <label className={collectionField} title="Workspace"><span className="sr-only">Workspace</span><select className={collectionSelect} aria-label="Collection workspace" data-testid="http-collection-workspace" value={collection.project_id ?? ''} onChange={event => saveCollectionWorkspace(event.target.value)}><option value="">All Workspaces</option>{workspaceProjects.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-        <label className={collectionField} title="Stack"><span className="sr-only">Stack</span><select className={collectionSelect} aria-label="Bound stack" data-testid="http-collection-stack" value={collection.stack_id ?? ''} onChange={event => saveCollectionBind(event.target.value)}><option value="">No stack</option>{workspaceStacks.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+    {!collection ? <div className="grid place-content-center gap-2 p-4 text-center text-[13px] leading-[1.5] text-muted"><strong>HTTP collections</strong><span>Saved API requests, separate from Tests. Assign a workspace to keep a collection in that Project; a stack bind is optional.</span></div> : <div className="@container/http flex min-h-0 min-w-0 flex-col">
+      <header className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-2 border-b border-line-soft px-5 py-2.5">
+        <input className="max-w-[260px] min-w-[96px] flex-[1_1_100px] rounded-md border border-transparent bg-transparent px-1.5 py-1 text-[14px] leading-[1.3] font-semibold text-strong outline-none hover:border-line focus:border-blue" aria-label="Collection name" data-testid="http-collection-name" value={collectionName} onChange={event => setCollectionName(event.target.value)} onBlur={saveCollectionName} />
+        <label className={collectionField} title="Workspace"><span className={collectionFieldLabel}>Workspace</span><select className={collectionSelect} aria-label="Collection workspace" data-testid="http-collection-workspace" value={collection.project_id ?? ''} onChange={event => saveCollectionWorkspace(event.target.value)}><option value="">All Workspaces</option>{workspaceProjects.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        <label className={collectionField} title="Stack"><span className={collectionFieldLabel}>Stack</span><select className={collectionSelect} aria-label="Bound stack" data-testid="http-collection-stack" value={collection.stack_id ?? ''} onChange={event => saveCollectionBind(event.target.value)}><option value="">No stack</option>{workspaceStacks.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
         {stack ? <button type="button" className={btnSmall} data-testid="http-open-stack" onClick={() => openStack(stack)}>Open stack</button> : null}
-        <div className="ml-auto flex flex-wrap items-center gap-1.5 [&_.env-picker]:!w-auto [&_.env-picker]:min-w-0 [&_.env-picker-button]:!ml-0 [&_.env-picker-button]:!min-h-8 [&_.env-picker-button]:!min-w-[120px]">
+        <div className="ml-auto flex flex-wrap items-center gap-1.5 [&_.env-picker]:!w-auto [&_.env-picker]:min-w-0 [&_.env-picker-button]:!ml-0 [&_.env-picker-button]:!min-w-[112px]">
           <EnvPicker compact names={envNames} value={httpEnv} testId="http-collection-environment" ariaLabel={stack ? 'Stack environment' : 'Collection environment'} onChange={saveEnvironment} />
           {request && <button type="button" className={btnSmall} data-testid="http-save-request" title={`Save (${modKey}S)`} disabled={!dirty || saving} onClick={() => { void persistDraft() }}><Save /> Save<kbd className="font-sans text-[11px] opacity-60">{modKey}S</kbd></button>}
-          <button type="button" className={iconButtonGhost} data-testid="export-http-collection" aria-label="Export collection" title="Export collection" onClick={() => { void exportCollection() }}><Download /></button>
-          <button type="button" className={cn(iconButtonGhost, 'hover:bg-red-soft hover:text-red-text')} data-testid="delete-http-collection" aria-label="Delete collection" title="Delete collection" onClick={removeCollection}><Trash2 /></button>
+          <button type="button" className={iconButton} data-testid="export-http-collection" aria-label="Export collection" title="Export collection" onClick={() => { void exportCollection() }}><Download /></button>
+          <button type="button" className={cn(iconButton, 'text-red-text hover:border-red-border hover:bg-red-soft')} data-testid="delete-http-collection" aria-label="Delete collection" title="Delete collection" onClick={removeCollection}><Trash2 /></button>
         </div>
       </header>
-      {error && <div className="bg-red-soft px-4 py-2 text-[13px] text-red-text" role="alert">{error}</div>}
+      {error && <div className="bg-red-soft px-5 py-2 text-[13px] text-red-text" role="alert">{error}</div>}
       <div className={cn('grid min-h-0 min-w-0 flex-1', collapsed.requests ? 'grid-cols-[44px_minmax(0,1fr)]' : 'grid-cols-[var(--http-requests)_6px_minmax(0,1fr)]', oneColumn)} style={{ ['--http-requests' as string]: `${railWidths.requests}px` }}>
-        <div className={cn('http-requests', railPane(collapsed.requests), !collapsed.requests && 'min-[881px]:border-r-0')}>
+        <div className={cn('http-requests', railPane(collapsed.requests), !collapsed.requests && 'pb-3 min-[881px]:border-r-0')}>
           <div className={railHead(collapsed.requests)}>
+            <strong className={cn('min-w-0 flex-[1_1_auto] truncate text-[15px] leading-[22px] font-bold', collapsed.requests && 'hidden')}>Requests</strong>
+            <button type="button" className={cn(iconBtn28, 'flex-none', collapsed.requests && 'hidden')} data-testid="new-http-request" aria-label="New request" title="New request" onClick={addRequest} disabled={!collection}><Plus /></button>
             <button type="button" className={cn(iconBtn28, 'shrink-0')} data-testid="http-toggle-requests" aria-expanded={!collapsed.requests} aria-label={collapsed.requests ? 'Show requests' : 'Hide requests'} title={collapsed.requests ? 'Show requests' : 'Hide requests'} onClick={() => togglePanel('requests')}>
               {collapsed.requests ? <PanelLeftOpen /> : <PanelLeftClose />}
             </button>
-            <strong className={cn('min-w-0 flex-[1_1_auto] truncate text-[13px]', collapsed.requests && 'hidden')}>Requests</strong>
-            <button type="button" className={cn(iconBtn28, 'flex-none', collapsed.requests && 'hidden')} data-testid="new-http-request" aria-label="New request" title="New request" onClick={addRequest} disabled={!collection}><Plus /></button>
           </div>
           {!collapsed.requests && listedRequests.map(item => {
             const title = item.id === request?.id ? draft.name : item.name
@@ -1268,32 +1294,33 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
               { id: 'duplicate', label: 'Duplicate', onSelect: () => { void duplicateRequest(item) } },
               { id: 'delete', label: 'Delete', onSelect: () => { void removeRequestItem(item) } },
             ]} />}>
-              <em className={cn('w-12 shrink-0 text-left font-mono text-[11px] leading-[1.4] font-semibold not-italic', methodTone[item.method ?? 'GET'] ?? 'text-muted')}>{item.method ?? 'GET'}</em><span className="min-w-0 truncate text-[13px] leading-[1.4]">{title}</span>
+              <em className={cn('w-12 shrink-0 text-left font-mono text-[10px] leading-4 font-bold not-italic', methodTone[item.method ?? 'GET'] ?? 'text-muted')}>{item.method ?? 'GET'}</em><span className={cn('min-w-0 truncate text-[13px] leading-[18px]', item.id === request?.id && 'font-bold')}>{title}</span>
             </SortableRow>
           })}
         </div>
         {!collapsed.requests && <div role="separator" aria-orientation="vertical" aria-label="Resize requests" aria-valuemin={MIN_RAIL} aria-valuemax={MAX_RAIL} aria-valuenow={railWidths.requests} tabIndex={0} data-testid="resize-http-requests" title="Drag to resize" className={railSplitter} onPointerDown={event => resizeRail('requests', event)} onKeyDown={event => { if (event.key === 'ArrowLeft') nudgeRail('requests', -16); if (event.key === 'ArrowRight') nudgeRail('requests', 16) }} />}
-        {request ? <div className="flex min-h-0 min-w-0 flex-col gap-3 px-4 pt-3 pb-4">
-          <div className="flex min-w-0 shrink-0 flex-col gap-2.5 min-[881px]:max-h-[55%] min-[881px]:overflow-auto [&>*]:shrink-0">
-          <div className="flex min-w-0 items-center gap-2">
-            <input className="m-0 min-w-0 flex-1 truncate rounded-md border border-transparent bg-transparent px-1.5 py-1 !text-[15px] !leading-[1.3] font-semibold text-strong ![outline:0] hover:border-line-strong focus:border-line-strong" aria-label="Request name" data-testid="http-request-name" value={draft.name} onChange={event => setDraft(current => ({ ...current, name: event.target.value }))} onBlur={() => { void saveRequestName() }} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur() } }} />
-            <div className="flex shrink-0 items-center gap-1.5">
-              <span className={cn('mr-1.5 inline-flex items-center gap-1.5 text-[12px] whitespace-nowrap', saving ? 'text-muted' : dirty ? 'text-amber-text' : 'text-faint')}><i className={cn('size-[7px] rounded-full', saving ? 'bg-muted' : dirty ? 'bg-amber' : 'bg-green')} aria-hidden="true" /><span data-testid="http-save-state">{saveLabel}</span></span>
+        {request ? <div className="flex min-h-0 min-w-0 flex-col gap-4 px-5 pt-[18px] pb-5">
+          <div className="flex min-w-0 shrink-0 flex-col gap-3.5">
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <div className="flex min-w-0 flex-[1_1_240px] items-center gap-2.5">
+              <input className="m-0 min-w-0 flex-1 truncate rounded-md border border-transparent bg-transparent px-1.5 py-0.5 text-[20px] leading-7 font-bold text-strong outline-none hover:border-line focus:border-blue" aria-label="Request name" data-testid="http-request-name" value={draft.name} onChange={event => setDraft(current => ({ ...current, name: event.target.value }))} onBlur={() => { void saveRequestName() }} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur() } }} />
+              <span className={cn('inline-flex shrink-0 items-center gap-[5px] text-[12px] font-semibold whitespace-nowrap', saving ? 'text-muted' : dirty ? 'text-amber-text' : 'text-green')}><i className={cn('size-[7px] rounded-full', saving ? 'bg-muted' : dirty ? 'bg-amber' : 'bg-accent')} aria-hidden="true" /><span data-testid="http-save-state">{saveLabel}</span></span>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
               <button type="button" className={btnSmall} data-testid="save-as-test" title="Turn this request into a saved test" onClick={() => setTestDialogOpen(true)}><TestTube2 /> Save as test</button>
               <button type="button" className={cn(btnSmall, importOpen && buttonPrimary)} data-testid="import-curl" aria-pressed={importOpen} title={importOpen ? 'Hide curl' : 'Edit as curl or import a curl command'} onClick={() => setImportOpen(open => !open)}><SquareTerminal /> curl</button>
-              <button type="button" className={cn(iconButtonGhost, 'hover:bg-red-soft hover:text-red-text')} data-testid="delete-http-request" aria-label="Delete request" title="Delete request" onClick={removeRequest}><Trash2 /></button>
+              <button type="button" className={btnSmall} data-testid="compare-http-request" title="Send to two environments and compare the responses" onClick={() => setCompareOpen(true)} disabled={!accepting}><GitCompare /> Compare</button>
+              <button type="button" className={cn(iconButton, 'text-red-text hover:border-red-border hover:bg-red-soft')} data-testid="delete-http-request" aria-label="Delete request" title="Delete request" onClick={removeRequest}><Trash2 /></button>
             </div>
           </div>
-          <div className={cn('grid grid-cols-[104px_minmax(0,1fr)_auto] gap-2', 'max-[880px]:grid-cols-[104px_minmax(0,1fr)] @max-[880px]:grid-cols-[104px_minmax(0,1fr)]')}>
-            <select className={cn(field, 'font-semibold', methodTone[draft.method])} aria-label="HTTP method" value={draft.method} onChange={event => setDraft(current => ({ ...current, method: event.target.value as HTTPRequestDraft['method'] }))}>{methods.map(method => <option key={method}>{method}</option>)}</select>
-            <TemplateField ariaLabel="Request URL" testId="http-request-url" value={draft.url} vars={resolved.vars} envName={httpEnv} onDefineVar={saveVar} onChange={url => setDraft(current => ({ ...current, url }))} />
-            <div className="flex shrink-0 items-center gap-2 max-[880px]:col-span-full max-[880px]:justify-end @max-[880px]:col-span-full @max-[880px]:justify-end">
-              <button type="button" className={btn} data-testid="compare-http-request" title="Send to two environments and compare the responses" onClick={() => setCompareOpen(true)} disabled={!accepting}><GitCompare /> Compare</button>
-              <button type="button" className={btnPrimary} data-testid="send-http-request" title={`Send (${modKey}Enter)`} onClick={send} disabled={sending || busy === request.id || !accepting}>{sending ? <Loader2 className={spin} /> : <Play />} {sending ? 'Sending…' : 'Send'}<kbd className="font-sans text-[11px] opacity-60">{modKey}↵</kbd></button>
-            </div>
+          <div className="flex h-12 items-stretch overflow-hidden rounded-[10px] border border-line bg-surface focus-within:border-accent focus-within:shadow-[0_0_0_3px_var(--green-soft)]">
+            <select className={cn('h-full w-[104px] shrink-0 cursor-pointer rounded-none border-0 border-r border-line-soft pl-3 font-mono text-[14px] font-extrabold outline-none', methodTone[draft.method], methodSoft[draft.method])} aria-label="HTTP method" value={draft.method} onChange={event => setDraft(current => ({ ...current, method: event.target.value as HTTPRequestDraft['method'] }))}>{methods.map(method => <option key={method}>{method}</option>)}</select>
+            <TemplateField bare ariaLabel="Request URL" testId="http-request-url" value={draft.url} vars={resolved.vars} envName={httpEnv} onDefineVar={saveVar} onChange={url => setDraft(current => ({ ...current, url }))} />
+            <button type="button" className="flex shrink-0 cursor-pointer items-center gap-2 border-0 bg-accent px-5 text-[14px] font-bold text-on-primary hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:size-[15px]" data-testid="send-http-request" title={`Send (${modKey}Enter)`} onClick={send} disabled={sending || busy === request.id || !accepting}>{sending ? <Loader2 className={spin} /> : <Play />} {sending ? 'Sending…' : 'Send'}<kbd className="font-sans text-[11px] font-semibold opacity-85 max-[620px]:hidden">{modKey}↵</kbd></button>
           </div>
+          {envTone(httpEnv) === 'prod' && <div className="flex items-center gap-2.5 rounded-lg bg-red-soft px-3 py-2 text-[13px] leading-[19px] text-secondary" role="status"><TriangleAlert className="size-4 shrink-0 text-red" aria-hidden="true" /><span><strong className="text-red-text">prod</strong> environment is selected — this request goes to the live endpoint.</span></div>}
           <p className="m-0 overflow-hidden font-mono text-[12px] leading-[1.4] text-ellipsis whitespace-nowrap text-muted" data-testid="http-url-preview" title={resolved.preview}>{resolved.preview}</p>
-          {importOpen && <div className="grid gap-2 rounded-lg border border-line bg-inset p-2.5">
+          {importOpen && <div className="grid gap-2 rounded-xl border border-line bg-subtle p-3">
             <div className={editorLabel}><div className="flex items-center justify-between gap-2"><span>curl for this request</span><button type="button" className={btnSmall} data-testid="copy-curl" title="Copies the curl with every variable, secrets included, replaced by its value" onClick={() => { void navigator.clipboard?.writeText(curlWithValues()).then(() => setCopiedCurl(true)) }}><Copy /> {copiedCurl ? 'Copied' : 'Copy'}</button></div><TemplateField multiline minHeight={90} ariaLabel="curl for this request" testId="curl-preview" value={requestCurl} vars={resolved.vars} envName={httpEnv} onDefineVar={saveVar} onFocus={() => { curlFocusedRef.current = true }} onChange={value => {
               setRequestCurl(value)
               const next = applyCurlToDraft(value, draftRef.current)
@@ -1309,36 +1336,20 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
             <label className={editorLabel}>Import another request<TemplateField multiline minHeight={90} ariaLabel="curl command" testId="curl-input" value={curl} vars={resolved.vars} envName={httpEnv} onDefineVar={saveVar} placeholder="Paste a curl command to add a new request" onChange={setCurl} /></label>
             <button type="button" className={btnSmallPrimary} data-testid="import-curl-submit" onClick={importCurl} disabled={!curl.trim()}>Import</button>
           </div>}
-          <div className="flex items-center gap-1 border-b border-line" role="tablist" aria-label="Request editor">
-            {editorTabs.map(item => <button key={item.id} type="button" role="tab" aria-selected={editorTab === item.id} data-testid={`http-tab-${item.id}`} className={cn('-mb-px cursor-pointer border-0 border-b-2 border-solid bg-transparent px-2.5 py-2 text-[13px] leading-none text-muted hover:text-strong', editorTab === item.id ? '!border-b-green font-medium text-strong' : '!border-b-transparent')} onClick={() => setEditorTab(item.id)}>{item.label}{item.badge ? <span className="ml-1.5 text-[11px] text-faint">{item.badge}</span> : null}</button>)}
           </div>
-          {editorTab === 'settings' && <div className="grid items-end gap-2 grid-cols-[160px]">
-            <label className={editorLabel}>Timeout (ms)<input className={field32} aria-label="Request timeout" data-testid="http-request-timeout" inputMode="numeric" value={draft.timeout} onChange={event => setDraft(current => ({ ...current, timeout: event.target.value }))} /></label>
-          </div>}
-          {editorTab === 'headers' && <HeaderEditor value={draft.headers} vars={resolved.vars} envName={httpEnv} onDefineVar={saveVar} onChange={headers => setDraft(current => ({ ...current, headers }))} />}
-          {editorTab === 'scripts' && <div className="grid gap-2">
-            <section className="overflow-hidden rounded-lg border border-line">
-              <header className="flex items-center justify-between py-1.5 pr-2 pl-3">
-                <span className="text-[12px]">Pre-request</span>
-                <button type="button" className={cn(iconButtonGhost, 'size-6')} data-testid="http-pre-script-toggle" aria-expanded={scriptsOpen.pre} aria-label={scriptsOpen.pre ? 'Collapse pre-request' : 'Expand pre-request'} onClick={() => setScriptsOpen(current => ({ ...current, pre: !current.pre }))}><ChevronDown className={cn('transition-transform duration-[120ms] ease-[ease]', !scriptsOpen.pre && '-rotate-90')} /></button>
-              </header>
-              {scriptsOpen.pre && <textarea className="min-h-[140px] w-full resize-y border-t border-line bg-inset px-[9px] py-2 font-mono !text-[12px] !leading-[1.45] text-strong ![outline:0]" aria-label="Pre-request script" data-testid="http-pre-script" spellCheck={false} placeholder={'package hook\n\nfunc Pre(req *Request) error {\n\treturn nil\n}'} value={draft.preScript} onChange={event => setDraft(current => ({ ...current, preScript: event.target.value }))} />}
-            </section>
-            <section className="overflow-hidden rounded-lg border border-line">
-              <header className="flex items-center justify-between py-1.5 pr-2 pl-3">
-                <span className="text-[12px]">Post-response</span>
-                <button type="button" className={cn(iconButtonGhost, 'size-6')} data-testid="http-post-script-toggle" aria-expanded={scriptsOpen.post} aria-label={scriptsOpen.post ? 'Collapse post-response' : 'Expand post-response'} onClick={() => setScriptsOpen(current => ({ ...current, post: !current.post }))}><ChevronDown className={cn('transition-transform duration-[120ms] ease-[ease]', !scriptsOpen.post && '-rotate-90')} /></button>
-              </header>
-              {scriptsOpen.post && <textarea className="min-h-[140px] w-full resize-y border-t border-line bg-inset px-[9px] py-2 font-mono !text-[12px] !leading-[1.45] text-strong ![outline:0]" aria-label="Post-response script" data-testid="http-post-script" spellCheck={false} placeholder={'package hook\n\nfunc Post(req *Request, res *Response) error {\n\treturn nil\n}'} value={draft.postScript} onChange={event => setDraft(current => ({ ...current, postScript: event.target.value }))} />}
-            </section>
-          </div>}
-          {editorTab === 'body' && <div className="grid gap-2">
+          <div className="flex min-h-0 flex-1 flex-col gap-4 @min-[960px]/http:flex-row">
+          <section className="flex max-h-[55%] min-h-0 min-w-0 shrink-0 flex-col overflow-hidden rounded-xl border border-line @min-[960px]/http:max-h-none @min-[960px]/http:flex-1 @min-[960px]/http:basis-0 @min-[960px]/http:shrink" aria-label="Request">
+          <div className="flex shrink-0 items-center gap-1 border-b border-line-soft px-3" role="tablist" aria-label="Request editor">
+            {editorTabs.map(item => <button key={item.id} type="button" role="tab" aria-selected={editorTab === item.id} data-testid={`http-tab-${item.id}`} className={cn(tabButtonClass, editorTab === item.id ? 'border-b-accent font-bold text-strong' : 'border-b-transparent font-semibold text-muted hover:text-strong')} onClick={() => setEditorTab(item.id)}>{item.label}{item.badge ? <span className={tabBadge}>{item.badge}</span> : null}</button>)}
+          </div>
+          <div className="min-h-0 flex-1 overflow-auto">
+          {editorTab === 'body' && <div className="flex h-full flex-col">
             {/* Kayıtlı gövdeler çip olarak: tıkla geç, çift tıkla adlandır, × ile sil, + ile mevcut gövdeden yenisini aç. */}
-            <div className="flex min-w-0 items-center justify-between gap-2">
-              <div className="flex min-w-0 flex-wrap items-center gap-1.5" role="tablist" aria-label="Saved bodies" data-testid="http-body-template">
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-3 py-2.5">
+              <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[12px] text-muted"><span>Example</span><div className="flex min-w-0 flex-wrap items-center gap-1.5" role="tablist" aria-label="Saved bodies" data-testid="http-body-template">
                 {draft.bodyTemplates.map(item => {
                   const active = item.id === draft.activeBodyID
-                  return <div key={item.id} className={cn('flex max-w-64 min-w-0 items-center rounded-full border border-line bg-subtle text-[12px] leading-[1.35] text-muted hover:border-line-strong', active && 'border-green-border bg-green-soft font-medium text-green-strong hover:border-green-border')}>
+                  return <div key={item.id} className={cn('flex h-7 max-w-64 min-w-0 items-center rounded-full border border-line bg-surface text-[12px] leading-[1.35] font-semibold text-muted hover:border-line-strong', active && 'border-green-border bg-green-soft font-bold text-green-strong hover:border-green-border')}>
                     {renamingBody === item.id
                       ? <input className="m-0 w-auto max-w-56 min-w-20 border-0 bg-transparent px-2.5 py-1 text-[12px] leading-[1.35] text-strong outline-none [field-sizing:content]" autoFocus aria-label="Body template name" data-testid="http-body-template-name" value={item.name}
                         onChange={event => setDraft(current => ({ ...current, bodyTemplates: current.bodyTemplates.map(template => template.id === item.id ? { ...template, name: event.target.value } : template) }))}
@@ -1355,40 +1366,63 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
                     {active && draft.bodyTemplates.length > 1 && <button type="button" className="-ml-1 mr-1 flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-inherit opacity-70 hover:bg-green-border/40 hover:opacity-100 [&_svg]:size-3" data-testid="http-delete-body-template" aria-label={`Delete ${item.name}`} title={`Delete ${item.name}`} onMouseDown={event => event.preventDefault()} onClick={() => { setRenamingBody(null); setDraft(current => removeBodyTemplate(current, item.id)) }}><X /></button>}
                   </div>
                 })}
-                <button type="button" className={cn(iconButtonGhost, 'size-6')} data-testid="http-add-body-template" aria-label="New saved body" title="New saved body from the current body" disabled={draft.bodyTemplates.length >= MAX_BODY_TEMPLATES} onClick={() => {
+                <button type="button" className={cn(iconButtonGhost, 'size-7 rounded-full border border-dashed border-line-strong')} data-testid="http-add-body-template" aria-label="New saved body" title="New saved body from the current body" disabled={draft.bodyTemplates.length >= MAX_BODY_TEMPLATES} onClick={() => {
                   const id = newBodyTemplateID()
                   setDraft(addBodyTemplate(draft, id, `Template ${draft.bodyTemplates.length + 1}`, draft.body))
                   setRenamingBody(id)
                 }}><Plus /></button>
-              </div>
-              <button type="button" className={btnSmall} data-testid="http-beautify-body" disabled={beautifyHTTPBody(draft.body) === draft.body} onClick={() => setDraft(current => {
+              </div></div>
+              <button type="button" className={cn(btnSmall, 'min-h-7 px-2.5 text-[12px]')} data-testid="http-beautify-body" disabled={beautifyHTTPBody(draft.body) === draft.body} onClick={() => setDraft(current => {
                 const body = beautifyHTTPBody(current.body)
                 return { ...current, body, bodyTemplates: current.bodyTemplates.map(item => item.id === current.activeBodyID ? { ...item, body } : item) }
               })}>Beautify</button>
             </div>
-            <label className={editorLabel} title="Send uses this body without saving it. Save writes the selected template."><span className="sr-only">Body</span><TemplateField multiline minHeight={140} ariaLabel="Request body" value={draft.body} vars={resolved.vars} envName={httpEnv} onDefineVar={saveVar} onChange={body => setDraft(current => ({
+            <label className="block flex-1 border-t border-line-soft bg-subtle" title="Send uses this body without saving it. Save writes the selected template."><span className="sr-only">Body</span><TemplateField multiline flush minHeight={200} ariaLabel="Request body" value={draft.body} vars={resolved.vars} envName={httpEnv} onDefineVar={saveVar} onChange={body => setDraft(current => ({
               ...current,
               body,
               bodyTemplates: current.bodyTemplates.map(item => item.id === current.activeBodyID ? { ...item, body } : item),
             }))} /></label>
           </div>}
+          {editorTab === 'headers' && <div className="p-3"><HeaderEditor value={draft.headers} vars={resolved.vars} envName={httpEnv} onDefineVar={saveVar} onChange={headers => setDraft(current => ({ ...current, headers }))} /></div>}
+          {editorTab === 'scripts' && <div className="grid gap-2 p-3">
+            <section className="overflow-hidden rounded-lg border border-line-soft">
+              <header className="flex items-center justify-between py-1.5 pr-2 pl-3">
+                <span className="text-[13px] font-semibold">Pre-request</span>
+                <button type="button" className={cn(iconButtonGhost, 'size-6')} data-testid="http-pre-script-toggle" aria-expanded={scriptsOpen.pre} aria-label={scriptsOpen.pre ? 'Collapse pre-request' : 'Expand pre-request'} onClick={() => setScriptsOpen(current => ({ ...current, pre: !current.pre }))}><ChevronDown className={cn('transition-transform duration-[120ms] ease-[ease]', !scriptsOpen.pre && '-rotate-90')} /></button>
+              </header>
+              {scriptsOpen.pre && <textarea className="min-h-[140px] w-full resize-y border-t border-line-soft bg-subtle px-3.5 py-3 font-mono text-[13px] leading-[22px] text-strong outline-none" aria-label="Pre-request script" data-testid="http-pre-script" spellCheck={false} placeholder={'package hook\n\nfunc Pre(req *Request) error {\n\treturn nil\n}'} value={draft.preScript} onChange={event => setDraft(current => ({ ...current, preScript: event.target.value }))} />}
+            </section>
+            <section className="overflow-hidden rounded-lg border border-line-soft">
+              <header className="flex items-center justify-between py-1.5 pr-2 pl-3">
+                <span className="text-[13px] font-semibold">Post-response</span>
+                <button type="button" className={cn(iconButtonGhost, 'size-6')} data-testid="http-post-script-toggle" aria-expanded={scriptsOpen.post} aria-label={scriptsOpen.post ? 'Collapse post-response' : 'Expand post-response'} onClick={() => setScriptsOpen(current => ({ ...current, post: !current.post }))}><ChevronDown className={cn('transition-transform duration-[120ms] ease-[ease]', !scriptsOpen.post && '-rotate-90')} /></button>
+              </header>
+              {scriptsOpen.post && <textarea className="min-h-[140px] w-full resize-y border-t border-line-soft bg-subtle px-3.5 py-3 font-mono text-[13px] leading-[22px] text-strong outline-none" aria-label="Post-response script" data-testid="http-post-script" spellCheck={false} placeholder={'package hook\n\nfunc Post(req *Request, res *Response) error {\n\treturn nil\n}'} value={draft.postScript} onChange={event => setDraft(current => ({ ...current, postScript: event.target.value }))} />}
+            </section>
+          </div>}
+          {editorTab === 'settings' && <div className="grid grid-cols-[160px] items-end gap-2 p-3">
+            <label className={editorLabel}>Timeout (ms)<input className={field32} aria-label="Request timeout" data-testid="http-request-timeout" inputMode="numeric" value={draft.timeout} onChange={event => setDraft(current => ({ ...current, timeout: event.target.value }))} /></label>
+          </div>}
           </div>
-          <HTTPResponsePane fill testId="http-response" headerTestId="http-response-headers" result={viewEntry ? historyResult(viewEntry) : request.last_result} actions={<>{viewEntry && <HistoryViewing entry={viewEntry} onBack={() => setViewEntry(null)} />}<HTTPHistoryControl requestID={request.id} api={api} refreshKey={request.last_result?.sent_at} onView={setViewEntry} onCompare={(leftID, rightID) => setHistoryCompare({ leftID, rightID })} /></>} sending={sending} pendingLabel={`${draft.method} ${resolved.preview || draft.url}`.trim()} empty={`Press Send (${modKey}Enter) to see the response here.`} curl={paneCurl} />
+          <RequestCurl curl={paneCurl} testId="http-response" />
+          </section>
+          <HTTPResponsePane fill className="@min-[960px]/http:flex-1 @min-[960px]/http:basis-0" testId="http-response" headerTestId="http-response-headers" result={viewEntry ? historyResult(viewEntry) : request.last_result} actions={<>{viewEntry && <HistoryViewing entry={viewEntry} onBack={() => setViewEntry(null)} />}<HTTPHistoryControl requestID={request.id} api={api} refreshKey={request.last_result?.sent_at} onView={setViewEntry} onCompare={(leftID, rightID) => setHistoryCompare({ leftID, rightID })} /></>} sending={sending} pendingLabel={`${draft.method} ${resolved.preview || draft.url}`.trim()} empty={`Press Send (${modKey}Enter) to see the response here.`} />
+          </div>
         </div> : <div className="grid place-content-center gap-2 p-4 text-center text-[13px] leading-[1.5] text-muted"><strong>No requests</strong><span>Add a request or import curl.</span></div>}
       </div>
     </div>}
-    {drag && <div className="pointer-events-none fixed top-0 left-0 z-40 max-w-[240px] translate-x-[14px] translate-y-4 overflow-hidden rounded-lg border border-line-strong bg-surface px-3 py-2 text-[13px] text-ellipsis whitespace-nowrap shadow-[0_10px_28px_rgba(0,0,0,.18)]" style={{ left: drag.x, top: drag.y }}>{drag.title}</div>}
+    {drag && <div className="pointer-events-none fixed top-0 left-0 z-40 max-w-[240px] translate-x-[14px] translate-y-4 overflow-hidden rounded-lg border border-line bg-surface px-3 py-2 text-[13px] text-ellipsis whitespace-nowrap shadow-float" style={{ left: drag.x, top: drag.y }}>{drag.title}</div>}
     {compareOpen && request && <HTTPCompareView request={request} collection={collection} stack={stack} library={library} dirty={dirty} api={api} close={() => setCompareOpen(false)} />}
     {historyCompare && request && <HTTPCompareView request={request} collection={collection} stack={stack} library={library} dirty={dirty} api={api} history={historyCompare} close={() => setHistoryCompare(null)} />}
     {testDialogOpen && request && <SaveAsTestDialog request={request} collection={collection} stacks={data.stacks} dirty={dirty} api={api} refresh={refresh} close={() => setTestDialogOpen(false)} openTests={openTests} />}
     {folderDraft && <>
-      <button type="button" className="modal-scrim fixed inset-0 z-[49] border-0 bg-overlay-strong" aria-label="Cancel folder" onClick={() => setFolderDraft(null)} />
-      <form className="fixed top-1/2 left-1/2 z-50 max-h-[86vh] w-[min(540px,calc(100vw-28px))] -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-[10px] border border-line-strong bg-raised p-[25px] shadow-[0_24px_80px_var(--shadow-color-strong)]" role="dialog" aria-modal="true" aria-labelledby="http-folder-title" data-testid="http-folder-dialog" onSubmit={event => { event.preventDefault(); void saveFolderDraft() }}>
-        <button type="button" className={cn(iconButtonGhost, 'absolute top-3 right-3')} aria-label="Close dialog" title="Close (Esc)" onClick={() => setFolderDraft(null)}><X /></button>        <span className="flex size-[42px] items-center justify-center rounded-lg border border-green-border bg-green-soft text-green [&_svg]:h-5"><Folder /></span>
-        <h2 id="http-folder-title" className="mt-[18px] mb-2 text-[18px]">{folderDraft.id ? 'Rename folder' : 'New folder'}</h2>
-        <p className="m-0 text-[11px] leading-[1.6] text-muted">{folderDraft.parentID ? `Creates a folder inside ${folders.find(folder => folder.id === folderDraft.parentID)?.name ?? 'this folder'}.` : 'Groups collections on this page. Requests stay inside their collection.'}</p>
-        <label className="mt-3 flex flex-col gap-1.5 text-[12px] text-muted">Name<input className="h-9 rounded-md border border-line-strong bg-subtle px-2.5 text-strong focus:border-blue" autoFocus data-testid="http-folder-name" value={folderDraft.name} placeholder="Availability" onChange={event => setFolderDraft(current => current ? { ...current, name: event.target.value } : current)} required /></label>
-        <footer className="mt-[22px] flex justify-end gap-2">
+      <button type="button" className={modalScrim} aria-label="Cancel folder" onClick={() => setFolderDraft(null)} />
+      <form className={cn(modalShell, 'w-[min(540px,calc(100vw-28px))]')} role="dialog" aria-modal="true" aria-labelledby="http-folder-title" data-testid="http-folder-dialog" onSubmit={event => { event.preventDefault(); void saveFolderDraft() }}>
+        <button type="button" className={cn(iconButtonGhost, 'absolute top-3 right-3')} aria-label="Close dialog" title="Close (Esc)" onClick={() => setFolderDraft(null)}><X /></button>        <span className={cn(modalIcon, modalIconSafe)}><Folder /></span>
+        <h2 id="http-folder-title" className={modalTitle}>{folderDraft.id ? 'Rename folder' : 'New folder'}</h2>
+        <p className={modalCopy}>{folderDraft.parentID ? `Creates a folder inside ${folders.find(folder => folder.id === folderDraft.parentID)?.name ?? 'this folder'}.` : 'Groups collections on this page. Requests stay inside their collection.'}</p>
+        <label className={modalLabel}>Name<input className={modalControl} autoFocus data-testid="http-folder-name" value={folderDraft.name} placeholder="Availability" onChange={event => setFolderDraft(current => current ? { ...current, name: event.target.value } : current)} required /></label>
+        <footer className={modalFoot}>
           <button type="button" className={btn} onClick={() => setFolderDraft(null)}>Cancel</button>
           <button type="submit" className={btnPrimary} data-testid="http-folder-save" disabled={!folderDraft.name.trim()}>{folderDraft.id ? 'Rename' : 'Create'}</button>
         </footer>
@@ -1440,9 +1474,9 @@ export function StackHTTPPanel({ collections, stack, library, environment, api, 
     </div>
     {error && <div className="bg-red-soft px-4 py-2 text-[11px] text-red-text" role="alert">{error}</div>}
     {!requests.length ? <p className="p-4 text-[11px] leading-[1.5] text-muted">No HTTP collections bound to this stack. Bind one from HTTP.</p> : <>
-      <div className="overflow-hidden rounded-lg border border-line">
-        {requests.map(item => <button key={item.id} type="button" className={cn('flex w-full cursor-pointer items-center gap-2.5 border-0 border-b border-line bg-transparent px-3 py-2.5 text-left text-inherit last:border-b-0', item.id === selected?.id && 'bg-selected')} data-testid={`stack-http-request-${item.id}`} onClick={() => setSelectedID(item.id)}>
-          <em className="min-w-[42px] rounded border border-blue-border bg-blue-soft px-[5px] py-[3px] text-center font-mono text-[11px] leading-normal text-blue-text not-italic">{item.method ?? 'GET'}</em>
+      <div className="overflow-hidden rounded-xl border border-line">
+        {requests.map(item => <button key={item.id} type="button" className={cn('flex w-full cursor-pointer items-center gap-2.5 border-0 border-b border-line-soft bg-transparent px-3 py-2.5 text-left text-inherit last:border-b-0', item.id === selected?.id && 'bg-green-soft')} data-testid={`stack-http-request-${item.id}`} onClick={() => setSelectedID(item.id)}>
+          <em className={cn('min-w-[46px] font-mono text-[10px] leading-normal font-bold not-italic', methodTone[item.method ?? 'GET'] ?? 'text-muted')}>{item.method ?? 'GET'}</em>
           <span className="grid min-w-0 gap-0.5"><strong className="truncate text-[12px]">{item.name}</strong><small className="text-[12px] text-muted">{item.collectionName}{item.last_result?.status ? ` · ${item.last_result.status}` : ''}</small></span>
         </button>)}
       </div>
