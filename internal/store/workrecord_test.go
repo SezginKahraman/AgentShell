@@ -67,6 +67,21 @@ func TestApplyRecordCreatesItemAndUpdate(t *testing.T) {
 	}
 }
 
+// Eski not içe aktarmasından kalan (source note) madde, kaydı yazılınca panoya giren manual madde olur.
+func TestApplyRecordPromotesNoteSourceToManual(t *testing.T) {
+	s := agentStore(t)
+	ctx := context.Background()
+	if err := s.UpsertWorkItem(ctx, &domain.WorkItem{Key: "HOT-3", Title: "Not", Source: "note"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.ApplyWorkItemRecord(ctx, "HOT-3", domain.WorkItemRecordPatch{StatusNote: sp("Canlıda")}, domain.UpdateSourceAgent, "", workNow); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.WorkItem(ctx, "HOT-3"); got.Source != domain.WorkItemSourceManual {
+		t.Fatalf("source = %q", got.Source)
+	}
+}
+
 func TestApplyRecordNoChangeNoRow(t *testing.T) {
 	s := agentStore(t)
 	ctx := context.Background()

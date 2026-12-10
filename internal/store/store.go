@@ -226,6 +226,10 @@ INSERT OR IGNORE INTO environment_library(id, names, keys, value_json) VALUES('w
 	if err = s.migrateWorkItemRefRelations(); err != nil {
 		return err
 	}
+	// Kaydı yazılmış ama kaynağı eski not içe aktarmasında kalmış maddeler panoya girmiyordu; kayıt yazılmış her madde manual'dır.
+	if _, err = s.db.Exec(`UPDATE work_items SET source='manual' WHERE source NOT IN ('manual','observed') AND key IN (SELECT key FROM work_item_updates)`); err != nil {
+		return err
+	}
 	if err = s.backfillHTTPCollectionProjects(); err != nil {
 		return err
 	}

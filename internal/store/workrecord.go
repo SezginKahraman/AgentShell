@@ -391,7 +391,8 @@ func (s *Store) ApplyWorkItemRecord(ctx context.Context, key string, patch domai
 			titleSource = domain.WorkItemTitleManual
 		}
 	}
-	if itemSource == domain.WorkItemSourceObserved {
+	// Kayıt yazılan madde AgentShell'in kendi kaydıdır: gözlenen ya da eski not içe aktarmasından kalan madde de panoya girer.
+	if itemSource != domain.WorkItemSourceManual {
 		itemSource = domain.WorkItemSourceManual
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE work_items SET phase=?,started_at=?,done_at=?,live_at=?,title=?,title_source=?,status_note=?,next_step=?,blocked=?,blocked_reason=?,blocked_by=?,open_points=?,details=?,source=?,updated_at=? WHERE key=?`,
