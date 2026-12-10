@@ -1,4 +1,4 @@
-import { Diamond, FileSearch, FileText, FlaskConical, GitMerge, Hammer, Link2, Pencil, Server, Users } from 'lucide-react'
+import { Bug, Clock, Database, Diamond, FileSearch, FileText, FlaskConical, Flag, GitMerge, Hammer, Link2, Lock, Pencil, Rocket, Server, Users } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { cn } from './ui'
 
@@ -94,4 +94,57 @@ export function PaletteLegend({ types = ['jira', 'git', 'chat', 'build', 'doc', 
   return <ul className="m-0 flex list-none flex-wrap items-center gap-1.5 p-0" aria-label="Düğüm renkleri" data-testid="palette-legend">
     {types.map(type => <li key={type} data-testid={`palette-${type}`} className={cn('inline-flex h-6 items-center gap-1.5 rounded-full px-2 text-[11px] font-semibold [&_svg]:size-3', NODE_STYLES[type].soft)}>{ICONS[type]}{NODE_STYLES[type].label}</li>)}
   </ul>
+}
+
+
+// ---- Link rengi, simgesi ve türü (ref.color / ref.icon / ref.type) ----
+// Renk ve simge KAPALI adlardır (hex yok); sunucu da aynı listeyi doğrular (domain.RefColors, RefIcons). Boşsa türe göre varsayılan, o da yoksa kind'ın rengi.
+
+export const REF_COLORS = ['blue', 'green', 'orange', 'purple', 'red', 'grey', 'teal', 'amber', 'pink', 'indigo'] as const
+export type RefColor = (typeof REF_COLORS)[number]
+export const REF_ICONS = ['db', 'rocket', 'test', 'bug', 'doc', 'link', 'flag', 'lock', 'clock'] as const
+export type RefIcon = (typeof REF_ICONS)[number]
+
+export const REF_COLOR_LABEL: Record<RefColor, string> = { blue: 'Mavi', green: 'Yeşil', orange: 'Turuncu', purple: 'Mor', red: 'Kırmızı', grey: 'Gri', teal: 'Turkuaz', amber: 'Sarı', pink: 'Pembe', indigo: 'İndigo' }
+export const REF_ICON_LABEL: Record<RefIcon, string> = { db: 'Veritabanı', rocket: 'Roket', test: 'Test', bug: 'Hata', doc: 'Doküman', link: 'Link', flag: 'Bayrak', lock: 'Kilit', clock: 'Saat' }
+
+export interface ColorStyle { box: string; soft: string }
+export const COLOR_STYLES: Record<RefColor, ColorStyle> = {
+  blue: { box: 'border-blue-border bg-blue-soft text-strong', soft: 'bg-blue-soft text-blue-text' },
+  green: { box: 'border-green-border bg-green-soft text-strong', soft: 'bg-green-soft text-green-strong' },
+  orange: { box: 'border-orange-border bg-orange-soft text-strong', soft: 'bg-orange-soft text-orange-text' },
+  purple: { box: 'border-purple-border bg-purple-soft text-strong', soft: 'bg-purple-soft text-purple-text' },
+  red: { box: 'border-red-border bg-red-soft text-strong', soft: 'bg-red-soft text-red-text' },
+  grey: { box: 'border-line bg-raised text-strong', soft: 'bg-chip text-secondary' },
+  teal: { box: 'border-teal-border bg-teal-soft text-strong', soft: 'bg-teal-soft text-teal-text' },
+  amber: { box: 'border-amber-border bg-amber-soft text-strong', soft: 'bg-amber-soft text-amber-text' },
+  pink: { box: 'border-pink-border bg-pink-soft text-strong', soft: 'bg-pink-soft text-pink-text' },
+  indigo: { box: 'border-indigo-border bg-indigo-soft text-strong', soft: 'bg-indigo-soft text-indigo-text' },
+}
+
+const REF_ICON_NODES: Record<RefIcon, ReactNode> = {
+  db: <Database />, rocket: <Rocket />, test: <FlaskConical />, bug: <Bug />, doc: <FileText />, link: <Link2 />, flag: <Flag />, lock: <Lock />, clock: <Clock />,
+}
+
+// TYPE_DEFAULTS tür adına (küçük harf, boşluklar tek) göre varsayılan renk ve simgedir; ajan renk ya da simge vermek zorunda kalmaz.
+const TYPE_DEFAULTS: Record<string, { color: RefColor; icon: RefIcon }> = {
+  'sql request': { color: 'amber', icon: 'db' },
+  deployment: { color: 'indigo', icon: 'rocket' },
+  test: { color: 'teal', icon: 'test' },
+  bug: { color: 'red', icon: 'bug' },
+}
+const typeKey = (type?: string) => (type ?? '').trim().toLowerCase().replace(/\s+/g, ' ')
+
+export interface RefLook { kind: string; type?: string; color?: string; icon?: string }
+const isColor = (value?: string): value is RefColor => !!value && (REF_COLORS as readonly string[]).includes(value)
+const isIcon = (value?: string): value is RefIcon => !!value && (REF_ICONS as readonly string[]).includes(value)
+
+// refAppearance bir linkin düğüm sınıfını, simge kutusu sınıfını ve simgesini söyler: açık renk/simge önce, sonra türün varsayılanı, sonra kind'ın paleti.
+export function refAppearance(ref: RefLook, blocked = false): { className: string; soft: string; icon: ReactNode } {
+  const base = typeOfRef(ref.kind)
+  const byType = TYPE_DEFAULTS[typeKey(ref.type)]
+  const color = isColor(ref.color) ? ref.color : byType?.color
+  const iconName = isIcon(ref.icon) ? ref.icon : byType?.icon
+  const className = color ? (blocked ? `${COLOR_STYLES[color].box.split(' ').filter(token => !token.startsWith('border-')).join(' ')} border-2 border-red` : `${COLOR_STYLES[color].box}`) : boxClass(base, blocked)
+  return { className, soft: color ? COLOR_STYLES[color].soft : NODE_STYLES[base].soft, icon: iconName ? REF_ICON_NODES[iconName] : ICONS[base] }
 }

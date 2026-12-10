@@ -7,7 +7,7 @@ import { Markdown, safeHref } from './markdown'
 import { ModalClose } from './modalClose'
 import { CollapsibleList, InfoTip, PageActions, StatCard } from './pageKit'
 import { defaultSprint, formatDay } from './sprints'
-import { eventIcon, NODE_STYLES, typeIcon, typeOfEvent, typeOfRef } from './palette'
+import { eventIcon, NODE_STYLES, REF_COLOR_LABEL, REF_COLORS, REF_ICON_LABEL, REF_ICONS, refAppearance, typeIcon, typeOfEvent, typeOfRef } from './palette'
 import { buildItemNetwork, daysText, refTreeOrder, journeyLanes, JourneyPanel, journeySummary, NetworkSection, REF_RELATION_LABEL, refRelation, reminderDraft } from './workNetwork'
 import type { AgentEvent, AgentSession, AgentState, BoardConversation, BoardGroup, BoardItem, PhaseDuration, TimelineEntry, WorkAgent, WorkBoard, WorkFieldChange, WorkGroupID, WorkItemConversation, WorkItemDetail, SprintOverride, WorkItemPatch, WorkPhase, WorkRef, WorkRefInput, WorkRefRelation, WorkRefKind, WorkStep, WorkStepStatus, WorkUpdateSource } from './types'
 import { button, buttonPrimary, buttonDangerSubtle, buttonSmall, card, cn, field as fieldControl, fieldSmall, modalControl, modalCopy, modalFoot, modalIcon, modalIconSafe, modalLabel, modalScrim, modalShell as baseModalShell, modalTitle, segmentItem, segmentItemActive, segmented } from './ui'
@@ -282,12 +282,54 @@ export const BOARD_FILTERS: BoardFilter[] = ['blocked', 'working', 'quiet', 'wai
 export const readBoardFilter = (): BoardFilter | null => {
   try { const value = new URLSearchParams(window.location.search).get('f'); return BOARD_FILTERS.find(id => id === value) ?? null } catch { return null }
 }
-function writeBoardFilter(filter: BoardFilter | null) {
+// Tahta sorgusu: süzgeç (f), sprint, faz sekmesi (tab), görünüm (view) ve arama (q) adres çubuğunda durur ve sessionStorage'a yedeklenir. Bir maddeyi açıp
+// geri dönünce (Work items bağlantısı ya da tarayıcı geri) süzgeç korunur: sorgu olmadan açılan tahta yedeği adrese geri yazar (replaceState).
+// Varsayılan değerler yazılmaz (sprint=current, tab=all, view=cards); q gibi tahtanın bilmediği ama yedeklenen parametreler olduğu gibi taşınır.
+export const BOARD_QUERY_KEY = 'agentshell.work.board-query'
+const BOARD_QUERY_PARAMS = ['f', 'sprint', 'tab', 'view', 'q']
+const SPRINT_PARAM = /^(current|all|\d{4}-\d{2})$/
+
+// savedBoardQuery yedeklenen sorgunun "?f=blocked" biçimidir; yoksa boş metin.
+export function savedBoardQuery(): string {
+  try {
+    const params = new URLSearchParams(window.sessionStorage.getItem(BOARD_QUERY_KEY) ?? '')
+    const kept = new URLSearchParams()
+    BOARD_QUERY_PARAMS.forEach(name => {
+      const value = params.get(name)
+      const valid = name === 'f' ? BOARD_FILTERS.some(id => id === value) : name === 'view' ? value === 'list' || value === 'cards' : name === 'sprint' ? !!value && SPRINT_PARAM.test(value) : !!value
+      if (value && valid) kept.set(name, value)
+    })
+    const text = kept.toString()
+    return text ? `?${text}` : ''
+  } catch { return '' }
+}
+// restoreBoardQuery sorgusuz açılan tahtada yedeği adrese yazar (geçmiş kaydı eklemeden).
+export function restoreBoardQuery() {
+  try {
+    const saved = savedBoardQuery()
+    if (!saved || window.location.search) return
+    window.history.replaceState(window.history.state, '', `${window.location.pathname}${saved}${window.location.hash}`)
+  } catch { /* adres çubuğu yazılamıyorsa yedek kullanılmaz */ }
+}
+export function readBoardQuery(): { filter: BoardFilter | null; tab?: string; view?: WorkView; sprint?: string } {
+  try {
+    const params = new URLSearchParams(window.location.search)
+    const view = params.get('view')
+    const sprint = params.get('sprint')
+    return { filter: readBoardFilter(), tab: params.get('tab') || undefined, view: view === 'list' || view === 'cards' ? view : undefined, sprint: sprint && SPRINT_PARAM.test(sprint) ? sprint : undefined }
+  } catch { return { filter: null } }
+}
+// writeBoardQuery tahtanın durumunu adrese (replaceState: geçmişe kayıt eklemez, mevcut kayıt sorguyu taşır) ve sessionStorage'a yazar.
+function writeBoardQuery(state: { filter: BoardFilter | null; sprint?: string; tab: string; view: WorkView }) {
   try {
     const url = new URL(window.location.href)
-    if (filter) url.searchParams.set('f', filter); else url.searchParams.delete('f')
+    const values: Record<string, string | undefined> = { f: state.filter ?? undefined, sprint: state.sprint && state.sprint !== 'current' ? state.sprint : undefined, tab: state.tab !== 'all' ? state.tab : undefined, view: state.view === 'list' ? 'list' : undefined }
+    BOARD_QUERY_PARAMS.forEach(name => { if (name === 'q') return; const value = values[name]; if (value) url.searchParams.set(name, value); else url.searchParams.delete(name) })
     window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`)
-  } catch { /* adres çubuğu yazılamıyorsa süzgeç yalnız bellekte kalır */ }
+    const stored = new URLSearchParams()
+    BOARD_QUERY_PARAMS.forEach(name => { const value = url.searchParams.get(name); if (value) stored.set(name, value) })
+    if (stored.toString()) window.sessionStorage.setItem(BOARD_QUERY_KEY, stored.toString()); else window.sessionStorage.removeItem(BOARD_QUERY_KEY)
+  } catch { /* adres çubuğu ya da depolama yazılamıyorsa süzgeç yalnız bellekte kalır */ }
 }
 
 // itemMatches bir kartın süzgece uyup uymadığıdır: bloklu, çalışan chat'i olan, sessiz (stale) chat'i olan ya da bekleme nedeni olan.
@@ -356,11 +398,18 @@ export function WorkBoardPage({ board, onOpen, onLink, onCreate, onNewChat, onOp
   const readJira = onReadJira ? (item: BoardItem) => { void onReadJira(item).then(setNotice).catch((reason: unknown) => setNotice(reason instanceof Error ? reason.message : "Jira'yı oku isteği gönderilemedi")); window.setTimeout(() => setNotice(''), 4500) } : undefined
   const actions: RowActions = { onMapStatus, onReadJira: readJira }
   const [doneOpen, setDoneOpen] = useState(false)
-  const [view, setViewState] = useState<WorkView>(readWorkView)
+  // Sorgusuz açılan tahta yedeği (maddeden dönüş) adrese geri yazar; başlangıç durumu adresten okunur.
+  const [initial] = useState(() => { restoreBoardQuery(); return readBoardQuery() })
+  const [view, setViewState] = useState<WorkView>(() => initial.view ?? readWorkView())
   const setView = (next: WorkView) => { setViewState(next); writeWorkView(next) }
-  const [tab, setTab] = useState('all')
-  const [filter, setFilterState] = useState<BoardFilter | null>(readBoardFilter)
-  const setFilter = (next: BoardFilter | null) => { setFilterState(next); writeBoardFilter(next) }
+  const [tab, setTab] = useState(initial.tab ?? 'all')
+  const [filter, setFilterState] = useState<BoardFilter | null>(initial.filter)
+  const setFilter = (next: BoardFilter | null) => setFilterState(next)
+  // "madde" çipi ve "Filtreyi kaldır": süzgeç ve faz sekmesi sıfırlanır; adres ve yedek de aynı yazımla temizlenir.
+  const clearFilter = () => { setFilterState(null); setTab('all') }
+  const querySprint = onSprint ? sprint : undefined
+  useEffect(() => { if (onSprint && initial.sprint && initial.sprint !== sprint) onSprint(initial.sprint) }, []) // yalnız açılışta: adresteki sprint saklı seçimin önüne geçer
+  useEffect(() => { writeBoardQuery({ filter, sprint: querySprint, tab, view }) }, [filter, querySprint, tab, view])
   if (!board) return <section className={cn(card, 'p-6 text-center text-[13px] text-muted')} data-testid="work-board">Yükleniyor…</section>
   const stats = boardStats(board)
   const scopeEmpty = !board.groups.some(group => group.items.length) && !board.unlinked.length
@@ -399,14 +448,14 @@ export function WorkBoardPage({ board, onOpen, onLink, onCreate, onNewChat, onOp
     </PageActions>
     {onSprint && <SprintSelector board={board} sprint={sprint} onSprint={onSprint} />}
     {(!scopeEmpty || sprintFiltered) && view === 'list' && <section aria-label="Özet" className="flex flex-wrap gap-3">
-      <StatCard testId="work-stat-total" icon={<ClipboardList />} value={stats.total} label="Toplam madde" pressed={!filter} onClick={() => setFilter(null)} />
+      <StatCard testId="work-stat-total" icon={<ClipboardList />} value={stats.total} label="Toplam madde" pressed={!filter} onClick={clearFilter} />
       <StatCard testId="work-stat-blocked" icon={<OctagonAlert />} value={stats.blocked} label="Bloklu" tone={stats.blocked ? 'red' : 'neutral'} pressed={filter === 'blocked'} disabled={!stats.blocked && filter !== 'blocked'} onClick={() => setFilter(filter === 'blocked' ? null : 'blocked')} />
       <StatCard testId="work-stat-working" icon={<MessageSquare />} value={stats.working} label="Çalışan chat" tone="green" pressed={filter === 'working'} disabled={!stats.working && filter !== 'working'} onClick={() => setFilter(filter === 'working' ? null : 'working')} />
       <StatCard testId="work-stat-quiet" icon={<Clock />} value={stats.quiet} label="Sessiz chat" tone="neutral" pressed={filter === 'quiet'} disabled={!stats.quiet && filter !== 'quiet'} onClick={() => setFilter(filter === 'quiet' ? null : 'quiet')} />
       <StatCard testId="work-stat-waiting" icon={<Hourglass />} value={stats.waiting} label="Senden bekleyen" tone="amber" pressed={filter === 'waiting'} disabled={!stats.waiting && filter !== 'waiting'} onClick={() => setFilter(filter === 'waiting' ? null : 'waiting')} />
     </section>}
     {(!scopeEmpty || sprintFiltered) && view === 'cards' && <div className="flex flex-wrap items-center gap-2 text-[13px] leading-5 text-secondary" role="group" aria-label="Özet ve süzgeç" data-testid="work-summary">
-      <button type="button" className={filterChip(!filter)} aria-pressed={!filter} data-testid="work-filter-total" onClick={() => setFilter(null)}><strong className="text-strong">{stats.total}</strong> madde</button>
+      <button type="button" className={filterChip(!filter)} aria-pressed={!filter} data-testid="work-filter-total" onClick={clearFilter}><strong className="text-strong">{stats.total}</strong> madde</button>
       {([
         ['blocked', stats.blocked, 'bloklu', stats.blocked ? 'text-red-text' : 'text-strong'],
         ['working', stats.working, 'chat çalışıyor', 'text-green-strong'],
@@ -414,7 +463,7 @@ export function WorkBoardPage({ board, onOpen, onLink, onCreate, onNewChat, onOp
         ['waiting', stats.waiting, 'senden bekleyen', 'text-amber-text'],
       ] as const).map(([id, count, text, tone]) => <button key={id} type="button" className={filterChip(filter === id)} aria-pressed={filter === id} disabled={!count && filter !== id} data-testid={`work-filter-${id}`} onClick={() => setFilter(filter === id ? null : id)}><strong className={tone}>{count}</strong> {text}</button>)}
     </div>}
-    {filterEmpty && <div className={cn(card, 'flex min-h-32 flex-col items-center justify-center gap-3 p-6 text-center')} data-testid="work-filter-empty"><strong className="text-[13px] text-ink">Bu filtreye uyan madde yok</strong><button type="button" className={button} data-testid="work-filter-clear" onClick={() => setFilter(null)}>Filtreyi kaldır</button></div>}
+    {filterEmpty && <div className={cn(card, 'flex min-h-32 flex-col items-center justify-center gap-3 p-6 text-center')} data-testid="work-filter-empty"><strong className="text-[13px] text-ink">Bu filtreye uyan madde yok</strong><button type="button" className={button} data-testid="work-filter-clear" onClick={clearFilter}>Filtreyi kaldır</button></div>}
     {!empty && view === 'list' && <nav aria-label="Filtre" className="flex flex-wrap items-center justify-between gap-3">
       <div className="flex flex-wrap gap-2">{tabs.map(item => <button key={item.id} type="button" data-testid={`work-tab-${item.id}`} aria-pressed={activeTab === item.id} className={cn('inline-flex h-10 cursor-pointer items-center gap-2 rounded-full border px-3.5 text-[13px] font-semibold', activeTab === item.id ? 'border-strong bg-strong text-surface' : 'border-line bg-surface text-secondary hover:border-line-strong')} onClick={() => setTab(item.id)}>{item.label}<span className={cn('rounded-full px-[7px] text-[12px] font-bold', activeTab === item.id ? 'bg-surface/20 text-surface' : 'bg-chip text-secondary')}>{item.count}</span></button>)}</div>
       <div className="flex items-center gap-4 text-[12px] leading-[18px] text-muted" aria-hidden="true">{([['bg-accent', 'Tamamlandı'], ['bg-amber', 'Şu an'], ['bg-line', 'Sırada']] as const).map(([tone, text]) => <span key={text} className="flex items-center gap-1.5"><i className={cn('h-1.5 w-4 rounded-[3px]', tone)} />{text}</span>)}</div>
@@ -767,7 +816,70 @@ function RefLabel({ reference }: { reference: WorkRef }) {
   return <a href={href} target="_blank" rel="noopener noreferrer" className="font-bold text-blue-text hover:underline [overflow-wrap:anywhere]" data-testid="ref-link">{text}</a>
 }
 
-// RecordRefs Linkler listesidir: tür simgesi, ad (bağlantı), tür ve "ne işe yarıyor"; link eklenebilir ve kaldırılabilir.
+const refTitle = (reference: WorkRef) => reference.label || reference.title || reference.url
+// refStyleLook Linkler satırının simge kutusudur: tür/renk/simge verildiyse onlar, yoksa kind'ın paleti (refLook).
+const refStyleLook = (reference: WorkRef): { icon: ReactNode; tone: string } => {
+  if (!reference.type && !reference.color && !reference.icon) return refLook(reference.kind)
+  const look = refAppearance(reference)
+  return { icon: look.icon, tone: look.soft }
+}
+// styleValue satır düzenlemesinde bir stil alanının gidecek değeridir: değişmediyse undefined (dokunulmaz), boşaltıldıysa "none" (sunucuda temizler).
+const styleValue = (draft: string, stored: string | undefined): string | undefined => {
+  const next = draft.trim()
+  if (next === (stored ?? '')) return undefined
+  return next === '' ? 'none' : next
+}
+
+// RefStyleFields tür (serbest metin), renk ve simge (kapalı listeler) alanlarıdır; ekleme formu ve satır düzenleme aynısını kullanır.
+function RefStyleFields({ prefix, type, color, icon, onType, onColor, onIcon }: { prefix: string; type: string; color: string; icon: string; onType: (value: string) => void; onColor: (value: string) => void; onIcon: (value: string) => void }) {
+  return <div className="grid grid-cols-[1fr_120px_120px] gap-2 max-[620px]:grid-cols-1">
+    <input className={textInput} value={type} maxLength={40} placeholder="Tür (SQL Request, Deployment…)" aria-label="Tür" data-testid={`${prefix}-type-input`} onChange={event => onType(event.target.value)} />
+    <select className={textInput} value={color} aria-label="Renk" data-testid={`${prefix}-color-select`} onChange={event => onColor(event.target.value)}><option value="">Renk: varsayılan</option>{REF_COLORS.map(name => <option key={name} value={name}>{REF_COLOR_LABEL[name]}</option>)}</select>
+    <select className={textInput} value={icon} aria-label="Simge" data-testid={`${prefix}-icon-select`} onChange={event => onIcon(event.target.value)}><option value="">Simge: varsayılan</option>{REF_ICONS.map(name => <option key={name} value={name}>{REF_ICON_LABEL[name]}</option>)}</select>
+  </div>
+}
+
+// RefRow Linkler listesinin bir satırıdır: simge, ad, tür/ilişki/önkoşul çipleri, "Düzenle" (tür, renk, simge, önkoşul) ve "Kaldır".
+function RefRow({ reference, depth, refs, save }: { reference: WorkRef; depth: number; refs: WorkRef[]; save: SaveFn }) {
+  const section = useSection(save)
+  const others = refs.filter(candidate => (candidate.ref_id ?? candidate.url) !== (reference.ref_id ?? reference.url))
+  const names = new Map(refs.map(candidate => [candidate.ref_id ?? candidate.url, refTitle(candidate)]))
+  const dependencies = reference.depends_on ?? []
+  const [type, setType] = useState(reference.type ?? '')
+  const [color, setColor] = useState(reference.color ?? '')
+  const [icon, setIcon] = useState(reference.icon ?? '')
+  const [after, setAfter] = useState(dependencies[0] ?? '')
+  const open = () => { setType(reference.type ?? ''); setColor(reference.color ?? ''); setIcon(reference.icon ?? ''); setAfter(dependencies[0] ?? ''); section.setError(''); section.setEditing(true) }
+  const submit = () => {
+    const changes = { type: styleValue(type, reference.type), color: styleValue(color, reference.color), icon: styleValue(icon, reference.icon) }
+    const dependsChanged = after !== (dependencies[0] ?? '')
+    if (!changes.type && !changes.color && !changes.icon && !dependsChanged) { section.setEditing(false); return }
+    // add_refs aynı adresi (adressizde etiketi) günceller; ad, tür ve not olduğu gibi geri gönderilir, yalnız değişen stil alanları ve önkoşul eklenir.
+    const input: WorkRefInput = { url: reference.url, label: reference.label ?? '', kind: reference.kind, note: reference.note ?? '', ...(changes.type ? { type: changes.type } : {}), ...(changes.color ? { color: changes.color } : {}), ...(changes.icon ? { icon: changes.icon } : {}), ...(dependsChanged ? { depends_on: after ? [after] : [] } : {}) }
+    void section.run({ add_refs: [input] })
+  }
+  const look = refStyleLook(reference)
+  return <div className="flex flex-col border-t border-line-soft first:border-t-0" style={depth ? { paddingLeft: depth * 24 } : undefined} data-depth={depth} data-testid="record-ref-row">
+    <div className="flex items-start gap-3 py-2.5">
+      <span className={cn('flex size-8 shrink-0 items-center justify-center rounded-lg [&_svg]:size-4', look.tone)} aria-hidden="true">{look.icon}</span>
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="min-w-0 text-[14px] leading-5"><RefLabel reference={reference} /></span>
+        <span className="flex flex-wrap items-center gap-1.5 text-[12px] leading-[18px] text-muted"><span className="rounded bg-chip px-1.5 font-semibold text-secondary" data-testid="ref-kind">{kindLabel(reference.kind)}</span>{reference.type && <span className={cn('rounded px-1.5 font-semibold', look.tone)} data-testid="ref-type">{reference.type}</span>}{refRelation(reference) !== 'related' && <span className={cn('rounded px-1.5 font-semibold', refRelation(reference) === 'blocked_by' ? 'bg-red-soft text-red-text' : 'bg-inset text-secondary')} data-testid="ref-relation">{REF_RELATION_LABEL[refRelation(reference)]}</span>}{reference.status && <span>{reference.status}</span>}{reference.note && <span>{reference.note}</span>}{dependencies.length > 0 && <span className="font-semibold text-purple-text" data-testid="ref-depends">Şundan sonra: {dependencies.map(id => names.get(id) ?? id).join(', ')}</span>}</span>
+      </div>
+      <button type="button" className={cn(editLink, 'h-7 shrink-0 px-1.5 text-[12px] text-muted')} aria-label={`${refTitle(reference)} linkini düzenle`} data-testid="ref-edit" disabled={section.busy || section.editing} onClick={open}>Düzenle</button>
+      <button type="button" className={cn(editLink, 'h-7 shrink-0 px-1.5 text-[12px] text-muted')} aria-label={`${refTitle(reference)} linkini kaldır`} data-testid="ref-remove" disabled={section.busy} onClick={() => void section.run({ remove_refs: [reference.ref_id || reference.url] })}>Kaldır</button>
+    </div>
+    {section.editing && <form className="mb-2 grid gap-2 rounded-lg bg-inset p-3" data-testid="ref-edit-form" onSubmit={event => { event.preventDefault(); submit() }}>
+      <RefStyleFields prefix="ref-edit" type={type} color={color} icon={icon} onType={setType} onColor={setColor} onIcon={setIcon} />
+      {others.length > 0 && <select className={textInput} value={after} aria-label="Şundan sonra" data-testid="ref-edit-depends-select" onChange={event => setAfter(event.target.value)}><option value="">Şundan sonra: önkoşul yok</option>{others.map(candidate => <option key={candidate.ref_id ?? candidate.url} value={candidate.ref_id ?? candidate.url}>{`Şundan sonra: ${refTitle(candidate)}`}</option>)}</select>}
+      {dependencies.length > 1 && <span className="text-[12px] text-muted">Birden çok önkoşulu var; buradan yalnız ilki değiştirilir, çoğu için ajan kullanılır.</span>}
+      {section.error && <div className="text-[13px] text-red-text" role="alert" data-testid="ref-edit-error">{section.error}</div>}
+      <SectionEditorButtons busy={section.busy} onCancel={() => section.setEditing(false)} testid="ref-edit" />
+    </form>}
+  </div>
+}
+
+// RecordRefs Linkler listesidir: tür simgesi, ad (bağlantı), tür ve "ne işe yarıyor"; link eklenebilir, düzenlenebilir ve kaldırılabilir.
 export function RecordRefs({ refs, save }: { refs: WorkRef[]; save: SaveFn }) {
   const ordered = useMemo(() => refTreeOrder(refs), [refs])
   const [parent, setParent] = useState('')
@@ -779,9 +891,13 @@ export function RecordRefs({ refs, save }: { refs: WorkRef[]; save: SaveFn }) {
   const [relation, setRelation] = useState<WorkRefRelation>('related')
   const [owner, setOwner] = useState('')
   const [since, setSince] = useState('')
-  const reset = () => { setUrl(''); setLabel(''); setKind('other'); setNote(''); setRelation('related'); setOwner(''); setSince(''); setParent(''); section.setError('') }
+  const [type, setType] = useState('')
+  const [color, setColor] = useState('')
+  const [icon, setIcon] = useState('')
+  const [after, setAfter] = useState('')
+  const reset = () => { setUrl(''); setLabel(''); setKind('other'); setNote(''); setRelation('related'); setOwner(''); setSince(''); setParent(''); setType(''); setColor(''); setIcon(''); setAfter(''); section.setError('') }
   const add = () => {
-    const input: WorkRefInput = { url: url.trim(), label: label.trim(), kind, note: note.trim(), relation, ...(owner.trim() ? { owner: owner.trim() } : {}), ...(since.trim() ? { since: since.trim() } : {}), ...(parent ? { parent } : {}) }
+    const input: WorkRefInput = { url: url.trim(), label: label.trim(), kind, note: note.trim(), relation, ...(owner.trim() ? { owner: owner.trim() } : {}), ...(since.trim() ? { since: since.trim() } : {}), ...(parent ? { parent } : {}), ...(type.trim() ? { type: type.trim() } : {}), ...(color ? { color } : {}), ...(icon ? { icon } : {}), ...(after ? { depends_on: [after] } : {}) }
     // Adres yalnız "Dış" türünde (kişi, ekip, dış iş) boş olabilir; o zaman ad zorunludur.
     if (!input.url && !(kind === 'external' && input.label)) { section.setError(kind === 'external' ? 'Ad boş olamaz' : 'Adres boş olamaz'); return }
     if (since.trim() && !/^\d{4}-\d{2}-\d{2}(T.*)?$/.test(since.trim())) { section.setError('Tarih 2026-12-02 biçiminde olmalı'); return }
@@ -790,21 +906,16 @@ export function RecordRefs({ refs, save }: { refs: WorkRef[]; save: SaveFn }) {
   return <div className={cn(asideCard, 'px-5')} data-testid="record-refs">
     <div className="mb-1 flex items-center justify-between gap-2"><h3 className={asideTitle}>Linkler</h3>{!section.editing && <button type="button" className={editLink} data-testid="record-refs-add" onClick={() => section.setEditing(true)}>+ Link ekle</button>}</div>
     {refs.length > 0
-      ? <CollapsibleList items={ordered} limit={5} testId="record-refs" render={({ ref: reference, depth }) => <div key={reference.ref_id ?? reference.url} className="flex items-start gap-3 border-t border-line-soft py-2.5 first:border-t-0" style={depth ? { paddingLeft: depth * 24 } : undefined} data-depth={depth} data-testid="record-ref-row">
-          <span className={cn('flex size-8 shrink-0 items-center justify-center rounded-lg [&_svg]:size-4', refLook(reference.kind).tone)} aria-hidden="true">{refLook(reference.kind).icon}</span>
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="min-w-0 text-[14px] leading-5"><RefLabel reference={reference} /></span>
-            <span className="flex flex-wrap items-center gap-1.5 text-[12px] leading-[18px] text-muted"><span className="rounded bg-chip px-1.5 font-semibold text-secondary" data-testid="ref-kind">{kindLabel(reference.kind)}</span>{refRelation(reference) !== 'related' && <span className={cn('rounded px-1.5 font-semibold', refRelation(reference) === 'blocked_by' ? 'bg-red-soft text-red-text' : 'bg-inset text-secondary')} data-testid="ref-relation">{REF_RELATION_LABEL[refRelation(reference)]}</span>}{reference.status && <span>{reference.status}</span>}{reference.note && <span>{reference.note}</span>}</span>
-          </div>
-          <button type="button" className={cn(editLink, 'h-7 shrink-0 px-1.5 text-[12px] text-muted')} aria-label={`${reference.label || reference.url} linkini kaldır`} data-testid="ref-remove" disabled={section.busy} onClick={() => void section.run({ remove_refs: [reference.ref_id || reference.url] })}>Kaldır</button>
-        </div>} />
+      ? <CollapsibleList items={ordered} limit={5} testId="record-refs" render={({ ref: reference, depth }) => <RefRow key={reference.ref_id ?? reference.url} reference={reference} depth={depth} refs={refs} save={save} />} />
       : !section.editing && <div className="flex items-center gap-1 text-[13px] leading-[19px] text-faint" data-testid="record-refs-empty">Henüz link yok<InfoTip text={EMPTY_HINT} label="Linkler nasıl dolar" /></div>}
     {section.editing && <form className="mt-2 grid gap-2" onSubmit={event => { event.preventDefault(); add() }}>
       <input className={textInput} value={url} placeholder={kind === 'external' ? 'Adres (isteğe bağlı)' : 'https://… ya da yerel yol'} data-testid="ref-url-input" onChange={event => setUrl(event.target.value)} autoFocus />
       <div className="grid grid-cols-[1fr_130px] gap-2 max-[620px]:grid-cols-1"><input className={textInput} value={label} placeholder="Ad" data-testid="ref-label-input" onChange={event => setLabel(event.target.value)} /><select className={textInput} value={kind} data-testid="ref-kind-select" onChange={event => setKind(event.target.value as WorkRefKind)}>{REF_KINDS.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></div>
       <input className={textInput} value={note} placeholder="Ne işe yarıyor" data-testid="ref-note-input" onChange={event => setNote(event.target.value)} />
+      <RefStyleFields prefix="ref" type={type} color={color} icon={icon} onType={setType} onColor={setColor} onIcon={setIcon} />
       <select className={textInput} value={relation} aria-label="İlişki" data-testid="ref-relation-select" onChange={event => setRelation(event.target.value as WorkRefRelation)}>{REF_RELATIONS.map(([id, text]) => <option key={id} value={id}>{text}</option>)}</select>
-      {refs.length > 0 && <select className={textInput} value={parent} aria-label="Bağlı olduğu" data-testid="ref-parent-select" onChange={event => setParent(event.target.value)}><option value="">Bağlı olduğu: doğrudan madde</option>{refs.map(candidate => <option key={candidate.ref_id ?? candidate.url} value={candidate.ref_id ?? candidate.url}>{`Altında: ${candidate.label || candidate.title || candidate.url}`}</option>)}</select>}
+      {refs.length > 0 && <select className={textInput} value={parent} aria-label="Bağlı olduğu" data-testid="ref-parent-select" onChange={event => setParent(event.target.value)}><option value="">Bağlı olduğu: doğrudan madde</option>{refs.map(candidate => <option key={candidate.ref_id ?? candidate.url} value={candidate.ref_id ?? candidate.url}>{`Altında: ${refTitle(candidate)}`}</option>)}</select>}
+      {refs.length > 0 && <select className={textInput} value={after} aria-label="Şundan sonra" data-testid="ref-depends-select" onChange={event => setAfter(event.target.value)}><option value="">Şundan sonra: önkoşul yok</option>{refs.map(candidate => <option key={candidate.ref_id ?? candidate.url} value={candidate.ref_id ?? candidate.url}>{`Şundan sonra: ${refTitle(candidate)}`}</option>)}</select>}
       {relation === 'blocked_by' && <div className="grid grid-cols-2 gap-2 max-[620px]:grid-cols-1"><input className={textInput} value={owner} placeholder="Sahibi (ekip ya da rol)" data-testid="ref-owner-input" onChange={event => setOwner(event.target.value)} /><input className={textInput} value={since} placeholder="Ne zamandan beri (2026-12-02)" data-testid="ref-since-input" onChange={event => setSince(event.target.value)} /></div>}
       {section.error && <div className="text-[13px] text-red-text" role="alert" data-testid="ref-error">{section.error}</div>}
       <SectionEditorButtons busy={section.busy} onCancel={() => { section.setEditing(false); reset() }} testid="ref" />
@@ -944,7 +1055,7 @@ export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged
   const agents = useMemo(() => (detail?.conversations ?? []).map(conversation => conversation.agent), [detail])
   if (!detail) return <section className={cn(card, 'p-6 text-center text-[13px] text-muted')} data-testid="work-item-page"><span data-testid={error === 'Madde bulunamadı' ? 'work-item-missing' : undefined}>{error ? (error === 'Madde bulunamadı' ? `Madde bulunamadı: ${itemKey}` : error) : 'Yükleniyor…'}</span><div className="mt-3"><button type="button" className={button} onClick={onBack}><ArrowLeft /> Work items</button></div></section>
   const item = detail.item
-  const network = buildItemNetwork({ item, refs: detail.refs, conversations: detail.conversations, children: detail.children, siblings, journey: detail.journey, titleOf, now, onOpenItem, onCopy: copyPath, onOpenChat: onOpenChat ? id => { const found = detail.conversations.find(conversation => conversation.agent.id === id); if (found) onOpenChat(found.agent) } : undefined })
+  const network = buildItemNetwork({ item, refs: detail.refs, conversations: detail.conversations, children: detail.children, siblings, journey: detail.journey, steps: detail.steps, titleOf, now, onOpenItem, onCopy: copyPath, onOpenChat: onOpenChat ? id => { const found = detail.conversations.find(conversation => conversation.agent.id === id); if (found) onOpenChat(found.agent) } : undefined })
   const lanes = journeyLanes({ item, refs: detail.refs, blockedBy: detail.record.blocked_by, journey: detail.journey, blockedPeriods: detail.blocked_periods, steps: detail.steps, now })
   const meta = [item.parent_key && `üst madde ${item.parent_key}`, detail.children.length > 0 && `alt maddeler ${detail.children.join(', ')}`].filter(Boolean)
   return <div className="flex flex-col gap-5" data-testid="work-item-page">

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -211,6 +212,7 @@ func (s *Store) ApplyWorkItemRecord(ctx context.Context, key string, patch domai
 	}
 	var blockers []domain.WorkItemRef
 	pendingParents := map[string]string{}
+	pendingDeps := map[string][]string{}
 	for _, add := range patch.AddRefs {
 		// Adresi boş (external olmayan) girdi eskiden olduğu gibi sessizce atlanır; geçersiz girdiyi HTTP/MCP katmanı reddeder.
 		if strings.TrimSpace(add.URL) == "" && add.Kind != domain.RefKindExternal {
@@ -224,6 +226,9 @@ func (s *Store) ApplyWorkItemRecord(ctx context.Context, key string, patch domai
 		}
 		if raw := strings.TrimSpace(add.ParentRaw); raw != "" {
 			pendingParents[norm.RefID] = raw
+		}
+		if add.SetDependsOn {
+			pendingDeps[norm.RefID] = add.DependsOnRaw
 		}
 		storedURL := norm.URL
 		if storedURL == "" {
@@ -242,13 +247,24 @@ func (s *Store) ApplyWorkItemRecord(ctx context.Context, key string, patch domai
 			}
 			merged.Owner, merged.Since = keep(norm.Owner, existing.Owner), keep(norm.Since, existing.Since)
 			merged.Status, merged.Title = keep(norm.Status, existing.Status), keep(norm.Title, existing.Title)
-			merged.AddedAt, merged.SessionID, merged.Parent = existing.AddedAt, existing.SessionID, existing.Parent
-			if existing.Label == merged.Label && existing.Kind == merged.Kind && existing.Note == merged.Note && existing.Relation == merged.Relation &&
+			// Tür, renk ve simge: boş değer mevcut değeri korur, "none" kaldırır.
+			style := func(incoming, current string) string {
+				switch incoming {
+				case "":
+					return current
+				case domain.RefStyleClear:
+					return ""
+				}
+				return incoming
+			}
+			merged.Type, merged.Color, merged.Icon = style(norm.Type, existing.Type), style(norm.Color, existing.Color), style(norm.Icon, existing.Icon)
+			merged.AddedAt, merged.SessionID, merged.Parent, merged.DependsOn = existing.AddedAt, existing.SessionID, existing.Parent, existing.DependsOn
+			if existing.Type == merged.Type && existing.Color == merged.Color && existing.Icon == merged.Icon && existing.Label == merged.Label && existing.Kind == merged.Kind && existing.Note == merged.Note && existing.Relation == merged.Relation &&
 				existing.Owner == merged.Owner && existing.Since == merged.Since && existing.Status == merged.Status && existing.Title == merged.Title {
 				continue
 			}
-			if _, err = tx.ExecContext(ctx, `UPDATE work_item_refs SET label=?,kind=?,note=?,relation=?,owner=?,since=?,status=?,title=? WHERE key=? AND ref_id=?`,
-				merged.Label, merged.Kind, merged.Note, merged.Relation, merged.Owner, merged.Since, merged.Status, merged.Title, key, norm.RefID); err != nil {
+			if _, err = tx.ExecContext(ctx, `UPDATE work_item_refs SET label=?,kind=?,note=?,relation=?,owner=?,since=?,status=?,title=?,type=?,color=?,icon=? WHERE key=? AND ref_id=?`,
+				merged.Label, merged.Kind, merged.Note, merged.Relation, merged.Owner, merged.Since, merged.Status, merged.Title, merged.Type, merged.Color, merged.Icon, key, norm.RefID); err != nil {
 				return domain.WorkItemUpdate{}, false, err
 			}
 			byID[norm.RefID] = merged
@@ -256,10 +272,11 @@ func (s *Store) ApplyWorkItemRecord(ctx context.Context, key string, patch domai
 				blockers = append(blockers, merged)
 			}
 		} else {
-			if _, err = tx.ExecContext(ctx, `INSERT INTO work_item_refs(key,url,label,kind,note,added_at,session_id,ref_id,relation,owner,since,status,title) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-				key, storedURL, norm.Label, norm.Kind, norm.Note, agentTS(at), sessionID, norm.RefID, norm.Relation, norm.Owner, norm.Since, norm.Status, norm.Title); err != nil {
+			if _, err = tx.ExecContext(ctx, `INSERT INTO work_item_refs(key,url,label,kind,note,added_at,session_id,ref_id,relation,owner,since,status,title,type,color,icon) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+				key, storedURL, norm.Label, norm.Kind, norm.Note, agentTS(at), sessionID, norm.RefID, norm.Relation, norm.Owner, norm.Since, norm.Status, norm.Title, clearStyle(norm.Type), clearStyle(norm.Color), clearStyle(norm.Icon)); err != nil {
 				return domain.WorkItemUpdate{}, false, err
 			}
+			norm.Type, norm.Color, norm.Icon = clearStyle(norm.Type), clearStyle(norm.Color), clearStyle(norm.Icon)
 			byID[norm.RefID] = norm
 			if norm.Relation == domain.RelationBlockedBy {
 				blockers = append(blockers, norm)
@@ -283,6 +300,19 @@ func (s *Store) ApplyWorkItemRecord(ctx context.Context, key string, patch domai
 			return domain.WorkItemUpdate{}, false, err
 		}
 		delete(byID, target)
+		// Silinen linkin bağımlılık kenarları (iki yönde) ve ona bağlı adımların bağı da düşer.
+		if _, err = tx.ExecContext(ctx, `DELETE FROM work_item_ref_deps WHERE key=? AND (ref_id=? OR depends_on_ref_id=?)`, key, target, target); err != nil {
+			return domain.WorkItemUpdate{}, false, err
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE work_item_steps SET ref='' WHERE key=? AND ref=?`, key, target); err != nil {
+			return domain.WorkItemUpdate{}, false, err
+		}
+		for refID, r := range byID {
+			if slices.Contains(r.DependsOn, target) {
+				r.DependsOn = slices.DeleteFunc(slices.Clone(r.DependsOn), func(id string) bool { return id == target })
+				byID[refID] = r
+			}
+		}
 		// Silinen linkin altındakiler bir üst düzeye çıkmaz, doğrudan maddeye bağlanır.
 		for refID, r := range byID {
 			if r.Parent == target {
@@ -326,9 +356,57 @@ func (s *Store) ApplyWorkItemRecord(ctx context.Context, key string, patch domai
 			return domain.WorkItemUpdate{}, false, fmt.Errorf("%w: %v", domain.ErrWorkItemRef, err)
 		}
 	}
-	if refsChanged || parentChanged {
+	// Bağımlılıklar: her girdi liste olarak (boş liste temizler) çözülür, kenar tablosu yeniden yazılır; sonra döngü ve geçersiz hedef denetlenir.
+	depsChanged := false
+	if len(pendingDeps) > 0 {
+		all := make([]domain.WorkItemRef, 0, len(byID))
+		for _, r := range byID {
+			all = append(all, r)
+		}
+		for refID, raws := range pendingDeps {
+			resolved := []string{}
+			for _, raw := range raws {
+				id, derr := domain.ResolveRefDependency(raw, refID, all)
+				if derr != nil {
+					return domain.WorkItemUpdate{}, false, fmt.Errorf("%w: %v", domain.ErrWorkItemRef, derr)
+				}
+				if id != "" && !slices.Contains(resolved, id) {
+					resolved = append(resolved, id)
+				}
+			}
+			current := byID[refID]
+			a, b := slices.Clone(current.DependsOn), slices.Clone(resolved)
+			slices.Sort(a)
+			slices.Sort(b)
+			if slices.Equal(a, b) {
+				continue
+			}
+			if _, err = tx.ExecContext(ctx, `DELETE FROM work_item_ref_deps WHERE key=? AND ref_id=?`, key, refID); err != nil {
+				return domain.WorkItemUpdate{}, false, err
+			}
+			for _, dep := range resolved {
+				if _, err = tx.ExecContext(ctx, `INSERT INTO work_item_ref_deps(key,ref_id,depends_on_ref_id) VALUES(?,?,?)`, key, refID, dep); err != nil {
+					return domain.WorkItemUpdate{}, false, err
+				}
+			}
+			current.DependsOn = resolved
+			byID[refID] = current
+			depsChanged = true
+		}
+		graph := make([]domain.WorkItemRef, 0, len(byID))
+		for _, r := range byID {
+			graph = append(graph, r)
+		}
+		if err = domain.ValidateRefDeps(graph); err != nil {
+			return domain.WorkItemUpdate{}, false, fmt.Errorf("%w: %v", domain.ErrWorkItemRef, err)
+		}
+	}
+	if refsChanged || parentChanged || depsChanged {
 		after := refCountText(len(byID))
-		if parentChanged && !refsChanged {
+		switch {
+		case depsChanged && !refsChanged && !parentChanged:
+			after += " · bağımlılıklar değişti"
+		case parentChanged && !refsChanged:
 			after += " · iç içe düzeni değişti"
 		}
 		changes = append(changes, domain.WorkItemFieldChange{Field: "refs", Before: refCountText(before), After: after})
@@ -358,7 +436,11 @@ func (s *Store) ApplyWorkItemRecord(ctx context.Context, key string, patch domai
 		if stepErr != nil {
 			return domain.WorkItemUpdate{}, false, stepErr
 		}
-		nextSteps, stepErr := applyStepPatch(curSteps, patch, at)
+		stepRefs := make([]domain.WorkItemRef, 0, len(byID))
+		for _, r := range byID {
+			stepRefs = append(stepRefs, r)
+		}
+		nextSteps, stepErr := applyStepPatch(curSteps, patch, stepRefs, at)
 		if stepErr != nil {
 			return domain.WorkItemUpdate{}, false, stepErr
 		}
@@ -371,7 +453,7 @@ func (s *Store) ApplyWorkItemRecord(ctx context.Context, key string, patch domai
 				if step.DoneAt != nil {
 					doneAt = agentTS(*step.DoneAt)
 				}
-				if _, err = tx.ExecContext(ctx, `INSERT INTO work_item_steps(`+stepCols+`) VALUES(?,?,?,?,?,?,?,?)`, key, step.ID, step.Position, step.Title, step.Status, step.URL, step.Note, doneAt); err != nil {
+				if _, err = tx.ExecContext(ctx, `INSERT INTO work_item_steps(`+stepCols+`) VALUES(?,?,?,?,?,?,?,?,?)`, key, step.ID, step.Position, step.Title, step.Status, step.URL, step.Note, doneAt, step.Ref); err != nil {
 					return domain.WorkItemUpdate{}, false, err
 				}
 			}
@@ -419,7 +501,7 @@ type refQueryer interface {
 }
 
 func txRefs(ctx context.Context, q refQueryer, key string) ([]domain.WorkItemRef, error) {
-	rows, err := q.QueryContext(ctx, `SELECT key,url,label,kind,note,added_at,session_id,ref_id,relation,owner,since,status,title,parent FROM work_item_refs WHERE key=? ORDER BY added_at, rowid`, key)
+	rows, err := q.QueryContext(ctx, `SELECT key,url,label,kind,note,added_at,session_id,ref_id,relation,owner,since,status,title,parent,type,color,icon FROM work_item_refs WHERE key=? ORDER BY added_at, rowid`, key)
 	if err != nil {
 		return nil, err
 	}
@@ -428,7 +510,7 @@ func txRefs(ctx context.Context, q refQueryer, key string) ([]domain.WorkItemRef
 	for rows.Next() {
 		var r domain.WorkItemRef
 		var added string
-		if err = rows.Scan(&r.Key, &r.URL, &r.Label, &r.Kind, &r.Note, &added, &r.SessionID, &r.RefID, &r.Relation, &r.Owner, &r.Since, &r.Status, &r.Title, &r.Parent); err != nil {
+		if err = rows.Scan(&r.Key, &r.URL, &r.Label, &r.Kind, &r.Note, &added, &r.SessionID, &r.RefID, &r.Relation, &r.Owner, &r.Since, &r.Status, &r.Title, &r.Parent, &r.Type, &r.Color, &r.Icon); err != nil {
 			return nil, err
 		}
 		// Adressiz (external) link içeride sentetik bir adresle saklanır; dışarıya boş adres olarak çıkar.
@@ -444,7 +526,30 @@ func txRefs(ctx context.Context, q refQueryer, key string) ([]domain.WorkItemRef
 		r.AddedAt = parseTime(added)
 		out = append(out, r)
 	}
-	return out, rows.Err()
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	// Bağımlılık kenarları: "ref_id, depends_on_ref_id'den sonra gelir".
+	depRows, err := q.QueryContext(ctx, `SELECT ref_id, depends_on_ref_id FROM work_item_ref_deps WHERE key=? ORDER BY rowid`, key)
+	if err != nil {
+		return nil, err
+	}
+	defer depRows.Close()
+	index := make(map[string]int, len(out))
+	for i, r := range out {
+		index[r.RefID] = i
+	}
+	for depRows.Next() {
+		var id, dep string
+		if err = depRows.Scan(&id, &dep); err != nil {
+			return nil, err
+		}
+		if i, ok := index[id]; ok {
+			out[i].DependsOn = append(out[i].DependsOn, dep)
+		}
+	}
+	return out, depRows.Err()
 }
 
 // WorkItemRefs maddenin linklerini eklenme sırasıyla döner; yoksa boş dizi.
@@ -510,4 +615,12 @@ func (s *Store) SetWorkItemUpdateSession(ctx context.Context, id int64, sessionI
 		return ErrNotFound
 	}
 	return err
+}
+
+// clearStyle yazımdaki "none" (kaldır) değerini boş saklanan değere çevirir; yeni linkte kaldıracak bir şey yoktur.
+func clearStyle(value string) string {
+	if value == domain.RefStyleClear {
+		return ""
+	}
+	return value
 }

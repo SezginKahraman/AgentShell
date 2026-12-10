@@ -167,16 +167,20 @@ func (in WorkItemTimelineInput) validate() error {
 
 // WorkItemRefInput bir maddenin linkidir; url yerel dosya yolu da olabilir.
 type WorkItemRefInput struct {
-	URL      string `json:"url,omitempty" jsonschema:"Link address, or a local file path (shown as text); may be empty only for kind external (then label is required)"`
-	Label    string `json:"label,omitempty" jsonschema:"Short link text"`
-	Kind     string `json:"kind,omitempty" jsonschema:"One of jira, mr, build, env, snippet, doc, analysis, external, other; defaults to other. external is a team, role or outside job without an address"`
-	Note     string `json:"note,omitempty" jsonschema:"What the link is useful for, in one short Turkish sentence"`
-	Relation string `json:"relation,omitempty" jsonschema:"blocked_by (what holds this item; also marks it blocked), blocks, related (sibling issue, analysis card) or source (a file you read); defaults to related"`
-	Owner    string `json:"owner,omitempty" jsonschema:"Who owns it: a team or role, at most 80 characters (avoid personal names)"`
-	Since    string `json:"since,omitempty" jsonschema:"Since when it waits: ISO date 2026-12-02 or RFC3339"`
-	Status   string `json:"status,omitempty" jsonschema:"Short status of the other side, at most 60 characters, e.g. in_review"`
-	Title    string `json:"title,omitempty" jsonschema:"Node title, at most 200 characters"`
-	Parent   string `json:"parent,omitempty" jsonschema:"Hang this link under another link of the same item (a sub-task, or something reached through the other issue): its ref_id, label, url or Jira key as written; none detaches it; at most three levels, no cycles. relation still says what the edge means"`
+	URL       string    `json:"url,omitempty" jsonschema:"Link address, or a local file path (shown as text); may be empty only for kind external (then label is required)"`
+	Label     string    `json:"label,omitempty" jsonschema:"Short link text"`
+	Kind      string    `json:"kind,omitempty" jsonschema:"One of jira, mr, build, env, snippet, doc, analysis, external, other; defaults to other. external is a team, role or outside job without an address"`
+	Note      string    `json:"note,omitempty" jsonschema:"What the link is useful for, in one short Turkish sentence"`
+	Relation  string    `json:"relation,omitempty" jsonschema:"blocked_by (what holds this item; also marks it blocked), blocks, related (sibling issue, analysis card) or source (a file you read); defaults to related"`
+	Owner     string    `json:"owner,omitempty" jsonschema:"Who owns it: a team or role, at most 80 characters (avoid personal names)"`
+	Since     string    `json:"since,omitempty" jsonschema:"Since when it waits: ISO date 2026-12-02 or RFC3339"`
+	Status    string    `json:"status,omitempty" jsonschema:"Short status of the other side, at most 60 characters, e.g. in_review"`
+	Title     string    `json:"title,omitempty" jsonschema:"Node title, at most 200 characters"`
+	DependsOn *[]string `json:"depends_on,omitempty" jsonschema:"Links of this item this one comes AFTER (ref_id, label, url or Jira key as written), e.g. SQL Request 2 depends_on the Deployment, which depends_on SQL Request 1; the whole list replaces the old one, an empty array clears it; no cycles"`
+	Type      string    `json:"type,omitempty" jsonschema:"Short free text badge shown on the node instead of the generic kind, at most 40 characters, e.g. SQL Request, BE Task, Test, Deployment, Epic, Bug; none clears it"`
+	Color     string    `json:"color,omitempty" jsonschema:"Node colour by palette name, never hex: blue, green, orange, purple, red, grey, teal, amber, pink or indigo; none clears it. Defaults by type: SQL Request amber, Deployment indigo, Test teal, Bug red, otherwise the kind colour"`
+	Icon      string    `json:"icon,omitempty" jsonschema:"Node icon: db, rocket, test, bug, doc, link, flag, lock or clock; none clears it. Defaults by type: SQL Request db, Deployment rocket, Test test, Bug bug"`
+	Parent    string    `json:"parent,omitempty" jsonschema:"Hang this link under another link of the same item (a sub-task, or something reached through the other issue): its ref_id, label, url or Jira key as written; none detaches it; at most three levels, no cycles. relation still says what the edge means"`
 }
 
 // WorkItemStepInput maddenin planındaki bir adımdır.
@@ -186,6 +190,7 @@ type WorkItemStepInput struct {
 	Status string `json:"status,omitempty" jsonschema:"todo (default), current, done, skipped or blocked"`
 	URL    string `json:"url,omitempty" jsonschema:"Optional http(s) link of the step, e.g. the Jenkins build or the SQL snippet"`
 	Note   string `json:"note,omitempty" jsonschema:"Optional short note, at most 500 characters"`
+	Ref    string `json:"ref,omitempty" jsonschema:"Tie the step to one of the item's links (ref_id, label, url or Jira key as written): the link's node shows the step number and status; none removes the tie"`
 }
 
 // WorkItemStepMove tek bir adımın durumunu değiştirir.
@@ -254,7 +259,7 @@ func (in UpdateWorkItemInput) validate() error {
 			return fmt.Errorf("steps takes at most 20 entries")
 		}
 		for _, step := range *in.Steps {
-			if _, err := domain.NormalizeStepInput(domain.WorkItemStepInput{ID: step.ID, Title: step.Title, Status: step.Status, URL: step.URL, Note: step.Note}); err != nil {
+			if _, err := domain.NormalizeStepInput(domain.WorkItemStepInput{ID: step.ID, Title: step.Title, Status: step.Status, URL: step.URL, Note: step.Note, Ref: step.Ref}); err != nil {
 				return fmt.Errorf("steps: %v", err)
 			}
 		}
@@ -279,6 +284,9 @@ func (in UpdateWorkItemInput) validate() error {
 		}
 		if err := oneOf("add_refs relation", ref.Relation, "", "blocked_by", "blocks", "related", "source"); err != nil {
 			return err
+		}
+		if err := domain.ValidateRefStyle(strings.TrimSpace(ref.Type), strings.ToLower(strings.TrimSpace(ref.Color)), strings.ToLower(strings.TrimSpace(ref.Icon))); err != nil {
+			return fmt.Errorf("add_refs: %v", err)
 		}
 		if _, err := domain.NormalizeRef(domain.WorkItemRef{URL: ref.URL, Label: ref.Label, Kind: ref.Kind, Note: ref.Note, Relation: ref.Relation, Owner: ref.Owner, Since: ref.Since, Status: ref.Status, Title: ref.Title}); err != nil {
 			return fmt.Errorf("add_refs: %v", err)

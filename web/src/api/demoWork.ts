@@ -318,6 +318,10 @@ export function demoRecords(now: Date): Map<string, DemoRecordState> {
   // HOT-40093: kullanıcının anlattığı plan (SQL Request 1 tamam, Deployment şu an, SQL Request 2 sırada) ve iç içe linkler (HOT-36500, HOT-41748'in alt bileti).
   const ref40093 = (url: string, label: string, kind: WorkRef['kind'], note: string, minutes: number, extra: Partial<WorkRef> = {}) => refSeed('HOT-40093', url, label, kind, note, at(minutes), '', extra)
   const mainTicket = ref40093('https://jira.example.com/browse/HOT-41748', 'HOT-41748', 'jira', 'Ana bilet: eşleme', 3000, { title: 'Bölge eşleme' })
+  // Sıralı plan: SQL Request 1 (DEV-22072) → Deployment → SQL Request 2 (DEV-22078); her adım kendi linkine bağlı.
+  const sql1 = ref40093('https://jira.example.com/browse/DEV-22072', 'DEV-22072', 'jira', 'SQL Request Adım 1', 1300, { type: 'SQL Request' })
+  const deployment = ref40093('', 'Deployment', 'external', 'Kod stage ve prod\'a çıkar', 1250, { type: 'Deployment', depends_on: [sql1.ref_id as string] })
+  const sql2 = ref40093('https://jira.example.com/browse/DEV-22078', 'DEV-22078', 'jira', 'SQL Request Adım 2', 1200, { type: 'SQL Request', depends_on: [deployment.ref_id as string] })
   states.set('HOT-40093', {
     record: { ...emptyRecord(), status_note: 'SQL Request 1 koştu; deployment bekleniyor.' },
     refs: [
@@ -325,12 +329,13 @@ export function demoRecords(now: Date): Map<string, DemoRecordState> {
       ref40093('https://jira.example.com/browse/HOT-36500', 'HOT-36500', 'jira', 'Aynı kod yolu: ortak sınıf', 2900, { parent: mainTicket.ref_id, title: 'Ortak sınıf düzeltmesi' }),
       ref40093('https://git.example.com/EnuygunCom/hotel/-/merge_requests/7861', 'hotel !7861', 'mr', 'Vitrin sıralaması', 2000),
       ref40093('https://jira.example.com/browse/DEV-21407', 'DEV-21407', 'jira', 'SQL Request', 1500, { parent: mainTicket.ref_id }),
+      sql1, deployment, sql2,
     ],
     updates: [],
     steps: [
-      { id: '1', position: 1, title: 'SQL Request 1', status: 'done', done_at: at(1200) },
-      { id: '2', position: 2, title: 'Deployment', status: 'current', url: 'https://jenkins.example.com/job/stage-deployer/1301/' },
-      { id: '3', position: 3, title: 'SQL Request 2', status: 'todo' },
+      { id: '1', position: 1, title: 'SQL Request 1', status: 'done', done_at: at(1200), ref: sql1.ref_id },
+      { id: '2', position: 2, title: 'Deployment', status: 'current', url: 'https://jenkins.example.com/job/stage-deployer/1301/', ref: deployment.ref_id },
+      { id: '3', position: 3, title: 'SQL Request 2', status: 'todo', ref: sql2.ref_id },
     ],
   })
   // HOT-41171: MR ve ortam linkleri var ama hiç MR/deploy olayı görülmedi; Yolculuk şeritleri linklerden dolar.
@@ -350,8 +355,53 @@ export function demoRecords(now: Date): Map<string, DemoRecordState> {
 
 const fieldLabels: [string, string][] = [['Başlık', 'title'], ['Faz', 'phase'], ['Adımlar', 'steps'], ['Başlangıç', 'started_at'], ['Canlıya çıkış', 'live_at'], ['Jira Done', 'done_at'], ['Durum', 'status_note'], ['Sıradaki', 'next_step'], ['Blokaj', 'blocked'], ['Kim blokluyor', 'blocked_by'], ['Açık konular', 'open_points'], ['Ayrıntılar', 'details'], ['Linkler', 'refs']]
 
-// applyDemoPatch sunucudaki ApplyWorkItemRecord gibi çalışır: yalnız değişen alanları yazar, değişiklik listesini ve "<Alanlar> güncellendi" özetini döner.
+const DEMO_REF_COLORS = ['blue', 'green', 'orange', 'purple', 'red', 'grey', 'teal', 'amber', 'pink', 'indigo']
+const DEMO_REF_ICONS = ['db', 'rocket', 'test', 'bug', 'doc', 'link', 'flag', 'lock', 'clock']
+
+// validateDemoRefStyle sunucudaki domain.ValidateRefStyle'ın aynısıdır: tür en çok 40 karakter, renk ve simge kapalı listeden ("none" temizler), hex yok.
+function validateDemoRefStyle(type = '', color = '', icon = '') {
+  if ([...type].length > 40) throw new Error('type en çok 40 karakter olabilir')
+  if (color && color !== 'none' && !DEMO_REF_COLORS.includes(color)) throw new Error(`color "${color}" geçersiz: ${DEMO_REF_COLORS.join(', ')} adlarından biri olmalı (hex yok)`)
+  if (icon && icon !== 'none' && !DEMO_REF_ICONS.includes(icon)) throw new Error(`icon "${icon}" geçersiz: ${DEMO_REF_ICONS.join(', ')} adlarından biri olmalı`)
+}
+
+// resolveDemoRef ham bir değeri maddenin bir linkine çözer (ref_id, etiket, adres, başlık, Jira anahtarı); self kendi ref_id'sidir ve kendine bağlanamaz.
+function resolveDemoRef(raw: string, self: string, refs: WorkRef[], error: string): WorkRef {
+  const value = raw.trim()
+  const lower = value.toLowerCase()
+  const found = refs.find(ref => ref.ref_id !== self && (ref.ref_id === value || (ref.label ?? '').toLowerCase() === lower || ref.url.toLowerCase() === lower || (ref.title ?? '').toLowerCase() === lower || (ref.kind === 'jira' && `${ref.label} ${ref.url}`.includes(value))))
+  if (!found) throw new Error(`${error}: ${value} bu maddenin linkleri arasında yok`)
+  return found
+}
+
+// hasDemoCycle bağımlılık grafında döngü ya da kendine bağ var mı (sunucudaki ValidateRefDeps).
+function hasDemoCycle(refs: WorkRef[]): boolean {
+  const byID = new Map(refs.map(ref => [ref.ref_id as string, ref]))
+  const state = new Map<string, number>()
+  const visit = (id: string): boolean => {
+    if (state.get(id) === 1) return true
+    if (state.get(id) === 2) return false
+    state.set(id, 1)
+    for (const dep of byID.get(id)?.depends_on ?? []) if (dep === id || visit(dep)) return true
+    state.set(id, 2)
+    return false
+  }
+  return refs.some(ref => visit(ref.ref_id as string))
+}
+
+// applyDemoPatch sunucudaki ApplyWorkItemRecord gibi tek işlemdir: hata olursa kayıt, linkler ve adımlar eski haline döner.
 export function applyDemoPatch(state: DemoRecordState, patch: WorkItemPatch, title: { value: string }, at: string, key = '', agentPhase: { value: string } = { value: '' }, explicitDates: { value: Record<string, string> } = { value: {} }): WorkUpdate | null {
+  const snapshot: { record: WorkRecord; refs: WorkRef[]; steps?: WorkStep[] } = JSON.parse(JSON.stringify({ record: state.record, refs: state.refs, steps: state.steps }))
+  try { return applyDemoPatchInner(state, patch, title, at, key, agentPhase, explicitDates) } catch (error) {
+    Object.assign(state.record, snapshot.record)
+    state.refs.splice(0, state.refs.length, ...snapshot.refs)
+    state.steps = snapshot.steps
+    throw error
+  }
+}
+
+// applyDemoPatchInner yalnız değişen alanları yazar, değişiklik listesini ve "<Alanlar> güncellendi" özetini döner.
+function applyDemoPatchInner(state: DemoRecordState, patch: WorkItemPatch, title: { value: string }, at: string, key = '', agentPhase: { value: string } = { value: '' }, explicitDates: { value: Record<string, string> } = { value: {} }): WorkUpdate | null {
   const changes: WorkFieldChange[] = []
   // Açık tarihler (started_at, live_at, done_at): boş metin kaldırır ve türetilene döndürür.
   for (const field of ['started_at', 'live_at', 'done_at'] as const) {
@@ -373,52 +423,28 @@ export function applyDemoPatch(state: DemoRecordState, patch: WorkItemPatch, tit
   }
   if (patch.title !== undefined && patch.title.trim() !== title.value) { changes.push({ field: 'title', before: title.value, after: patch.title.trim() }); title.value = patch.title.trim() }
   if (patch.phase !== undefined && patch.phase !== agentPhase.value) { changes.push({ field: 'phase', before: agentPhase.value, after: patch.phase }); agentPhase.value = patch.phase }
-  const stepSymbol: Record<WorkStepStatus, string> = { todo: '○', current: '●', done: '✓', skipped: '–', blocked: '!' }
-  const stepsText = (list: WorkStep[]) => (list.length ? list.map(step => `${step.title} ${stepSymbol[step.status]}`).join(' · ') : '(adım yok)')
-  if (patch.steps !== undefined || patch.step !== undefined) {
-    const before = state.steps ?? []
-    let next = [...before]
-    if (patch.steps !== undefined) {
-      next = patch.steps.map((input, index) => {
-        const existing = before.find(step => step.id === input.id) ?? before.find(step => step.title.toLowerCase() === input.title.trim().toLowerCase())
-        const status = input.status ?? 'todo'
-        return { id: existing?.id ?? String(Math.max(0, ...before.map(step => Number(step.id) || 0)) + index + 1), position: index + 1, title: input.title.trim(), status, ...(input.url ? { url: input.url } : {}), ...(input.note ? { note: input.note } : {}), ...(status === 'done' ? { done_at: existing?.done_at ?? at } : {}) }
-      })
-    }
-    if (patch.step) {
-      const move = patch.step
-      const found = next.findIndex(step => (move.id ? step.id === move.id : step.title.toLowerCase() === (move.title ?? '').trim().toLowerCase()))
-      if (found < 0) throw new Error('geçersiz adım: adım bulunamadı')
-      next = next.map((step, index) => index === found ? { ...step, status: move.status, ...(move.status === 'done' ? { done_at: step.done_at ?? at } : { done_at: undefined }) } : move.status === 'current' && step.status === 'current' ? { ...step, status: 'todo' as const } : step)
-    }
-    next = next.map((step, index) => ({ ...step, position: index + 1 }))
-    if (stepsText(before) !== stepsText(next) || JSON.stringify(before.map(step => [step.id, step.url, step.note])) !== JSON.stringify(next.map(step => [step.id, step.url, step.note]))) {
-      changes.push({ field: 'steps', before: stepsText(before).slice(0, 300), after: stepsText(next).slice(0, 300) })
-      state.steps = next
-    }
-  }
-  text('status_note', patch.status_note)
-  text('next_step', patch.next_step)
-  text('blocked_by', patch.blocked_by)
-  text('open_points', patch.open_points)
-  text('details', patch.details)
   const before = state.refs.length
   let refsChanged = false
   const parentRaws = new Map<string, string>()
+  const dependencyRaws = new Map<string, string[]>()
   let blockedByRef = ''
+  // Stil alanları: boş değer saklananı korur, "none" temizler (sunucudaki kural).
+  const styled = (next: string | undefined, stored: string | undefined) => (next === undefined || next.trim() === '' ? stored : next.trim() === 'none' ? undefined : next.trim())
   for (const add of patch.add_refs ?? []) {
     const url = add.url.trim()
     const label = (add.label ?? '').trim()
     if (!url && !(add.kind === 'external' && label)) continue
+    validateDemoRefStyle(add.type?.trim(), add.color?.trim().toLowerCase(), add.icon?.trim().toLowerCase())
     const refID = demoRefID(key, url || `label:${label.toLowerCase()}`)
     const existing = state.refs.find(ref => ref.ref_id === refID)
     const fields = { label, kind: add.kind ?? 'other', note: add.note ?? '' }
     if (add.parent) parentRaws.set(refID, add.parent)
+    if (add.depends_on !== undefined) dependencyRaws.set(refID, add.depends_on)
     if (existing) {
-      const next = { ...fields, relation: add.relation ?? existing.relation ?? 'related', owner: add.owner || existing.owner, since: add.since || existing.since, status: add.status || existing.status, title: add.title || existing.title }
+      const next = { ...fields, relation: add.relation ?? existing.relation ?? 'related', owner: add.owner || existing.owner, since: add.since || existing.since, status: add.status || existing.status, title: add.title || existing.title, type: styled(add.type, existing.type), color: styled(add.color?.toLowerCase(), existing.color), icon: styled(add.icon?.toLowerCase(), existing.icon) }
       if (JSON.stringify(Object.entries(next).map(([k, v]) => [k, v ?? ''])) !== JSON.stringify(Object.entries(next).map(([k]) => [k, (existing as unknown as Record<string, unknown>)[k] ?? '']))) { Object.assign(existing, next); refsChanged = true }
     } else {
-      state.refs.push({ ref_id: refID, key, url, ...fields, relation: add.relation ?? 'related', ...(add.owner ? { owner: add.owner } : {}), ...(add.since ? { since: add.since } : {}), ...(add.status ? { status: add.status } : {}), ...(add.title ? { title: add.title } : {}), added_at: at })
+      state.refs.push({ ref_id: refID, key, url, ...fields, relation: add.relation ?? 'related', ...(add.owner ? { owner: add.owner } : {}), ...(add.since ? { since: add.since } : {}), ...(add.status ? { status: add.status } : {}), ...(add.title ? { title: add.title } : {}), ...(styled(add.type, undefined) ? { type: styled(add.type, undefined) } : {}), ...(styled(add.color?.toLowerCase(), undefined) ? { color: styled(add.color?.toLowerCase(), undefined) } : {}), ...(styled(add.icon?.toLowerCase(), undefined) ? { icon: styled(add.icon?.toLowerCase(), undefined) } : {}), added_at: at })
       refsChanged = true
       if (add.relation === 'blocked_by') blockedByRef = label || add.title || ''
     }
@@ -433,13 +459,61 @@ export function applyDemoPatch(state: DemoRecordState, patch: WorkItemPatch, tit
     if (!parent) throw new Error(`geçersiz üst link: ${raw} bu maddenin linkleri arasında yok`)
     if (target.parent !== parent.ref_id) { target.parent = parent.ref_id; refsChanged = true }
   }
+  // Bağımlılıklar: verilen liste eskinin yerine geçer (boş dizi temizler); hedefler aynı maddenin linkleridir, kendine bağ ve döngü reddedilir.
+  for (const [refID, raws] of dependencyRaws) {
+    const target = state.refs.find(ref => ref.ref_id === refID)
+    if (!target) continue
+    const ids = [...new Set(raws.map(raw => (resolveDemoRef(raw, refID, state.refs, 'geçersiz bağımlılık').ref_id as string)))]
+    if (JSON.stringify(ids) === JSON.stringify(target.depends_on ?? [])) continue
+    if (ids.length) target.depends_on = ids
+    else delete target.depends_on
+    refsChanged = true
+  }
+  if (hasDemoCycle(state.refs)) throw new Error('geçersiz bağımlılık: döngü ya da link kendisine bağlanamaz')
   for (const id of patch.remove_refs ?? []) {
     const index = state.refs.findIndex(ref => ref.ref_id === id || (ref.url !== '' && ref.url === id))
-    if (index >= 0) { state.refs.splice(index, 1); refsChanged = true }
+    if (index < 0) continue
+    const [removed] = state.refs.splice(index, 1)
+    // Silinen linkin bağımlılık okları ve adım bağı da düşer (sunucuda aynı işlemde).
+    state.refs.forEach(ref => { if (ref.depends_on?.includes(removed.ref_id as string)) { ref.depends_on = ref.depends_on.filter(dep => dep !== removed.ref_id); if (!ref.depends_on.length) delete ref.depends_on } })
+    state.steps = (state.steps ?? []).map(step => (step.ref === removed.ref_id ? { ...step, ref: undefined } : step))
+    refsChanged = true
   }
   // Bloklayan bir bağ eklenince boş "kim blokluyor" metni bağın adıyla dolar (sunucudaki kural); bağı silmek blokajı kaldırmaz.
   if (blockedByRef && !state.record.blocked_by && patch.blocked_by === undefined) { changes.push({ field: 'blocked_by', before: '', after: blockedByRef }); state.record.blocked_by = blockedByRef }
   if (refsChanged) changes.push({ field: 'refs', before: `${before} link`, after: `${state.refs.length} link` })
+  const stepSymbol: Record<WorkStepStatus, string> = { todo: '○', current: '●', done: '✓', skipped: '–', blocked: '!' }
+  const stepsText = (list: WorkStep[]) => (list.length ? list.map(step => `${step.title} ${stepSymbol[step.status]}`).join(' · ') : '(adım yok)')
+  if (patch.steps !== undefined || patch.step !== undefined) {
+    const before = state.steps ?? []
+    let next = [...before]
+    if (patch.steps !== undefined) {
+      next = patch.steps.map((input, index) => {
+        const existing = before.find(step => step.id === input.id) ?? before.find(step => step.title.toLowerCase() === input.title.trim().toLowerCase())
+        const status = input.status ?? 'todo'
+        // Adımın linki: ref_id, etiket, adres ya da Jira anahtarı; "none" kaldırır, verilmezse eşleşen adımın eskisi kalır.
+        const wanted = (input.ref ?? '').trim()
+        const ref = wanted.toLowerCase() === 'none' ? undefined : wanted ? (resolveDemoRef(wanted, '', state.refs, 'geçersiz adım: adımın linki').ref_id as string) : existing?.ref
+        return { id: existing?.id ?? String(Math.max(0, ...before.map(step => Number(step.id) || 0)) + index + 1), position: index + 1, title: input.title.trim(), status, ...(input.url ? { url: input.url } : {}), ...(input.note ? { note: input.note } : {}), ...(ref ? { ref } : {}), ...(status === 'done' ? { done_at: existing?.done_at ?? at } : {}) }
+      })
+    }
+    if (patch.step) {
+      const move = patch.step
+      const found = next.findIndex(step => (move.id ? step.id === move.id : step.title.toLowerCase() === (move.title ?? '').trim().toLowerCase()))
+      if (found < 0) throw new Error('geçersiz adım: adım bulunamadı')
+      next = next.map((step, index) => index === found ? { ...step, status: move.status, ...(move.status === 'done' ? { done_at: step.done_at ?? at } : { done_at: undefined }) } : move.status === 'current' && step.status === 'current' ? { ...step, status: 'todo' as const } : step)
+    }
+    next = next.map((step, index) => ({ ...step, position: index + 1 }))
+    if (stepsText(before) !== stepsText(next) || JSON.stringify(before.map(step => [step.id, step.url, step.note, step.ref])) !== JSON.stringify(next.map(step => [step.id, step.url, step.note, step.ref]))) {
+      changes.push({ field: 'steps', before: stepsText(before).slice(0, 300), after: stepsText(next).slice(0, 300) })
+      state.steps = next
+    }
+  }
+  text('status_note', patch.status_note)
+  text('next_step', patch.next_step)
+  text('blocked_by', patch.blocked_by)
+  text('open_points', patch.open_points)
+  text('details', patch.details)
   if (!changes.length) return null
   const names = fieldLabels.filter(([, field]) => changes.some(change => change.field === field || (field === 'blocked' && change.field === 'blocked_reason'))).map(([label]) => label)
   return { id: 0, key: '', at, source: 'user', summary: `${names.join(', ')} güncellendi`, changes }

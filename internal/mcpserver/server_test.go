@@ -873,3 +873,101 @@ func TestMCPLiveAtIsSeparateFromDoneAt(t *testing.T) {
 		t.Errorf("list_work_items açıklaması: %q", listDesc)
 	}
 }
+
+// update_work_item add_refs depends_on (boş dizi dahil), type, color, icon ve step ref daemon'a gider; geçersiz renk ve simge adları sayan bir hata verir ve daemon'a gitmez.
+func TestMCPRefDependenciesStylesAndStepRefs(t *testing.T) {
+	var bodies []map[string]any
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		var body map[string]any
+		_ = json.Unmarshal(raw, &body)
+		bodies = append(bodies, body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"key":"HOT-6","update_id":0,"summary":""}`)
+	}))
+	t.Cleanup(daemon.Close)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	server, err := NewServer(Config{BaseURL: daemon.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	go func() { _ = server.Run(ctx, serverTransport) }()
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "test"}, nil).Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+	args := map[string]any{"key": "HOT-6",
+		"add_refs": []any{
+			map[string]any{"url": "https://jira/DEV-1", "label": "DEV-1", "kind": "jira", "type": "SQL Request", "color": "amber", "icon": "db"},
+			map[string]any{"label": "Deployment", "kind": "external", "type": "Deployment", "depends_on": []any{"DEV-1"}},
+			map[string]any{"url": "https://jira/DEV-2", "label": "DEV-2", "kind": "jira", "depends_on": []any{}},
+		},
+		"steps": []any{map[string]any{"title": "SQL Request 1", "status": "done", "ref": "DEV-1"}},
+	}
+	if result := callTool(t, session, "update_work_item", args); result.IsError {
+		t.Fatalf("geçerli: %#v", result.Content)
+	}
+	refs := bodies[0]["add_refs"].([]any)
+	first, second, third := refs[0].(map[string]any), refs[1].(map[string]any), refs[2].(map[string]any)
+	if first["type"] != "SQL Request" || first["color"] != "amber" || first["icon"] != "db" {
+		t.Errorf("stil: %v", first)
+	}
+	if deps, ok := second["depends_on"].([]any); !ok || len(deps) != 1 || deps[0] != "DEV-1" {
+		t.Errorf("depends_on: %v", second)
+	}
+	// Boş dizi gönderilir (temizler); hiç verilmeyen alan gitmez.
+	if deps, ok := third["depends_on"].([]any); !ok || len(deps) != 0 {
+		t.Errorf("boş dizi gitmeli: %v", third)
+	}
+	if _, has := first["depends_on"]; has {
+		t.Errorf("verilmeyen depends_on gitmemeli: %v", first)
+	}
+	if step := bodies[0]["steps"].([]any)[0].(map[string]any); step["ref"] != "DEV-1" {
+		t.Errorf("adım ref: %v", step)
+	}
+	calls := len(bodies)
+	for name, tc := range map[string]struct {
+		ref  map[string]any
+		want string
+	}{
+		"hex":   {map[string]any{"url": "https://x/1", "label": "x", "color": "#fff"}, "blue, green, orange, purple, red, grey, teal, amber, pink, indigo"},
+		"renk":  {map[string]any{"url": "https://x/1", "label": "x", "color": "magenta"}, "hex yok"},
+		"simge": {map[string]any{"url": "https://x/1", "label": "x", "icon": "star"}, "db, rocket, test, bug, doc, link, flag, lock, clock"},
+		"tür":   {map[string]any{"url": "https://x/1", "label": "x", "type": strings.Repeat("t", 41)}, "en çok 40"},
+	} {
+		result := callTool(t, session, "update_work_item", map[string]any{"key": "HOT-6", "add_refs": []any{tc.ref}})
+		if !result.IsError {
+			t.Errorf("%s reddedilmeli", name)
+			continue
+		}
+		text := ""
+		for _, c := range result.Content {
+			if tc, ok := c.(*mcp.TextContent); ok {
+				text += tc.Text
+			}
+		}
+		if !strings.Contains(text, tc.want) {
+			t.Errorf("%s: hata %q içinde %q yok", name, text, tc.want)
+		}
+	}
+	if len(bodies) != calls {
+		t.Errorf("geçersiz çağrı daemon'a gitmemeli: %d", len(bodies)-calls)
+	}
+	tools := map[string]string{}
+	list, _ := session.ListTools(ctx, nil)
+	for _, tool := range list.Tools {
+		tools[tool.Name] = tool.Description
+	}
+	update := tools["update_work_item"]
+	for _, want := range []string{"depends_on", "SQL Request 1 → deployment → SQL Request 2", "step ref", "kind=external", "kind=build", "süs için değil", "Deployment"} {
+		if !strings.Contains(update, want) {
+			t.Errorf("update_work_item açıklamasında %q yok", want)
+		}
+	}
+	if get := tools["get_work_item"]; !strings.Contains(get, "depends_on") || !strings.Contains(get, "`ref`") {
+		t.Errorf("get_work_item açıklaması: %q", get)
+	}
+}

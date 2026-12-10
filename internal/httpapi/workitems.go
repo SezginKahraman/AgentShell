@@ -679,6 +679,12 @@ type recordRef struct {
 	Title    string `json:"title"`
 	// Parent bu linkin bağlı olduğu başka bir link (ref_id, etiket, adres ya da Jira anahtarı); "none" bağı kaldırır, boş değer mevcut bağı korur.
 	Parent string `json:"parent"`
+	// DependsOn bu linkin ardından geldiği linkler (ref_id, etiket, adres ya da Jira anahtarı); verilirse liste tümüyle değişir, boş liste temizler. Type, Color ve Icon düğümün
+	// rozeti, palet adı ve simge adıdır ("none" kaldırır, boş değer korur).
+	DependsOn *[]string `json:"depends_on"`
+	Type      string    `json:"type"`
+	Color     string    `json:"color"`
+	Icon      string    `json:"icon"`
 }
 
 // recordStep ve recordStepMove adım yazımının istekteki biçimidir.
@@ -688,6 +694,8 @@ type recordStep struct {
 	Status string `json:"status"`
 	URL    string `json:"url"`
 	Note   string `json:"note"`
+	// Ref adımı bir linke bağlar (ref_id, etiket, adres ya da Jira anahtarı); "none" kaldırır.
+	Ref string `json:"ref"`
 }
 
 type recordStepMove struct {
@@ -727,7 +735,7 @@ func (f recordFields) patch() (domain.WorkItemRecordPatch, error) {
 	if f.Steps != nil {
 		patch.SetSteps = true
 		for _, step := range *f.Steps {
-			patch.Steps = append(patch.Steps, domain.WorkItemStepInput{ID: step.ID, Title: step.Title, Status: step.Status, URL: step.URL, Note: step.Note})
+			patch.Steps = append(patch.Steps, domain.WorkItemStepInput{ID: step.ID, Title: step.Title, Status: step.Status, URL: step.URL, Note: step.Note, Ref: step.Ref})
 		}
 	}
 	if f.Step != nil {
@@ -739,7 +747,10 @@ func (f recordFields) patch() (domain.WorkItemRecordPatch, error) {
 		}
 	}
 	for _, ref := range f.AddRefs {
-		add := domain.WorkItemRef{URL: ref.URL, Label: ref.Label, Kind: ref.Kind, Note: ref.Note, Relation: ref.Relation, Owner: ref.Owner, Since: ref.Since, Status: ref.Status, Title: ref.Title, ParentRaw: ref.Parent}
+		add := domain.WorkItemRef{URL: ref.URL, Label: ref.Label, Kind: ref.Kind, Note: ref.Note, Relation: ref.Relation, Owner: ref.Owner, Since: ref.Since, Status: ref.Status, Title: ref.Title, ParentRaw: ref.Parent, Type: ref.Type, Color: ref.Color, Icon: ref.Icon}
+		if ref.DependsOn != nil {
+			add.SetDependsOn, add.DependsOnRaw = true, *ref.DependsOn
+		}
 		// Girdi burada doğrulanır (hata 400); depo aynı kuralları yazarken yeniden uygular.
 		if _, err := domain.NormalizeRef(add); err != nil {
 			return patch, fmt.Errorf("%w: %v", domain.ErrWorkItemRef, err)

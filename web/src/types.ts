@@ -495,6 +495,12 @@ export interface WorkRef {
   session_id?: string
   // parent bu linkin bağlı olduğu başka bir linkin ref_id'sidir (aynı madde); relation kenarın anlamını, parent nereye asıldığını söyler.
   parent?: string
+  // depends_on bu linkin başlayabilmesi için bitmesi gereken linklerin ref_id'leridir (sıralı plan; ok önkoşuldan bu linke gider).
+  depends_on?: string[]
+  // type serbest metin tür adıdır ("SQL Request", "Deployment"); color ve icon palet adlarıdır (palette.tsx), hex yoktur. Boşsa türe göre varsayılan.
+  type?: string
+  color?: string
+  icon?: string
 }
 // Yolculuk panelinin son MR, pipeline ve ortam başına son deploy olayı.
 export interface JourneyEvent { at: string; summary: string; ok: boolean; version?: string; url?: string }
@@ -535,10 +541,10 @@ export type TimelineEntry =
   | { type: 'update'; id: string; at: string; session: TimelineSession | null; source: WorkUpdateSource; summary: string; changes: WorkFieldChange[] }
 export interface TimelinePage { entries: TimelineEntry[]; next_cursor: string }
 // WorkRefInput.parent: başka bir linkin ref_id'si, etiketi, adresi ya da Jira anahtarı; "none" bağı kaldırır.
-export interface WorkRefInput { url: string; label?: string; kind?: WorkRefKind; note?: string; relation?: WorkRefRelation; owner?: string; since?: string; status?: string; title?: string; parent?: string }
+export interface WorkRefInput { url: string; label?: string; kind?: WorkRefKind; note?: string; relation?: WorkRefRelation; owner?: string; since?: string; status?: string; title?: string; parent?: string; depends_on?: string[]; type?: string; color?: string; icon?: string }
 export type WorkStepStatus = 'todo' | 'current' | 'done' | 'skipped' | 'blocked'
 // WorkStep maddenin kendi sıralı planındaki bir adımdır (Jira fazından bağımsız).
-export interface WorkStep { id: string; position: number; title: string; status: WorkStepStatus; url?: string; note?: string; done_at?: string }
+export interface WorkStep { id: string; position: number; title: string; status: WorkStepStatus; url?: string; note?: string; done_at?: string; ref?: string }
 // Madde düzenlemesi: verilmeyen alana dokunulmaz, boş metin alanı temizler. add_refs aynı URL'yi (adressizde etiketi) günceller, remove_refs URL ya da ref_id ile siler.
 export interface WorkItemPatch {
   title?: string
@@ -556,7 +562,7 @@ export interface WorkItemPatch {
   live_at?: string
   done_at?: string
   // steps planın tamamını değiştirir (boş liste siler); step tek adımın durumunu değiştirir (id ya da başlıkla).
-  steps?: { id?: string; title: string; status?: WorkStepStatus; url?: string; note?: string }[]
+  steps?: { id?: string; title: string; status?: WorkStepStatus; url?: string; note?: string; ref?: string }[]
   step?: { id?: string; title?: string; status: WorkStepStatus }
   hidden?: boolean
   add_refs?: WorkRefInput[]

@@ -35,6 +35,8 @@ type WorkItemStep struct {
 	URL      string     `json:"url,omitempty"`
 	Note     string     `json:"note,omitempty"`
 	DoneAt   *time.Time `json:"done_at,omitempty"`
+	// Ref adımın bağlı olduğu linkin ref_id'sidir (aynı madde): linkin düğümünde adımın durumu ve numarası görünür.
+	Ref string `json:"ref,omitempty"`
 }
 
 // WorkItemStepInput adım listesini yazan girdidir; ID boşsa adım başlığa göre var olanla eşlenir, eşleşmezse yeni kimlik alır. Boş durum todo sayılır.
@@ -44,6 +46,8 @@ type WorkItemStepInput struct {
 	Status string
 	URL    string
 	Note   string
+	// Ref adımı bir linke bağlar (ref_id, etiket, adres ya da Jira anahtarı; sunucu çözer); "none" bağı kaldırır, boş değer mevcut bağı korur.
+	Ref string
 }
 
 // WorkItemStepMove tek bir adımın durumunu değiştirir; adım ID ya da başlıkla (büyük küçük harf önemsiz) seçilir.
@@ -57,7 +61,7 @@ var stepURLPattern = regexp.MustCompile(`^https?://`)
 
 // NormalizeStepInput bir adım girdisini doğrular ve temizler.
 func NormalizeStepInput(in WorkItemStepInput) (WorkItemStepInput, error) {
-	in.ID, in.Title, in.URL, in.Note = strings.TrimSpace(in.ID), strings.TrimSpace(in.Title), strings.TrimSpace(in.URL), strings.TrimSpace(in.Note)
+	in.ID, in.Title, in.URL, in.Note, in.Ref = strings.TrimSpace(in.ID), strings.TrimSpace(in.Title), strings.TrimSpace(in.URL), strings.TrimSpace(in.Note), strings.TrimSpace(in.Ref)
 	if in.Title == "" || len([]rune(in.Title)) > StepTitleMax {
 		return in, fmt.Errorf("%w: başlık boş olamaz ve en çok %d karakter olabilir", ErrWorkItemStep, StepTitleMax)
 	}
@@ -87,6 +91,20 @@ var jiraKeyInText = regexp.MustCompile(`\b[A-Z][A-Z0-9]+-\d+\b`)
 // ResolveRefParent bir isteğin ham "parent" değerini linkler arasındaki bir ref_id'ye çözer: önce ref_id, sonra etiket, adres ve başlık (büyük küçük harf önemsiz),
 // sonra jira türündeki bir linkin etiketinde ya da adresinde geçen Jira anahtarı. Aynı değer birden çok linke uyarsa belirsizdir (hata). self kendi ref_id'sidir.
 func ResolveRefParent(raw, self string, refs []WorkItemRef) (string, error) {
+	return resolveRefTarget(raw, self, refs, ErrWorkItemRefParent, "üst link")
+}
+
+// ResolveRefDependency bir bağımlılığın ham değerini aynı kurallarla (ref_id, etiket, adres, başlık, Jira anahtarı) maddenin bir linkine çözer; hata ErrWorkItemRefDependency'dir.
+func ResolveRefDependency(raw, self string, refs []WorkItemRef) (string, error) {
+	return resolveRefTarget(raw, self, refs, ErrWorkItemRefDependency, "bağımlılık")
+}
+
+// ResolveStepRef bir adımın ham "ref" değerini aynı kurallarla maddenin bir linkine çözer; hata ErrWorkItemStep'tir.
+func ResolveStepRef(raw string, refs []WorkItemRef) (string, error) {
+	return resolveRefTarget(raw, "", refs, ErrWorkItemStep, "adımın linki")
+}
+
+func resolveRefTarget(raw, self string, refs []WorkItemRef, sentinel error, what string) (string, error) {
 	value := strings.TrimSpace(raw)
 	if value == "" {
 		return "", nil
@@ -94,7 +112,7 @@ func ResolveRefParent(raw, self string, refs []WorkItemRef) (string, error) {
 	for _, ref := range refs {
 		if ref.RefID == value {
 			if ref.RefID == self {
-				return "", fmt.Errorf("%w: link kendisine bağlanamaz", ErrWorkItemRefParent)
+				return "", fmt.Errorf("%w: link kendisine bağlanamaz (%s)", sentinel, what)
 			}
 			return ref.RefID, nil
 		}
@@ -122,10 +140,10 @@ func ResolveRefParent(raw, self string, refs []WorkItemRef) (string, error) {
 		case 1:
 			return ids[0], nil
 		default:
-			return "", fmt.Errorf("%w: %q birden çok linke uyuyor, ref_id yaz", ErrWorkItemRefParent, value)
+			return "", fmt.Errorf("%w: %q birden çok linke uyuyor, ref_id yaz (%s)", sentinel, value, what)
 		}
 	}
-	return "", fmt.Errorf("%w: %q bu maddenin linkleri arasında yok", ErrWorkItemRefParent, value)
+	return "", fmt.Errorf("%w: %q bu maddenin linkleri arasında yok (%s)", sentinel, value, what)
 }
 
 // ValidateRefTree linklerin Parent bağlarını doğrular: üst link aynı maddenin linki olmalı, döngü olmamalı ve derinlik RefTreeDepthMax'ı aşmamalı.
@@ -150,6 +168,80 @@ func ValidateRefTree(refs []WorkItemRef) error {
 		}
 		if depth > RefTreeDepthMax {
 			return fmt.Errorf("%w: en çok %d düzey iç içe olabilir (%s %d. düzeyde)", ErrWorkItemRefParent, RefTreeDepthMax, ref.RefID, depth)
+		}
+	}
+	return nil
+}
+
+// Link stili: tür rozeti, renk ve simge. Renk ve simge sabit listelerdendir; hex ya da serbest ad yoktur.
+var (
+	// RefColors link renklerinin sabit palet adlarıdır (web/src/palette.tsx ile aynı).
+	RefColors = []string{"blue", "green", "orange", "purple", "red", "grey", "teal", "amber", "pink", "indigo"}
+	// RefIcons link simgelerinin sabit adlarıdır.
+	RefIcons = []string{"db", "rocket", "test", "bug", "doc", "link", "flag", "lock", "clock"}
+)
+
+// RefTypeMax link türü rozetinin en çok karakteridir.
+const RefTypeMax = 40
+
+// RefStyleClear yazımda tür, renk ya da simgeyi kaldıran özel değerdir ("none").
+const RefStyleClear = "none"
+
+// ValidateRefStyle tür uzunluğunu, renk ve simge adlarını denetler ("none" kaldırmak için geçerlidir); hata Türkçedir ve izin verilen adları sayar.
+func ValidateRefStyle(typ, color, icon string) error {
+	if len([]rune(typ)) > RefTypeMax {
+		return fmt.Errorf("type en çok %d karakter olabilir", RefTypeMax)
+	}
+	if color != "" && color != RefStyleClear && !slices.Contains(RefColors, color) {
+		return fmt.Errorf("color %q geçersiz: %s adlarından biri olmalı (hex yok)", color, strings.Join(RefColors, ", "))
+	}
+	if icon != "" && icon != RefStyleClear && !slices.Contains(RefIcons, icon) {
+		return fmt.Errorf("icon %q geçersiz: %s adlarından biri olmalı", icon, strings.Join(RefIcons, ", "))
+	}
+	return nil
+}
+
+// ErrWorkItemRefDependency geçersiz bağımlılık (bulunamadı, kendisi, döngü) hatasıdır; ErrWorkItemRef'e sarılır.
+var ErrWorkItemRefDependency = errors.New("geçersiz bağımlılık")
+
+// ValidateRefDeps linklerin DependsOn bağlarını doğrular: hedef aynı maddenin linki olmalı, link kendine bağlanamaz ve döngü olmamalı.
+func ValidateRefDeps(refs []WorkItemRef) error {
+	byID := make(map[string]WorkItemRef, len(refs))
+	for _, ref := range refs {
+		byID[ref.RefID] = ref
+	}
+	const (
+		white = iota
+		grey
+		black
+	)
+	state := map[string]int{}
+	var visit func(id string) error
+	visit = func(id string) error {
+		switch state[id] {
+		case grey:
+			return fmt.Errorf("%w: döngü (%s)", ErrWorkItemRefDependency, id)
+		case black:
+			return nil
+		}
+		state[id] = grey
+		for _, dep := range byID[id].DependsOn {
+			if dep == id {
+				return fmt.Errorf("%w: link kendisine bağlanamaz (%s)", ErrWorkItemRefDependency, id)
+			}
+			if _, ok := byID[dep]; !ok {
+				return fmt.Errorf("%w: %s için hedef bu maddede yok", ErrWorkItemRefDependency, id)
+			}
+			if err := visit(dep); err != nil {
+				return err
+			}
+		}
+		state[id] = black
+		return nil
+	}
+	for _, ref := range refs {
+		if err := visit(ref.RefID); err != nil {
+			return err
 		}
 	}
 	return nil

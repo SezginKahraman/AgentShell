@@ -163,6 +163,9 @@ CREATE TABLE IF NOT EXISTS work_item_steps (
  key TEXT NOT NULL, id TEXT NOT NULL, position INTEGER NOT NULL, title TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'todo',
  url TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', done_at TEXT NOT NULL DEFAULT '', PRIMARY KEY(key, id)
 );
+CREATE TABLE IF NOT EXISTS work_item_ref_deps (
+ key TEXT NOT NULL, ref_id TEXT NOT NULL, depends_on_ref_id TEXT NOT NULL, PRIMARY KEY(key, ref_id, depends_on_ref_id)
+);
 CREATE TABLE IF NOT EXISTS work_item_updates (
  id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL, at TEXT NOT NULL, session_id TEXT NOT NULL DEFAULT '', source TEXT NOT NULL,
  changes TEXT NOT NULL DEFAULT '[]', summary TEXT NOT NULL DEFAULT ''
@@ -184,8 +187,9 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 		"agent_session_repos": {"wrote_at TEXT"},
 		// Madde kaydı (Phase 2b): konuşmaların ve kullanıcının yazdığı alanlar.
 		// Linkler ağı (Task 33): ilişki, sahip, bekleme başlangıcı, dış durum, başlık ve kararlı kimlik.
-		"work_item_refs": {"ref_id TEXT NOT NULL DEFAULT ''", "relation TEXT NOT NULL DEFAULT ''", "owner TEXT NOT NULL DEFAULT ''", "since TEXT NOT NULL DEFAULT ''", "status TEXT NOT NULL DEFAULT ''", "title TEXT NOT NULL DEFAULT ''", "parent TEXT NOT NULL DEFAULT ''"},
-		"work_items":     {"phase TEXT NOT NULL DEFAULT ''", "started_at TEXT NOT NULL DEFAULT ''", "done_at TEXT NOT NULL DEFAULT ''", "live_at TEXT NOT NULL DEFAULT ''", "status_note TEXT NOT NULL DEFAULT ''", "next_step TEXT NOT NULL DEFAULT ''", "blocked_by TEXT NOT NULL DEFAULT ''", "open_points TEXT NOT NULL DEFAULT ''", "details TEXT NOT NULL DEFAULT ''"},
+		"work_item_refs":  {"ref_id TEXT NOT NULL DEFAULT ''", "relation TEXT NOT NULL DEFAULT ''", "owner TEXT NOT NULL DEFAULT ''", "since TEXT NOT NULL DEFAULT ''", "status TEXT NOT NULL DEFAULT ''", "title TEXT NOT NULL DEFAULT ''", "parent TEXT NOT NULL DEFAULT ''", "type TEXT NOT NULL DEFAULT ''", "color TEXT NOT NULL DEFAULT ''", "icon TEXT NOT NULL DEFAULT ''"},
+		"work_item_steps": {"ref TEXT NOT NULL DEFAULT ''"},
+		"work_items":      {"phase TEXT NOT NULL DEFAULT ''", "started_at TEXT NOT NULL DEFAULT ''", "done_at TEXT NOT NULL DEFAULT ''", "live_at TEXT NOT NULL DEFAULT ''", "status_note TEXT NOT NULL DEFAULT ''", "next_step TEXT NOT NULL DEFAULT ''", "blocked_by TEXT NOT NULL DEFAULT ''", "open_points TEXT NOT NULL DEFAULT ''", "details TEXT NOT NULL DEFAULT ''"},
 		// Eski veritabanlarına eklenen sütun SQLite kuralı gereği DEFAULT 1 alır; takip öncesi satırları aşağıdaki tek seferlik
 		// geçiş takipten çıkarır. Yeni satırların takip durumunu çalışma zamanı açıkça yazar (SetAgentTracking).
 		"agent_sessions": {"tracked INTEGER NOT NULL DEFAULT 1", "tracked_at TEXT", "untracked_at TEXT", "web_run INTEGER NOT NULL DEFAULT 0"},

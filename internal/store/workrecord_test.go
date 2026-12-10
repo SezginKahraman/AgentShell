@@ -829,3 +829,124 @@ func TestLiveAtColumnIsAdditiveAndNotBackfilled(t *testing.T) {
 		t.Fatalf("done_at korunmalı, live_at boş kalmalı: %+v %v", item, err)
 	}
 }
+
+// Bağımlılıklar ("A, B'den sonra"), tür/renk/simge ve adımın linki: çözüm, tek yazımda zincir, boş dizi temizler, döngü ve bilinmeyen hedef reddedilir ve geri alınır,
+// link silinince kenarları ve adımın bağı düşer, boş stil değeri korur ve "none" kaldırır.
+func TestApplyRecordRefDependenciesStylesAndStepRefs(t *testing.T) {
+	s := agentStore(t)
+	ctx := context.Background()
+	at := workNow
+	ref := func(label, kind, typ string, deps *[]string) domain.WorkItemRef {
+		r := domain.WorkItemRef{URL: "https://jira.example.com/browse/" + label, Label: label, Kind: kind, Type: typ}
+		if kind == "external" {
+			r.URL = ""
+		}
+		if deps != nil {
+			r.SetDependsOn, r.DependsOnRaw = true, *deps
+		}
+		return r
+	}
+	list := func(items ...string) *[]string { return &items }
+	// Zincir tek yazımda: 1 -> deployment -> 2; bağımlılık ardından gelen linkte yazılabilir (çözüm tüm yazımdan sonra yapılır).
+	if _, _, err := s.ApplyWorkItemRecord(ctx, "HOT-40093", domain.WorkItemRecordPatch{AddRefs: []domain.WorkItemRef{
+		ref("DEV-22078", "jira", "SQL Request", list("Deployment")), ref("Deployment", "external", "Deployment", list("DEV-22072")), ref("DEV-22072", "jira", "SQL Request", nil),
+	}}, domain.UpdateSourceAgent, "s1", at); err != nil {
+		t.Fatal(err)
+	}
+	byLabel := func() map[string]domain.WorkItemRef {
+		refs, _ := s.WorkItemRefs(ctx, "HOT-40093")
+		out := map[string]domain.WorkItemRef{}
+		for _, r := range refs {
+			out[r.Label] = r
+		}
+		return out
+	}
+	refs := byLabel()
+	if len(refs["DEV-22078"].DependsOn) != 1 || refs["DEV-22078"].DependsOn[0] != refs["Deployment"].RefID || len(refs["Deployment"].DependsOn) != 1 || refs["Deployment"].DependsOn[0] != refs["DEV-22072"].RefID || len(refs["DEV-22072"].DependsOn) != 0 {
+		t.Fatalf("zincir: %+v", refs)
+	}
+	if refs["Deployment"].Type != "Deployment" || refs["DEV-22072"].Type != "SQL Request" {
+		t.Fatalf("tür: %+v", refs)
+	}
+	// Döngü, kendine bağımlılık ve bilinmeyen hedef reddedilir; hiçbir şey yazılmaz.
+	for name, add := range map[string]domain.WorkItemRef{
+		"döngü": ref("DEV-22072", "jira", "", list("DEV-22078")), "kendisi": ref("Deployment", "external", "", list("Deployment")), "bilinmeyen": ref("DEV-22072", "jira", "", list("HOT-999")),
+	} {
+		if _, _, err := s.ApplyWorkItemRecord(ctx, "HOT-40093", domain.WorkItemRecordPatch{AddRefs: []domain.WorkItemRef{add}}, domain.UpdateSourceAgent, "s1", at); !errors.Is(err, domain.ErrWorkItemRef) || !strings.Contains(err.Error(), "bağımlılık") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if after := byLabel(); len(after["DEV-22072"].DependsOn) != 0 || len(after["DEV-22078"].DependsOn) != 1 {
+		t.Fatalf("reddedilen yazım geri alınmalı: %+v", after)
+	}
+	// Yalnız bağımlılık değişince "refs" satırı bunu söyler; aynı liste satır eklemez; boş dizi temizler.
+	update, changed, err := s.ApplyWorkItemRecord(ctx, "HOT-40093", domain.WorkItemRecordPatch{AddRefs: []domain.WorkItemRef{ref("DEV-22078", "jira", "SQL Request", list())}}, domain.UpdateSourceAgent, "s1", at)
+	if err != nil || !changed || !strings.Contains(update.Changes[0].After, "bağımlılıklar değişti") {
+		t.Fatalf("temizleme: %+v %v %v", update, changed, err)
+	}
+	if _, changed, err = s.ApplyWorkItemRecord(ctx, "HOT-40093", domain.WorkItemRecordPatch{AddRefs: []domain.WorkItemRef{ref("DEV-22078", "jira", "SQL Request", list())}}, domain.UpdateSourceAgent, "s1", at); err != nil || changed {
+		t.Fatalf("aynı liste: %v %v", changed, err)
+	}
+	// Stil: boş değer korur, renk ve simge verilir, none kaldırır.
+	styled := ref("DEV-22078", "jira", "", nil)
+	styled.Color, styled.Icon = "amber", "db"
+	if _, _, err = s.ApplyWorkItemRecord(ctx, "HOT-40093", domain.WorkItemRecordPatch{AddRefs: []domain.WorkItemRef{styled}}, domain.UpdateSourceAgent, "s1", at); err != nil {
+		t.Fatal(err)
+	}
+	if got := byLabel()["DEV-22078"]; got.Type != "SQL Request" || got.Color != "amber" || got.Icon != "db" {
+		t.Fatalf("stil: %+v", got)
+	}
+	cleared := ref("DEV-22078", "jira", "none", nil)
+	cleared.Color = "none"
+	if _, _, err = s.ApplyWorkItemRecord(ctx, "HOT-40093", domain.WorkItemRecordPatch{AddRefs: []domain.WorkItemRef{cleared}}, domain.UpdateSourceAgent, "s1", at); err != nil {
+		t.Fatal(err)
+	}
+	if got := byLabel()["DEV-22078"]; got.Type != "" || got.Color != "" || got.Icon != "db" {
+		t.Fatalf("none kaldırır, boş korur: %+v", got)
+	}
+	bad := ref("DEV-22078", "jira", "", nil)
+	bad.Color = "#ff0000"
+	if _, _, err = s.ApplyWorkItemRecord(ctx, "HOT-40093", domain.WorkItemRecordPatch{AddRefs: []domain.WorkItemRef{bad}}, domain.UpdateSourceAgent, "s1", at); !errors.Is(err, domain.ErrWorkItemRef) {
+		t.Errorf("hex renk: %v", err)
+	}
+	// Zinciri yeniden kur; adımları linklere bağla (etiket ve Jira anahtarı ile).
+	if _, _, err = s.ApplyWorkItemRecord(ctx, "HOT-40093", domain.WorkItemRecordPatch{AddRefs: []domain.WorkItemRef{ref("DEV-22078", "jira", "", list("Deployment"))}}, domain.UpdateSourceAgent, "s1", at); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = s.ApplyWorkItemRecord(ctx, "HOT-40093", domain.WorkItemRecordPatch{SetSteps: true, Steps: []domain.WorkItemStepInput{
+		{Title: "SQL Request 1", Status: "done", Ref: "DEV-22072"}, {Title: "Deployment", Status: "current", Ref: "deployment"}, {Title: "SQL Request 2", Ref: "DEV-22078"}, {Title: "Not", Ref: "none"},
+	}}, domain.UpdateSourceAgent, "s1", at); err != nil {
+		t.Fatal(err)
+	}
+	refs = byLabel()
+	steps, _ := s.WorkItemSteps(ctx, "HOT-40093")
+	if steps[0].Ref != refs["DEV-22072"].RefID || steps[1].Ref != refs["Deployment"].RefID || steps[2].Ref != refs["DEV-22078"].RefID || steps[3].Ref != "" {
+		t.Fatalf("adım linkleri: %+v", steps)
+	}
+	// Başlığa göre eşlenen adım, ref verilmezse bağını korur; bilinmeyen ref reddedilir.
+	if _, _, err = s.ApplyWorkItemRecord(ctx, "HOT-40093", domain.WorkItemRecordPatch{SetSteps: true, Steps: []domain.WorkItemStepInput{{Title: "SQL Request 1", Status: "done"}}}, domain.UpdateSourceAgent, "s1", at); err != nil {
+		t.Fatal(err)
+	}
+	if steps, _ = s.WorkItemSteps(ctx, "HOT-40093"); len(steps) != 1 || steps[0].Ref != refs["DEV-22072"].RefID {
+		t.Fatalf("bağ korunmalı: %+v", steps)
+	}
+	if _, _, err = s.ApplyWorkItemRecord(ctx, "HOT-40093", domain.WorkItemRecordPatch{SetSteps: true, Steps: []domain.WorkItemStepInput{{Title: "X", Ref: "HOT-999"}}}, domain.UpdateSourceAgent, "s1", at); !errors.Is(err, domain.ErrWorkItemStep) {
+		t.Errorf("bilinmeyen adım ref: %v", err)
+	}
+	// Link silinince iki yöndeki kenarları ve adımın bağı düşer.
+	if _, _, err = s.ApplyWorkItemRecord(ctx, "HOT-40093", domain.WorkItemRecordPatch{RemoveRefs: []string{refs["DEV-22072"].RefID}}, domain.UpdateSourceAgent, "s1", at); err != nil {
+		t.Fatal(err)
+	}
+	after := byLabel()
+	if _, ok := after["DEV-22072"]; ok || len(after["Deployment"].DependsOn) != 0 || len(after["DEV-22078"].DependsOn) != 1 {
+		t.Fatalf("silinen linkin kenarları düşmeli: %+v", after)
+	}
+	if steps, _ = s.WorkItemSteps(ctx, "HOT-40093"); steps[0].Ref != "" {
+		t.Errorf("silinen linke bağlı adım bağsız kalmalı: %+v", steps)
+	}
+	var orphan int
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM work_item_ref_deps WHERE key='HOT-40093' AND (ref_id=? OR depends_on_ref_id=?)`, refs["DEV-22072"].RefID, refs["DEV-22072"].RefID).Scan(&orphan)
+	if orphan != 0 {
+		t.Errorf("kenar tablosunda artık satır: %d", orphan)
+	}
+}

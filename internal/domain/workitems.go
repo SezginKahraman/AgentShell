@@ -163,6 +163,17 @@ type WorkItemRef struct {
 	// Parent nereye asıldığını söyler. ParentRaw yazım isteğindeki ham değerdir (ref_id, etiket, adres ya da Jira anahtarı; sunucu Parent'a çözer, "none" bağı kaldırır) ve saklanmaz.
 	Parent    string `json:"parent,omitempty"`
 	ParentRaw string `json:"-"`
+	// DependsOn bu linkin "ardından geldiği" başka linklerin ref_id'leridir (aynı madde): A.DependsOn = [B] "A, B'den sonra" demektir (ör. SQL Request 1 -> deployment -> SQL Request 2).
+	// Döngü olamaz. DependsOnRaw yazım isteğindeki ham değerlerdir (parent gibi çözülür); SetDependsOn açıksa liste tümüyle değişir (boş liste temizler) ve saklanmaz.
+	DependsOn    []string `json:"depends_on,omitempty"`
+	DependsOnRaw []string `json:"-"`
+	SetDependsOn bool     `json:"-"`
+	// Type düğümün rozetidir ("SQL Request", "BE Task", "Test", "Deployment", "Epic", "Bug"; en çok RefTypeMax karakter, serbest metin); tür (Kind) simge ve varsayılan renk için kalır.
+	// Color sabit palet adıdır (RefColors, hex asla), Icon sabit simge adıdır (RefIcons); ikisi boşsa Type'a göre varsayılan (SQL Request amber + db...) ya da türün rengi kullanılır.
+	// Yazımda boş değer mevcut değeri korur, "none" kaldırır.
+	Type  string `json:"type,omitempty"`
+	Color string `json:"color,omitempty"`
+	Icon  string `json:"icon,omitempty"`
 }
 
 // RefID anahtar ve kimlikten (adres, adressizde küçük harfli etiket) kararlı bir kısa kimlik üretir.
@@ -205,6 +216,10 @@ func NormalizeRef(ref WorkItemRef) (WorkItemRef, error) {
 				return ref, errors.New("since ISO tarih (2026-12-02) ya da RFC3339 an olmalı")
 			}
 		}
+	}
+	ref.Type, ref.Color, ref.Icon = strings.TrimSpace(ref.Type), strings.ToLower(strings.TrimSpace(ref.Color)), strings.ToLower(strings.TrimSpace(ref.Icon))
+	if err := ValidateRefStyle(ref.Type, ref.Color, ref.Icon); err != nil {
+		return ref, err
 	}
 	ref.RefID = RefID(ref.Key, RefIdentity(ref.URL, ref.Label))
 	return ref, nil

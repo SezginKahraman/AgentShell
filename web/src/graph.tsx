@@ -45,6 +45,8 @@ export interface GraphEdgeModel {
   arrow?: boolean
   // thin kenarı ince çizer (iç içe linkin bağlantısı); title kenar etiketinin tam metnidir (etiket kısaltılmış olabilir).
   thin?: boolean
+  // faint kenarı soluk çizer (bağımlılık zincirindeki bir linkin maddeye bağı; asıl okuma bağımlılık oklarıdır).
+  faint?: boolean
   title?: string
   // description ekran okuyucu listesinde okunan cümledir ("A, B için önkoşul").
   description: string
@@ -281,7 +283,7 @@ export function GraphCanvas({ nodes, edges, options, layerLabels, ariaLabel, tes
         {layout.edges.map(placed => {
           const edge = edges[placed.index]
           const tone = edge.tone ?? 'neutral'
-          return <path key={`${edge.from}>${edge.to}`} d={placed.path} fill="none" strokeWidth={edge.thin ? 1.25 : 2} strokeLinecap="round" strokeLinejoin="round" strokeDasharray={dash[edge.line ?? 'solid']} className={edgeStroke[tone]} markerEnd={edge.arrow === false ? undefined : `url(#${uid}-${tone})`} data-testid={testId ? `${testId}-edge-${edge.from}-${edge.to}` : undefined} />
+          return <path key={`${edge.from}>${edge.to}`} d={placed.path} fill="none" strokeWidth={edge.thin ? 1.25 : 2} strokeLinecap="round" strokeLinejoin="round" strokeDasharray={dash[edge.line ?? 'solid']} className={cn(edgeStroke[tone], edge.faint && 'opacity-30')} data-faint={edge.faint ? 'true' : undefined} markerEnd={edge.arrow === false ? undefined : `url(#${uid}-${tone})`} data-testid={testId ? `${testId}-edge-${edge.from}-${edge.to}` : undefined} />
         })}
       </svg>
       {layout.edges.map(placed => {

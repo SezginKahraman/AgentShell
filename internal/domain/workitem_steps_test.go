@@ -70,3 +70,70 @@ func TestNormalizeStepInput(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateRefStyleNamesTheAllowedPaletteAndIcons(t *testing.T) {
+	if err := ValidateRefStyle("SQL Request", "amber", "db"); err != nil {
+		t.Errorf("geçerli: %v", err)
+	}
+	for _, name := range RefColors {
+		if err := ValidateRefStyle("", name, ""); err != nil {
+			t.Errorf("renk %s: %v", name, err)
+		}
+	}
+	for _, name := range RefIcons {
+		if err := ValidateRefStyle("", "", name); err != nil {
+			t.Errorf("simge %s: %v", name, err)
+		}
+	}
+	// none kaldırır ve geçerlidir; hex, bilinmeyen renk ve simge ile uzun tür reddedilir ve izin verilen adlar mesajda sayılır.
+	if err := ValidateRefStyle("none", "none", "none"); err != nil {
+		t.Errorf("none: %v", err)
+	}
+	for _, bad := range []struct{ typ, color, icon, want string }{
+		{"", "#ff0000", "", "blue, green, orange, purple, red, grey, teal, amber, pink, indigo"},
+		{"", "magenta", "", "hex yok"},
+		{"", "", "star", "db, rocket, test, bug, doc, link, flag, lock, clock"},
+		{strings.Repeat("x", 41), "", "", "en çok 40"},
+	} {
+		err := ValidateRefStyle(bad.typ, bad.color, bad.icon)
+		if err == nil || !strings.Contains(err.Error(), bad.want) {
+			t.Errorf("%+v: %v", bad, err)
+		}
+	}
+	// NormalizeRef rengi ve simgeyi küçük harfe çevirir ve aynı denetimi uygular.
+	got, err := NormalizeRef(WorkItemRef{Key: "HOT-1", URL: "https://x/1", Kind: RefKindJira, Type: " SQL Request ", Color: "AMBER", Icon: "DB"})
+	if err != nil || got.Type != "SQL Request" || got.Color != "amber" || got.Icon != "db" {
+		t.Errorf("normalize: %+v %v", got, err)
+	}
+	if _, err = NormalizeRef(WorkItemRef{Key: "HOT-1", URL: "https://x/1", Color: "#fff"}); err == nil {
+		t.Error("hex renk reddedilmeli")
+	}
+}
+
+func TestValidateRefDepsRejectsSelfMissingTargetsAndCycles(t *testing.T) {
+	ref := func(id string, deps ...string) WorkItemRef { return WorkItemRef{RefID: id, DependsOn: deps} }
+	if err := ValidateRefDeps([]WorkItemRef{ref("a"), ref("b", "a"), ref("c", "b"), ref("d", "a", "c")}); err != nil {
+		t.Errorf("zincir ve elmas geçerli: %v", err)
+	}
+	for name, refs := range map[string][]WorkItemRef{
+		"kendisi": {ref("a", "a")}, "iki halka": {ref("a", "b"), ref("b", "a")}, "üç halka": {ref("a", "c"), ref("b", "a"), ref("c", "b")}, "hedef yok": {ref("a", "zzz")},
+	} {
+		if err := ValidateRefDeps(refs); !errors.Is(err, ErrWorkItemRefDependency) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// Çözüm parent ile aynı kurallarla yapılır; hata kendi sentinel'idir.
+	refs := []WorkItemRef{{RefID: "x1", Label: "DEV-22072", Kind: RefKindJira, URL: "https://jira/DEV-22072"}, {RefID: "x2", Label: "Deployment"}}
+	if got, err := ResolveRefDependency("DEV-22072", "x2", refs); err != nil || got != "x1" {
+		t.Errorf("çözüm: %q %v", got, err)
+	}
+	if _, err := ResolveRefDependency("yok", "x2", refs); !errors.Is(err, ErrWorkItemRefDependency) || !strings.Contains(err.Error(), "bağımlılık") {
+		t.Errorf("bilinmeyen: %v", err)
+	}
+	if got, err := ResolveStepRef("deployment", refs); err != nil || got != "x2" {
+		t.Errorf("adım ref: %q %v", got, err)
+	}
+	if _, err := ResolveStepRef("yok", refs); !errors.Is(err, ErrWorkItemStep) {
+		t.Errorf("adım ref bilinmeyen: %v", err)
+	}
+}

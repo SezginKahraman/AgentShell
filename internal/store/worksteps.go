@@ -10,7 +10,7 @@ import (
 	"github.com/agentshell/agentshell/internal/domain"
 )
 
-const stepCols = `key,id,position,title,status,url,note,done_at`
+const stepCols = `key,id,position,title,status,url,note,done_at,ref`
 
 // txSteps maddenin adımlarını sırasıyla okur; yoksa boş dizi.
 func txSteps(ctx context.Context, q refQueryer, key string) ([]domain.WorkItemStep, error) {
@@ -23,7 +23,7 @@ func txSteps(ctx context.Context, q refQueryer, key string) ([]domain.WorkItemSt
 	for rows.Next() {
 		var step domain.WorkItemStep
 		var k, done string
-		if err = rows.Scan(&k, &step.ID, &step.Position, &step.Title, &step.Status, &step.URL, &step.Note, &done); err != nil {
+		if err = rows.Scan(&k, &step.ID, &step.Position, &step.Title, &step.Status, &step.URL, &step.Note, &done, &step.Ref); err != nil {
 			return nil, err
 		}
 		if t := parseTime(done); done != "" && !t.IsZero() {
@@ -50,7 +50,7 @@ func (s *Store) WorkItemStepsAll(ctx context.Context) (map[string][]domain.WorkI
 	for rows.Next() {
 		var step domain.WorkItemStep
 		var key, done string
-		if err = rows.Scan(&key, &step.ID, &step.Position, &step.Title, &step.Status, &step.URL, &step.Note, &done); err != nil {
+		if err = rows.Scan(&key, &step.ID, &step.Position, &step.Title, &step.Status, &step.URL, &step.Note, &done, &step.Ref); err != nil {
 			return nil, err
 		}
 		if t := parseTime(done); done != "" && !t.IsZero() {
@@ -81,7 +81,7 @@ func sameSteps(a, b []domain.WorkItemStep) bool {
 		return false
 	}
 	for i := range a {
-		if a[i].ID != b[i].ID || a[i].Title != b[i].Title || a[i].Status != b[i].Status || a[i].URL != b[i].URL || a[i].Note != b[i].Note {
+		if a[i].ID != b[i].ID || a[i].Title != b[i].Title || a[i].Status != b[i].Status || a[i].URL != b[i].URL || a[i].Note != b[i].Note || a[i].Ref != b[i].Ref {
 			return false
 		}
 	}
@@ -90,7 +90,7 @@ func sameSteps(a, b []domain.WorkItemStep) bool {
 
 // applyStepPatch adım listesine yazımı uygular: SetSteps listeyi değiştirir (kimliksiz adım başlığa göre var olanla eşlenir, böylece kimlik ve bitiş anı korunur),
 // Step tek adımın durumunu değiştirir (başka bir adım current olunca önceki current todo'ya döner). done durumuna ilk geçişte bitiş anı yazılır.
-func applyStepPatch(current []domain.WorkItemStep, patch domain.WorkItemRecordPatch, at time.Time) ([]domain.WorkItemStep, error) {
+func applyStepPatch(current []domain.WorkItemStep, patch domain.WorkItemRecordPatch, refs []domain.WorkItemRef, at time.Time) ([]domain.WorkItemStep, error) {
 	next := append([]domain.WorkItemStep(nil), current...)
 	nextID := 1
 	for _, step := range current {
@@ -126,6 +126,18 @@ func applyStepPatch(current []domain.WorkItemStep, patch domain.WorkItemRecordPa
 				found = false
 			}
 			step := domain.WorkItemStep{Title: in.Title, Status: in.Status, URL: in.URL, Note: in.Note}
+			// Adımın linki: ham değer maddenin linklerine çözülür, "none" kaldırır, boş değer eşlenen adımın bağını korur.
+			switch {
+			case strings.EqualFold(in.Ref, domain.RefStyleClear):
+			case in.Ref != "":
+				resolved, rerr := domain.ResolveStepRef(in.Ref, refs)
+				if rerr != nil {
+					return nil, rerr
+				}
+				step.Ref = resolved
+			case found:
+				step.Ref = existing.Ref
+			}
 			if found {
 				used[existing.ID] = true
 				step.ID, step.DoneAt = existing.ID, existing.DoneAt

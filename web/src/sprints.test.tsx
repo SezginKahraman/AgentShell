@@ -81,6 +81,7 @@ describe('sprint selector and chips', () => {
   it('always puts the sprint selector and the summary before the empty state, in both views', () => {
     for (const view of ['list', 'cards']) {
       window.localStorage.setItem('agentshell.work.view', view)
+      window.history.replaceState(null, '', '/'); window.sessionStorage.clear() // tahta görünümü adrese yazar; bir önceki turun ?view= değeri bu turu ezmesin
       const { unmount } = render(<WorkBoardPage board={{ groups: [], unlinked: [], waiting_count: 0, sprints }} sprint="current" onSprint={() => undefined} onOpen={() => undefined} onLink={() => undefined} now={now} />)
       const selector = screen.getByTestId('work-sprint')
       const summary = screen.getByTestId(view === 'list' ? 'work-stat-total' : 'work-summary')

@@ -10,7 +10,7 @@ import {
 import { CircleAlert } from 'lucide-react'
 import { ChatPage, NewChatDialog } from './chat'
 import { activeAgentCount, AgentDetail, AgentHeading, AgentsPage, ClaudeCodeSettings, demoScreenshotHref } from './agents'
-import { CreateWorkItemDialog, createTrailingThrottle, LinkWorkItemDialog, PhaseMapSetting, readWorkSprint, requestJiraRead, SprintSettings, writeWorkSprint, workItemSuggestions, WorkBoardPage, WorkItemPage } from './workitems'
+import { CreateWorkItemDialog, createTrailingThrottle, LinkWorkItemDialog, PhaseMapSetting, readWorkSprint, requestJiraRead, savedBoardQuery, SprintSettings, writeWorkSprint, workItemSuggestions, WorkBoardPage, WorkItemPage } from './workitems'
 import { BrandMark } from './BrandMark'
 import { resolveApi } from './api'
 import type { AgentShellApi } from './api/client'
@@ -1800,6 +1800,15 @@ export default function App() {
 		setGraphStackID('')
 		setPageState('work-items')
 	}, [workspaceSlug])
+	// Madde sayfasının "Work items" dönüşü: yedeklenen tahta sorgusuyla (süzgeç, sprint, sekme, görünüm) /work-items'a gider.
+	const backToBoard = useCallback(() => {
+		const target = `${buildPath(workspaceSlug, 'work-items')}${savedBoardQuery()}`
+		if (`${window.location.pathname}${window.location.search}` !== target) window.history.pushState({ page: 'work-items', workspaceSlug }, '', target)
+		setPageState('work-items')
+		setChatID('')
+		setGraphStackID('')
+		setWorkItemKey('')
+	}, [workspaceSlug])
 	const openStackGraph = useCallback((id: string) => {
 		const target = buildPath(workspaceSlug, 'stacks', undefined, id)
 		if (window.location.pathname !== target) window.history.pushState({ page: 'stacks', workspaceSlug, stackGraphID: id }, '', target)
@@ -2241,7 +2250,7 @@ export default function App() {
 		{!loaded && !error ? <PageLoading /> : <>
 		{page === 'dashboard' && <Dashboard data={view} select={select} runAction={runAction} runAgain={runAgain} busy={busy} navigate={setPage} promote={setPromoteRun} accepting={accepting} commandAction={commandAction} recreateCommand={recreateCommand} stackAction={stackAction} openCommand={command => openCommand(command.id)} openStack={stack => setSelectedStackID(stack.id)} workspaceName={workspace?.name} />}
         {page === 'work-items' && api && (workItemKey
-          ? <WorkItemPage api={api} itemKey={workItemKey} titleOf={key => workItemSuggestions(suggestBoard ?? board).find(item => item.key === key)?.title} refreshToken={workTick} onBack={() => setPage('work-items')} onChanged={() => void reloadBoard()} onOpenItem={openWorkItem} onMapStatus={openStatusMap} onOpenChat={agent => openChat(agent.id, 'work-items')} onNewChat={() => setNewChat({ workItem: workItemKey, from: 'work-items' })} screenshotHref={api.mode === 'demo' ? demoScreenshotHref : undefined} />
+          ? <WorkItemPage api={api} itemKey={workItemKey} titleOf={key => workItemSuggestions(suggestBoard ?? board).find(item => item.key === key)?.title} refreshToken={workTick} onBack={backToBoard} onChanged={() => void reloadBoard()} onOpenItem={openWorkItem} onMapStatus={openStatusMap} onOpenChat={agent => openChat(agent.id, 'work-items')} onNewChat={() => setNewChat({ workItem: workItemKey, from: 'work-items' })} screenshotHref={api.mode === 'demo' ? demoScreenshotHref : undefined} />
           : <WorkBoardPage board={board} sprint={workSprint} onSprint={setWorkSprint} onOpen={openWorkItem} onMapStatus={openStatusMap} onReadJira={readJira} onLink={agent => setLinkTarget({ agent, canRemove: false })} onCreate={() => setCreateWorkOpen(true)} onNewChat={() => setNewChat({ from: 'work-items' })} onOpenChat={agent => openChat(agent.id, 'work-items')} />)}
         {page === 'agents' && (chatID
           ? chatAgent

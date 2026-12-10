@@ -311,7 +311,7 @@ test('graph nodes are links painted by type: Jira opens a new tab, a path is cop
 test('the item page has its own URL: reload keeps it, back returns to the board, chat back returns to the item, an unknown key says so', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Work items', exact: true }).click()
-  await expect(page).toHaveURL(/\/work-items$/)
+  await expect(page).toHaveURL(/\/work-items(\?view=list)?$/)
   await page.getByTestId('work-row-HOT-38017').click()
   await expect(page).toHaveURL(/\/work-items\/HOT-38017$/)
   await expect(page.getByTestId('work-item-title')).toContainText('HOT-38017')
@@ -331,7 +331,7 @@ test('the item page has its own URL: reload keeps it, back returns to the board,
   await expect(page.getByTestId('chat-item-link')).toHaveCount(0)
   // Madde sayfasından panoya ve geri tuşuyla maddeye, ileri tuşuyla panoya.
   await page.getByTestId('work-item-back').click()
-  await expect(page).toHaveURL(/\/work-items$/)
+  await expect(page).toHaveURL(/\/work-items(\?view=list)?$/)
   await expect(page.getByTestId('work-board')).toBeVisible()
   await page.goBack()
   await expect(page).toHaveURL(/\/work-items\/HOT-38017$/)
@@ -342,7 +342,7 @@ test('the item page has its own URL: reload keeps it, back returns to the board,
   await page.goto('/work-items/NOPE-1')
   await expect(page.getByTestId('work-item-missing')).toContainText('Madde bulunamadı')
   await page.getByTestId('work-item-page').getByRole('button', { name: /Work items/ }).click()
-  await expect(page).toHaveURL(/\/work-items$/)
+  await expect(page).toHaveURL(/\/work-items(\?view=list)?$/)
   await expect(page.getByTestId('work-board')).toBeVisible()
 })
 
@@ -452,7 +452,7 @@ test('a card whose Jira status was never read says so and "Jira\'yı oku" copies
   await row.getByTestId('work-read-jira-HOT-39880').click()
   await expect(page.getByTestId('work-notice')).toContainText('panoya kopyalandı')
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("HOT-39880'i jira_get_issue ile oku ve AgentShell'e statüsünü yaz")
-  await expect(page).toHaveURL(/\/work-items$/)
+  await expect(page).toHaveURL(/\/work-items(\?view=list)?$/)
 })
 
 // Gün sayısı kadar önceki anın bugünün ayında olup olmadığı (sprint çipi o aya düşer mi): ayın ilk günlerinde çip beklenmez.
@@ -551,6 +551,8 @@ test('an empty sprint shows the selector and the summary before the empty state 
   for (const view of ['list', 'cards']) {
     await page.addInitScript(v => window.localStorage.setItem('agentshell.work.view', v), view)
     await page.goto('/work-items')
+    await page.evaluate(() => { window.sessionStorage.clear() }) // tahta sorgusu (view) oturumda yedeklenir; sonraki tur kendi tercihiyle açılsın
+    await page.goto('/work-items')
     const selector = page.getByTestId('work-sprint')
     const empty = page.getByTestId('work-empty')
     await expect(empty).toContainText('Bu sprintte madde yok')
@@ -631,6 +633,7 @@ test('the network shows every node, nests children under their parent and zooms,
   const zoomed = await level()
   await network.getByTestId('work-network-graph-zoom-out').click()
   expect(await level()).toBeLessThan(zoomed)
+  await graph.scrollIntoViewIfNeeded() // zincirli HOT-40093'te sayfa uzadı; sürükleme noktası görünür alanda kalsın
   const box = (await graph.boundingBox())!
   const before = await level()
   await page.mouse.move(box.x + box.width / 2, box.y + 20)
@@ -725,14 +728,14 @@ test('Kart view summary chips filter the board, survive a view switch and a relo
   await expect(page.getByTestId('work-filter-blocked')).toHaveAttribute('aria-pressed', 'true')
   await expect(rows).toHaveCount(1)
   await expect(page.getByTestId('work-row-HOT-39734')).toBeVisible()
-  await expect(page).toHaveURL(/\?f=blocked$/)
+  await expect(page).toHaveURL(/\?f=blocked(&view=list)?$/)
   expect(await count('total')).toBe(total)
   // Liste görünümüne geçince süzgeç kalır; yenilemeden sonra da.
   await page.getByTestId('work-view-list').click()
   await expect(page.getByTestId('work-stat-blocked')).toHaveAttribute('aria-pressed', 'true')
   await expect(rows).toHaveCount(1)
   await page.reload()
-  await expect(page).toHaveURL(/\?f=blocked$/)
+  await expect(page).toHaveURL(/\?f=blocked(&view=list)?$/)
   await expect(page.getByTestId('work-stat-blocked')).toHaveAttribute('aria-pressed', 'true')
   await expect(rows).toHaveCount(1)
   await page.getByTestId('work-view-cards').click()
@@ -747,7 +750,7 @@ test('Kart view summary chips filter the board, survive a view switch and a relo
   // Sprint seçiciyle birleşir: Tümü'ne geçince süzgeç kalır ve sayılar kapsamı izler.
   await page.getByTestId('work-sprint-all').click()
   await expect(page.getByTestId('work-filter-working')).toHaveAttribute('aria-pressed', 'true')
-  await expect(page).toHaveURL(/\?f=working$/)
+  await expect(page).toHaveURL(/\?f=working&sprint=all$/)
   expect(await rows.count()).toBeGreaterThanOrEqual(working)
   await page.getByTestId('work-sprint-current').click()
   // Aynı çipe tekrar tıklamak süzgeci kaldırır; "madde" de kaldırır.
@@ -767,4 +770,89 @@ test('Kart view summary chips filter the board, survive a view switch and a relo
   } else {
     await expect(rows.first()).toBeVisible()
   }
+})
+
+test('a three-link chain added in Linkler shows type badges, left-to-right columns and "sonra" arrows in the network, and a row can be recoloured', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await page.goto('/')
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Work items', exact: true }).click()
+  await page.getByTestId('work-row-HOT-40480').click()
+  const refs = page.getByTestId('record-refs')
+  const add = async (url: string, label: string, kind: string, type: string, after?: string) => {
+    await refs.getByTestId('record-refs-add').click()
+    await refs.getByTestId('ref-url-input').fill(url)
+    await refs.getByTestId('ref-label-input').fill(label)
+    await refs.getByTestId('ref-kind-select').selectOption(kind)
+    await refs.getByTestId('ref-type-input').fill(type)
+    if (after) await refs.getByTestId('ref-depends-select').selectOption({ label: `Şundan sonra: ${after}` })
+    await refs.getByTestId('ref-save').click()
+    await expect(refs.getByTestId('record-ref-row').filter({ hasText: label })).toBeVisible()
+  }
+  await add('https://jira.example.com/browse/DEV-22072', 'DEV-22072', 'jira', 'SQL Request')
+  await add('', 'Deployment', 'external', 'Deployment', 'DEV-22072')
+  await add('https://jira.example.com/browse/DEV-22078', 'DEV-22078', 'jira', 'SQL Request', 'Deployment')
+  await expect(refs.getByTestId('record-ref-row').nth(1).getByTestId('ref-depends')).toHaveText('Şundan sonra: DEV-22072')
+  // Ağ: tür rozeti, soldan sağa üç sütun ve "sonra" okları.
+  const network = page.getByTestId('work-network')
+  const node = (text: string) => network.locator('[data-testid^="network-node-ref:"]').filter({ hasText: text })
+  await expect(node('DEV-22072').first()).toContainText('SQL Request')
+  await expect(node('Deployment').first()).toContainText('Deployment')
+  const first = (await node('DEV-22072').first().boundingBox())!
+  const second = (await node('Deployment').first().boundingBox())!
+  const third = (await node('DEV-22078').first().boundingBox())!
+  expect(second.x).toBeGreaterThan(first.x + first.width - 1)
+  expect(third.x).toBeGreaterThan(second.x + second.width - 1)
+  const arrows = network.locator('[data-testid^="work-network-graph-label-"]').filter({ hasText: /^sonra$/ })
+  await expect(arrows).toHaveCount(2)
+  expect(await network.locator('path[data-faint="true"]').count()).toBe(2)
+  // Satır düzenleme: renk ve simge seçilir, tür korunur.
+  const row = refs.getByTestId('record-ref-row').nth(2)
+  await row.getByTestId('ref-edit').click()
+  await row.getByTestId('ref-edit-color-select').selectOption('pink')
+  await row.getByTestId('ref-edit-icon-select').selectOption('lock')
+  await row.getByTestId('ref-edit-save').click()
+  await expect(row.getByTestId('ref-edit-form')).toHaveCount(0)
+  await expect(row.getByTestId('ref-type')).toHaveText('SQL Request')
+  await expect(node('DEV-22078').first().locator('xpath=..')).toHaveClass(/bg-pink-soft/)
+  // Döngü reddedilir ve satırda hata görünür.
+  const head = refs.getByTestId('record-ref-row').first()
+  await head.getByTestId('ref-edit').click()
+  await head.getByTestId('ref-edit-depends-select').selectOption({ label: 'Şundan sonra: DEV-22078' })
+  await head.getByTestId('ref-edit-save').click()
+  await expect(head.getByTestId('ref-edit-error')).toContainText('döngü')
+})
+
+test('the board filter survives opening an item and coming back (back control and browser back)', async ({ page }) => {
+  await page.goto('/work-items?f=blocked')
+  await page.getByTestId('work-view-list').click()
+  await expect(page).toHaveURL(/\/work-items\?f=blocked&view=list$/)
+  await expect(page.getByTestId('work-stat-blocked')).toHaveAttribute('aria-pressed', 'true')
+  const rows = page.getByTestId(/^work-row-/)
+  const filtered = await rows.count()
+  expect(filtered).toBeGreaterThan(0)
+  // Maddeyi aç, sayfanın "Work items" dönüşüyle geri gel: süzgeç ve adres korunur.
+  await page.getByTestId('work-row-HOT-39734').click()
+  await expect(page).toHaveURL(/\/work-items\/HOT-39734$/)
+  await page.getByTestId('work-item-back').click()
+  await expect(page).toHaveURL(/\/work-items\?f=blocked&view=list$/)
+  await expect(page.getByTestId('work-stat-blocked')).toHaveAttribute('aria-pressed', 'true')
+  await expect(rows).toHaveCount(filtered)
+  // Tarayıcı geri: maddeyi aç, geri git, süzgeç yine etkin.
+  await page.getByTestId('work-row-HOT-39734').click()
+  await expect(page).toHaveURL(/\/work-items\/HOT-39734$/)
+  await page.goBack()
+  await expect(page).toHaveURL(/\/work-items\?f=blocked&view=list$/)
+  await expect(page.getByTestId('work-stat-blocked')).toHaveAttribute('aria-pressed', 'true')
+  await expect(rows).toHaveCount(filtered)
+  // Sorgusuz açılan tahta (adres çubuğuna /work-items yazmak) yedeği adrese geri yazar.
+  await page.goto('/work-items')
+  await expect(page).toHaveURL(/\/work-items\?f=blocked&view=list$/)
+  await expect(page.getByTestId('work-stat-blocked')).toHaveAttribute('aria-pressed', 'true')
+  // "Toplam madde" süzgeci ve yedeği temizler: madde açıp dönünce süzgeç yok.
+  await page.getByTestId('work-stat-total').click()
+  await expect(page).toHaveURL(/\/work-items\?view=list$/)
+  await page.getByTestId('work-row-HOT-39734').click()
+  await page.getByTestId('work-item-back').click()
+  await expect(page).toHaveURL(/\/work-items\?view=list$/)
+  await expect(page.getByTestId('work-stat-total')).toHaveAttribute('aria-pressed', 'true')
 })

@@ -1871,3 +1871,82 @@ func TestSprintMembershipFollowsTheWorkIntervalNotBookkeepingWrites(t *testing.T
 		t.Errorf("geçen ay biten maddeler geçen ayda: %v", previous)
 	}
 }
+
+// Bağımlılıklar, tür/renk/simge ve adım linki HTTP üzerinden: agent-update ve PUT aynı alanları alır, madde sayfası hepsini taşır, geçersiz değerler 400 olur.
+func TestRefDependenciesStylesAndStepRefsOverHTTP(t *testing.T) {
+	srv, m := testServer(t)
+	seedItem(t, m, domain.WorkItem{Key: "HOT-40093", Status: "In Development", Source: domain.WorkItemSourceManual})
+	chain := map[string]any{
+		"add_refs": []map[string]any{
+			{"url": "https://jira.example.com/browse/DEV-22072", "label": "DEV-22072", "kind": "jira", "type": "SQL Request"},
+			{"label": "Deployment", "kind": "external", "type": "Deployment", "depends_on": []string{"DEV-22072"}},
+			{"url": "https://jira.example.com/browse/DEV-22078", "label": "DEV-22078", "kind": "jira", "type": "SQL Request", "color": "pink", "icon": "lock", "depends_on": []string{"Deployment"}},
+		},
+		"steps": []map[string]string{{"title": "SQL Request 1", "status": "done", "ref": "DEV-22072"}, {"title": "Deployment", "status": "current", "ref": "Deployment"}, {"title": "SQL Request 2", "ref": "DEV-22078"}},
+	}
+	if status := request(t, srv.Client(), "POST", srv.URL+"/api/work-items/HOT-40093/agent-update", chain, nil); status != http.StatusOK {
+		t.Fatalf("agent-update: %d", status)
+	}
+	type detailView struct {
+		Refs []struct {
+			RefID     string   `json:"ref_id"`
+			Label     string   `json:"label"`
+			Type      string   `json:"type"`
+			Color     string   `json:"color"`
+			Icon      string   `json:"icon"`
+			DependsOn []string `json:"depends_on"`
+		} `json:"refs"`
+		Steps []struct {
+			Title string `json:"title"`
+			Ref   string `json:"ref"`
+		} `json:"steps"`
+	}
+	var detail detailView
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-items/HOT-40093", nil, &detail)
+	ids := map[string]string{}
+	deps := map[string][]string{}
+	for _, r := range detail.Refs {
+		ids[r.Label] = r.RefID
+		deps[r.Label] = r.DependsOn
+		if r.Label == "DEV-22078" && (r.Type != "SQL Request" || r.Color != "pink" || r.Icon != "lock") {
+			t.Errorf("stil: %+v", r)
+		}
+	}
+	if len(deps["Deployment"]) != 1 || deps["Deployment"][0] != ids["DEV-22072"] || len(deps["DEV-22078"]) != 1 || deps["DEV-22078"][0] != ids["Deployment"] {
+		t.Fatalf("zincir: %+v", detail.Refs)
+	}
+	if len(detail.Steps) != 3 || detail.Steps[0].Ref != ids["DEV-22072"] || detail.Steps[1].Ref != ids["Deployment"] || detail.Steps[2].Ref != ids["DEV-22078"] {
+		t.Fatalf("adım linkleri: %+v", detail.Steps)
+	}
+	// PUT (kullanıcı) aynı alanları alır: tür/renk/simge düzenleme, "none" ile kaldırma.
+	edit := map[string]any{"add_refs": []map[string]any{{"url": "https://jira.example.com/browse/DEV-22072", "label": "DEV-22072", "kind": "jira", "color": "teal", "icon": "db"}}}
+	if status := request(t, srv.Client(), "PUT", srv.URL+"/api/work-items/HOT-40093", edit, nil); status != http.StatusOK {
+		t.Fatalf("PUT stil: %d", status)
+	}
+	var edited detailView
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-items/HOT-40093", nil, &edited)
+	for _, r := range edited.Refs {
+		if r.Label == "DEV-22072" && (r.Color != "teal" || r.Icon != "db" || r.Type != "SQL Request") {
+			t.Errorf("düzenleme (tür korunmalı): %+v", r)
+		}
+	}
+	// Geçersizler 400: hex renk (izin verilen adlar mesajda), bilinmeyen simge, döngü, bilinmeyen bağımlılık, bilinmeyen adım linki.
+	for name, tc := range map[string]struct {
+		body map[string]any
+		want string
+	}{
+		"hex renk":   {map[string]any{"add_refs": []map[string]any{{"url": "https://x/1", "label": "x", "kind": "other", "color": "#ff0000"}}}, "blue, green, orange, purple, red, grey, teal, amber, pink, indigo"},
+		"simge":      {map[string]any{"add_refs": []map[string]any{{"url": "https://x/1", "label": "x", "kind": "other", "icon": "star"}}}, "db, rocket"},
+		"uzun tür":   {map[string]any{"add_refs": []map[string]any{{"url": "https://x/1", "label": "x", "kind": "other", "type": strings.Repeat("t", 41)}}}, "en çok 40"},
+		"döngü":      {map[string]any{"add_refs": []map[string]any{{"url": "https://jira.example.com/browse/DEV-22072", "label": "DEV-22072", "kind": "jira", "depends_on": []string{"DEV-22078"}}}}, "döngü"},
+		"bilinmeyen": {map[string]any{"add_refs": []map[string]any{{"url": "https://jira.example.com/browse/DEV-22072", "label": "DEV-22072", "kind": "jira", "depends_on": []string{"HOT-999"}}}}, "bağımlılık"},
+		"adım linki": {map[string]any{"steps": []map[string]string{{"title": "A", "ref": "HOT-999"}}}, "adımın linki"},
+	} {
+		var out struct {
+			Error string `json:"error"`
+		}
+		if status := request(t, srv.Client(), "PUT", srv.URL+"/api/work-items/HOT-40093", tc.body, &out); status != http.StatusBadRequest || !strings.Contains(out.Error, tc.want) {
+			t.Errorf("%s: %d %q", name, status, out.Error)
+		}
+	}
+}
