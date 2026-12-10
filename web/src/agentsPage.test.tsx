@@ -228,7 +228,9 @@ describe('AgentsPage', () => {
     expect(onDetails).toHaveBeenCalledWith(expect.objectContaining({ id }))
     fireEvent.click(screen.getByTestId(`agent-menu-${id}`))
     fireEvent.click(screen.getByTestId('agent-menu-untrack'))
-    expect(onUntrack).toHaveBeenCalledWith(expect.objectContaining({ id }))
+    // Çalışan agent: önce sorulur (hızlı bırakma ile aynı akış).
+    fireEvent.click(screen.getByTestId('untrack-confirm-ok'))
+    expect(onUntrack).toHaveBeenCalledWith([expect.objectContaining({ id })], { stop: false })
     // Menü Escape ile kapanır ve kartı açmaz.
     fireEvent.click(screen.getByTestId(`agent-menu-${id}`))
     fireEvent.keyDown(document, { key: 'Escape' })

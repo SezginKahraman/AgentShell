@@ -726,11 +726,18 @@ export class DemoApi implements AgentShellApi {
     return structuredClone({ ...session, work_item: clean || undefined, tracked: true, effective_state: effectiveAgentState(session, new Date()), short_id: id.slice(0, 8) })
   }
   async untrackAgent(id: string): Promise<AgentSession> {
-    const session = demoAgentSessions.find(agent => agent.id === id)
+    const session = [...demoAgentSessions, ...this.chats.sessions].find(agent => agent.id === id)
     if (!session) throw demoError('not found', 404)
     this.untrackedAgents.add(id)
     this.emit()
     return structuredClone({ ...session, tracked: false, effective_state: effectiveAgentState(session, new Date()) })
+  }
+  async trackAgent(id: string): Promise<AgentSession> {
+    const session = [...demoAgentSessions, ...this.chats.sessions].find(agent => agent.id === id)
+    if (!session) throw demoError('not found', 404)
+    this.untrackedAgents.delete(id)
+    this.emit()
+    return structuredClone({ ...session, work_item: this.workLinks.get(id), tracked: true, effective_state: effectiveAgentState(session, new Date()) })
   }
   agentMessages(id: string, before?: string, limit?: number) { return this.chats.messages(id, before, limit) }
   async agentLastMessage(id: string) { return this.chats.lastMessage(id) }

@@ -8,6 +8,7 @@ import { SessionPanel } from './chatPanel'
 import { AgentRail, PANEL_KEY, RAIL_KEY, railBadge, readFlag, useMediaQuery, writeFlag } from './chatRail'
 import { Markdown } from './markdown'
 import { ModalClose } from './modalClose'
+import type { UntrackFn } from './untrack'
 import type { AgentSession, ChatApproval, ChatCapabilities, ChatDecision, ChatEvent, ChatFolders, ChatMessage, ChatMode, ChatState, ChatToolCall, ChatToolResult } from './types'
 import { button, buttonDanger, buttonPrimary, buttonSmall, card, cn, field, fieldSmall, modalControl, modalCopy, modalFoot, modalIcon, modalIconSafe, modalLabel, modalScrim, modalShell, modalTitle, rowDivider } from './ui'
 
@@ -295,6 +296,8 @@ export interface ChatPageProps {
   agents?: AgentSession[]
   onSwitch?: (id: string) => void
   onNewChat?: () => void
+  // onUntrack sol listedeki hızlı "Takipten çıkar" içindir (yoksa × ve Delete yok).
+  onUntrack?: UntrackFn
   // itemStatus bağlı maddenin Jira durumudur; leading dar ekranda gezinme düğmesini taşır.
   itemStatus?: string
   leading?: ReactNode
@@ -306,7 +309,7 @@ export interface ChatPageProps {
 
 // ChatView bir konuşmanın görünümüdür (geçmiş, akış, composer, üst çubuk ve panel). ChatPage onu oturum kimliğiyle anahtarlar: konuşma değişince mesajlar, sayfalama imleci,
 // canlı akış aboneliği, taslak ve devam eden istekler birlikte sıfırlanır; bir önceki konuşmanın hiçbir durumu yenisine sızmaz.
-function ChatView({ api, agent, backLabel = 'Agents', onBack, onDetails, onOpenItem, itemStatus, leading, theme, onToggleTheme, now = new Date() }: Omit<ChatPageProps, 'agents' | 'onSwitch' | 'onNewChat'>) {
+function ChatView({ api, agent, backLabel = 'Agents', onBack, onDetails, onOpenItem, itemStatus, leading, theme, onToggleTheme, now = new Date() }: Omit<ChatPageProps, 'agents' | 'onSwitch' | 'onNewChat' | 'onUntrack'>) {
   const [history, setHistory] = useState<ChatMessage[]>([])
   const [next, setNext] = useState('')
   const [historyError, setHistoryError] = useState('')
@@ -512,12 +515,12 @@ function ChatView({ api, agent, backLabel = 'Agents', onBack, onDetails, onOpenI
 // ChatPage bir konuşmanın sayfasıdır: üç sütun (sol konuşma listesi, orta sohbet, sağ "Oturum" paneli). Geçmiş konuşma dosyasından (yukarı kaydırınca eski sayfalar),
 // canlı olaylar akıştan gelir. Onaylar satır içi çözülür, Durdur turu keser; konuşma başka yerde açık görünüyorsa yazma alanı kapalıdır (tek yazıcı kuralı).
 // Sol liste sayfada kalır (kaydırması ve araması korunur); konuşma görünümü oturum kimliğiyle anahtarlanır ve her geçişte baştan kurulur.
-export function ChatPage({ agents, onSwitch, onNewChat, ...view }: ChatPageProps) {
+export function ChatPage({ agents, onSwitch, onNewChat, onUntrack, ...view }: ChatPageProps) {
   const { agent, now = new Date() } = view
   const [railCollapsed, setRailCollapsedState] = useState(() => !readFlag(RAIL_KEY, true))
   const setRailCollapsed = useCallback((collapsed: boolean) => { setRailCollapsedState(collapsed); writeFlag(RAIL_KEY, !collapsed) }, [])
   return <section className="relative flex h-full min-h-0 w-full flex-1 bg-surface" data-testid="chat-page" data-session={agent.id}>
-    <AgentRail agents={agents ?? [agent]} currentID={agent.id} collapsed={railCollapsed} onCollapsed={setRailCollapsed} onSwitch={next => { if (next !== agent.id) onSwitch?.(next) }} onNewChat={onNewChat} now={now} />
+    <AgentRail agents={agents ?? [agent]} currentID={agent.id} collapsed={railCollapsed} onCollapsed={setRailCollapsed} onSwitch={next => { if (next !== agent.id) onSwitch?.(next) }} onNewChat={onNewChat} onUntrack={onUntrack} now={now} />
     <ChatView key={agent.id} {...view} now={now} />
   </section>
 }

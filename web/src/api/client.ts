@@ -67,6 +67,8 @@ export interface AgentShellApi {
   setClaudeCodeRepair(enabled: boolean): Promise<ClaudeRepairState>
   removeOldClaudeCodeHooks(dryRun: boolean, expectedSHA256?: string): Promise<ClaudeCodeChange>
   untrackAgent(id: string): Promise<AgentSession>
+  // trackAgent bırakılmış bir konuşmayı yeniden takibe alır ("Geri al"); madde bağı ve geçmiş olduğu gibi kalır.
+  trackAgent(id: string): Promise<AgentSession>
   agentMessages(id: string, before?: string, limit?: number): Promise<ChatMessagePage>
   // agentLastMessage konuşmanın son asistan metninin düz metin özetidir (en çok ~220 karakter); yoksa boş metin.
   agentLastMessage(id: string): Promise<string>
@@ -216,6 +218,7 @@ export class HttpApi implements AgentShellApi {
   setClaudeCodeRepair(enabled: boolean) { return request<ClaudeRepairState>('/api/integrations/claude-code/repair', { method: 'PUT', body: JSON.stringify({ enabled }) }) }
   removeOldClaudeCodeHooks(dryRun: boolean, expectedSHA256?: string) { return request<ClaudeCodeChange>('/api/integrations/claude-code/remove-old-hooks', { method: 'POST', body: JSON.stringify({ dry_run: dryRun, ...(expectedSHA256 ? { expected_sha256: expectedSHA256 } : {}) }) }) }
   untrackAgent(id: string) { return request<AgentSession>(`/api/agents/${encodeURIComponent(id)}/untrack`, { method: 'POST' }) }
+  trackAgent(id: string) { return request<AgentSession>(`/api/agents/${encodeURIComponent(id)}/track`, { method: 'POST' }) }
   async agentMessages(id: string, before?: string, limit?: number) {
     const params = new URLSearchParams()
     if (before) params.set('before', before)

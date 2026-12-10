@@ -1,9 +1,11 @@
-import { ChevronsLeft, ChevronsRight, MessageSquarePlus, Search } from 'lucide-react'
+import { ChevronsLeft, ChevronsRight, MessageSquarePlus, Search, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { agentTitle, agoText } from './agents'
 import { AgentBot, botStateOf } from './agentBot'
 import type { AgentSession, AgentState } from './types'
 import { cn } from './ui'
+import { useUntrackFlow } from './untrack'
+import type { UntrackFn } from './untrack'
 
 // Sohbet sayfasının sol sütunu: takipteki konuşmalar, en yeni etkinlik önce. Satıra tıklamak sohbeti yerinde değiştirir (sayfa yenilenmez, liste kaydırması korunur).
 
@@ -64,17 +66,31 @@ export interface AgentRailProps {
   onCollapsed: (collapsed: boolean) => void
   onSwitch: (id: string) => void
   onNewChat?: () => void
+  // onUntrack satırın "×" düğmesi ve Delete/Backspace ile hızlı bırakmadır; bakılan sohbet bırakılırsa liste sıradaki konuşmaya geçer.
+  onUntrack?: UntrackFn
   now: Date
 }
 
 // AgentRail sol sütundur: arama, "Yeni sohbet" ve konuşma satırları. ⌘/Ctrl+K aramaya odaklanır; Alt+↑/↓ listede önceki/sonraki konuşmaya geçer.
-export function AgentRail({ agents, currentID, collapsed, onCollapsed, onSwitch, onNewChat, now }: AgentRailProps) {
+export function AgentRail({ agents, currentID, collapsed, onCollapsed, onSwitch, onNewChat, onUntrack, now }: AgentRailProps) {
   const [query, setQuery] = useState('')
   const narrow = useMediaQuery('(max-width: 899px)')
   const icons = collapsed || narrow
   const search = useRef<HTMLInputElement>(null)
   const wantFocus = useRef(false)
   const list = useMemo(() => railAgents(agents, query), [agents, query])
+
+  // Bakılan konuşma bırakılırsa önce sıradakine (yoksa öncekine) geçilir, sonra bırakılır: sayfa "bulunamadı"ya düşmez.
+  const railUntrack: UntrackFn | undefined = onUntrack && (async (items, options) => {
+    const gone = new Set(items.map(item => item.id))
+    if (gone.has(currentID)) {
+      const at = list.findIndex(agent => agent.id === currentID)
+      const target = [...list.slice(at + 1), ...list.slice(0, at).reverse()].find(agent => !gone.has(agent.id))
+      if (target) onSwitch(target.id)
+    }
+    await onUntrack(items, options)
+  })
+  const flow = useUntrackFlow(railUntrack)
 
   // Kısayollar sayfa açıkken her yerde çalışır (yazı alanındayken de): ⌘/Ctrl+K arama, Alt+↑/↓ konuşma değiştirme.
   const move = useRef({ list, currentID, onSwitch })
@@ -122,8 +138,8 @@ export function AgentRail({ agents, currentID, collapsed, onCollapsed, onSwitch,
         const badge = railBadge(agent.effective_state)
         const bot = botStateOf(agent, now)
         const title = agentTitle(agent)
-        return <li key={agent.id}>
-          <button type="button" aria-current={current ? 'true' : undefined} title={icons ? `${title} · ${badge.label}` : undefined} data-testid={`rail-agent-${agent.id}`} data-state={agent.effective_state}
+        return <li key={agent.id} className="group relative">
+          <button type="button" aria-current={current ? 'true' : undefined} onKeyDown={event => { if (railUntrack && (event.key === 'Delete' || event.key === 'Backspace')) { event.preventDefault(); flow.request([agent]) } }} title={icons ? `${title} · ${badge.label}` : undefined} data-testid={`rail-agent-${agent.id}`} data-state={agent.effective_state}
             className={cn('flex w-full cursor-pointer rounded-lg border-0 text-left text-inherit', icons ? 'items-center justify-center p-1.5' : 'flex-col gap-1 px-2.5 py-2', current ? 'bg-surface shadow-[inset_0_0_0_1px_var(--line)]' : 'bg-transparent hover:bg-hover')}
             onClick={() => onSwitch(agent.id)}>
             {icons
@@ -140,9 +156,12 @@ export function AgentRail({ agents, currentID, collapsed, onCollapsed, onSwitch,
                 </span>
               </>}
           </button>
+          {railUntrack && !icons && <button type="button" aria-label="Takipten çıkar" title="Takipten çıkar" data-testid={`rail-untrack-${agent.id}`}
+            className="absolute top-1.5 right-1.5 z-10 inline-flex size-6 cursor-pointer items-center justify-center rounded-md border-0 bg-surface/90 text-muted opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 hover:text-red-text [&_svg]:size-3.5" onClick={event => { event.stopPropagation(); flow.request([agent]) }}><X /></button>}
         </li>
       })}
       {!list.length && !icons && <li className="px-2 py-6 text-center text-[12px] text-faint" data-testid="rail-empty">{query.trim() ? 'Eşleşen sohbet yok' : 'Takipte sohbet yok'}</li>}
     </ul>
+    {flow.dialog}
   </aside>
 }

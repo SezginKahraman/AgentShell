@@ -9,8 +9,10 @@ import {
 } from 'lucide-react'
 import { CircleAlert } from 'lucide-react'
 import { ChatPage, NewChatDialog } from './chat'
-import { activeAgentCount, AgentDetail, AgentHeading, ClaudeCodeSettings, demoScreenshotHref } from './agents'
+import { activeAgentCount, AgentDetail, AgentHeading, agentTitle, ClaudeCodeSettings, demoScreenshotHref } from './agents'
 import { AgentsPage } from './agentsPage'
+import { UndoToast } from './untrack'
+import type { UndoState, UntrackFn } from './untrack'
 import { CreateWorkItemDialog, createTrailingThrottle, LinkWorkItemDialog, PhaseMapSetting, readWorkSprint, requestJiraRead, savedBoardQuery, SprintSettings, writeWorkSprint, workItemSuggestions, WorkBoardPage, WorkItemPage } from './workitems'
 import { BrandMark } from './BrandMark'
 import { resolveApi } from './api'
@@ -2129,6 +2131,23 @@ export default function App() {
   workspaceIDRef.current = workspaceID
   useEffect(() => { void reloadAgents(); void reloadBoard() }, [workspaceID, reloadAgents, reloadBoard])
   const selectedAgent = agents.find(agent => agent.id === selectedAgentID)
+  // Hızlı "Takipten çıkar" (Agents sayfası ve sohbet listesi): isteğe bağlı olarak panelden çalışan turu durdurur, bırakır, listeyi yeniler ve "Geri al" bildirimi gösterir.
+  // Bırakmak kalıcı silme değildir; geri alma aynı takip ucuyla yeniden takibe alır (madde bağı ve geçmiş olduğu gibi kalır).
+  const [undo, setUndo] = useState<UndoState | null>(null)
+  const untrackAgents: UntrackFn = useCallback(async (list, options) => {
+    if (!api) return
+    if (options.stop) await Promise.all(list.filter(agent => agent.web_run && (agent.effective_state === 'working' || agent.effective_state === 'needs_approval')).map(agent => api.interruptChat(agent.id).catch(() => undefined)))
+    await Promise.all(list.map(agent => api.untrackAgent(agent.id)))
+    await reloadAgents()
+    setUndo({ ids: list.map(agent => agent.id), text: list.length === 1 ? `${agentTitle(list[0])} takipten çıkarıldı` : `${list.length} agent takipten çıkarıldı` })
+  }, [api, reloadAgents])
+  const undoUntrack = useCallback(async () => {
+    const ids = undo?.ids ?? []
+    setUndo(null)
+    if (!api || !ids.length) return
+    await Promise.all(ids.map(id => api.trackAgent(id).catch(() => undefined)))
+    await reloadAgents()
+  }, [api, undo, reloadAgents])
   const chatAgent = chatID ? agents.find(agent => agent.id === chatID) : undefined
   // Sohbet sayfası tam genişliktir: kabuk başlığı ve sayfa dolgusu yok, üç sütun görüntü alanını doldurur.
   const chatFull = page === 'agents' && !!chatID && !!chatAgent
@@ -2264,9 +2283,9 @@ export default function App() {
           : <WorkBoardPage board={board} sprint={workSprint} onSprint={setWorkSprint} onOpen={openWorkItem} onMapStatus={openStatusMap} onReadJira={readJira} onLink={agent => setLinkTarget({ agent, canRemove: false })} onCreate={() => setCreateWorkOpen(true)} onNewChat={() => setNewChat({ from: 'work-items' })} onOpenChat={agent => openChat(agent.id, 'work-items')} />)}
         {page === 'agents' && (chatID
           ? chatAgent
-            ? <ChatPage api={api!} agent={chatAgent} agents={agents} theme={theme} onToggleTheme={() => setTheme(current => current === 'light' ? 'dark' : 'light')} onSwitch={switchChat} onNewChat={() => setNewChat({ from: 'agents' })} itemStatus={chatAgent.work_item ? (board?.groups.flatMap(group => group.items).find(item => item.key === chatAgent.work_item)?.status || undefined) : undefined} leading={<IconButton className="!hidden !size-9 max-[880px]:!inline-flex" label="Open navigation" onClick={() => setSidebar(true)}><Menu /></IconButton>} backLabel={chatFrom === 'work-items' ? (chatReturnItem || 'Work items') : 'Agents'} onBack={() => chatFrom === 'work-items' && chatReturnItem ? openWorkItem(chatReturnItem) : setPage(chatFrom)} onOpenItem={chatAgent.work_item ? () => openWorkItem(chatAgent.work_item as string) : undefined} onDetails={() => setSelectedAgentID(chatAgent.id)} />
+            ? <ChatPage api={api!} agent={chatAgent} agents={agents} onUntrack={untrackAgents} theme={theme} onToggleTheme={() => setTheme(current => current === 'light' ? 'dark' : 'light')} onSwitch={switchChat} onNewChat={() => setNewChat({ from: 'agents' })} itemStatus={chatAgent.work_item ? (board?.groups.flatMap(group => group.items).find(item => item.key === chatAgent.work_item)?.status || undefined) : undefined} leading={<IconButton className="!hidden !size-9 max-[880px]:!inline-flex" label="Open navigation" onClick={() => setSidebar(true)}><Menu /></IconButton>} backLabel={chatFrom === 'work-items' ? (chatReturnItem || 'Work items') : 'Agents'} onBack={() => chatFrom === 'work-items' && chatReturnItem ? openWorkItem(chatReturnItem) : setPage(chatFrom)} onOpenItem={chatAgent.work_item ? () => openWorkItem(chatAgent.work_item as string) : undefined} onDetails={() => setSelectedAgentID(chatAgent.id)} />
             : <section className="rounded-[7px] border border-line bg-glass p-6 text-center text-[12px] text-muted shadow-card" data-testid="chat-missing">{agentsLoaded ? 'Sohbet bulunamadı ya da takipte değil.' : 'Yükleniyor…'}<div className="mt-3"><button type="button" className={button} onClick={() => setPage('agents')}>Agents</button></div></section>
-          : <AgentsPage agents={agents} onOpen={agent => openChat(agent.id)} onNewChat={() => setNewChat({ from: 'agents' })} onDetails={agent => setSelectedAgentID(agent.id)} onLink={agent => setLinkTarget({ agent })} onUntrack={async agent => { await api!.untrackAgent(agent.id); await reloadAgents() }} loadLastMessage={id => api!.agentLastMessage(id)} />)}
+          : <AgentsPage agents={agents} onOpen={agent => openChat(agent.id)} onNewChat={() => setNewChat({ from: 'agents' })} onDetails={agent => setSelectedAgentID(agent.id)} onLink={agent => setLinkTarget({ agent })} onUntrack={untrackAgents} loadLastMessage={id => api!.agentLastMessage(id)} />)}
         {page === 'runs' && <Panel title={`${filter(view.runs).filter(r => running(r.status)).length} active runs`}><div>{filter(view.runs).filter(r => running(r.status)).map(r => <RunCard key={r.id} run={r} select={tab => select(r, tab)} act={a => runAction(r, a)} busy={busy === r.id} accepting={accepting} />)}</div></Panel>}
         {page === 'ports' && <Panel title={`${view.ports.length} listening ports`}><PortsTable ports={view.ports} full /></Panel>}
         {page === 'logs' && api && <LogsPage data={view} api={api} workspaceLocked={!!workspaceID} />}
@@ -2282,6 +2301,7 @@ export default function App() {
 		</>}
       </div>
     </main>
+    {undo && <UndoToast undo={undo} onUndo={() => void undoUntrack()} onDismiss={() => setUndo(null)} />}
     {createWorkOpen && api && <CreateWorkItemDialog onClose={() => setCreateWorkOpen(false)} onCreate={async (key, title) => { await api.createWorkItem(key, title); await reloadBoard(); openWorkItem(key) }} />}
     {newChat && api && <NewChatDialog api={api} workItemKey={newChat.workItem} onClose={() => setNewChat(null)} onStarted={async id => { await Promise.all([reloadAgents(), reloadBoard()]); openChat(id, newChat.from) }} />}
     {linkTarget && api && <LinkWorkItemDialog agent={linkTarget.agent} suggestions={workItemSuggestions(suggestBoard ?? board)} canRemove={linkTarget.canRemove} onClose={() => setLinkTarget(null)} onLink={async key => { await api.setAgentWorkItem(linkTarget.agent.id, key); await Promise.all([reloadBoard(), reloadAgents()]); setWorkTick(tick => tick + 1) }} />}

@@ -1,4 +1,4 @@
-import { ArrowRight, Bot, Ellipsis, MessageSquarePlus, X } from 'lucide-react'
+import { ArrowRight, Bot, Ellipsis, ListChecks, MessageSquarePlus, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { MouseEvent as ReactMouseEvent } from 'react'
 import { agentTitle, baseName, clientLabel, filterLabels, filterMatch, folderOf, latestRepo, shortId } from './agents'
@@ -8,6 +8,8 @@ import type { BotState } from './agentBot'
 import { resumeCommand } from './chat'
 import type { AgentSession } from './types'
 import { card, cn } from './ui'
+import { useUntrackFlow } from './untrack'
+import type { UntrackFn } from './untrack'
 
 // Agents sayfası "karakterli" tasarımdır: başlık ve sekmeler, kullanıcıyı en çok bekleyen agent için koyu "hero" kartı ve diğerleri için 3 sütunlu karakter kartları.
 
@@ -55,8 +57,12 @@ function useDismiss(open: boolean, close: () => void) {
   return ref
 }
 
+// Seçim kipi (toplu bırakma) ve hızlı bırakma: quickUntrack kartın köşe "×"idir; select doluysa kart ve hero onay kutusu taşır, tıklama seçer.
+export interface Selection { active: boolean; ids: Set<string>; toggle: (id: string) => void }
+
 export interface AgentActions {
   onOpen: (agent: AgentSession) => void
+  onQuickUntrack?: (agent: AgentSession) => void
   onResume?: (agent: AgentSession) => void
   onDetails?: (agent: AgentSession) => void
   onLink?: (agent: AgentSession) => void
@@ -82,6 +88,21 @@ function AgentMenu({ agent, actions, className, dark }: { agent: AgentSession; a
   </div>
 }
 
+// QuickUntrack kartın köşesindeki "×"tir: üzerine gelince ya da odaklanınca görünür, tek tıkla bırakır (çalışan agent'ta önce sorulur).
+function QuickUntrack({ agent, actions, className, dark }: { agent: AgentSession; actions: AgentActions; className?: string; dark?: boolean }) {
+  if (!actions.onQuickUntrack) return null
+  return <button type="button" aria-label="Takipten çıkar" title="Takipten çıkar" data-testid={`agent-untrack-${agent.id}`}
+    className={cn('absolute z-10 inline-flex size-8 cursor-pointer items-center justify-center rounded-full border-0 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 [&_svg]:size-4 max-[700px]:opacity-100', dark ? 'bg-white/10 text-white hover:bg-white/20' : 'bg-surface/85 text-secondary hover:bg-surface hover:text-red-text', className)}
+    onClick={() => actions.onQuickUntrack?.(agent)}><X /></button>
+}
+
+// SelectBox seçim kipinde kartın onay kutusudur.
+function SelectBox({ agent, selection, className }: { agent: AgentSession; selection: Selection; className?: string }) {
+  return <label className={cn('absolute z-10 flex size-8 cursor-pointer items-center justify-center rounded-full bg-surface/90', className)}>
+    <input type="checkbox" className="size-4 cursor-pointer accent-accent" checked={selection.ids.has(agent.id)} onChange={() => selection.toggle(agent.id)} aria-label={`${agentTitle(agent)} seç`} data-testid={`agents-select-${agent.id}`} />
+  </label>
+}
+
 // plainClick bir kartın bağlantısını uygulama içinde açar; değiştirici tuşlu tık yeni sekme için bağlantıya bırakılır.
 const plainClick = (event: ReactMouseEvent, open: () => void) => {
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return
@@ -89,14 +110,14 @@ const plainClick = (event: ReactMouseEvent, open: () => void) => {
   open()
 }
 
-function HeroCard({ agent, text, extra, onMore, actions, now }: { agent: AgentSession; text: string; extra: number; onMore: () => void; actions: AgentActions; now: Date }) {
+function HeroCard({ agent, text, extra, onMore, actions, selection, leaving, now }: { agent: AgentSession; text: string; extra: number; onMore: () => void; actions: AgentActions; selection: Selection; leaving: boolean; now: Date }) {
   const state = botStateOf(agent, now)
   const [c1] = botColors(agent.color)
   const approval = state === 'approval'
   const repo = agentRepo(agent)
   const branch = latestRepo(agent)?.branch
   const label = botLabel(agent, now)
-  return <section className="relative flex flex-wrap items-center gap-x-9 gap-y-6 rounded-3xl bg-hero px-9 py-8 text-white shadow-[0_28px_56px_-28px_rgba(20,60,140,.55)] max-[700px]:flex-col max-[700px]:items-start max-[700px]:px-5 max-[700px]:py-6" data-testid="agents-hero" data-agent-id={agent.id} data-state={state}>
+  return <section className={cn('group relative flex flex-wrap items-center gap-x-9 gap-y-6 rounded-3xl bg-hero px-9 py-8  text-white shadow-[0_28px_56px_-28px_rgba(20,60,140,.55)] transition-all duration-200 max-[700px]:flex-col max-[700px]:items-start max-[700px]:px-5 max-[700px]:py-6', leaving && 'pointer-events-none scale-[.98] opacity-0')} data-leaving={leaving ? 'true' : undefined} data-testid="agents-hero" data-agent-id={agent.id} data-state={state}>
     <div className="relative flex h-[170px] w-[150px] shrink-0 items-end justify-center">
       <span className="agbot-halo absolute top-5 left-[15px] size-[120px] rounded-full" style={{ background: `radial-gradient(circle, color-mix(in srgb, ${c1} 55%, transparent) 0%, transparent 70%)` }} aria-hidden="true" />
       <AgentBot color={agent.color} state={state} size={130} label={`${agentTitle(agent)} agent, ${approval ? 'onay bekliyor' : 'seni bekliyor'}`} className="relative" />
@@ -115,16 +136,19 @@ function HeroCard({ agent, text, extra, onMore, actions, now }: { agent: AgentSe
         {extra > 0 && <button type="button" className="cursor-pointer border-0 bg-transparent px-1 text-[13px] font-semibold text-[#8cc8ff] underline-offset-2 hover:underline" data-testid="agents-more-waiting" onClick={onMore}>+{extra} daha seni bekliyor</button>}
       </div>
     </div>
-    <AgentMenu agent={agent} actions={actions} className="top-4 right-4" dark />
+    {selection.active
+      ? <SelectBox agent={agent} selection={selection} className="top-4 right-4" />
+      : <><QuickUntrack agent={agent} actions={actions} className="top-4 right-14" dark /><AgentMenu agent={agent} actions={actions} className="top-4 right-4" dark /></>}
   </section>
 }
 
-function AgentCard({ agent, actions, now }: { agent: AgentSession; actions: AgentActions; now: Date }) {
+function AgentCard({ agent, actions, selection, leaving, now }: { agent: AgentSession; actions: AgentActions; selection: Selection; leaving: boolean; now: Date }) {
   const state = botStateOf(agent, now)
   const [c1] = botColors(agent.color)
   const quiet = state === 'sleeping' || state === 'done'
-  return <div className={cn('agcard relative flex flex-col overflow-hidden rounded-[20px] bg-surface shadow-[0_1px_2px_rgba(19,23,23,.04),0_12px_28px_-18px_rgba(19,23,23,.28)]', quiet && 'opacity-95')} data-testid="agents-card" data-state={state}>
-    <a href={`/agents/${agent.id}`} data-testid={`agent-row-${agent.id}`} className="flex flex-col text-inherit no-underline focus-visible:outline-2 focus-visible:outline-blue" onClick={event => plainClick(event, () => actions.onOpen(agent))}>
+  const picked = selection.ids.has(agent.id)
+  return <div className={cn('agcard group relative flex flex-col overflow-hidden rounded-[20px] bg-surface shadow-[0_1px_2px_rgba(19,23,23,.04),0_12px_28px_-18px_rgba(19,23,23,.28)] transition-[opacity,transform] duration-200', quiet && 'opacity-95', picked && 'ring-2 ring-accent', leaving && 'pointer-events-none scale-95 opacity-0')} data-leaving={leaving ? 'true' : undefined} data-selected={picked ? 'true' : undefined} data-testid="agents-card" data-state={state}>
+    <a href={`/agents/${agent.id}`} data-testid={`agent-row-${agent.id}`} className="flex flex-col text-inherit no-underline focus-visible:outline-2 focus-visible:outline-blue" onClick={event => plainClick(event, () => (selection.active ? selection.toggle(agent.id) : actions.onOpen(agent)))}>
       <span className="relative flex h-32 items-center justify-center" style={{ background: `linear-gradient(180deg, color-mix(in srgb, ${c1} 33%, transparent) 0%, color-mix(in srgb, ${c1} 13%, transparent) 100%)` }}>
         <AgentBot color={agent.color} state={state} size={64} label={`${agentTitle(agent)} agent, ${botLabel(agent, now)}`} />
         <span className={cn('absolute top-3 left-3 inline-flex h-6 items-center gap-1.5 rounded-full bg-surface/85 px-[9px] text-[11px] font-bold', quiet ? 'text-muted' : 'text-secondary')} data-testid="agents-card-badge"><span className={cn('size-1.5 rounded-full', DOT[state])} aria-hidden="true" />{botLabel(agent, now)}</span>
@@ -134,16 +158,33 @@ function AgentCard({ agent, actions, now }: { agent: AgentSession; actions: Agen
         <span className="flex min-w-0 items-center gap-2 text-[12px] text-faint"><span className="shrink-0 font-mono font-bold text-secondary">{agentKey(agent)}</span><span className="truncate">{agentRepo(agent)}</span></span>
       </span>
     </a>
-    <AgentMenu agent={agent} actions={actions} className="top-3 right-3" />
+    {selection.active
+      ? <SelectBox agent={agent} selection={selection} className="top-3 right-3" />
+      : <><QuickUntrack agent={agent} actions={actions} className="top-3 right-[52px]" /><AgentMenu agent={agent} actions={actions} className="top-3 right-3" /></>}
   </div>
 }
 
 // AgentsPage: başlık ("N agent açık · M'i seni bekliyor"), sekmeler, "Yeni sohbet", hero ve karakter kartları. Hero kullanıcıyı en çok bekleyen agent'tır (yoksa hero yok ve
 // liste "Agent'lar" başlığını taşır); birden çok bekleyen varsa "+N daha seni bekliyor" listeyi bekleyenlere süzer. loadLastMessage hero için son asistan mesajının özetini getirir.
-export function AgentsPage({ agents, onOpen, onNewChat, onResume, onDetails, onLink, onUntrack, loadLastMessage, now = new Date() }: AgentActions & { agents: AgentSession[]; onNewChat?: () => void; loadLastMessage?: (id: string) => Promise<string>; now?: Date }) {
+export function AgentsPage({ agents, onOpen, onNewChat, onResume, onDetails, onLink, onUntrack, loadLastMessage, now = new Date() }: Omit<AgentActions, 'onUntrack' | 'onQuickUntrack'> & { agents: AgentSession[]; onNewChat?: () => void; onUntrack?: UntrackFn; loadLastMessage?: (id: string) => Promise<string>; now?: Date }) {
   const [filter, setFilter] = useState<AgentFilter>('active')
   const [onlyWaiting, setOnlyWaiting] = useState(false)
   const [notice, setNotice] = useState('')
+  // Hızlı bırakma: bırakılan kart çıkarken (istek sürerken) soluklaşır; hata olursa geri gelir. Seç kipi toplu bırakmak içindir.
+  const [leaving, setLeaving] = useState<Set<string>>(new Set())
+  const [selecting, setSelecting] = useState(false)
+  const [picked, setPicked] = useState<Set<string>>(new Set())
+  const untrack: UntrackFn | undefined = onUntrack && (async (list, options) => {
+    const ids = list.map(item => item.id)
+    setLeaving(current => new Set([...current, ...ids]))
+    try { await onUntrack(list, options) } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Takipten çıkarılamadı')
+      window.setTimeout(() => setNotice(''), 4000)
+    } finally { setLeaving(current => new Set([...current].filter(id => !ids.includes(id)))) }
+  })
+  const flow = useUntrackFlow(untrack)
+  const selection: Selection = { active: selecting, ids: picked, toggle: id => setPicked(current => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next }) }
+  const stopSelecting = () => { setSelecting(false); setPicked(new Set()) }
   const shown = useMemo(() => agents.filter(filterMatch[filter]), [agents, filter])
   const { hero, waiting } = useMemo(() => pickHero(shown), [shown])
   const activeCount = agents.filter(filterMatch.active).length
@@ -166,9 +207,10 @@ export function AgentsPage({ agents, onOpen, onNewChat, onResume, onDetails, onL
     setNotice(`Panoya kopyalandı: ${resumeCommand(agent)}`)
     window.setTimeout(() => setNotice(''), 4000)
   })
-  const actions: AgentActions = { onOpen, onResume: resume, onDetails, onLink, onUntrack }
+  const actions: AgentActions = { onOpen, onResume: resume, onDetails, onLink, onUntrack: untrack ? agent => flow.request([agent]) : undefined, onQuickUntrack: untrack ? agent => flow.request([agent]) : undefined }
   const tabs = filterLabels.map(([id, label]) => ({ id, label, count: agents.filter(filterMatch[id]).length }))
-  const switchTab = (id: AgentFilter) => { setFilter(id); setOnlyWaiting(false) }
+  const switchTab = (id: AgentFilter) => { setFilter(id); setOnlyWaiting(false); stopSelecting() }
+  const bulk = agents.filter(item => picked.has(item.id))
 
   return <section className="mx-auto flex w-full max-w-[1120px] flex-col gap-7 pt-2 pb-6" data-testid="agents-page">
     <header className="flex flex-wrap items-center justify-between gap-4">
@@ -183,18 +225,24 @@ export function AgentsPage({ agents, onOpen, onNewChat, onResume, onDetails, onL
             return <button key={tab.id} type="button" role="tab" aria-selected={active} data-testid={`agents-filter-${tab.id}`} className={cn('h-8 cursor-pointer rounded-[9px] border-0 px-3.5 text-[13px] text-strong', active ? 'bg-surface font-bold shadow-[0_1px_2px_rgba(0,0,0,.08)]' : 'bg-transparent font-semibold text-secondary hover:text-strong')} onClick={() => switchTab(tab.id)}>{tab.label} · {tab.count}</button>
           })}
         </div>
+        {onUntrack && shown.length > 0 && <button type="button" aria-pressed={selecting} className={cn('inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl border px-3.5 text-[14px] font-semibold [&_svg]:size-4', selecting ? 'border-strong bg-hover text-strong' : 'border-line bg-surface text-secondary hover:text-strong')} data-testid="agents-select-toggle" onClick={() => (selecting ? stopSelecting() : setSelecting(true))}><ListChecks />Seç</button>}
         {onNewChat && <button type="button" className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl border-0 bg-strong px-4 text-[14px] font-bold text-surface hover:opacity-90 [&_svg]:size-3.5" data-testid="agents-new-chat" onClick={onNewChat}><MessageSquarePlus />Yeni sohbet</button>}
       </div>
     </header>
+    {selecting && <div className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-surface px-4 py-2.5" data-testid="agents-bulk">
+      <span className="text-[13px] font-semibold text-secondary" data-testid="agents-bulk-count">{picked.size} seçili</span>
+      <button type="button" className="inline-flex h-9 cursor-pointer items-center rounded-lg border-0 bg-strong px-3.5 text-[13px] font-bold text-surface hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40" disabled={!picked.size} data-testid="agents-bulk-untrack" onClick={() => { flow.request(bulk); stopSelecting() }}>Takipten çıkar ({picked.size})</button>
+      <button type="button" className="inline-flex h-9 cursor-pointer items-center rounded-lg border border-line bg-surface px-3 text-[13px] font-semibold text-secondary hover:text-strong" data-testid="agents-bulk-cancel" onClick={stopSelecting}>Vazgeç</button>
+    </div>}
     {notice && <div className="rounded-lg border border-green-border bg-green-soft px-3 py-2 text-[13px] text-green-strong" role="status" data-testid="agents-notice">{notice}</div>}
-    {hero && <HeroCard agent={hero} text={messages[hero.id] ?? ''} extra={waiting.length - 1} onMore={() => setOnlyWaiting(true)} actions={actions} now={now} />}
+    {hero && <HeroCard agent={hero} text={messages[hero.id] ?? ''} extra={waiting.length - 1} onMore={() => setOnlyWaiting(true)} actions={actions} selection={selection} leaving={leaving.has(hero.id)} now={now} />}
     {shown.length > 0
       ? <section className="flex flex-col gap-3.5" aria-label="Agent'lar">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="m-0 text-[13px] leading-[18px] font-bold text-muted" data-testid="agents-grid-title">{hero ? "Diğer agent'lar" : "Agent'lar"} · {grid.length}</h2>
           {onlyWaiting && <button type="button" className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-full border-0 bg-blue-soft px-2.5 text-[11px] font-bold text-blue-text [&_svg]:size-3" data-testid="agents-waiting-filter" onClick={() => setOnlyWaiting(false)}>Yalnız seni bekleyenler<X aria-hidden="true" /></button>}
         </div>
-        <div className="grid grid-cols-1 gap-4 min-[700px]:grid-cols-2 min-[1100px]:grid-cols-3" data-testid="agents-grid">{grid.map(agent => <AgentCard key={agent.id} agent={agent} actions={actions} now={now} />)}</div>
+        <div className="grid grid-cols-1 gap-4 min-[700px]:grid-cols-2 min-[1100px]:grid-cols-3" data-testid="agents-grid">{grid.map(agent => <AgentCard key={agent.id} agent={agent} actions={actions} selection={selection} leaving={leaving.has(agent.id)} now={now} />)}</div>
       </section>
       : <div className={cn(card, 'flex min-h-40 flex-col items-center justify-center gap-1.5 text-faint [&_svg]:size-5')} data-testid="agents-empty"><Bot />
         <strong className="text-[13px] text-ink">{agents.length ? 'Bu sekmede sohbet yok' : 'Henüz takip edilen sohbet yok'}</strong>
@@ -202,6 +250,7 @@ export function AgentsPage({ agents, onOpen, onNewChat, onResume, onDetails, onL
           ? <span className="text-[13px]">Başka bir sekme seç.</span>
           : <span className="text-[13px]" data-testid="agents-empty-hint">Takip etmek istediğin sohbete <code className="rounded bg-inset px-1 py-0.5 font-mono text-ink">/agentshell:track</code> yaz.</span>}
       </div>}
+    {flow.dialog}
   </section>
 }
 
