@@ -402,7 +402,7 @@ func TestApprovalRoundTrip(t *testing.T) {
 		}
 	}
 	st, _ = h.runner.State(context.Background(), id)
-	if len(st.PendingApprovals) != 0 || st.CostUSD <= 0 {
+	if len(st.PendingApprovals) != 0 {
 		t.Errorf("state = %+v", st)
 	}
 	if !h.sessions.sawState(id, "working") || h.sessions.lastState(id) != "your_turn" {
@@ -699,22 +699,5 @@ func TestApprovalSummaryMasksSecrets(t *testing.T) {
 	a := h.collectNow(id).wait(t, EventApproval).Approval
 	if a == nil || a.ToolName != "Bash" || strings.Contains(a.InputSummary, "supersecretvalue123") || !strings.Contains(a.InputSummary, "touch probe-file.txt") || !strings.Contains(string(a.Input), "supersecretvalue123") {
 		t.Errorf("approval = %+v", a)
-	}
-}
-
-// total_cost_usd konuşmanın toplamıdır: iki tur sonunda maliyet son sonucun değeridir, toplamı değil.
-func TestCostIsLatestResultTotal(t *testing.T) {
-	h := newHarness(t, nil)
-	id := h.start("birinci")
-	eventually(t, "ilk tur", func() bool { st, _ := h.runner.State(context.Background(), id); return !st.Turn && st.CostUSD > 0 })
-	first, _ := h.runner.State(context.Background(), id)
-	events := h.collect(id)
-	if err := h.runner.Send(context.Background(), id, "ikinci"); err != nil {
-		t.Fatal(err)
-	}
-	result := events.wait(t, EventResult)
-	second, _ := h.runner.State(context.Background(), id)
-	if second.CostUSD != first.CostUSD || result.CostUSD != first.CostUSD || first.CostUSD != 0.010394800000000001 {
-		t.Errorf("maliyet toplanmamalı: %v %v %v", first.CostUSD, second.CostUSD, result.CostUSD)
 	}
 }

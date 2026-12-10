@@ -301,7 +301,7 @@ The user wants to manage conversations from AgentShell like from Claude Code: op
 - Interrupt: `{"type":"control_request","request_id":"<id>","request":{"subtype":"interrupt"}}`; the turn ends with `terminal_reason: aborted_streaming`, the process stays usable.
 - Permission: the CLI writes `control_request` with `subtype: can_use_tool` (`tool_name`, `input`, `description`, `tool_use_id`, `permission_suggestions`); AgentShell answers `control_response` `{"behavior":"allow","updatedInput":...}` or `{"behavior":"deny","message":...}`. It may wait indefinitely. `AskUserQuestion` arrives the same way.
 - `--session-id <uuid>` starts a conversation with that id; `-p --resume <id>` appends to the same transcript. Two writers on one conversation can lose messages; VS Code warns when a conversation is open elsewhere.
-- Without `--bare`, `-p` loads the user's plugins (the agentshell hooks), MCP servers, skills, commands and CLAUDE.md. A first turn carries about 190k tokens of tool context in this setup (about $1.90); later turns are cached.
+- Without `--bare`, `-p` loads the user's plugins (the agentshell hooks), MCP servers, skills, commands and CLAUDE.md. A first turn carries about 190k tokens of tool context in this setup; later turns are cached. `total_cost_usd` is an API-price estimate; the user is on a subscription, so AgentShell shows no cost (user decision, 2026-12-10).
 - The transcript format is internal and can change on any release. Stable enough: `type`, `uuid`, `parentUuid`, `isSidechain`, `timestamp`, `message.role`, `message.content` blocks. Everything else is best-effort.
 - The `claude` on PATH is 2.1.227; VS Code's bundled CLI is newer (2.1.32x). Whether a headless conversation shows up in the VS Code extension's history is not verified.
 
@@ -319,8 +319,8 @@ The user wants to manage conversations from AgentShell like from Claude Code: op
 
 **Surfaces.**
 
-- `GET /api/agents/{id}/messages`, `POST /api/chats` (`{cwd, prompt, model?, permission_mode?, title?, work_item?}`), `POST /api/chats/{id}/messages` (`{text}`), `POST /api/chats/{id}/interrupt`, `POST /api/chats/{id}/approvals/{request_id}` (`{behavior, message?, answers?}`), `GET /api/chats/{id}/events` (server-sent events: assistant blocks, tool results, approvals, result with cost, process state).
-- Chat page `/agents/{id}`: header (title, folder, branch, model, state, cost so far, Durdur), messages, pending approvals inline, composer. Agents rows and item page conversation rows open it.
+- `GET /api/agents/{id}/messages`, `POST /api/chats` (`{cwd, prompt, model?, permission_mode?, title?, work_item?}`), `POST /api/chats/{id}/messages` (`{text}`), `POST /api/chats/{id}/interrupt`, `POST /api/chats/{id}/approvals/{request_id}` (`{behavior, message?, answers?}`), `GET /api/chats/{id}/events` (server-sent events: assistant blocks, tool results, approvals, result, process state).
+- Chat page `/agents/{id}`: header (title, folder, branch, model, state, Durdur), messages, pending approvals inline, composer. Agents rows and item page conversation rows open it.
 - "Yeni sohbet" dialog: folder (recent repos of tracked conversations, `~/projects` subfolders, free path), model, permission mode, first message; from an item page the key is prefilled into the message and linked.
 
 **Errors.** CLI missing or not executable: the dialog says so and links Settings. The process exits with an error: the chat shows the last stderr lines and "Tekrar dene" (resume). `result.is_error`: shown as a red row with `terminal_reason`.

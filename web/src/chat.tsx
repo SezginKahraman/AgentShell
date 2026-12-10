@@ -9,13 +9,11 @@ import { button, buttonDanger, buttonPrimary, buttonSmall, cn } from './ui'
 
 // ---- Saf yardımcılar (testler bunları doğrudan çağırır) ----
 
-export const EMPTY_CHAT_STATE: ChatState = { running: false, turn: false, pending_approvals: [], cost_usd: 0 }
+export const EMPTY_CHAT_STATE: ChatState = { running: false, turn: false, pending_approvals: [] }
 
 // resumeCommand VS Code'da (ya da terminalde) aynı konuşmayı açmak için yazılacak komuttur.
 export const resumeCommand = (agent: Pick<AgentSession, 'id'>) => `claude --resume ${agent.id}`
 
-// formatCost şimdiye dek maliyeti dolar olarak yazar; küçük tutarlar dört hane gösterilir.
-export const formatCost = (usd: number) => `$${usd < 1 ? usd.toFixed(4) : usd.toFixed(2)}`
 
 // activeElsewhere konuşmanın AgentShell dışında (ör. VS Code) sürdüğünü söyler (tek yazıcı kuralı). Yazma alanı AgentShell konuşmayı çalıştırıyorsa (bizim süreç açık)
 // ya da konuşma bittiyse / uykuya daldıysa açıktır. Panelden başlatılmış (web_run) konuşmada, süreci AgentShell'in kapattığı (boşta) hâl de yazılabilirdir: yalnız
@@ -33,7 +31,7 @@ export type LiveItem =
   | { key: string; at: string; kind: 'user'; text: string }
   | { key: string; at: string; kind: 'assistant'; text: string; sidechain?: boolean }
   | { key: string; at: string; kind: 'tool'; tool: ChatToolCall; sidechain?: boolean }
-  | { key: string; at: string; kind: 'result'; cost: number; isError: boolean; reason?: string }
+  | { key: string; at: string; kind: 'result'; isError: boolean; reason?: string }
   | { key: string; at: string; kind: 'note'; text: string; error?: boolean }
 
 export interface LiveModel {
@@ -70,8 +68,8 @@ export function applyChatEvent(model: LiveModel, event: ChatEvent): LiveModel {
     case 'result':
       return {
         ...model,
-        items: [...model.items, { key: liveKey(), at, kind: 'result', cost: event.cost_usd ?? model.state.cost_usd, isError: !!event.is_error, reason: event.terminal_reason }],
-        state: { ...model.state, turn: false, cost_usd: event.cost_usd ?? model.state.cost_usd },
+        items: [...model.items, { key: liveKey(), at, kind: 'result', isError: !!event.is_error, reason: event.terminal_reason }],
+        state: { ...model.state, turn: false },
       }
     case 'exit':
       return {
@@ -92,7 +90,7 @@ export type ChatRow =
   | { key: string; type: 'tool'; tool: ChatToolCall; result?: ChatToolResult; at: string }
   | { key: string; type: 'divider'; text: string }
   | { key: string; type: 'subagent'; steps: ChatRow[] }
-  | { key: string; type: 'result'; cost: number; isError: boolean; reason?: string; at: string }
+  | { key: string; type: 'result'; isError: boolean; reason?: string; at: string }
   | { key: string; type: 'note'; text: string; error?: boolean; at: string }
 
 const messageRow = (message: ChatMessage, results: Record<string, ChatToolResult>): ChatRow | null => {
@@ -107,7 +105,7 @@ const messageRow = (message: ChatMessage, results: Record<string, ChatToolResult
 const liveRow = (item: LiveItem, results: Record<string, ChatToolResult>): ChatRow => {
   switch (item.kind) {
     case 'tool': return { key: item.key, type: 'tool', tool: item.tool, result: results[item.tool.id], at: item.at }
-    case 'result': return { key: item.key, type: 'result', cost: item.cost, isError: item.isError, reason: item.reason, at: item.at }
+    case 'result': return { key: item.key, type: 'result', isError: item.isError, reason: item.reason, at: item.at }
     case 'note': return { key: item.key, type: 'note', text: item.text, error: item.error, at: item.at }
     default: return { key: item.key, type: item.kind, text: item.text, at: item.at }
   }
@@ -165,7 +163,7 @@ function RowView({ row }: { row: ChatRow }) {
     case 'subagent':
       return <details className="rounded-md border border-dashed border-line px-2.5 py-1.5 text-[12px] text-muted" data-testid="chat-subagent"><summary className="cursor-pointer">alt ajan çalışması · {row.steps.length} adım</summary><div className="mt-2 grid gap-1.5">{row.steps.map(step => <RowView key={step.key} row={step} />)}</div></details>
     case 'result':
-      return <div className={cn('flex items-center gap-2 text-[11px]', row.isError ? 'text-red-text' : 'text-muted')} data-testid="chat-result"><span className="h-px flex-1 bg-line" /><span>{row.isError ? `Tur hatayla bitti${row.reason ? ` (${row.reason})` : ''}` : 'Tur bitti'} · {formatCost(row.cost)}</span><span className="h-px flex-1 bg-line" /></div>
+      return <div className={cn('flex items-center gap-2 text-[11px]', row.isError ? 'text-red-text' : 'text-muted')} data-testid="chat-result"><span className="h-px flex-1 bg-line" /><span>{row.isError ? `Tur hatayla bitti${row.reason ? ` (${row.reason})` : ''}` : 'Tur bitti'}</span><span className="h-px flex-1 bg-line" /></div>
     default:
       return <div className={cn('text-center text-[11px]', row.error ? 'text-red-text' : 'text-muted')} data-testid="chat-note">{row.text}</div>
   }
@@ -340,7 +338,6 @@ export function ChatPage({ api, agent, backLabel = 'Agents', onBack, onDetails, 
         {cwd && <span className="font-mono" data-testid="chat-cwd" title={cwd}>{folderOf(agent) || baseName(cwd)}</span>}
         {repo?.branch && <span>{repo.branch}</span>}
         {agent.model && <span>{agent.model}</span>}
-        {state.cost_usd > 0 && <span data-testid="chat-cost">{formatCost(state.cost_usd)}</span>}
       </div>
       {copied && <div className="mt-1.5 rounded border border-green-border bg-green-soft px-2 py-1 text-[11px] text-green-strong" role="status" data-testid="chat-resume-note">Panoya kopyalandı: <code className="font-mono">{resumeCommand(agent)}</code>{cwd && <> · klasör <code className="font-mono">{cwd}</code></>}</div>}
     </header>

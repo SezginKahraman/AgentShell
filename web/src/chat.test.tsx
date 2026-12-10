@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { activeElsewhere, applyChatEvent, buildRows, ChatPage, emptyLive, formatCost, NewChatDialog, resumeCommand } from './chat'
+import { activeElsewhere, applyChatEvent, buildRows, ChatPage, emptyLive, NewChatDialog, resumeCommand } from './chat'
 import { ClaudeCLISetting } from './agents'
 import { buildPath, parseLocation } from './workspace'
 import type { AgentSession, ChatApproval, ChatEvent, ChatMessage, ChatState } from './types'
@@ -31,19 +31,17 @@ function fakeApi(pages: Record<string, { messages: ChatMessage[]; next_cursor: s
     decideChat: vi.fn(async () => undefined),
   }
   const push = (event: Partial<ChatEvent> & Pick<ChatEvent, 'type'>) => act(() => emit({ session_id: 'sess-1', at: iso(0), ...event }))
-  const state = (patch: Partial<ChatState> = {}) => push({ type: 'state', state: { running: true, turn: false, pending_approvals: [], cost_usd: 0, ...patch } })
+  const state = (patch: Partial<ChatState> = {}) => push({ type: 'state', state: { running: true, turn: false, pending_approvals: [], ...patch } })
   return { api, push, state }
 }
 
 describe('helpers', () => {
-  it('builds the VS Code fallback command and formats the cost', () => {
+  it('builds the VS Code fallback command', () => {
     expect(resumeCommand({ id: 'abc' })).toBe('claude --resume abc')
-    expect(formatCost(0.0104)).toBe('$0.0104')
-    expect(formatCost(2.5)).toBe('$2.50')
   })
 
   it('treats a conversation as active elsewhere unless AgentShell runs it or it is ended or dormant', () => {
-    const idle: ChatState = { running: false, turn: false, pending_approvals: [], cost_usd: 0 }
+    const idle: ChatState = { running: false, turn: false, pending_approvals: [] }
     expect(activeElsewhere({ effective_state: 'working' }, idle)).toBe(true)
     expect(activeElsewhere({ effective_state: 'needs_approval' }, idle)).toBe(true)
     // VS Code'da bekleyen (sırada sende) konuşma da başka yerde açık sayılır.
@@ -57,7 +55,7 @@ describe('helpers', () => {
   })
 
   it('lets a web_run conversation be written to after AgentShell closed its idle process, unless it works or waits elsewhere', () => {
-    const idle: ChatState = { running: false, turn: false, pending_approvals: [], cost_usd: 0 }
+    const idle: ChatState = { running: false, turn: false, pending_approvals: [] }
     expect(activeElsewhere({ effective_state: 'your_turn', web_run: true }, idle)).toBe(false)
     expect(activeElsewhere({ effective_state: 'ended', web_run: true }, idle)).toBe(false)
     expect(activeElsewhere({ effective_state: 'dormant', web_run: true }, idle)).toBe(false)
@@ -72,7 +70,7 @@ describe('helpers', () => {
       { type: 'assistant', text: 'Başlıyorum', at: iso(3) }, { type: 'tool_use', tool: { id: 't1', name: 'Bash', input_summary: 'ls' }, at: iso(3) },
       { type: 'assistant', text: 'alt ajan', sidechain: true, at: iso(2) }, { type: 'assistant', text: 'alt ajan 2', sidechain: true, at: iso(2) },
       { type: 'tool_result', result: { tool_use_id: 't1', preview: 'a\nb' }, at: iso(2) },
-      { type: 'result', cost_usd: 0.01, at: iso(1) },
+      { type: 'result', at: iso(1) },
     ] as ChatEvent[]) model = applyChatEvent(model, event)
     const rows = buildRows([message(1, 'user'), message(2, 'divider', { text: 'Konuşma sıkıştırıldı' })], model)
     expect(rows.map(row => row.type)).toEqual(['user', 'divider', 'assistant', 'tool', 'subagent', 'result'])
@@ -80,7 +78,6 @@ describe('helpers', () => {
     expect(tool.type === 'tool' && tool.result?.preview).toBe('a\nb')
     const sub = rows[4]
     expect(sub.type === 'subagent' && sub.steps).toHaveLength(2)
-    expect(model.state.cost_usd).toBe(0.01)
   })
 
   it('tracks pending approvals through approval and approval_done events', () => {
@@ -175,15 +172,16 @@ describe('ChatPage', () => {
     expect(api.interruptChat).toHaveBeenCalledWith('sess-1')
   })
 
-  it('appends live events, the result row and the cost so far', async () => {
+  it('appends live events and a result row without any cost', async () => {
     const { api, push, state } = fakeApi()
     render(<ChatPage api={api} agent={agent()} onBack={() => undefined} now={now} />)
     await state({ turn: true })
     await push({ type: 'assistant', text: 'Canlı **cevap**' })
-    await push({ type: 'result', cost_usd: 0.0104, terminal_reason: 'completed' })
+    await push({ type: 'result', terminal_reason: 'completed' })
     expect(await screen.findByTestId('chat-assistant')).toHaveTextContent('Canlı cevap')
-    expect(screen.getByTestId('chat-result')).toHaveTextContent('Tur bitti · $0.0104')
-    expect(screen.getByTestId('chat-cost')).toHaveTextContent('$0.0104')
+    expect(screen.getByTestId('chat-result')).toHaveTextContent(/^Tur bitti$/)
+    expect(screen.queryByTestId('chat-cost')).not.toBeInTheDocument()
+    expect(screen.getByTestId('chat-page')).not.toHaveTextContent('$')
     expect(screen.queryByTestId('chat-stop')).not.toBeInTheDocument()
   })
 

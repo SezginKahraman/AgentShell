@@ -149,7 +149,6 @@ type conv struct {
 
 	mu        sync.Mutex
 	p         *proc
-	cost      float64
 	lastError string
 
 	// stateMu durum yazımlarını sıraya koyar: durum, kilit altında anlık gerçeklikten türetilir, böylece geç kalan bir çağrı eski durumu yazamaz.
@@ -660,7 +659,7 @@ func (r *Runner) State(ctx context.Context, sessionID string) (State, error) {
 }
 
 func (c *conv) stateLocked() State {
-	state := State{PendingApprovals: []Approval{}, LastError: c.lastError, CostUSD: c.cost}
+	state := State{PendingApprovals: []Approval{}, LastError: c.lastError}
 	if c.p != nil {
 		state.Running, state.Turn = true, c.p.turn
 		for _, id := range c.p.order {
@@ -974,20 +973,15 @@ func (c *conv) handleLine(p *proc, raw []byte) {
 		}
 	case "result":
 		c.mu.Lock()
-		// total_cost_usd konuşmanın o ana dek toplamıdır (devam ettirilen süreç de bütününü bildirir): toplanmaz, son değer geçerlidir.
-		if line.TotalCostUSD > 0 {
-			c.cost = line.TotalCostUSD
-		}
 		p.turn = false
 		// Tur bitti: bekleyen izin istekleri artık geçersizdir (ör. Durdur sonrası).
 		dropped := c.clearPendingLocked(p)
 		c.touchLocked(p)
-		cost := c.cost
 		c.mu.Unlock()
 		for _, id := range dropped {
 			c.emit(Event{Type: EventApprovalDone, RequestID: id})
 		}
-		c.emit(Event{Type: EventResult, CostUSD: cost, IsError: line.IsError, TerminalReason: line.TerminalReason})
+		c.emit(Event{Type: EventResult, IsError: line.IsError, TerminalReason: line.TerminalReason})
 		c.syncState()
 	}
 }

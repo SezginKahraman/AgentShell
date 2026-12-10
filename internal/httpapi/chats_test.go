@@ -267,7 +267,7 @@ func TestChatLifecycleOverHTTP(t *testing.T) {
 		t.Fatalf("onay: %d %s", status, body)
 	}
 	var result chat.Event
-	if err = json.Unmarshal([]byte(stream.waitFor(t, "result")), &result); err != nil || result.CostUSD <= 0 || result.IsError {
+	if err = json.Unmarshal([]byte(stream.waitFor(t, "result")), &result); err != nil || result.IsError {
 		t.Fatalf("result: %+v %v", result, err)
 	}
 

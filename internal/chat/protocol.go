@@ -67,7 +67,6 @@ type Event struct {
 	Result         *agents.ToolResult `json:"result,omitempty"`
 	Approval       *Approval          `json:"approval,omitempty"`
 	RequestID      string             `json:"request_id,omitempty"`
-	CostUSD        float64            `json:"cost_usd,omitempty"`
 	IsError        bool               `json:"is_error,omitempty"`
 	TerminalReason string             `json:"terminal_reason,omitempty"`
 	State          *State             `json:"state,omitempty"`
@@ -80,7 +79,6 @@ type State struct {
 	Turn             bool       `json:"turn"`
 	PendingApprovals []Approval `json:"pending_approvals"`
 	LastError        string     `json:"last_error,omitempty"`
-	CostUSD          float64    `json:"cost_usd"`
 }
 
 // Decision bir onay isteğine verilen karardır. Behavior "allow" ya da "deny"; Message red gerekçesi; Answers AskUserQuestion yanıtlarıdır (soru -> seçilen etiket).
@@ -100,7 +98,6 @@ type incoming struct {
 	RequestID       string          `json:"request_id"`
 	Request         json.RawMessage `json:"request"`
 	Response        json.RawMessage `json:"response"`
-	TotalCostUSD    float64         `json:"total_cost_usd"`
 	IsError         bool            `json:"is_error"`
 	TerminalReason  string          `json:"terminal_reason"`
 }

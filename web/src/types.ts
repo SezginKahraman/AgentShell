@@ -377,7 +377,7 @@ export interface ChatMessage { uuid: string; parent_uuid?: string; at: string; r
 export interface ChatMessagePage { messages: ChatMessage[]; next_cursor: string }
 export interface ChatQuestion { question: string; header?: string; multi_select?: boolean; options: { label: string; description?: string }[] }
 export interface ChatApproval { request_id: string; tool_name: string; tool_use_id?: string; input_summary: string; input?: unknown; input_truncated?: boolean; description?: string; questions?: ChatQuestion[]; at: string }
-export interface ChatState { running: boolean; turn: boolean; pending_approvals: ChatApproval[]; last_error?: string; cost_usd: number }
+export interface ChatState { running: boolean; turn: boolean; pending_approvals: ChatApproval[]; last_error?: string }
 export type ChatEventType = 'assistant' | 'tool_use' | 'tool_result' | 'approval' | 'approval_done' | 'result' | 'state' | 'exit' | 'user_message' | 'interrupted'
 export interface ChatEvent {
   type: ChatEventType
@@ -389,7 +389,6 @@ export interface ChatEvent {
   result?: ChatToolResult
   approval?: ChatApproval
   request_id?: string
-  cost_usd?: number
   is_error?: boolean
   terminal_reason?: string
   state?: ChatState

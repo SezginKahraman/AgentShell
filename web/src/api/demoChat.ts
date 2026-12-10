@@ -44,10 +44,10 @@ export class DemoChats {
   private chat(id: string): DemoChat {
     let chat = this.chats.get(id)
     if (!chat) {
-      chat = { state: { running: false, turn: false, pending_approvals: [], cost_usd: 0 }, history: seedHistory(id, 64), listeners: new Set() }
+      chat = { state: { running: false, turn: false, pending_approvals: [] }, history: seedHistory(id, 64), listeners: new Set() }
       // Onay bekleyen demo konuşması: panelden görülen çalışan bir tur ve bir yazma izni isteği.
       if (id.startsWith('b71e04d2')) {
-        chat.state = { running: true, turn: true, pending_approvals: [WRITE_APPROVAL(new Date().toISOString())], cost_usd: 0.0123 }
+        chat.state = { running: true, turn: true, pending_approvals: [WRITE_APPROVAL(new Date().toISOString())] }
         chat.approvalKind = 'write'
       }
       this.chats.set(id, chat)
@@ -78,8 +78,8 @@ export class DemoChats {
     const chat = this.chat(id)
     this.addHistory(id, 'assistant', text)
     this.emit(id, { type: 'assistant', text })
-    chat.state = { ...chat.state, turn: false, cost_usd: Math.round((chat.state.cost_usd + 0.0045) * 10000) / 10000 }
-    this.emit(id, { type: 'result', cost_usd: chat.state.cost_usd, is_error: false, terminal_reason: 'completed' })
+    chat.state = { ...chat.state, turn: false }
+    this.emit(id, { type: 'result', is_error: false, terminal_reason: 'completed' })
     this.setAgentState(id, 'your_turn')
   }
 
@@ -119,7 +119,7 @@ export class DemoChats {
     const chat = this.chat(id)
     chat.history = []
     this.addHistory(id, 'user', input.prompt)
-    chat.state = { running: true, turn: true, pending_approvals: [], cost_usd: 0 }
+    chat.state = { running: true, turn: true, pending_approvals: [] }
     this.onChange()
     this.later(250, () => {
       this.emit(id, { type: 'state', state: chat.state })
@@ -153,7 +153,7 @@ export class DemoChats {
     const chat = this.chat(id)
     chat.state = { ...chat.state, turn: false, pending_approvals: [] }
     this.emit(id, { type: 'interrupted' })
-    this.emit(id, { type: 'result', cost_usd: chat.state.cost_usd, is_error: true, terminal_reason: 'aborted_streaming' })
+    this.emit(id, { type: 'result', is_error: true, terminal_reason: 'aborted_streaming' })
     this.setAgentState(id, 'your_turn')
   }
 

@@ -26,7 +26,7 @@ test('an Agents row opens the chat page at /agents/{id} with the transcript, a p
   await expect(page.getByTestId('agents-page')).toBeVisible()
 })
 
-test('a pending approval is answered inline and the turn ends with a result row and the cost', async ({ page }) => {
+test('a pending approval is answered inline and the turn ends with a result row and no cost', async ({ page }) => {
   await page.goto(`/agents/${OTS}`)
   const card = page.getByTestId('chat-approval-req-demo-write')
   await expect(card).toContainText('Write /Users/dev/projects/agentshell/NOTES.md')
@@ -34,7 +34,8 @@ test('a pending approval is answered inline and the turn ends with a result row 
   await card.getByTestId('chat-allow').click()
   await expect(card).toBeHidden()
   await expect(page.getByTestId('chat-result')).toContainText('Tur bitti')
-  await expect(page.getByTestId('chat-cost')).toBeVisible()
+  await expect(page.getByTestId('chat-cost')).toHaveCount(0)
+  await expect(page.getByTestId('chat-result')).not.toContainText('$')
   await expect(page.getByTestId('chat-assistant').last()).toContainText('dosyayı oluşturdum')
   await expect(page.getByTestId('chat-stop')).toHaveCount(0)
 })

@@ -49,7 +49,7 @@ func approvalLine(id string) []byte {
 	return []byte(`{"type":"control_request","request_id":"` + id + `","request":{"subtype":"can_use_tool","tool_name":"Write","input":{"file_path":"/work/project/a.txt","content":"hello"},"tool_use_id":"toolu_x"}}`)
 }
 
-var resultLine = []byte(`{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.01,"terminal_reason":"aborted_streaming"}`)
+var resultLine = []byte(`{"type":"result","subtype":"success","is_error":false,"terminal_reason":"aborted_streaming"}`)
 
 // I1: bir sürece büyük mesajlar yazılırken (süreç stdin'i okumuyor) hiçbir çağrı boruda asılmaz; Close sınırlı sürede döner.
 func TestNoPipeWriteUnderLock(t *testing.T) {
