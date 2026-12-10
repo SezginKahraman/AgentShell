@@ -576,3 +576,96 @@ test('Aktivite fills a tall card on its own: older days show without clicking an
   await expect(page.getByTestId('work-events-more')).toHaveCount(0)
   await expect(page.getByTestId('timeline-activity').last()).toContainText('Başladı')
 })
+
+test('item steps: the stepper sits under the phase bar with the current step highlighted, the card says "Adım 2/3 · Deployment" and Yolculuk shows the step', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await page.goto('/work-items')
+  await page.getByTestId('work-view-list').click()
+  await expect(page.getByTestId('work-row-HOT-40093').getByTestId('step-chip')).toHaveText('Adım 2/3 · Deployment')
+  await page.getByTestId('work-row-HOT-40093').click()
+  const bar = page.getByTestId('work-steps')
+  await expect(bar).toBeVisible()
+  await expect(bar.locator('li')).toHaveCount(3)
+  await expect(bar.locator('li[data-status="current"]')).toContainText('Deployment')
+  await expect(bar.locator('li[data-status="done"]')).toContainText('SQL Request 1')
+  await expect(bar.locator('li[data-status="todo"]')).toContainText('SQL Request 2')
+  const phase = (await page.getByTestId('phase-bar').boundingBox())!
+  const steps = (await bar.boundingBox())!
+  expect(steps.y).toBeGreaterThan(phase.y + phase.height - 1)
+  await expect(page.getByTestId('journey-step')).toContainText('Adım 2/3 · Deployment')
+  // Linkler listesi çocuğu ebeveyninin altında girintili gösterir.
+  const rows = page.getByTestId('record-refs').getByTestId('record-ref-row')
+  await expect(rows.first()).toHaveAttribute('data-depth', '0')
+  await expect(page.locator('[data-testid="record-ref-row"][data-depth="1"]').first()).toBeVisible()
+})
+
+test('the network shows every node, nests children under their parent and zooms, pans and fits', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await page.goto('/work-items/HOT-40093')
+  const network = page.getByTestId('work-network')
+  const graph = network.getByTestId('work-network-graph')
+  await expect(graph).toBeVisible()
+  await expect(network.locator('[data-testid^="network-node-"]').filter({ hasText: /^\+\d/ })).toHaveCount(0)
+  // HOT-36500 (alt bilet) HOT-41748'in bir sütun sağında ve ona ince bir bağlantıyla bağlı.
+  const parent = network.locator('[data-testid^="network-node-ref:"]').filter({ hasText: 'HOT-41748' })
+  const child = network.locator('[data-testid^="network-node-ref:"]').filter({ hasText: 'HOT-36500' })
+  await expect(child.getByTestId('network-child-chip')).toHaveText('alt bilet')
+  const parentBox = (await parent.boundingBox())!
+  const childBox = (await child.boundingBox())!
+  expect(childBox.x).toBeGreaterThan(parentBox.x + parentBox.width - 1)
+  expect(await network.locator('path[stroke-width="1.25"]').count()).toBeGreaterThanOrEqual(2)
+  // Kenar etiketi kesik iki noktayla bitmez ve tam metin title'dadır.
+  const label = network.locator('[data-testid^="work-network-graph-label-"]').filter({ hasText: 'Aynı kod yolu' })
+  await expect(label).toHaveText('Aynı kod yolu: ortak sınıf')
+  await expect(label).toHaveAttribute('title', 'Aynı kod yolu: ortak sınıf')
+  // Yakınlaştırma düğmeleri, Ctrl + tekerlek, sürükleyerek kaydırma ve Sığdır.
+  const level = async () => parseInt((await network.getByTestId('work-network-graph-zoom-level').textContent()) ?? '0')
+  const group = network.getByRole('group', { name: 'Madde bağlantı ağı' })
+  const matrix = () => group.evaluate(node => getComputedStyle(node).transform)
+  const start = await level()
+  await network.getByTestId('work-network-graph-zoom-in').click()
+  expect(await level()).toBeGreaterThan(start)
+  await network.getByTestId('work-network-graph-zoom-in').click()
+  const zoomed = await level()
+  await network.getByTestId('work-network-graph-zoom-out').click()
+  expect(await level()).toBeLessThan(zoomed)
+  const box = (await graph.boundingBox())!
+  const before = await level()
+  await page.mouse.move(box.x + box.width / 2, box.y + 20)
+  await page.keyboard.down('Control')
+  await page.mouse.wheel(0, -300)
+  await page.keyboard.up('Control')
+  await expect.poll(level).toBeGreaterThan(before)
+  const panBefore = await matrix()
+  await page.mouse.move(box.x + 60, box.y + box.height - 30)
+  await page.mouse.down()
+  await page.mouse.move(box.x + 160, box.y + box.height - 60, { steps: 6 })
+  await page.mouse.up()
+  expect(await matrix()).not.toBe(panBefore)
+  // Sürükleme sonundaki tık bir düğümü açmaz (yeni sekme yok).
+  await network.getByTestId('work-network-graph-fit').click()
+  expect(await level()).toBe(start)
+  // Düğümler klavyeyle odaklanır; odak görünüm dışındaysa görünüm kayar.
+  await network.getByTestId('work-network-graph-zoom-in').click()
+  await network.getByTestId('work-network-graph-zoom-in').click()
+  await child.focus()
+  const view = (await graph.boundingBox())!
+  const focused = (await child.boundingBox())!
+  expect(focused.x).toBeGreaterThanOrEqual(view.x - 1)
+  expect(focused.x + focused.width).toBeLessThanOrEqual(view.x + view.width + 1)
+  await page.screenshot({ path: '/Users/sezgin.kahraman/AgentShell/.superpowers/sdd/2026-12-09-work-tracking/task-38-item.png', fullPage: true })
+})
+
+test('a large network starts fitted and Sığdır returns to the fitted view', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/work-items/HOT-41171')
+  const network = page.getByTestId('work-network')
+  const level = async () => parseInt((await network.getByTestId('work-network-graph-zoom-level').textContent()) ?? '0')
+  await expect(network.locator('[data-testid^="network-node-ref:"]')).toHaveCount(9)
+  await expect.poll(level).toBeLessThan(100)
+  const fitted = await level()
+  await network.getByTestId('work-network-graph-zoom-in').click()
+  expect(await level()).toBeGreaterThan(fitted)
+  await network.getByTestId('work-network-graph-fit').click()
+  expect(await level()).toBe(fitted)
+})

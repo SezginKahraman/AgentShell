@@ -742,3 +742,54 @@ func TestMCPListWorkItemsFiltersBecomeQueryParameters(t *testing.T) {
 		t.Errorf("current: %v", queries)
 	}
 }
+
+// jira_status ve jira_status_category daemon'a gider; 60 karakterden uzun durum ve geçersiz kategori daemon'a gitmeden reddedilir.
+func TestMCPUpdateWorkItemJiraStatusFields(t *testing.T) {
+	var bodies []map[string]any
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		var body map[string]any
+		_ = json.Unmarshal(raw, &body)
+		bodies = append(bodies, body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"key":"HOT-6","update_id":0,"summary":"","jira_status":"Backlog"}`)
+	}))
+	t.Cleanup(daemon.Close)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	server, err := NewServer(Config{BaseURL: daemon.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	go func() { _ = server.Run(ctx, serverTransport) }()
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "test"}, nil).Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+	if result := callTool(t, session, "update_work_item", map[string]any{"key": "HOT-6", "jira_status": "Backlog", "jira_status_category": "todo"}); result.IsError {
+		t.Fatalf("geçerli: %#v", result.Content)
+	}
+	if len(bodies) != 1 || bodies[0]["jira_status"] != "Backlog" || bodies[0]["jira_status_category"] != "todo" {
+		t.Fatalf("gövde: %v", bodies)
+	}
+	for name, args := range map[string]map[string]any{
+		"uzun durum": {"key": "HOT-6", "jira_status": strings.Repeat("x", 61)}, "kategori": {"key": "HOT-6", "jira_status": "Done", "jira_status_category": "bitti"},
+	} {
+		if result := callTool(t, session, "update_work_item", args); !result.IsError {
+			t.Errorf("%s reddedilmeli", name)
+		}
+	}
+	if len(bodies) != 1 {
+		t.Errorf("geçersiz çağrı daemon'a gitmemeli: %d", len(bodies))
+	}
+	tools := map[string]string{}
+	list, _ := session.ListTools(ctx, nil)
+	for _, tool := range list.Tools {
+		tools[tool.Name] = tool.Description
+	}
+	if desc := tools["update_work_item"]; !strings.Contains(desc, "jira_status") || !strings.Contains(desc, "asla tahmin etme") {
+		t.Errorf("açıklama: %q", desc)
+	}
+}

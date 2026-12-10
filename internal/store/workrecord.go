@@ -30,6 +30,7 @@ var recordFieldLabels = []struct {
 	{"Kim blokluyor", []string{"blocked_by"}},
 	{"Açık konular", []string{"open_points"}},
 	{"Ayrıntılar", []string{"details"}},
+	{"Adımlar", []string{"steps"}},
 	{"Linkler", []string{"refs"}},
 }
 
@@ -205,6 +206,7 @@ func (s *Store) ApplyWorkItemRecord(ctx context.Context, key string, patch domai
 		byID[r.RefID] = r
 	}
 	var blockers []domain.WorkItemRef
+	pendingParents := map[string]string{}
 	for _, add := range patch.AddRefs {
 		// Adresi boş (external olmayan) girdi eskiden olduğu gibi sessizce atlanır; geçersiz girdiyi HTTP/MCP katmanı reddeder.
 		if strings.TrimSpace(add.URL) == "" && add.Kind != domain.RefKindExternal {
@@ -215,6 +217,9 @@ func (s *Store) ApplyWorkItemRecord(ctx context.Context, key string, patch domai
 		norm, nerr := domain.NormalizeRef(add)
 		if nerr != nil {
 			return domain.WorkItemUpdate{}, false, fmt.Errorf("%w: %v", domain.ErrWorkItemRef, nerr)
+		}
+		if raw := strings.TrimSpace(add.ParentRaw); raw != "" {
+			pendingParents[norm.RefID] = raw
 		}
 		storedURL := norm.URL
 		if storedURL == "" {
@@ -233,7 +238,7 @@ func (s *Store) ApplyWorkItemRecord(ctx context.Context, key string, patch domai
 			}
 			merged.Owner, merged.Since = keep(norm.Owner, existing.Owner), keep(norm.Since, existing.Since)
 			merged.Status, merged.Title = keep(norm.Status, existing.Status), keep(norm.Title, existing.Title)
-			merged.AddedAt, merged.SessionID = existing.AddedAt, existing.SessionID
+			merged.AddedAt, merged.SessionID, merged.Parent = existing.AddedAt, existing.SessionID, existing.Parent
 			if existing.Label == merged.Label && existing.Kind == merged.Kind && existing.Note == merged.Note && existing.Relation == merged.Relation &&
 				existing.Owner == merged.Owner && existing.Since == merged.Since && existing.Status == merged.Status && existing.Title == merged.Title {
 				continue
@@ -274,10 +279,55 @@ func (s *Store) ApplyWorkItemRecord(ctx context.Context, key string, patch domai
 			return domain.WorkItemUpdate{}, false, err
 		}
 		delete(byID, target)
+		// Silinen linkin altındakiler bir üst düzeye çıkmaz, doğrudan maddeye bağlanır.
+		for refID, r := range byID {
+			if r.Parent == target {
+				r.Parent = ""
+				byID[refID] = r
+				if _, err = tx.ExecContext(ctx, `UPDATE work_item_refs SET parent='' WHERE key=? AND ref_id=?`, key, refID); err != nil {
+					return domain.WorkItemUpdate{}, false, err
+				}
+			}
+		}
 		refsChanged = true
 	}
-	if refsChanged {
-		changes = append(changes, domain.WorkItemFieldChange{Field: "refs", Before: refCountText(before), After: refCountText(len(byID))})
+	// Üst bağlar: ham değer (ref_id, etiket, adres, Jira anahtarı) bu maddenin linklerine çözülür, "none" bağı kaldırır; sonra ağaç doğrulanır (aynı madde, döngü yok, en çok üç düzey).
+	parentChanged := false
+	if len(pendingParents) > 0 {
+		all := make([]domain.WorkItemRef, 0, len(byID))
+		for _, r := range byID {
+			all = append(all, r)
+		}
+		for refID, raw := range pendingParents {
+			resolved := ""
+			if strings.ToLower(raw) != "none" {
+				if resolved, err = domain.ResolveRefParent(raw, refID, all); err != nil {
+					return domain.WorkItemUpdate{}, false, fmt.Errorf("%w: %v", domain.ErrWorkItemRef, err)
+				}
+			}
+			if r, ok := byID[refID]; ok && r.Parent != resolved {
+				r.Parent = resolved
+				byID[refID] = r
+				parentChanged = true
+				if _, err = tx.ExecContext(ctx, `UPDATE work_item_refs SET parent=? WHERE key=? AND ref_id=?`, resolved, key, refID); err != nil {
+					return domain.WorkItemUpdate{}, false, err
+				}
+			}
+		}
+		tree := make([]domain.WorkItemRef, 0, len(byID))
+		for _, r := range byID {
+			tree = append(tree, r)
+		}
+		if err = domain.ValidateRefTree(tree); err != nil {
+			return domain.WorkItemUpdate{}, false, fmt.Errorf("%w: %v", domain.ErrWorkItemRef, err)
+		}
+	}
+	if refsChanged || parentChanged {
+		after := refCountText(len(byID))
+		if parentChanged && !refsChanged {
+			after += " · iç içe düzeni değişti"
+		}
+		changes = append(changes, domain.WorkItemFieldChange{Field: "refs", Before: refCountText(before), After: after})
 	}
 	// Bloklayan bir bağ eklenince madde bloklu olur ve boş "kim blokluyor" metni bağın adıyla dolar; bağı silmek blokajı kendiliğinden kaldırmaz.
 	// Aynı yazımda açık blocked=false verildiyse kullanıcının kararı korunur.
@@ -295,6 +345,33 @@ func (s *Store) ApplyWorkItemRecord(ctx context.Context, key string, patch domai
 				changes = append(changes, domain.WorkItemFieldChange{Field: "blocked_by", Before: "", After: cutText(name)})
 				next.blockedBy = name
 			}
+		}
+	}
+
+	// Adımlar: liste ya da tek adım değişikliği; yalnız bir şey değiştiyse yazılır ve satıra "Adımlar" düşer.
+	if patch.SetSteps || patch.Step != nil {
+		curSteps, stepErr := txSteps(ctx, tx, key)
+		if stepErr != nil {
+			return domain.WorkItemUpdate{}, false, stepErr
+		}
+		nextSteps, stepErr := applyStepPatch(curSteps, patch, at)
+		if stepErr != nil {
+			return domain.WorkItemUpdate{}, false, stepErr
+		}
+		if !sameSteps(curSteps, nextSteps) {
+			if _, err = tx.ExecContext(ctx, `DELETE FROM work_item_steps WHERE key=?`, key); err != nil {
+				return domain.WorkItemUpdate{}, false, err
+			}
+			for _, step := range nextSteps {
+				doneAt := ""
+				if step.DoneAt != nil {
+					doneAt = agentTS(*step.DoneAt)
+				}
+				if _, err = tx.ExecContext(ctx, `INSERT INTO work_item_steps(`+stepCols+`) VALUES(?,?,?,?,?,?,?,?)`, key, step.ID, step.Position, step.Title, step.Status, step.URL, step.Note, doneAt); err != nil {
+					return domain.WorkItemUpdate{}, false, err
+				}
+			}
+			changes = append(changes, domain.WorkItemFieldChange{Field: "steps", Before: cutText(stepsText(curSteps)), After: cutText(stepsText(nextSteps))})
 		}
 	}
 
@@ -337,7 +414,7 @@ type refQueryer interface {
 }
 
 func txRefs(ctx context.Context, q refQueryer, key string) ([]domain.WorkItemRef, error) {
-	rows, err := q.QueryContext(ctx, `SELECT key,url,label,kind,note,added_at,session_id,ref_id,relation,owner,since,status,title FROM work_item_refs WHERE key=? ORDER BY added_at, rowid`, key)
+	rows, err := q.QueryContext(ctx, `SELECT key,url,label,kind,note,added_at,session_id,ref_id,relation,owner,since,status,title,parent FROM work_item_refs WHERE key=? ORDER BY added_at, rowid`, key)
 	if err != nil {
 		return nil, err
 	}
@@ -346,7 +423,7 @@ func txRefs(ctx context.Context, q refQueryer, key string) ([]domain.WorkItemRef
 	for rows.Next() {
 		var r domain.WorkItemRef
 		var added string
-		if err = rows.Scan(&r.Key, &r.URL, &r.Label, &r.Kind, &r.Note, &added, &r.SessionID, &r.RefID, &r.Relation, &r.Owner, &r.Since, &r.Status, &r.Title); err != nil {
+		if err = rows.Scan(&r.Key, &r.URL, &r.Label, &r.Kind, &r.Note, &added, &r.SessionID, &r.RefID, &r.Relation, &r.Owner, &r.Since, &r.Status, &r.Title, &r.Parent); err != nil {
 			return nil, err
 		}
 		// Adressiz (external) link içeride sentetik bir adresle saklanır; dışarıya boş adres olarak çıkar.

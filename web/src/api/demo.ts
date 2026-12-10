@@ -1,5 +1,5 @@
 import type { AgentShellApi } from './client'
-import type { ChatDecision, ChatEvent, ChatStartInput, AgentEvent, AgentEventKind, AgentSession, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, ComposeInspectInput, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, SprintOverride, WorkItemPatch, WorkPhase, WorkSprint, WorkspaceSettings } from '../types'
+import type { ChatDecision, ChatEvent, ChatStartInput, AgentEvent, AgentEventKind, AgentSession, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, ComposeInspectInput, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, SprintOverride, WorkItemPatch, WorkPhase, WorkSprint, WorkStep, WorkspaceSettings } from '../types'
 import { httpCollectionVars, interpolateTemplate } from '../httpInterpolate'
 import { exportPostmanCollectionDocument, parseHTTPCollectionDocument } from '../httpCollectionTransfer'
 import { importPostmanEnvironmentDocument, postmanEnvironmentDocument } from '../environmentTransfer'
@@ -637,6 +637,7 @@ export class DemoApi implements AgentShellApi {
       return { ...merged, statusNote: record?.status_note || undefined, blockedBy: blockedBy || undefined, blocked: merged.blocked || blockedBy !== '' }
     })
   }
+  private stepsByKey(): Record<string, WorkStep[]> { return Object.fromEntries([...this.records].map(([key, state]) => [key, state.steps ?? []])) }
   private phaseMap: Record<string, string> = demoDefaultPhaseMap()
   private statusMapped = (status: string) => Object.keys(this.phaseMap).some(name => name.trim().toLowerCase() === status.trim().toLowerCase())
   private workSessions() { return [...demoAgentSessions.filter(agent => !this.untrackedAgents.has(agent.id)), ...this.chats.sessions, ...demoWorkSessions] }
@@ -645,7 +646,7 @@ export class DemoApi implements AgentShellApi {
   async listWorkItems(projectID?: string, sprintRef?: string): Promise<WorkBoard> {
     const now = new Date()
     const sprint = sprintRef && sprintRef !== 'all' ? sprintsAround(now, this.sprintOverrides, 12, 3).find(entry => (sprintRef === 'current' ? entry.current : entry.id === sprintRef)) : undefined
-    const board = { ...demoBoard(this.workItems(), this.workSessions(), this.workLinks, now, this.statusMapped, sprint), sprints: sprintsAround(now, this.sprintOverrides, 3, 0) }
+    const board = { ...demoBoard(this.workItems(), this.workSessions(), this.workLinks, now, this.statusMapped, sprint, this.stepsByKey()), sprints: sprintsAround(now, this.sprintOverrides, 3, 0) }
     if (!projectID) return structuredClone(board)
     // Çalışma alanı süzgeci: yalnız kökü proje içinde olan bir konuşması bulunan kartlar ve maddesiz konuşmalar kalır.
     const project = projects.find(item => item.id === projectID)

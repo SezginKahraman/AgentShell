@@ -971,6 +971,18 @@ func BashAgentUpdateIDs(h HookInput) []int64 {
 	return ids
 }
 
+// ItemUpdateTransitionID update_work_item yanıtındaki jira_transition_id'dir (çağrı gözlenen bir Jira geçişi yazdıysa); yoksa 0.
+func ItemUpdateTransitionID(h HookInput) int64 {
+	switch v := itemUpdateObject(newToolCall(h))["jira_transition_id"].(type) {
+	case float64:
+		return int64(v)
+	case string:
+		id, _ := strconv.ParseInt(v, 10, 64)
+		return id
+	}
+	return 0
+}
+
 // isItemUpdate AgentShell'in update_work_item çağrısının bir güncelleme satırı yazdığı (update_id > 0) durumdur; değişiklik olmayan çağrı activity kalır.
 func isItemUpdate(c *toolCall) bool {
 	return c.isAgentShell() && c.suffix == "update_work_item" && !c.failed && !responseFailed(c) && itemUpdateID(c) > 0

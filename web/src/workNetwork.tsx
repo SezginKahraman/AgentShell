@@ -8,15 +8,16 @@ import { InfoTip } from './pageKit'
 import { boxClass, ClaudeMark, NODE_STYLES, PaletteLegend, typeIcon, typeOfRef } from './palette'
 import type { NodeType } from './palette'
 import { formatDay } from './sprints'
-import type { BlockedPeriod, JourneyEvent, WorkItem, WorkItemConversation, WorkJourney, WorkRef } from './types'
+import type { BlockedPeriod, JourneyEvent, WorkStep, WorkItem, WorkItemConversation, WorkJourney, WorkRef } from './types'
 import { card, cn } from './ui'
 
 // Madde sayfasının Bağlantılar ağı ve Yolculuk paneli: veri GET /api/work-items/{key} yanıtındandır (refs, conversations, children, parent_key, journey).
 
 const SHORT = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text)
-const MAX_CHATS = 3
-const MAX_RELATED = 5
-const MAX_FAMILY = 3
+// Katman numaraları: merkez 1; sol kökler 0 (çocukları -1, -2), sağ kökler 2 (çocukları 3, 4). Boş katmanlar yerleşimde sıkıştırılır.
+const LEFT_ROOT = 0
+const RIGHT_ROOT = 2
+const RefTreeDepthMax = 3
 const JIRA_KEY = /\b([A-Z][A-Z0-9]+-\d+)\b/
 
 export const REF_RELATION_LABEL: Record<string, string> = { blocked_by: 'Bloklayan', blocks: 'Bloklar', related: 'İlişkili', source: 'Kaynak' }
@@ -25,9 +26,14 @@ const kindLabel: Record<string, string> = { jira: 'Jira', mr: 'MR', build: 'Buil
 // refRelation eski kayıtlarda boş olabilen ilişkiyi related sayar.
 export const refRelation = (ref: WorkRef) => ref.relation ?? 'related'
 const refName = (ref: WorkRef) => ref.label || ref.title || ref.url.split('/').pop() || ref.url
+// cleanLabel kenar etiketinin sonundaki noktalamayı ("Aynı kod yolu:") atar ve ~28 karakterde "…" ile keser; tam metin etiketin title'ında kalır.
+export const cleanLabel = (text: string, max = 28) => {
+  const trimmed = text.trim().replace(/[\s:;,.\-–—]+$/u, '')
+  return trimmed.length > max ? `${trimmed.slice(0, max - 1).trimEnd().replace(/[\s:;,.\-–—]+$/u, '')}…` : trimmed
+}
 const edgeLabelOf = (ref: WorkRef) => {
-  const words = (ref.note ?? '').trim().split(/\s+/).filter(Boolean).slice(0, 3).join(' ')
-  return SHORT(words || (kindLabel[ref.kind] ?? 'ilişkili'), 22)
+  const words = (ref.note ?? '').trim().split(/\s+/).filter(Boolean).slice(0, 5).join(' ')
+  return cleanLabel(words) || (kindLabel[ref.kind] ?? 'ilişkili')
 }
 
 // NodeAction düğüme tıklanınca olanı söyler. Kural (tek ve tüm türler için aynı): adres http(s) ise yeni sekmede açılır; yerel yol (/ ya da ~ ile başlar)
@@ -100,54 +106,68 @@ export function buildItemNetwork(input: ItemNetworkInput): ItemNetwork {
     return node
   }
 
-  // Sol: konuşmalar. Çalışanlar önce, sonra son olaya göre.
+  // Sol: konuşmalar (hepsi; çalışanlar önce, sonra son olaya göre).
   const rank = (conversation: WorkItemConversation) => (conversation.agent.effective_state === 'working' || conversation.agent.effective_state === 'needs_approval' ? 0 : 1)
   const sorted = [...conversations].sort((a, b) => rank(a) - rank(b) || b.agent.last_event_at.localeCompare(a.agent.last_event_at))
-  sorted.slice(0, MAX_CHATS).forEach(conversation => {
+  sorted.forEach(conversation => {
     const agent = conversation.agent
     const id = `chat:${agent.id}`
     const live = agent.effective_state === 'working' || agent.effective_state === 'needs_approval'
-    nodes.push({ id, layer: 0, title: agent.title.trim() || agent.short_id, subtitle: `${stateText(agent, now)} · ${agoText(agent.last_event_at, now)}`, badge: 'chat', tone: live ? 'running' : 'neutral', className: boxClass('chat'), icon: <ClaudeMark />, testId: `network-node-${id}`, onSelect: onOpenChat ? () => onOpenChat(agent.id) : undefined, hint: onOpenChat ? 'Sohbeti aç' : undefined })
+    nodes.push({ id, layer: LEFT_ROOT, title: agent.title.trim() || agent.short_id, subtitle: `${stateText(agent, now)} · ${agoText(agent.last_event_at, now)}`, badge: 'chat', tone: live ? 'running' : 'neutral', className: boxClass('chat'), icon: <ClaudeMark />, testId: `network-node-${id}`, onSelect: onOpenChat ? () => onOpenChat(agent.id) : undefined, hint: onOpenChat ? 'Sohbeti aç' : undefined })
     edges.push({ from: id, to: 'item', label: 'chat', arrow: false, description: `${agent.title.trim() || agent.short_id} sohbeti ${name} üzerinde çalışıyor` })
   })
-  if (sorted.length > MAX_CHATS) {
-    nodes.push({ id: 'chat:more', layer: 0, title: `+${sorted.length - MAX_CHATS} chat`, subtitle: 'Konuşmalar listesinde', tone: 'neutral', className: boxClass('chat'), icon: <ClaudeMark />, testId: 'network-node-chat-more' })
-    edges.push({ from: 'chat:more', to: 'item', arrow: false, description: `${sorted.length - MAX_CHATS} sohbet daha ${name} üzerinde çalıştı` })
-  }
-  // Sol: kaynak dosyalar.
-  refs.filter(ref => refRelation(ref) === 'source').forEach(ref => {
-    const node = refNode(ref, 0, { title: SHORT(refName(ref), 30), subtitle: ref.note || ref.url, tone: 'neutral' })
-    nodes.push(node)
-    edges.push({ from: node.id, to: 'item', label: 'kaynak', arrow: false, line: 'solid', description: `${refName(ref)} dosyası ${name} için kaynak` })
-  })
 
-  // Sağ: bloklayanlar (kırmızı çerçeve, düz kenar), bloklananlar, ilişkililer (gri kesikli), üst/alt/kardeş.
-  refs.filter(ref => refRelation(ref) === 'blocked_by').forEach(ref => {
-    const node = refNode(ref, 2, { title: SHORT(refName(ref), 30), subtitle: [ref.owner, ref.since && `${ref.since.slice(0, 10)}'den beri`].filter(Boolean).join(' · ') || ref.note || undefined, tone: 'failed' })
+  // Linkler: her link bir düğümdür (kısaltma yok). parent'ı olan link, üst linkinin bir sütun ötesine çizilir ve ona bağlanır (merkeze değil); relation kenarın
+  // anlamını, parent nereye asıldığını söyler. Kaynak (source) kökleri solda, diğerleri sağdadır; çocuk kökünün tarafında kalır. Üst linki bu maddede olmayan
+  // parent yok sayılır (doğrudan maddeye bağlanır); döngü ve üç düzeyden derin zincir de kesilir.
+  const idOf = (ref: WorkRef) => ref.ref_id ?? ref.url
+  const known = new Set(refs.map(idOf))
+  const childrenOf = new Map<string, WorkRef[]>()
+  const isChild = (ref: WorkRef) => !!ref.parent && ref.parent !== idOf(ref) && known.has(ref.parent)
+  refs.forEach(ref => { if (isChild(ref)) childrenOf.set(ref.parent as string, [...(childrenOf.get(ref.parent as string) ?? []), ref]) })
+  const emitted = new Set<string>()
+  const emit = (ref: WorkRef, depth: number, side: 'left' | 'right', parentNode: GraphNodeModel | null) => {
+    if (emitted.has(idOf(ref))) return
+    emitted.add(idOf(ref))
+    const relation = refRelation(ref)
+    const layer = side === 'left' ? LEFT_ROOT + 1 - depth : RIGHT_ROOT + depth - 1
+    let fields: Pick<GraphNodeModel, 'title' | 'subtitle' | 'tone'>
+    let edge: Pick<GraphEdgeModel, 'label' | 'tone' | 'line' | 'arrow' | 'description' | 'title'>
+    switch (relation) {
+      case 'blocked_by':
+        fields = { title: SHORT(refName(ref), 30), subtitle: [ref.owner, ref.since && `${ref.since.slice(0, 10)}'den beri`].filter(Boolean).join(' · ') || ref.note || undefined, tone: 'failed' }
+        edge = { label: 'bloklayan', tone: 'danger', line: 'solid', description: `${name}, ${refName(ref)} tarafından bloklanıyor` }
+        break
+      case 'blocks':
+        fields = { title: SHORT(refName(ref), 30), subtitle: ref.note || ref.status, tone: 'pending' }
+        edge = { label: 'blokluyor', tone: 'danger', line: 'dashed', description: `${name}, ${refName(ref)} işini blokluyor` }
+        break
+      case 'source':
+        fields = { title: SHORT(refName(ref), 30), subtitle: ref.note || ref.url, tone: 'neutral' }
+        edge = { label: 'kaynak', arrow: false, line: 'solid', description: `${refName(ref)} dosyası ${name} için kaynak` }
+        break
+      default:
+        fields = { title: SHORT(ref.title ? `${refName(ref)} · ${ref.title}` : refName(ref), 34), subtitle: [ref.status, ref.note].filter(Boolean).join(' · ') || undefined, tone: 'neutral' }
+        edge = { label: edgeLabelOf(ref), title: ref.note?.trim() || undefined, tone: 'neutral', line: 'dashed', description: `${name} ile ${refName(ref)} ilişkili` }
+    }
+    const node = refNode(ref, layer, fields)
+    if (parentNode) node.extra = <span className="w-fit rounded bg-surface/70 px-1.5 text-[10px] leading-4 font-bold text-secondary" data-testid="network-child-chip">{relation === 'related' ? 'alt bilet' : REF_RELATION_LABEL[relation].toLowerCase()}</span>
     nodes.push(node)
-    edges.push({ from: 'item', to: node.id, label: 'bloklayan', tone: 'danger', line: 'solid', description: `${name}, ${refName(ref)} tarafından bloklanıyor` })
-  })
-  refs.filter(ref => refRelation(ref) === 'blocks').forEach(ref => {
-    const node = refNode(ref, 2, { title: SHORT(refName(ref), 30), subtitle: ref.note || ref.status, tone: 'pending' })
-    nodes.push(node)
-    edges.push({ from: 'item', to: node.id, label: 'blokluyor', tone: 'danger', line: 'dashed', description: `${name}, ${refName(ref)} işini blokluyor` })
-  })
-  const related = refs.filter(ref => refRelation(ref) === 'related')
-  related.slice(0, MAX_RELATED).forEach(ref => {
-    const sub = [ref.status, ref.note].filter(Boolean).join(' · ')
-    const node = refNode(ref, 2, { title: SHORT(ref.title ? `${refName(ref)} · ${ref.title}` : refName(ref), 34), subtitle: sub || undefined, tone: 'neutral' })
-    nodes.push(node)
-    edges.push({ from: 'item', to: node.id, label: edgeLabelOf(ref), tone: 'neutral', line: 'dashed', description: `${name} ile ${refName(ref)} ilişkili` })
-  })
-  if (related.length > MAX_RELATED) {
-    nodes.push({ id: 'ref:more', layer: 2, title: `+${related.length - MAX_RELATED} ilişkili`, subtitle: 'Linkler listesinde', tone: 'neutral', className: boxClass('neutral'), testId: 'network-node-ref-more' })
-    edges.push({ from: 'item', to: 'ref:more', tone: 'neutral', line: 'dashed', description: `${related.length - MAX_RELATED} ilişkili link daha var` })
+    const toward = side === 'left' ? { from: node.id, to: parentNode?.id ?? 'item', arrow: false } : { from: parentNode?.id ?? 'item', to: node.id }
+    // Çocuğun bağlantısı ince çizilir ve üst linkin açıklamasına bağlanır; kenar rengi ve çizgisi kendi relation'ından gelir.
+    edges.push({ ...edge, ...toward, ...(parentNode ? { thin: true, description: `${refName(ref)}, ${parentNode.title} altında (${edge.label ?? 'alt bilet'})` } : {}) })
+    if (depth < RefTreeDepthMax) (childrenOf.get(idOf(ref)) ?? []).forEach(child => emit(child, depth + 1, side, node))
   }
+  refs.filter(ref => !isChild(ref) && refRelation(ref) === 'source').forEach(ref => emit(ref, 1, 'left', null))
+  for (const relation of ['blocked_by', 'blocks', 'related'] as const) refs.filter(ref => !isChild(ref) && refRelation(ref) === relation).forEach(ref => emit(ref, 1, 'right', null))
+  // Döngüdeki ya da derinliği aşan linkler kökten ulaşılamaz; kaybolmasın diye doğrudan maddeye bağlanır.
+  refs.filter(ref => !emitted.has(idOf(ref))).forEach(ref => emit({ ...ref, parent: undefined }, 1, refRelation(ref) === 'source' ? 'left' : 'right', null))
+
   // Üst, alt ve kardeş maddeler Jira kökenlidir: tıklayınca Jira açılır; panodaysa köşedeki ikinci eylem kendi sayfamızı açar.
   const family = (id: string, key: string, label: string, sentence: string) => {
     const href = jiraUrlFor(key, item)
     const onBoard = titleOf?.(key) !== undefined
-    const node: GraphNodeModel = { id, layer: 2, title: key, subtitle: titleOf?.(key) ? SHORT(titleOf(key) as string, 40) : undefined, badge: 'Jira', tone: 'info', className: boxClass('jira'), icon: typeIcon('jira'), testId: `network-node-${id}` }
+    const node: GraphNodeModel = { id, layer: RIGHT_ROOT, title: key, subtitle: titleOf?.(key) ? SHORT(titleOf(key) as string, 40) : undefined, badge: 'Jira', tone: 'info', className: boxClass('jira'), icon: typeIcon('jira'), testId: `network-node-${id}` }
     if (href) {
       node.href = href; node.hint = "Jira'da aç"
       if (onBoard && onOpenItem) node.secondary = { onSelect: () => onOpenItem(key), label: `${key} madde sayfasını aç`, icon: <ArrowRight /> }
@@ -158,16 +178,8 @@ export function buildItemNetwork(input: ItemNetworkInput): ItemNetwork {
     edges.push({ from: 'item', to: id, label, tone: 'info', line: 'dotted', description: sentence })
   }
   if (item.parent_key) family('parent', item.parent_key, 'üst madde', `${item.parent_key}, ${name} maddesinin üst maddesi`)
-  children.slice(0, MAX_FAMILY).forEach(key => family(`child:${key}`, key, 'alt madde', `${key}, ${name} maddesinin alt maddesi`))
-  if (children.length > MAX_FAMILY) {
-    nodes.push({ id: 'child:more', layer: 2, title: `+${children.length - MAX_FAMILY} alt madde`, tone: 'info', className: boxClass('jira'), testId: 'network-node-child-more' })
-    edges.push({ from: 'item', to: 'child:more', tone: 'info', line: 'dotted', description: `${children.length - MAX_FAMILY} alt madde daha var` })
-  }
-  siblings.slice(0, MAX_FAMILY).forEach(key => family(`sibling:${key}`, key, 'kardeş', `${key}, ${name} ile aynı üst maddenin altında`))
-  if (siblings.length > MAX_FAMILY) {
-    nodes.push({ id: 'sibling:more', layer: 2, title: `+${siblings.length - MAX_FAMILY} kardeş`, tone: 'info', className: boxClass('jira'), testId: 'network-node-sibling-more' })
-    edges.push({ from: 'item', to: 'sibling:more', tone: 'info', line: 'dotted', description: `${siblings.length - MAX_FAMILY} kardeş madde daha var` })
-  }
+  children.forEach(key => family(`child:${key}`, key, 'alt madde', `${key}, ${name} maddesinin alt maddesi`))
+  siblings.forEach(key => family(`sibling:${key}`, key, 'kardeş', `${key}, ${name} ile aynı üst maddenin altında`))
   return { nodes, edges, hasRelations: nodes.length > 1 }
 }
 
@@ -183,7 +195,7 @@ export function NetworkSection({ network, notice }: { network: ItemNetwork; noti
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0">
         <h3 className="m-0 text-[16px] leading-6 font-bold">Bağlantılar</h3>
-        <p className="m-0 text-[13px] leading-[19px] text-muted">Bu maddeyi neyin beklettiği, kimin üzerinde çalıştığı ve hangi işlerle ilişkili olduğu. Düğümlere tıklayınca ilgili sayfa açılır.</p>
+        <p className="m-0 text-[13px] leading-[19px] text-muted">Bu maddeyi neyin beklettiği, kimin üzerinde çalıştığı ve hangi işlerle ilişkili olduğu. Düğümlere tıklayınca ilgili sayfa açılır. Ctrl/Cmd + tekerlek ya da sıkıştırarak yakınlaştır, sürükleyerek kaydır, "Sığdır" ile hepsini gör.</p>
       </div>
       {notice && <span className="rounded-full bg-green-soft px-2.5 py-0.5 text-[12px] leading-5 font-semibold text-green-strong" role="status" data-testid="work-network-notice">{notice}</span>}
     </div>
@@ -196,7 +208,7 @@ export function NetworkSection({ network, notice }: { network: ItemNetwork; noti
       </div>
     </div>
     {network.hasRelations
-      ? <GraphCanvas testId="work-network-graph" ariaLabel="Madde bağlantı ağı" nodes={network.nodes} edges={network.edges} options={{ direction: 'right', nodeWidth: 232, nodeHeight: 84, gapMain: 150, gapCross: 14, padding: 20 }} />
+      ? <GraphCanvas testId="work-network-graph" ariaLabel="Madde bağlantı ağı" nodes={network.nodes} edges={network.edges} options={{ direction: 'right', nodeWidth: 232, nodeHeight: 84, gapMain: 190, gapCross: 14, padding: 20 }} zoomable />
       : <div className="flex items-center gap-1 text-[13px] leading-[19px] text-faint" data-testid="work-network-empty">Henüz bağlantı yok<InfoTip text={EMPTY_NETWORK_HINT} label="Bağlantılar nasıl eklenir" testId="work-network-hint" /></div>}
   </section>
 }
@@ -207,6 +219,27 @@ export function NetworkSection({ network, notice }: { network: ItemNetwork; noti
 export interface JourneyLane { lines?: string[]; id: string; type: NodeType; mark: '✓' | '!' | '–' | '…'; lane: string; title: string; meta?: string; link?: { href: string; text: string } }
 
 const dayText = (iso: string, now: Date) => agoText(iso, now)
+
+// refTreeOrder linkleri ağaç sırasında döner (kök, altındakiler, sonraki kök) ve her birinin derinliğini (0 kök) verir; Linkler listesi çocukları girintiler.
+// Üst linki bu listede olmayan ya da döngüde kalan link kök sayılır, hiçbir link kaybolmaz.
+export function refTreeOrder(refs: WorkRef[]): { ref: WorkRef; depth: number }[] {
+  const idOf = (ref: WorkRef) => ref.ref_id ?? ref.url
+  const known = new Set(refs.map(idOf))
+  const childrenOf = new Map<string, WorkRef[]>()
+  const isChild = (ref: WorkRef) => !!ref.parent && ref.parent !== idOf(ref) && known.has(ref.parent)
+  refs.forEach(ref => { if (isChild(ref)) childrenOf.set(ref.parent as string, [...(childrenOf.get(ref.parent as string) ?? []), ref]) })
+  const out: { ref: WorkRef; depth: number }[] = []
+  const seen = new Set<string>()
+  const walk = (ref: WorkRef, depth: number) => {
+    if (seen.has(idOf(ref))) return
+    seen.add(idOf(ref))
+    out.push({ ref, depth })
+    ;(childrenOf.get(idOf(ref)) ?? []).forEach(child => walk(child, depth + 1))
+  }
+  refs.filter(ref => !isChild(ref)).forEach(ref => walk(ref, 0))
+  refs.forEach(ref => walk(ref, 0)) // döngüdekiler
+  return out
+}
 
 // daysText bir sürenin kısa yazısıdır: bir günden azsa "<1 g", yoksa tam gün.
 export const daysText = (days: number) => (days < 1 ? '<1 g' : `${Math.round(days)} g`)
@@ -234,8 +267,8 @@ const eventLane = (id: string, type: NodeType, lane: string, event: JourneyEvent
 }
 
 // journeyLanes Yolculuk şeritlerini eldeki veriden kurar; bilinmeyen şerit "bilinmiyor" ya da "görülmedi" der, hiçbir şey uydurulmaz.
-export function journeyLanes(input: { item: Pick<WorkItem, 'status' | 'blocked' | 'blocked_reason'>; refs: WorkRef[]; blockedBy: string; journey?: WorkJourney; blockedPeriods?: BlockedPeriod[]; now: Date }): JourneyLane[] {
-  const { item, refs, blockedBy, journey, blockedPeriods = [], now } = input
+export function journeyLanes(input: { item: Pick<WorkItem, 'status' | 'blocked' | 'blocked_reason'>; refs: WorkRef[]; blockedBy: string; journey?: WorkJourney; blockedPeriods?: BlockedPeriod[]; steps?: WorkStep[]; now: Date }): JourneyLane[] {
+  const { item, refs, blockedBy, journey, blockedPeriods = [], steps = [], now } = input
   // Bloklu dönemler Blokaj şeridinde satır satır listelenir ("03.12 – 05.12 (2 g)", sürüyorsa "devam").
   const periodLines = blockedPeriods.map(period => `${formatDay(period.start, now)} – ${period.end ? formatDay(period.end, now) : 'devam'} (${daysText(period.days)})`)
   const analysis = refs.find(ref => ref.kind === 'analysis')
@@ -252,6 +285,16 @@ export function journeyLanes(input: { item: Pick<WorkItem, 'status' | 'blocked' 
     lanes.push({ id: 'blocker', type: 'external', mark: '!', lane: 'Blokaj', title: waiting, meta: [blocker?.owner, blocker?.since && `${blocker.since.slice(0, 10)}'den beri`, blocker?.note].filter(Boolean).join(' · ') || item.blocked_reason || undefined, ...(periodLines.length ? { lines: periodLines } : {}) })
   } else {
     lanes.push({ id: 'blocker', type: 'external', mark: '–', lane: 'Blokaj', title: 'Blokaj yok', ...(periodLines.length ? { lines: periodLines, meta: 'Daha önce bloklandı' } : {}) })
+  }
+  // Adım şeridi: maddenin kendi planındaki şu anki adım ("Adım 2/3 · Deployment"), sıradaki adım ve adımın adresi; plan yoksa şerit yoktur.
+  if (steps.length) {
+    const current = steps.find(step => step.status === 'current')
+    const next = steps.find(step => step.status === 'todo')
+    const done = steps.filter(step => step.status === 'done' || step.status === 'skipped').length
+    const link = current?.url ? safeHref(current.url) : null
+    if (current) lanes.push({ id: 'step', type: 'doc', mark: '…', lane: 'Adım', title: `Adım ${current.position}/${steps.length} · ${current.title}`, meta: next ? `Sıradaki: ${next.title}` : 'Son adım', ...(link ? { link: { href: link, text: 'Aç' } } : {}) })
+    else if (done === steps.length) lanes.push({ id: 'step', type: 'doc', mark: '✓', lane: 'Adım', title: `${steps.length}/${steps.length} adım tamam` })
+    else lanes.push({ id: 'step', type: 'doc', mark: '–', lane: 'Adım', title: `Şu anki adım yok · ${done}/${steps.length} tamam`, meta: next ? `Sıradaki: ${next.title}` : undefined })
   }
   // Olay görülmediyse linkler konuşur: mr linkleri Kod şeridini, build linkleri Jenkins şeritlerini, env linkleri "Ortam" bilgisini doldurur.
   // Build linki adında ya da adresinde "prod" geçiyorsa (stage geçmiyorsa) prod şeridine, diğerleri stage şeridine yazılır.

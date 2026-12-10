@@ -2095,3 +2095,30 @@ func TestUpdateEventAttributesInTheRealMCPResponseShapes(t *testing.T) {
 		})
 	}
 }
+
+// jira_status ile yazılan geçiş satırının yapanı, çağrıyı yapan takipli konuşmanın kısa kimliğidir; konuşma bilinmiyorsa boş kalır.
+func TestUpdateEventAttributesTheObservedJiraTransitionToTheSession(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{})
+	ctx := context.Background()
+	if err := s.UpsertWorkItem(ctx, &domain.WorkItem{Key: "HOT-77", Status: "Backlog", Source: domain.WorkItemSourceManual}); err != nil {
+		t.Fatal(err)
+	}
+	transitionID, err := s.ObserveWorkItemStatus(ctx, "HOT-77", "In Development", "in_progress", time.Now())
+	if err != nil || transitionID == 0 {
+		t.Fatalf("geçiş: %d %v", transitionID, err)
+	}
+	response := map[string]any{"key": "HOT-77", "update_id": 0, "summary": "", "jira_status": "In Development", "jira_transition_id": transitionID}
+	m.agent.markTracked("sess-with-long-id")
+	_, _ = m.IngestAgentEvent("claude", updateHook("sess-with-long-id", "HOT-77", 0, response))
+	eventually(t, "geçişin yapanı", func() bool {
+		transitions, _ := s.WorkItemTransitions(ctx, "HOT-77")
+		return len(transitions) == 1 && transitions[0].Actor == "sess-wit"
+	})
+	// İlk yazan kazanır: başka konuşma yapanı değiştirmez.
+	m.agent.markTracked("other-session")
+	_, _ = m.IngestAgentEvent("claude", updateHook("other-session", "HOT-77", 0, response))
+	time.Sleep(200 * time.Millisecond)
+	if transitions, _ := s.WorkItemTransitions(ctx, "HOT-77"); transitions[0].Actor != "sess-wit" {
+		t.Errorf("yapan değişmemeli: %q", transitions[0].Actor)
+	}
+}

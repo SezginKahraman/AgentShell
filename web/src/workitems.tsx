@@ -8,8 +8,8 @@ import { ModalClose } from './modalClose'
 import { CollapsibleList, InfoTip, PageActions, StatCard } from './pageKit'
 import { defaultSprint, formatDay } from './sprints'
 import { eventIcon, NODE_STYLES, typeIcon, typeOfEvent, typeOfRef } from './palette'
-import { buildItemNetwork, daysText, journeyLanes, JourneyPanel, journeySummary, NetworkSection, REF_RELATION_LABEL, refRelation, reminderDraft } from './workNetwork'
-import type { AgentEvent, AgentSession, AgentState, BoardConversation, BoardGroup, BoardItem, PhaseDuration, TimelineEntry, WorkAgent, WorkBoard, WorkFieldChange, WorkGroupID, WorkItemConversation, WorkItemDetail, SprintOverride, WorkItemPatch, WorkPhase, WorkRef, WorkRefInput, WorkRefRelation, WorkRefKind, WorkUpdateSource } from './types'
+import { buildItemNetwork, daysText, refTreeOrder, journeyLanes, JourneyPanel, journeySummary, NetworkSection, REF_RELATION_LABEL, refRelation, reminderDraft } from './workNetwork'
+import type { AgentEvent, AgentSession, AgentState, BoardConversation, BoardGroup, BoardItem, PhaseDuration, TimelineEntry, WorkAgent, WorkBoard, WorkFieldChange, WorkGroupID, WorkItemConversation, WorkItemDetail, SprintOverride, WorkItemPatch, WorkPhase, WorkRef, WorkRefInput, WorkRefRelation, WorkRefKind, WorkStep, WorkStepStatus, WorkUpdateSource } from './types'
 import { button, buttonPrimary, buttonDangerSubtle, buttonSmall, card, cn, field as fieldControl, fieldSmall, modalControl, modalCopy, modalFoot, modalIcon, modalIconSafe, modalLabel, modalScrim, modalShell as baseModalShell, modalTitle, segmentItem, segmentItemActive, segmented } from './ui'
 
 // Pano boşken gösterilen metin: madde bir sohbetten ya da "Madde ekle" ile eklenir (notlar okunmaz).
@@ -167,6 +167,7 @@ function CardNotes({ item, actions }: { item: BoardItem; actions?: RowActions })
   const stop = (handler?: () => void) => (event: { stopPropagation: () => void }) => { event.stopPropagation(); handler?.() }
   return <>
     <PhaseMismatch item={item} />
+    {!!item.steps_total && !!item.step_index && <span className={cn(chipButton, 'bg-orange-soft text-orange-text')} data-testid="step-chip" title={item.step_title}>Adım {item.step_index}/{item.steps_total} · {item.step_title}</span>}
     {(item.sprint_events ?? []).map(event => <span key={event} className={cn(chipButton, SPRINT_CHIPS[event].tone)} data-testid={`sprint-chip-${event}`}>{SPRINT_CHIPS[event].text}</span>)}
     {item.status_unmapped && (actions?.onMapStatus
       ? <button type="button" className={cn(chipButton, 'bg-amber-soft text-amber-text')} data-testid="status-unmapped" title="Ayarlar'da bu durum adını bir faza eşle" onClick={stop(actions.onMapStatus)}>Bilinmeyen statü: {item.status} · eşle</button>
@@ -377,7 +378,7 @@ export interface TimelineDayModel { key: string; label: string; rows: TimelineRo
 export const updateActor = (update: { source: WorkUpdateSource; session: { title: string } | null }) =>
   update.session ? (update.session.title.trim() || 'Bir sohbet') : update.source === 'user' ? 'Sen' : 'Bir sohbet'
 
-const fieldNames: Record<string, string> = { title: 'Başlık', phase: 'Faz', status_note: 'Durum', next_step: 'Sıradaki', blocked: 'Blokaj', blocked_reason: 'Blokaj nedeni', blocked_by: 'Kim blokluyor', open_points: 'Açık konular', details: 'Ayrıntılar', refs: 'Linkler' }
+const fieldNames: Record<string, string> = { title: 'Başlık', phase: 'Faz', steps: 'Adımlar', started_at: 'Başlangıç', done_at: 'Bitiş', status_note: 'Durum', next_step: 'Sıradaki', blocked: 'Blokaj', blocked_reason: 'Blokaj nedeni', blocked_by: 'Kim blokluyor', open_points: 'Açık konular', details: 'Ayrıntılar', refs: 'Linkler' }
 
 // changeText bir değişikliğin önceki/sonraki değerini gösterir: faz kimliği Türkçe ad olur, boş faz "Jira'dan" (AgentShell fazı yok) demektir.
 const changeText = (field: string, value: string) => field === 'phase' ? (PHASE_LABELS[value as WorkPhase] ?? "Jira'dan") : value || '(boş)'
@@ -685,6 +686,8 @@ function RefLabel({ reference }: { reference: WorkRef }) {
 
 // RecordRefs Linkler listesidir: tür simgesi, ad (bağlantı), tür ve "ne işe yarıyor"; link eklenebilir ve kaldırılabilir.
 export function RecordRefs({ refs, save }: { refs: WorkRef[]; save: SaveFn }) {
+  const ordered = useMemo(() => refTreeOrder(refs), [refs])
+  const [parent, setParent] = useState('')
   const section = useSection(save)
   const [url, setUrl] = useState('')
   const [label, setLabel] = useState('')
@@ -693,9 +696,9 @@ export function RecordRefs({ refs, save }: { refs: WorkRef[]; save: SaveFn }) {
   const [relation, setRelation] = useState<WorkRefRelation>('related')
   const [owner, setOwner] = useState('')
   const [since, setSince] = useState('')
-  const reset = () => { setUrl(''); setLabel(''); setKind('other'); setNote(''); setRelation('related'); setOwner(''); setSince(''); section.setError('') }
+  const reset = () => { setUrl(''); setLabel(''); setKind('other'); setNote(''); setRelation('related'); setOwner(''); setSince(''); setParent(''); section.setError('') }
   const add = () => {
-    const input: WorkRefInput = { url: url.trim(), label: label.trim(), kind, note: note.trim(), relation, ...(owner.trim() ? { owner: owner.trim() } : {}), ...(since.trim() ? { since: since.trim() } : {}) }
+    const input: WorkRefInput = { url: url.trim(), label: label.trim(), kind, note: note.trim(), relation, ...(owner.trim() ? { owner: owner.trim() } : {}), ...(since.trim() ? { since: since.trim() } : {}), ...(parent ? { parent } : {}) }
     // Adres yalnız "Dış" türünde (kişi, ekip, dış iş) boş olabilir; o zaman ad zorunludur.
     if (!input.url && !(kind === 'external' && input.label)) { section.setError(kind === 'external' ? 'Ad boş olamaz' : 'Adres boş olamaz'); return }
     if (since.trim() && !/^\d{4}-\d{2}-\d{2}(T.*)?$/.test(since.trim())) { section.setError('Tarih 2026-12-02 biçiminde olmalı'); return }
@@ -704,7 +707,7 @@ export function RecordRefs({ refs, save }: { refs: WorkRef[]; save: SaveFn }) {
   return <div className={cn(asideCard, 'px-5')} data-testid="record-refs">
     <div className="mb-1 flex items-center justify-between gap-2"><h3 className={asideTitle}>Linkler</h3>{!section.editing && <button type="button" className={editLink} data-testid="record-refs-add" onClick={() => section.setEditing(true)}>+ Link ekle</button>}</div>
     {refs.length > 0
-      ? <CollapsibleList items={refs} limit={5} testId="record-refs" render={reference => <div key={reference.ref_id ?? reference.url} className="flex items-start gap-3 border-t border-line-soft py-2.5 first:border-t-0" data-testid="record-ref-row">
+      ? <CollapsibleList items={ordered} limit={5} testId="record-refs" render={({ ref: reference, depth }) => <div key={reference.ref_id ?? reference.url} className="flex items-start gap-3 border-t border-line-soft py-2.5 first:border-t-0" style={depth ? { paddingLeft: depth * 24 } : undefined} data-depth={depth} data-testid="record-ref-row">
           <span className={cn('flex size-8 shrink-0 items-center justify-center rounded-lg [&_svg]:size-4', refLook(reference.kind).tone)} aria-hidden="true">{refLook(reference.kind).icon}</span>
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="min-w-0 text-[14px] leading-5"><RefLabel reference={reference} /></span>
@@ -718,11 +721,42 @@ export function RecordRefs({ refs, save }: { refs: WorkRef[]; save: SaveFn }) {
       <div className="grid grid-cols-[1fr_130px] gap-2 max-[620px]:grid-cols-1"><input className={textInput} value={label} placeholder="Ad" data-testid="ref-label-input" onChange={event => setLabel(event.target.value)} /><select className={textInput} value={kind} data-testid="ref-kind-select" onChange={event => setKind(event.target.value as WorkRefKind)}>{REF_KINDS.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></div>
       <input className={textInput} value={note} placeholder="Ne işe yarıyor" data-testid="ref-note-input" onChange={event => setNote(event.target.value)} />
       <select className={textInput} value={relation} aria-label="İlişki" data-testid="ref-relation-select" onChange={event => setRelation(event.target.value as WorkRefRelation)}>{REF_RELATIONS.map(([id, text]) => <option key={id} value={id}>{text}</option>)}</select>
+      {refs.length > 0 && <select className={textInput} value={parent} aria-label="Bağlı olduğu" data-testid="ref-parent-select" onChange={event => setParent(event.target.value)}><option value="">Bağlı olduğu: doğrudan madde</option>{refs.map(candidate => <option key={candidate.ref_id ?? candidate.url} value={candidate.ref_id ?? candidate.url}>{`Altında: ${candidate.label || candidate.title || candidate.url}`}</option>)}</select>}
       {relation === 'blocked_by' && <div className="grid grid-cols-2 gap-2 max-[620px]:grid-cols-1"><input className={textInput} value={owner} placeholder="Sahibi (ekip ya da rol)" data-testid="ref-owner-input" onChange={event => setOwner(event.target.value)} /><input className={textInput} value={since} placeholder="Ne zamandan beri (2026-12-02)" data-testid="ref-since-input" onChange={event => setSince(event.target.value)} /></div>}
       {section.error && <div className="text-[13px] text-red-text" role="alert" data-testid="ref-error">{section.error}</div>}
       <SectionEditorButtons busy={section.busy} onCancel={() => { section.setEditing(false); reset() }} testid="ref" />
     </form>}
   </div>
+}
+
+const STEP_STYLES: Record<WorkStepStatus, { dot: string; text: string; label: string }> = {
+  done: { dot: 'bg-accent text-on-primary', text: 'text-secondary', label: 'tamam' },
+  current: { dot: 'bg-orange text-on-primary ring-4 ring-orange-soft', text: 'font-bold text-strong', label: 'şu an' },
+  todo: { dot: 'border border-line-strong bg-surface text-muted', text: 'text-muted', label: 'sırada' },
+  skipped: { dot: 'bg-chip text-muted', text: 'text-muted line-through', label: 'atlandı' },
+  blocked: { dot: 'bg-red text-on-primary', text: 'font-semibold text-red-text', label: 'bloklu' },
+}
+
+// StepsBar maddenin kendi planıdır (Jira fazından bağımsız): adımlar sırayla, şu anki adım turuncu ve kalın; adresi olan adım yeni sekmede açılır.
+export function StepsBar({ steps }: { steps: WorkStep[] }) {
+  if (!steps.length) return null
+  const current = steps.find(step => step.status === 'current')
+  return <section className="flex flex-col gap-2" aria-label="Adımlar" data-testid="work-steps">
+    <div className="flex items-baseline gap-2 text-[12px] font-bold tracking-[.04em] text-muted uppercase">Adımlar{current && <span className="font-semibold tracking-normal text-orange-text normal-case" data-testid="work-steps-summary">Adım {current.position}/{steps.length} · {current.title}</span>}</div>
+    <ol className="m-0 flex list-none flex-wrap items-center gap-x-1 gap-y-2 p-0">
+      {steps.map((step, index) => {
+        const style = STEP_STYLES[step.status]
+        const href = step.url ? safeHref(step.url) : null
+        const title = <span className={cn('text-[13px] leading-[18px]', style.text)}>{step.title}</span>
+        return <li key={step.id} className="flex items-center gap-1" data-testid={`work-step-${step.id}`} data-status={step.status} aria-current={step.status === 'current' ? 'step' : undefined} title={step.note || style.label}>
+          {index > 0 && <span className="mr-1 h-px w-6 bg-line-strong" aria-hidden="true" />}
+          <span className={cn('flex size-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold', style.dot)} aria-hidden="true">{step.status === 'done' ? '✓' : index + 1}</span>
+          {href ? <a href={href} target="_blank" rel="noopener noreferrer" className="hover:underline">{title}</a> : title}
+          <span className="sr-only"> ({style.label})</span>
+        </li>
+      })}
+    </ol>
+  </section>
 }
 
 // PhaseSelector AgentShell fazını seçtirir: boş seçenek fazı Jira durumundan türetir. Seçim kaynağı "user" olarak yazılır (PUT); hata satırda gösterilir.
@@ -828,7 +862,7 @@ export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged
   if (!detail) return <section className={cn(card, 'p-6 text-center text-[13px] text-muted')} data-testid="work-item-page"><span data-testid={error === 'Madde bulunamadı' ? 'work-item-missing' : undefined}>{error ? (error === 'Madde bulunamadı' ? `Madde bulunamadı: ${itemKey}` : error) : 'Yükleniyor…'}</span><div className="mt-3"><button type="button" className={button} onClick={onBack}><ArrowLeft /> Work items</button></div></section>
   const item = detail.item
   const network = buildItemNetwork({ item, refs: detail.refs, conversations: detail.conversations, children: detail.children, siblings, journey: detail.journey, titleOf, now, onOpenItem, onCopy: copyPath, onOpenChat: onOpenChat ? id => { const found = detail.conversations.find(conversation => conversation.agent.id === id); if (found) onOpenChat(found.agent) } : undefined })
-  const lanes = journeyLanes({ item, refs: detail.refs, blockedBy: detail.record.blocked_by, journey: detail.journey, blockedPeriods: detail.blocked_periods, now })
+  const lanes = journeyLanes({ item, refs: detail.refs, blockedBy: detail.record.blocked_by, journey: detail.journey, blockedPeriods: detail.blocked_periods, steps: detail.steps, now })
   const meta = [item.parent_key && `üst madde ${item.parent_key}`, detail.children.length > 0 && `alt maddeler ${detail.children.join(', ')}`].filter(Boolean)
   return <div className="flex flex-col gap-5" data-testid="work-item-page">
     <button type="button" className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 self-start border-0 bg-transparent p-0 text-[14px] font-semibold text-secondary hover:text-strong [&_svg]:size-4" data-testid="work-item-back" onClick={onBack}><ArrowLeft /> Work items</button>
@@ -853,6 +887,7 @@ export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged
     </header>
     <PhaseBar phase={item.phase} durations={detail.phase_durations} labels />
     <PhaseSelector item={item} onChange={phase => save({ phase })} />
+    <StepsBar steps={detail.steps ?? []} />
     <div className="flex flex-col gap-5" data-testid="work-record">
       <RecordBlocked blockedBy={detail.record.blocked_by} reason={item.blocked_reason ?? ''} blocked={item.blocked} blockerRef={detail.refs.find(ref => refRelation(ref) === 'blocked_by')} itemKey={item.key} itemTitle={item.title} save={save} />
       <NetworkSection network={network} notice={notice} />

@@ -90,6 +90,10 @@ type boardItem struct {
 	StartedAt    *time.Time `json:"started_at,omitempty"`
 	DoneAt       *time.Time `json:"done_at,omitempty"`
 	SprintEvents []string   `json:"sprint_events,omitempty"`
+	// StepsTotal, StepIndex ve StepTitle maddenin planındaki şu anki adımdır ("Adım 2/3 · Deployment"): yalnız planı ve current bir adımı varsa dolar.
+	StepsTotal int    `json:"steps_total,omitempty"`
+	StepIndex  int    `json:"step_index,omitempty"`
+	StepTitle  string `json:"step_title,omitempty"`
 }
 
 type boardGroup struct {
@@ -217,6 +221,11 @@ func (s *Server) workItemBoard(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	stepsByKey, err := s.store.WorkItemStepsAll(ctx)
+	if err != nil {
+		fail(w, err)
+		return
+	}
 	entries := workitems.BoardWithin(phases, now, snap.Items, snap.Active, window)
 	entryByKey := make(map[string]workitems.BoardEntry, len(entries))
 	for _, entry := range entries {
@@ -243,6 +252,15 @@ func (s *Server) workItemBoard(w http.ResponseWriter, r *http.Request) {
 			ParentKey: entry.Item.ParentKey, Children: append([]string{}, childKeys[entry.Item.Key]...), Blocked: entry.Blocked,
 			BlockedReason: entry.Item.BlockedReason, URL: workItemURL(template, entry.Item.Key), Conversations: []boardConversation{},
 			StatusNote: firstLine(entry.Item.StatusNote), BlockedBy: entry.Item.BlockedBy,
+		}
+		if steps := stepsByKey[entry.Item.Key]; len(steps) > 0 {
+			item.StepsTotal = len(steps)
+			for _, step := range steps {
+				if step.Status == domain.StepCurrent {
+					item.StepIndex, item.StepTitle = step.Position, step.Title
+					break
+				}
+			}
 		}
 		var facts []workitems.ConversationFact
 		inProject := false
@@ -511,6 +529,12 @@ func (s *Server) writeWorkItemDetail(w http.ResponseWriter, r *http.Request, key
 	response["started_explicit"], response["done_explicit"] = dates.StartedExplicit, dates.DoneExplicit
 	response["blocked_periods"], response["blocked_total_days"] = periods, math.Round(dates.BlockedTotalDays(now)*10)/10
 	response["phase_history"] = dates.History
+	steps, err := s.store.WorkItemSteps(ctx, key)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	response["steps"] = steps
 	writeJSON(w, status, response)
 }
 
@@ -648,6 +672,23 @@ type recordRef struct {
 	Since    string `json:"since"`
 	Status   string `json:"status"`
 	Title    string `json:"title"`
+	// Parent bu linkin bağlı olduğu başka bir link (ref_id, etiket, adres ya da Jira anahtarı); "none" bağı kaldırır, boş değer mevcut bağı korur.
+	Parent string `json:"parent"`
+}
+
+// recordStep ve recordStepMove adım yazımının istekteki biçimidir.
+type recordStep struct {
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	Status string `json:"status"`
+	URL    string `json:"url"`
+	Note   string `json:"note"`
+}
+
+type recordStepMove struct {
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	Status string `json:"status"`
 }
 
 // recordFields madde kaydını değiştiren istek alanlarıdır; nil alana dokunulmaz, boş metin alanı temizler.
@@ -663,10 +704,13 @@ type recordFields struct {
 	// Phase AgentShell fazıdır (todo, development, review, testing, uat, live); boş metin Jira'dan türetmeye döner.
 	Phase *string `json:"phase"`
 	// StartedAt ve DoneAt açık başlangıç ve bitiştir (2026-12-03 ya da RFC3339); boş metin kaldırır ve türetilene döner. Açık değer türetilenin yerine geçer.
-	StartedAt  *string     `json:"started_at"`
-	DoneAt     *string     `json:"done_at"`
-	AddRefs    []recordRef `json:"add_refs"`
-	RemoveRefs []string    `json:"remove_refs"`
+	StartedAt *string `json:"started_at"`
+	DoneAt    *string `json:"done_at"`
+	// Steps maddenin sıralı planının tamamını değiştirir (boş liste planı siler); Step tek adımın durumunu değiştirir (adım id ya da başlıkla seçilir).
+	Steps      *[]recordStep   `json:"steps"`
+	Step       *recordStepMove `json:"step"`
+	AddRefs    []recordRef     `json:"add_refs"`
+	RemoveRefs []string        `json:"remove_refs"`
 }
 
 func (f recordFields) patch() (domain.WorkItemRecordPatch, error) {
@@ -674,13 +718,22 @@ func (f recordFields) patch() (domain.WorkItemRecordPatch, error) {
 		Title: f.Title, StatusNote: f.StatusNote, NextStep: f.NextStep, Blocked: f.Blocked, BlockedReason: f.BlockedReason,
 		BlockedBy: f.BlockedBy, OpenPoints: f.OpenPoints, Details: f.Details, Phase: f.Phase, StartedAt: f.StartedAt, DoneAt: f.DoneAt, RemoveRefs: f.RemoveRefs,
 	}
+	if f.Steps != nil {
+		patch.SetSteps = true
+		for _, step := range *f.Steps {
+			patch.Steps = append(patch.Steps, domain.WorkItemStepInput{ID: step.ID, Title: step.Title, Status: step.Status, URL: step.URL, Note: step.Note})
+		}
+	}
+	if f.Step != nil {
+		patch.Step = &domain.WorkItemStepMove{ID: f.Step.ID, Title: f.Step.Title, Status: f.Step.Status}
+	}
 	if f.Phase != nil {
 		if _, ok := workitems.ParsePhase(*f.Phase); !ok {
 			return patch, fmt.Errorf("%w: faz todo, development, review, testing, uat, live ya da boş olmalı", domain.ErrWorkItemPhase)
 		}
 	}
 	for _, ref := range f.AddRefs {
-		add := domain.WorkItemRef{URL: ref.URL, Label: ref.Label, Kind: ref.Kind, Note: ref.Note, Relation: ref.Relation, Owner: ref.Owner, Since: ref.Since, Status: ref.Status, Title: ref.Title}
+		add := domain.WorkItemRef{URL: ref.URL, Label: ref.Label, Kind: ref.Kind, Note: ref.Note, Relation: ref.Relation, Owner: ref.Owner, Since: ref.Since, Status: ref.Status, Title: ref.Title, ParentRaw: ref.Parent}
 		// Girdi burada doğrulanır (hata 400); depo aynı kuralları yazarken yeniden uygular.
 		if _, err := domain.NormalizeRef(add); err != nil {
 			return patch, fmt.Errorf("%w: %v", domain.ErrWorkItemRef, err)
@@ -745,7 +798,12 @@ func (s *Server) workItemAgentUpdate(w http.ResponseWriter, r *http.Request, key
 		writeError(w, http.StatusBadRequest, "madde anahtarı HOT-123 biçiminde olmalı")
 		return
 	}
-	var input recordFields
+	var input struct {
+		recordFields
+		// JiraStatus bir konuşmanın Jira'dan az önce okuduğu durum adıdır (tahmin değil); jira_get_issue'nun hook ile gözlenmesi gibi yazılır ve fazı değiştirmez.
+		JiraStatus         *string `json:"jira_status"`
+		JiraStatusCategory *string `json:"jira_status_category"`
+	}
 	if !decode(w, r, &input) {
 		return
 	}
@@ -755,10 +813,32 @@ func (s *Server) workItemAgentUpdate(w http.ResponseWriter, r *http.Request, key
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	jiraStatus, jiraCategory := "", ""
+	if input.JiraStatus != nil {
+		if jiraStatus = strings.TrimSpace(*input.JiraStatus); len([]rune(jiraStatus)) > 60 {
+			writeError(w, http.StatusBadRequest, "jira_status en çok 60 karakter olabilir")
+			return
+		}
+	}
+	if input.JiraStatusCategory != nil {
+		jiraCategory = strings.TrimSpace(*input.JiraStatusCategory)
+		if jiraCategory != "" && jiraCategory != "todo" && jiraCategory != "in_progress" && jiraCategory != "done" {
+			writeError(w, http.StatusBadRequest, "jira_status_category todo, in_progress ya da done olmalı")
+			return
+		}
+	}
 	update, changed, err := s.store.ApplyWorkItemRecord(ctx, key, patch, domain.UpdateSourceAgent, "", time.Now())
 	if err != nil {
 		fail(w, err)
 		return
+	}
+	var transitionID int64
+	if jiraStatus != "" {
+		if transitionID, err = s.store.ObserveWorkItemStatus(ctx, key, jiraStatus, jiraCategory, time.Now()); err != nil {
+			fail(w, err)
+			return
+		}
+		changed = true
 	}
 	item, err := s.store.WorkItem(ctx, key)
 	if err != nil {
@@ -775,7 +855,10 @@ func (s *Server) workItemAgentUpdate(w http.ResponseWriter, r *http.Request, key
 	}
 	response := map[string]any{
 		"key": key, "title": item.Title, "phase": string(s.store.WorkItemPhaseMap(ctx).EffectivePhase(item)), "blocked": item.Blocked, "blocked_reason": item.BlockedReason, "record": recordOf(item), "refs": refs,
-		"update_id": update.ID, "summary": update.Summary,
+		"update_id": update.ID, "summary": update.Summary, "jira_status": item.Status,
+	}
+	if transitionID > 0 {
+		response["jira_transition_id"] = transitionID
 	}
 	// Jira durumu hiç okunmadıysa konuşma bunu hemen düzeltsin: madde "Durum bilinmiyor" grubunda kalır.
 	if strings.TrimSpace(item.Status) == "" {

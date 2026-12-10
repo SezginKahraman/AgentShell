@@ -75,6 +75,9 @@ var ErrWorkItemPhase = errors.New("geçersiz faz")
 // ErrWorkItemDate geçersiz açık başlangıç ya da bitiş tarihi hatasıdır (HTTP katmanı 400 yazar).
 var ErrWorkItemDate = errors.New("geçersiz tarih")
 
+// ErrWorkItemStep geçersiz adım girdisi hatasıdır (HTTP katmanı 400 yazar).
+var ErrWorkItemStep = errors.New("geçersiz adım")
+
 // WorkItemRefRelations geçerli ilişkilerdir; boş ilişki "related" sayılır.
 var WorkItemRefRelations = []string{RelationBlockedBy, RelationBlocks, RelationRelated, RelationSource}
 
@@ -154,6 +157,10 @@ type WorkItemRef struct {
 	Title     string    `json:"title,omitempty"`
 	AddedAt   time.Time `json:"added_at"`
 	SessionID string    `json:"session_id,omitempty"`
+	// Parent bu linkin bağlı olduğu başka bir linkin ref_id'sidir (aynı maddenin linki); boşsa link doğrudan maddeye bağlıdır. Relation kenarın ne anlama geldiğini,
+	// Parent nereye asıldığını söyler. ParentRaw yazım isteğindeki ham değerdir (ref_id, etiket, adres ya da Jira anahtarı; sunucu Parent'a çözer, "none" bağı kaldırır) ve saklanmaz.
+	Parent    string `json:"parent,omitempty"`
+	ParentRaw string `json:"-"`
 }
 
 // RefID anahtar ve kimlikten (adres, adressizde küçük harfli etiket) kararlı bir kısa kimlik üretir.
@@ -233,8 +240,12 @@ type WorkItemRecordPatch struct {
 	// Phase AgentShell fazıdır; boş metin fazı Jira'dan türetmeye döndürür. Geçerli değerleri çağıran doğrular (workitems.ParsePhase), depo yeniden doğrular.
 	Phase *string
 	// StartedAt ve DoneAt açık başlangıç ve bitiş anıdır (2026-12-03 ya da RFC3339); boş metin açık değeri kaldırır ve türetilene döner.
-	StartedAt  *string
-	DoneAt     *string
+	StartedAt *string
+	DoneAt    *string
+	// Steps maddenin sıralı planıdır; SetSteps açıksa listenin tamamını değiştirir (kimliksiz adım başlığa göre eşlenir, boş liste planı siler). Step tek adımın durumunu değiştirir.
+	Steps      []WorkItemStepInput
+	SetSteps   bool
+	Step       *WorkItemStepMove
 	AddRefs    []WorkItemRef
 	RemoveRefs []string
 }

@@ -176,26 +176,47 @@ type WorkItemRefInput struct {
 	Since    string `json:"since,omitempty" jsonschema:"Since when it waits: ISO date 2026-12-02 or RFC3339"`
 	Status   string `json:"status,omitempty" jsonschema:"Short status of the other side, at most 60 characters, e.g. in_review"`
 	Title    string `json:"title,omitempty" jsonschema:"Node title, at most 200 characters"`
+	Parent   string `json:"parent,omitempty" jsonschema:"Hang this link under another link of the same item (a sub-task, or something reached through the other issue): its ref_id, label, url or Jira key as written; none detaches it; at most three levels, no cycles. relation still says what the edge means"`
+}
+
+// WorkItemStepInput maddenin planındaki bir adımdır.
+type WorkItemStepInput struct {
+	ID     string `json:"id,omitempty" jsonschema:"Step id from get_work_item; omit for a new step (an existing step with the same title keeps its id)"`
+	Title  string `json:"title" jsonschema:"Step title, at most 120 characters, e.g. SQL Request 1"`
+	Status string `json:"status,omitempty" jsonschema:"todo (default), current, done, skipped or blocked"`
+	URL    string `json:"url,omitempty" jsonschema:"Optional http(s) link of the step, e.g. the Jenkins build or the SQL snippet"`
+	Note   string `json:"note,omitempty" jsonschema:"Optional short note, at most 500 characters"`
+}
+
+// WorkItemStepMove tek bir adımın durumunu değiştirir.
+type WorkItemStepMove struct {
+	ID     string `json:"id,omitempty" jsonschema:"Step id; or give title"`
+	Title  string `json:"title,omitempty" jsonschema:"Step title (case-insensitive) when id is not given"`
+	Status string `json:"status" jsonschema:"todo, current, done, skipped or blocked; making a step current turns the previous current step back to todo"`
 }
 
 const maxRecordText = 50000
 
 // UpdateWorkItemInput madde kaydını yazar; verilmeyen alana dokunulmaz, boş metin alanı temizler.
 type UpdateWorkItemInput struct {
-	Key           string             `json:"key" jsonschema:"Jira issue key of the work item, such as HOT-123; a new key creates the item"`
-	Title         *string            `json:"title,omitempty" jsonschema:"Item title"`
-	StatusNote    *string            `json:"status_note,omitempty" jsonschema:"Durum: one or two Turkish sentences on where the item stands"`
-	NextStep      *string            `json:"next_step,omitempty" jsonschema:"Sıradaki: what happens next, in Turkish"`
-	Blocked       *bool              `json:"blocked,omitempty" jsonschema:"Mark the item blocked or unblocked; false also clears blocked_by and blocked_reason unless they are sent too"`
-	BlockedReason *string            `json:"blocked_reason,omitempty" jsonschema:"Why the item is blocked"`
-	BlockedBy     *string            `json:"blocked_by,omitempty" jsonschema:"Kim blokluyor: an issue key, a role or a team; non-empty also blocks the item"`
-	OpenPoints    *string            `json:"open_points,omitempty" jsonschema:"Açık konular: a Markdown list"`
-	Details       *string            `json:"details,omitempty" jsonschema:"Ayrıntılar: free Markdown for anything else"`
-	Phase         *string            `json:"phase,omitempty" jsonschema:"AgentShell phase: todo, development, review, testing, uat or live; empty derives it from Jira again. Set only after the user said yes"`
-	StartedAt     *string            `json:"started_at,omitempty" jsonschema:"Explicit start day (2026-12-03 or RFC3339) when the item's history is incomplete; wins over the date derived from Jira transitions; empty clears it"`
-	DoneAt        *string            `json:"done_at,omitempty" jsonschema:"Explicit done day (2026-12-03 or RFC3339) when the item's history is incomplete; wins over the derived date; empty clears it"`
-	AddRefs       []WorkItemRefInput `json:"add_refs,omitempty" jsonschema:"Links to add; the same url (or label for external) updates the existing link; empty owner, since, status, title and relation keep the stored value"`
-	RemoveRefs    []string           `json:"remove_refs,omitempty" jsonschema:"URLs or ref_ids of links to remove"`
+	Key                string               `json:"key" jsonschema:"Jira issue key of the work item, such as HOT-123; a new key creates the item"`
+	Title              *string              `json:"title,omitempty" jsonschema:"Item title"`
+	StatusNote         *string              `json:"status_note,omitempty" jsonschema:"Durum: one or two Turkish sentences on where the item stands"`
+	NextStep           *string              `json:"next_step,omitempty" jsonschema:"Sıradaki: what happens next, in Turkish"`
+	Blocked            *bool                `json:"blocked,omitempty" jsonschema:"Mark the item blocked or unblocked; false also clears blocked_by and blocked_reason unless they are sent too"`
+	BlockedReason      *string              `json:"blocked_reason,omitempty" jsonschema:"Why the item is blocked"`
+	BlockedBy          *string              `json:"blocked_by,omitempty" jsonschema:"Kim blokluyor: an issue key, a role or a team; non-empty also blocks the item"`
+	OpenPoints         *string              `json:"open_points,omitempty" jsonschema:"Açık konular: a Markdown list"`
+	Details            *string              `json:"details,omitempty" jsonschema:"Ayrıntılar: free Markdown for anything else"`
+	Phase              *string              `json:"phase,omitempty" jsonschema:"AgentShell phase: todo, development, review, testing, uat or live; empty derives it from Jira again. Set only after the user said yes"`
+	JiraStatus         *string              `json:"jira_status,omitempty" jsonschema:"The Jira status name you just read with jira_get_issue (at most 60 characters); never a guess. Written like an observed jira_get_issue: status, status_changed_at and a transition row when it changes; never touches phase"`
+	JiraStatusCategory *string              `json:"jira_status_category,omitempty" jsonschema:"todo, in_progress or done, when you know the status category from the same read"`
+	StartedAt          *string              `json:"started_at,omitempty" jsonschema:"Explicit start day (2026-12-03 or RFC3339) when the item's history is incomplete; wins over the date derived from Jira transitions; empty clears it"`
+	DoneAt             *string              `json:"done_at,omitempty" jsonschema:"Explicit done day (2026-12-03 or RFC3339) when the item's history is incomplete; wins over the derived date; empty clears it"`
+	Steps              *[]WorkItemStepInput `json:"steps,omitempty" jsonschema:"The item's own ordered plan, separate from the Jira phase (e.g. SQL Request 1, Deployment, SQL Request 2); the whole list replaces the old one, an empty list clears it; at most 20 steps"`
+	Step               *WorkItemStepMove    `json:"step,omitempty" jsonschema:"Move one step (id or title) to a status; done_at is written the first time it becomes done"`
+	AddRefs            []WorkItemRefInput   `json:"add_refs,omitempty" jsonschema:"Links to add; the same url (or label for external) updates the existing link; empty owner, since, status, title and relation keep the stored value"`
+	RemoveRefs         []string             `json:"remove_refs,omitempty" jsonschema:"URLs or ref_ids of links to remove"`
 }
 
 func (in UpdateWorkItemInput) validate() error {
@@ -214,8 +235,34 @@ func (in UpdateWorkItemInput) validate() error {
 			}
 		}
 	}
+	if in.JiraStatus != nil && len([]rune(strings.TrimSpace(*in.JiraStatus))) > 60 {
+		return fmt.Errorf("jira_status is too long (at most 60 characters)")
+	}
+	if in.JiraStatusCategory != nil {
+		if err := oneOf("jira_status_category", *in.JiraStatusCategory, "", "todo", "in_progress", "done"); err != nil {
+			return err
+		}
+	}
 	if in.Phase != nil {
 		if err := oneOf("phase", *in.Phase, "", "todo", "development", "review", "testing", "uat", "live"); err != nil {
+			return err
+		}
+	}
+	if in.Steps != nil {
+		if len(*in.Steps) > 20 {
+			return fmt.Errorf("steps takes at most 20 entries")
+		}
+		for _, step := range *in.Steps {
+			if _, err := domain.NormalizeStepInput(domain.WorkItemStepInput{ID: step.ID, Title: step.Title, Status: step.Status, URL: step.URL, Note: step.Note}); err != nil {
+				return fmt.Errorf("steps: %v", err)
+			}
+		}
+	}
+	if in.Step != nil {
+		if strings.TrimSpace(in.Step.ID) == "" && strings.TrimSpace(in.Step.Title) == "" {
+			return fmt.Errorf("step needs an id or a title")
+		}
+		if err := oneOf("step status", in.Step.Status, "todo", "current", "done", "skipped", "blocked"); err != nil {
 			return err
 		}
 	}
@@ -253,11 +300,23 @@ func (in UpdateWorkItemInput) payload() map[string]any {
 	if in.Phase != nil {
 		out["phase"] = *in.Phase
 	}
+	if in.JiraStatus != nil {
+		out["jira_status"] = *in.JiraStatus
+	}
+	if in.JiraStatusCategory != nil {
+		out["jira_status_category"] = *in.JiraStatusCategory
+	}
 	if in.StartedAt != nil {
 		out["started_at"] = *in.StartedAt
 	}
 	if in.DoneAt != nil {
 		out["done_at"] = *in.DoneAt
+	}
+	if in.Steps != nil {
+		out["steps"] = *in.Steps
+	}
+	if in.Step != nil {
+		out["step"] = *in.Step
 	}
 	if len(in.AddRefs) > 0 {
 		out["add_refs"] = in.AddRefs

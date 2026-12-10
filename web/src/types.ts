@@ -422,6 +422,10 @@ export interface BoardItem {
   started_at?: string
   done_at?: string
   sprint_events?: ('started' | 'done' | 'blocked')[]
+  // Planı olan maddenin şu anki adımı: "Adım 2/3 · Deployment".
+  steps_total?: number
+  step_index?: number
+  step_title?: string
   issue_type?: string
   parent_key?: string
   children: string[]
@@ -488,6 +492,8 @@ export interface WorkRef {
   title?: string
   added_at: string
   session_id?: string
+  // parent bu linkin bağlı olduğu başka bir linkin ref_id'sidir (aynı madde); relation kenarın anlamını, parent nereye asıldığını söyler.
+  parent?: string
 }
 // Yolculuk panelinin son MR, pipeline ve ortam başına son deploy olayı.
 export interface JourneyEvent { at: string; summary: string; ok: boolean; version?: string; url?: string }
@@ -514,6 +520,7 @@ export interface WorkItemDetail {
   blocked_periods?: BlockedPeriod[]
   blocked_total_days?: number
   phase_history?: PhaseStep[]
+  steps?: WorkStep[]
 }
 export interface BlockedPeriod { start: string; end?: string; days: number }
 export interface PhaseStep { at: string; phase: WorkPhase; source: 'jira' | 'agentshell'; status?: string }
@@ -524,7 +531,11 @@ export type TimelineEntry =
   | { type: 'transition'; id: string; at: string; transition: WorkItemTransition }
   | { type: 'update'; id: string; at: string; session: TimelineSession | null; source: WorkUpdateSource; summary: string; changes: WorkFieldChange[] }
 export interface TimelinePage { entries: TimelineEntry[]; next_cursor: string }
-export interface WorkRefInput { url: string; label?: string; kind?: WorkRefKind; note?: string; relation?: WorkRefRelation; owner?: string; since?: string; status?: string; title?: string }
+// WorkRefInput.parent: başka bir linkin ref_id'si, etiketi, adresi ya da Jira anahtarı; "none" bağı kaldırır.
+export interface WorkRefInput { url: string; label?: string; kind?: WorkRefKind; note?: string; relation?: WorkRefRelation; owner?: string; since?: string; status?: string; title?: string; parent?: string }
+export type WorkStepStatus = 'todo' | 'current' | 'done' | 'skipped' | 'blocked'
+// WorkStep maddenin kendi sıralı planındaki bir adımdır (Jira fazından bağımsız).
+export interface WorkStep { id: string; position: number; title: string; status: WorkStepStatus; url?: string; note?: string; done_at?: string }
 // Madde düzenlemesi: verilmeyen alana dokunulmaz, boş metin alanı temizler. add_refs aynı URL'yi (adressizde etiketi) günceller, remove_refs URL ya da ref_id ile siler.
 export interface WorkItemPatch {
   title?: string
@@ -540,6 +551,9 @@ export interface WorkItemPatch {
   // started_at ve done_at açık başlangıç ve bitiştir (2026-12-03); boş metin kaldırır ve türetilene döner.
   started_at?: string
   done_at?: string
+  // steps planın tamamını değiştirir (boş liste siler); step tek adımın durumunu değiştirir (id ya da başlıkla).
+  steps?: { id?: string; title: string; status?: WorkStepStatus; url?: string; note?: string }[]
+  step?: { id?: string; title?: string; status: WorkStepStatus }
   hidden?: boolean
   add_refs?: WorkRefInput[]
   remove_refs?: string[]

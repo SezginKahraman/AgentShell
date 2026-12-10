@@ -237,6 +237,10 @@ func (a *agentIngest) attributeItemUpdate(ctx context.Context, session *domain.A
 	if id > 0 {
 		_ = a.m.store.SetWorkItemUpdateSession(ctx, id, session.ID)
 	}
+	// Çağrı bir Jira durumu da yazdıysa (jira_status) yazılan geçiş satırının yapanı bu konuşmadır.
+	if transitionID := agents.ItemUpdateTransitionID(h); transitionID > 0 {
+		_ = a.m.store.SetWorkItemTransitionActor(ctx, transitionID, shortSessionID(session.ID))
+	}
 	if !explicitKeyPattern.MatchString(key) {
 		return ""
 	}

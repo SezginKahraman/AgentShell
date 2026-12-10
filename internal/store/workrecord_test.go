@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -597,5 +598,151 @@ func TestApplyRecordPhaseSetsClearsAndRejectsInvalid(t *testing.T) {
 	}
 	if got, _ := s.WorkItem(ctx, "HOT-8"); got.Phase != "" {
 		t.Fatalf("phase = %q", got.Phase)
+	}
+}
+
+func stepTitles(steps []domain.WorkItemStep) string {
+	var out []string
+	for _, s := range steps {
+		out = append(out, s.ID+":"+s.Title+":"+s.Status)
+	}
+	return strings.Join(out, "|")
+}
+
+// Adımlar: liste yazımı, başlığa göre eşleme (kimlik ve bitiş anı korunur), tek adım taşıma, tek current, doğrulama ve güncelleme satırı.
+func TestApplyRecordStepsReplaceMoveAndValidate(t *testing.T) {
+	s := agentStore(t)
+	ctx := context.Background()
+	at := workNow
+	update, changed, err := s.ApplyWorkItemRecord(ctx, "HOT-40093", domain.WorkItemRecordPatch{SetSteps: true, Steps: []domain.WorkItemStepInput{
+		{Title: "SQL Request 1", Status: "done"}, {Title: "Deployment", Status: "current", URL: "https://jenkins.example.com/job/1"}, {Title: "SQL Request 2"},
+	}}, domain.UpdateSourceAgent, "s1", at)
+	if err != nil || !changed || update.Summary != "Adımlar güncellendi" {
+		t.Fatalf("yazım: %+v %v %v", update, changed, err)
+	}
+	if update.Changes[0].Field != "steps" || update.Changes[0].Before != "(adım yok)" || update.Changes[0].After != "SQL Request 1 ✓ · Deployment ● · SQL Request 2 ○" {
+		t.Errorf("satır: %+v", update.Changes[0])
+	}
+	steps, _ := s.WorkItemSteps(ctx, "HOT-40093")
+	if stepTitles(steps) != "1:SQL Request 1:done|2:Deployment:current|3:SQL Request 2:todo" || steps[0].DoneAt == nil || !steps[0].DoneAt.Equal(at) || steps[1].DoneAt != nil || steps[1].URL == "" || steps[2].Position != 3 {
+		t.Fatalf("adımlar: %+v", steps)
+	}
+	// Aynı liste satır eklemez. Başlığa göre eşleme: kimlikler ve ilk bitiş anı korunur, yeni adım yeni kimlik alır.
+	if _, changed, err = s.ApplyWorkItemRecord(ctx, "HOT-40093", domain.WorkItemRecordPatch{SetSteps: true, Steps: []domain.WorkItemStepInput{
+		{Title: "SQL Request 1", Status: "done"}, {Title: "Deployment", Status: "current", URL: "https://jenkins.example.com/job/1"}, {Title: "SQL Request 2"},
+	}}, domain.UpdateSourceAgent, "s1", at.Add(time.Hour)); err != nil || changed {
+		t.Fatalf("aynı liste: %v %v", changed, err)
+	}
+	// Tek adımı taşı: Deployment bitti, SQL Request 2 current (önceki current todo'ya dönmez çünkü artık done).
+	if _, _, err = s.ApplyWorkItemRecord(ctx, "HOT-40093", domain.WorkItemRecordPatch{Step: &domain.WorkItemStepMove{Title: "deployment", Status: "done"}}, domain.UpdateSourceUser, "", at.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = s.ApplyWorkItemRecord(ctx, "HOT-40093", domain.WorkItemRecordPatch{Step: &domain.WorkItemStepMove{ID: "3", Status: "current"}}, domain.UpdateSourceUser, "", at.Add(3*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	steps, _ = s.WorkItemSteps(ctx, "HOT-40093")
+	if stepTitles(steps) != "1:SQL Request 1:done|2:Deployment:done|3:SQL Request 2:current" || !steps[0].DoneAt.Equal(at) || !steps[1].DoneAt.Equal(at.Add(2*time.Hour)) {
+		t.Fatalf("taşıma: %+v", steps)
+	}
+	// Başka adım current olunca önceki current todo'ya döner (tek current).
+	if _, _, err = s.ApplyWorkItemRecord(ctx, "HOT-40093", domain.WorkItemRecordPatch{Step: &domain.WorkItemStepMove{ID: "1", Status: "current"}}, domain.UpdateSourceUser, "", at.Add(4*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	steps, _ = s.WorkItemSteps(ctx, "HOT-40093")
+	if stepTitles(steps) != "1:SQL Request 1:current|2:Deployment:done|3:SQL Request 2:todo" || steps[0].DoneAt != nil {
+		t.Fatalf("tek current ve done'dan çıkış: %+v", steps)
+	}
+	// Liste yazımı sırayı ve yeni adımı uygular; boş liste planı siler.
+	if _, _, err = s.ApplyWorkItemRecord(ctx, "HOT-40093", domain.WorkItemRecordPatch{SetSteps: true, Steps: []domain.WorkItemStepInput{{Title: "Deployment", Status: "done"}, {Title: "Doğrulama"}}}, domain.UpdateSourceAgent, "s1", at.Add(5*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	steps, _ = s.WorkItemSteps(ctx, "HOT-40093")
+	if stepTitles(steps) != "2:Deployment:done|4:Doğrulama:todo" || steps[0].Position != 1 || steps[1].Position != 2 {
+		t.Fatalf("yeniden yazım: %+v", steps)
+	}
+	if _, _, err = s.ApplyWorkItemRecord(ctx, "HOT-40093", domain.WorkItemRecordPatch{SetSteps: true}, domain.UpdateSourceAgent, "s1", at.Add(6*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if steps, _ = s.WorkItemSteps(ctx, "HOT-40093"); len(steps) != 0 {
+		t.Fatalf("boş liste planı siler: %+v", steps)
+	}
+	// Doğrulama: geçersiz durum, boş başlık, bulunamayan adım, adım sayısı.
+	var tooMany []domain.WorkItemStepInput
+	for i := 0; i < 21; i++ {
+		tooMany = append(tooMany, domain.WorkItemStepInput{Title: fmt.Sprintf("A%d", i)})
+	}
+	for name, patch := range map[string]domain.WorkItemRecordPatch{
+		"durum":    {SetSteps: true, Steps: []domain.WorkItemStepInput{{Title: "A", Status: "bitti"}}},
+		"başlık":   {SetSteps: true, Steps: []domain.WorkItemStepInput{{Title: " "}}},
+		"yok":      {Step: &domain.WorkItemStepMove{Title: "Olmayan", Status: "done"}},
+		"çok":      {SetSteps: true, Steps: tooMany},
+		"durumsuz": {Step: &domain.WorkItemStepMove{Title: "A"}},
+	} {
+		if _, _, err = s.ApplyWorkItemRecord(ctx, "HOT-40093", patch, domain.UpdateSourceAgent, "s1", at); !errors.Is(err, domain.ErrWorkItemStep) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	all, err := s.WorkItemStepsAll(ctx)
+	if err != nil || len(all["HOT-40093"]) != 0 {
+		t.Errorf("tümü: %+v %v", all, err)
+	}
+}
+
+// Link ağacı: üst link ham değerle (etiket, Jira anahtarı, adres, ref_id) çözülür, aynı yazımda eklenen üst de bulunur, "none" bağı kaldırır, silinen linkin altındakiler
+// doğrudan maddeye bağlanır; bilinmeyen üst, döngü ve dördüncü düzey reddedilir ve hiçbir şey yazılmaz.
+func TestApplyRecordRefParentsResolveNestDetachAndValidate(t *testing.T) {
+	s := agentStore(t)
+	ctx := context.Background()
+	at := workNow
+	ref := func(label, kind, parent string) domain.WorkItemRef {
+		return domain.WorkItemRef{URL: "https://jira.example.com/browse/" + label, Label: label, Kind: kind, ParentRaw: parent}
+	}
+	// Çocuk, ebeveyninden önce listelenebilir: çözüm tüm yazımdan sonra yapılır.
+	if _, _, err := s.ApplyWorkItemRecord(ctx, "HOT-40093", domain.WorkItemRecordPatch{AddRefs: []domain.WorkItemRef{ref("HOT-36500", "jira", "HOT-41748"), ref("HOT-41748", "jira", "")}}, domain.UpdateSourceAgent, "s1", at); err != nil {
+		t.Fatal(err)
+	}
+	refs, _ := s.WorkItemRefs(ctx, "HOT-40093")
+	byLabel := map[string]domain.WorkItemRef{}
+	for _, r := range refs {
+		byLabel[r.Label] = r
+	}
+	if byLabel["HOT-36500"].Parent != byLabel["HOT-41748"].RefID || byLabel["HOT-41748"].Parent != "" {
+		t.Fatalf("üst bağ: %+v", refs)
+	}
+	// İkinci ve üçüncü düzey; dördüncü düzey reddedilir.
+	if _, _, err := s.ApplyWorkItemRecord(ctx, "HOT-40093", domain.WorkItemRecordPatch{AddRefs: []domain.WorkItemRef{ref("HOT-1", "jira", "HOT-36500")}}, domain.UpdateSourceAgent, "s1", at); err != nil {
+		t.Fatalf("üçüncü düzey: %v", err)
+	}
+	if _, _, err := s.ApplyWorkItemRecord(ctx, "HOT-40093", domain.WorkItemRecordPatch{AddRefs: []domain.WorkItemRef{ref("HOT-2", "jira", "HOT-1")}}, domain.UpdateSourceAgent, "s1", at); !errors.Is(err, domain.ErrWorkItemRef) {
+		t.Fatalf("dördüncü düzey: %v", err)
+	}
+	// Reddedilen yazım hiçbir şey bırakmaz (işlem geri alınır).
+	if after, _ := s.WorkItemRefs(ctx, "HOT-40093"); len(after) != 3 {
+		t.Fatalf("geri alınmalı: %d link", len(after))
+	}
+	// Döngü ve bilinmeyen üst.
+	if _, _, err := s.ApplyWorkItemRecord(ctx, "HOT-40093", domain.WorkItemRecordPatch{AddRefs: []domain.WorkItemRef{ref("HOT-41748", "jira", "HOT-1")}}, domain.UpdateSourceAgent, "s1", at); !errors.Is(err, domain.ErrWorkItemRef) {
+		t.Fatalf("döngü: %v", err)
+	}
+	if _, _, err := s.ApplyWorkItemRecord(ctx, "HOT-40093", domain.WorkItemRecordPatch{AddRefs: []domain.WorkItemRef{ref("HOT-3", "jira", "HOT-999")}}, domain.UpdateSourceAgent, "s1", at); !errors.Is(err, domain.ErrWorkItemRef) {
+		t.Fatalf("bilinmeyen üst: %v", err)
+	}
+	// Yalnız üst değişince "refs" satırı düşer; "none" bağı kaldırır.
+	update, changed, err := s.ApplyWorkItemRecord(ctx, "HOT-40093", domain.WorkItemRecordPatch{AddRefs: []domain.WorkItemRef{ref("HOT-1", "jira", "none")}}, domain.UpdateSourceAgent, "s1", at)
+	if err != nil || !changed || update.Changes[0].Field != "refs" || !strings.Contains(update.Changes[0].After, "iç içe") {
+		t.Fatalf("kaldırma: %+v %v %v", update, changed, err)
+	}
+	// Aynı üstü tekrar yazmak satır eklemez; üst linki silmek çocuğu doğrudan maddeye bağlar.
+	if _, changed, err = s.ApplyWorkItemRecord(ctx, "HOT-40093", domain.WorkItemRecordPatch{AddRefs: []domain.WorkItemRef{ref("HOT-36500", "jira", "HOT-41748")}}, domain.UpdateSourceAgent, "s1", at); err != nil || changed {
+		t.Fatalf("aynı üst: %v %v", changed, err)
+	}
+	if _, _, err = s.ApplyWorkItemRecord(ctx, "HOT-40093", domain.WorkItemRecordPatch{RemoveRefs: []string{byLabel["HOT-41748"].RefID}}, domain.UpdateSourceAgent, "s1", at); err != nil {
+		t.Fatal(err)
+	}
+	refs, _ = s.WorkItemRefs(ctx, "HOT-40093")
+	for _, r := range refs {
+		if r.Parent != "" {
+			t.Errorf("silinen üstün altındakiler doğrudan maddeye bağlanmalı: %+v", r)
+		}
 	}
 }

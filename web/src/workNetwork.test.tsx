@@ -42,7 +42,7 @@ describe('buildItemNetwork', () => {
     const edge = (from: string, to: string) => model.edges.find(candidate => candidate.from === from && candidate.to === to)
     // Bloklayan: kırmızı düz ok; ilişkili: gri kesikli, etiket notun ilk kelimeleri; kaynak ve chat: oksuz.
     expect(edge('item', 'ref:WhatsApp şablonları')).toMatchObject({ tone: 'danger', line: 'solid', label: 'bloklayan' })
-    expect(edge('item', 'ref:AIHOT-912')).toMatchObject({ tone: 'neutral', line: 'dashed', label: 'AIDLC analiz kartı' })
+    expect(edge('item', 'ref:AIHOT-912')).toMatchObject({ tone: 'neutral', line: 'dashed', label: 'AIDLC analiz kartı onayda' })
     expect(edge('item', 'ref:HOT-9')).toMatchObject({ tone: 'danger', line: 'dashed', label: 'blokluyor' })
     expect(edge('ref:sms.tr.yaml', 'item')).toMatchObject({ arrow: false, label: 'kaynak' })
     expect(edge('chat:chat-a', 'item')).toMatchObject({ arrow: false, label: 'chat' })
@@ -52,15 +52,15 @@ describe('buildItemNetwork', () => {
     expect(nodes['ref:WhatsApp şablonları'].subtitle).toBe("Meta onay ekibi · 2026-12-02'den beri")
   })
 
-  it('shows at most three conversations, working first, and a +N node for the rest', () => {
+  it('shows every conversation, working first', () => {
     const model = network({ conversations: [
       conversation(agent('old', { effective_state: 'your_turn', last_event_at: minutesAgo(500) })), conversation(agent('mid', { effective_state: 'your_turn', last_event_at: minutesAgo(50) })),
       conversation(agent('live', { last_event_at: minutesAgo(9) })), conversation(agent('new', { effective_state: 'your_turn', last_event_at: minutesAgo(3) })), conversation(agent('older', { effective_state: 'ended', last_event_at: minutesAgo(900) })),
     ] })
-    const chats = model.nodes.filter(node => node.id.startsWith('chat:') && node.id !== 'chat:more')
-    expect(chats.map(node => node.id)).toEqual(['chat:live', 'chat:new', 'chat:mid'])
+    const chats = model.nodes.filter(node => node.id.startsWith('chat:'))
+    expect(chats.map(node => node.id)).toEqual(['chat:live', 'chat:new', 'chat:mid', 'chat:old', 'chat:older'])
     expect(chats[0].tone).toBe('running')
-    expect(model.nodes.find(node => node.id === 'chat:more')?.title).toBe('+2 chat')
+    expect(model.nodes.some(node => node.id.endsWith(':more'))).toBe(false)
   })
 
   it('has no relations (and invents none) without refs, family or conversations', () => {
@@ -71,12 +71,13 @@ describe('buildItemNetwork', () => {
     expect(model.edges).toEqual([])
   })
 
-  it('caps related and family nodes with +N', () => {
+  it('shows every related link and family member, with no +N collapse', () => {
     const refs = Array.from({ length: 8 }, (_, i) => ref({ label: `R${i}`, url: `https://r/${i}` }))
-    const model = network({ refs, children: ['A-1', 'A-2', 'A-3', 'A-4', 'A-5'] })
-    expect(model.nodes.filter(node => node.id.startsWith('ref:R'))).toHaveLength(5)
-    expect(model.nodes.find(node => node.id === 'ref:more')?.title).toBe('+3 ilişkili')
-    expect(model.nodes.find(node => node.id === 'child:more')?.title).toBe('+2 alt madde')
+    const model = network({ refs, children: ['A-1', 'A-2', 'A-3', 'A-4', 'A-5'], siblings: ['B-1', 'B-2', 'B-3', 'B-4'] })
+    expect(model.nodes.filter(node => node.id.startsWith('ref:R'))).toHaveLength(8)
+    expect(model.nodes.filter(node => node.id.startsWith('child:'))).toHaveLength(5)
+    expect(model.nodes.filter(node => node.id.startsWith('sibling:'))).toHaveLength(4)
+    expect(model.nodes.some(node => node.id.endsWith(':more') || node.title.startsWith('+'))).toBe(false)
   })
 
   it('treats refs without a relation as related and falls back to the kind for the edge label', () => {

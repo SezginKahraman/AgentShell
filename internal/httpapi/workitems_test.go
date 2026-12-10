@@ -1524,3 +1524,162 @@ func TestWorkSprintsSettingAndList(t *testing.T) {
 }
 
 func strPtr(v string) *string { return &v }
+
+// Adımlar ve iç içe linkler HTTP üzerinden: PUT ve agent-update aynı alanları alır; tahta kartı "Adım 2/3" bilgisini, madde sayfası adımları ve linklerin üstünü taşır.
+func TestItemStepsAndNestedRefsOverHTTP(t *testing.T) {
+	srv, m := testServer(t)
+	seedItem(t, m, domain.WorkItem{Key: "HOT-40093", Status: "In Development", Source: domain.WorkItemSourceManual})
+	body := map[string]any{
+		"steps": []map[string]string{{"title": "SQL Request 1", "status": "done"}, {"title": "Deployment", "status": "current"}, {"title": "SQL Request 2"}},
+		"add_refs": []map[string]string{
+			{"url": "https://jira.example.com/browse/HOT-36500", "label": "HOT-36500", "kind": "jira", "parent": "HOT-41748"},
+			{"url": "https://jira.example.com/browse/HOT-41748", "label": "HOT-41748", "kind": "jira"},
+		},
+	}
+	var agent struct {
+		Summary string `json:"summary"`
+	}
+	if status := request(t, srv.Client(), "POST", srv.URL+"/api/work-items/HOT-40093/agent-update", body, &agent); status != http.StatusOK || agent.Summary != "Adımlar, Linkler güncellendi" {
+		t.Fatalf("agent-update: %d %q", status, agent.Summary)
+	}
+	type detailView struct {
+		Steps []struct {
+			ID       string `json:"id"`
+			Position int    `json:"position"`
+			Title    string `json:"title"`
+			Status   string `json:"status"`
+		} `json:"steps"`
+		Refs []struct {
+			RefID  string `json:"ref_id"`
+			Label  string `json:"label"`
+			Parent string `json:"parent"`
+		} `json:"refs"`
+	}
+	var detail detailView
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-items/HOT-40093", nil, &detail)
+	if len(detail.Steps) != 3 || detail.Steps[1].Title != "Deployment" || detail.Steps[1].Status != "current" {
+		t.Fatalf("adımlar: %+v", detail.Steps)
+	}
+	parents := map[string]string{}
+	ids := map[string]string{}
+	for _, ref := range detail.Refs {
+		ids[ref.Label] = ref.RefID
+		parents[ref.Label] = ref.Parent
+	}
+	if parents["HOT-36500"] != ids["HOT-41748"] || parents["HOT-41748"] != "" {
+		t.Fatalf("üst bağ: %+v", detail.Refs)
+	}
+	// Tahta kartı "Adım 2/3 · Deployment".
+	var board struct {
+		Groups []struct {
+			Items []struct {
+				Key        string `json:"key"`
+				StepsTotal int    `json:"steps_total"`
+				StepIndex  int    `json:"step_index"`
+				StepTitle  string `json:"step_title"`
+			} `json:"items"`
+		} `json:"groups"`
+	}
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-items", nil, &board)
+	found := false
+	for _, group := range board.Groups {
+		for _, item := range group.Items {
+			if item.Key == "HOT-40093" {
+				found = true
+				if item.StepsTotal != 3 || item.StepIndex != 2 || item.StepTitle != "Deployment" {
+					t.Errorf("kart: %+v", item)
+				}
+			}
+		}
+	}
+	if !found {
+		t.Fatal("kart yok")
+	}
+	// Tek adımı taşı (PUT = kullanıcı); geçersizler 400.
+	if status := request(t, srv.Client(), "PUT", srv.URL+"/api/work-items/HOT-40093", map[string]any{"step": map[string]string{"title": "deployment", "status": "done"}}, nil); status != http.StatusOK {
+		t.Fatalf("PUT step: %d", status)
+	}
+	var moved detailView
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-items/HOT-40093", nil, &moved)
+	if moved.Steps[1].Status != "done" {
+		t.Errorf("taşıma: %+v", moved.Steps)
+	}
+	for name, bad := range map[string]map[string]any{
+		"adım durumu":    {"steps": []map[string]string{{"title": "A", "status": "bitti"}}},
+		"bulunamayan":    {"step": map[string]string{"title": "Yok", "status": "done"}},
+		"bilinmeyen üst": {"add_refs": []map[string]string{{"url": "https://x/1", "label": "x", "kind": "other", "parent": "HOT-999"}}},
+		"döngü":          {"add_refs": []map[string]string{{"url": "https://jira.example.com/browse/HOT-41748", "label": "HOT-41748", "kind": "jira", "parent": "HOT-36500"}}},
+	} {
+		if status := request(t, srv.Client(), "PUT", srv.URL+"/api/work-items/HOT-40093", bad, nil); status != http.StatusBadRequest {
+			t.Errorf("%s: %d", name, status)
+		}
+	}
+}
+
+// update_work_item'ın jira_status alanı jira_get_issue gözlemi gibi yazılır: durum ve kategori, değişince geçiş satırı, aynı değerde satır yok; fazı değiştirmez ve uyarı kalkar.
+func TestAgentUpdateWritesObservedJiraStatus(t *testing.T) {
+	srv, m := testServer(t)
+	ctx := context.Background()
+	type response struct {
+		Warning      string `json:"warning"`
+		JiraStatus   string `json:"jira_status"`
+		TransitionID int64  `json:"jira_transition_id"`
+		Phase        string `json:"phase"`
+		UpdateID     int64  `json:"update_id"`
+	}
+	post := func(body map[string]any) (int, response) {
+		var out response
+		status := request(t, srv.Client(), "POST", srv.URL+"/api/work-items/HOT-77/agent-update", body, &out)
+		return status, out
+	}
+	// Durumu bilinmeyen madde uyarı alır; jira_status yazılınca uyarı kalkar, geçiş satırı yoktur (önceki durum yoktu) ve değişiklik satırı da.
+	if _, out := post(map[string]any{"status_note": "x"}); out.Warning == "" {
+		t.Fatal("durumsuz maddede uyarı beklenir")
+	}
+	if status, out := post(map[string]any{"jira_status": "Backlog", "jira_status_category": "todo"}); status != http.StatusOK || out.Warning != "" || out.JiraStatus != "Backlog" || out.TransitionID != 0 || out.UpdateID != 0 {
+		t.Fatalf("ilk durum: %d %+v", status, out)
+	}
+	item, _ := m.Store().WorkItem(ctx, "HOT-77")
+	if item.Status != "Backlog" || item.StatusCategory != "todo" || item.StatusChangedAt.IsZero() {
+		t.Fatalf("madde: %+v", item)
+	}
+	// Faz AgentShell'in kararıdır: durum yazmak ona dokunmaz.
+	if _, out := post(map[string]any{"phase": "development"}); out.Phase != "development" {
+		t.Fatalf("faz: %+v", out)
+	}
+	status, out := post(map[string]any{"jira_status": "In Development", "jira_status_category": "in_progress"})
+	if status != http.StatusOK || out.TransitionID == 0 || out.Phase != "development" {
+		t.Fatalf("değişim: %d %+v", status, out)
+	}
+	transitions, _ := m.Store().WorkItemTransitions(ctx, "HOT-77")
+	if len(transitions) != 1 || transitions[0].FromStatus != "Backlog" || transitions[0].ToStatus != "In Development" || transitions[0].Actor != "" || transitions[0].Source != domain.TransitionSourceObserved {
+		t.Fatalf("geçişler: %+v", transitions)
+	}
+	if after, _ := m.Store().WorkItem(ctx, "HOT-77"); after.Phase != "development" || after.Status != "In Development" || after.StatusCategory != "in_progress" {
+		t.Fatalf("faz korunmalı, durum yazılmalı: %+v", after)
+	}
+	// Aynı değer ikinci geçiş yazmaz; yalnız kategori verilirse kategori güncellenir.
+	if _, out := post(map[string]any{"jira_status": "In Development"}); out.TransitionID != 0 {
+		t.Errorf("aynı durum satır yazmamalı: %+v", out)
+	}
+	if again, _ := m.Store().WorkItemTransitions(ctx, "HOT-77"); len(again) != 1 {
+		t.Errorf("geçiş sayısı: %d", len(again))
+	}
+	post(map[string]any{"jira_status": "In Development", "jira_status_category": "done"})
+	if after, _ := m.Store().WorkItem(ctx, "HOT-77"); after.StatusCategory != "done" {
+		t.Errorf("kategori: %q", after.StatusCategory)
+	}
+	// Doğrulama: 60 karakterden uzun durum ve geçersiz kategori 400.
+	for name, body := range map[string]map[string]any{
+		"uzun durum":        {"jira_status": strings.Repeat("x", 61)},
+		"geçersiz kategori": {"jira_status": "Done", "jira_status_category": "bitti"},
+	} {
+		if status, _ := post(body); status != http.StatusBadRequest {
+			t.Errorf("%s: %d", name, status)
+		}
+	}
+	// PUT (kullanıcı) bu alanı kabul etmez.
+	if status := request(t, srv.Client(), "PUT", srv.URL+"/api/work-items/HOT-77", map[string]any{"jira_status": "Done"}, nil); status != http.StatusBadRequest {
+		t.Errorf("PUT jira_status: %d", status)
+	}
+}
