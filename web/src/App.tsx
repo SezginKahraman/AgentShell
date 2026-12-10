@@ -30,20 +30,10 @@ import { collectTags, hasAllTags, TagFilter, toggleTag } from './tags'
 import type { AgentEvent, AgentSession, CheckAssertion, CheckDefinition, CheckInput, Collection, CollectionInput, CommandParameter, EnvironmentLibrary, ExpectedPort, HTTPCollection, HTTPRequest, Listener, NeededStack, PortVerification, Project, ProjectInput, PromoteRunInput, PromoteRunResult, DockerStatus, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, StackMember, StackPrerequisite, WorkAgent, WorkBoard } from './types'
 import { type AppPage, buildPath, parseLocation, projectForSlug, projectSlug, scopeSnapshot } from './workspace'
 import { WorkspaceCreateDialog, WorkspaceManageDialog, WorkspacePicker } from './workspacePicker'
-import { button, buttonCopied, buttonDanger, buttonDangerSubtle, buttonPrimary, buttonSmall, cn, iconButton, iconButtonGhost } from './ui'
+import { button, buttonCopied, buttonDanger, buttonDangerSubtle, buttonPrimary, buttonSmall, card, chip, cn, iconButton, iconButtonGhost, modalControl, modalCopy, modalFoot, modalIcon, modalIconDanger, modalIconSafe, modalLabel, modalScrim, modalShell, modalTitle } from './ui'
+import { Panel, PageActions, PageHeader, PAGE_ACTIONS_ID } from './pageKit'
 
 const railHidden = 'min-[881px]:group-data-[collapsed=true]/side:hidden'
-const cardSurface = 'rounded-[7px] border border-line bg-[linear-gradient(145deg,var(--surface-gradient-a),var(--surface-gradient-b))] shadow-card'
-const modalShell = 'fixed top-1/2 left-1/2 z-50 max-h-[86vh] w-[min(470px,calc(100vw-28px))] -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-[10px] border border-line-strong bg-raised p-[25px] shadow-[0_24px_80px_var(--shadow-color-strong)]'
-const modalScrim = 'modal-scrim fixed inset-0 z-[49] border-0 bg-overlay-strong'
-const modalIcon = 'flex size-[42px] items-center justify-center rounded-lg border [&_svg]:h-5 [&_svg]:w-auto'
-const modalIconDanger = 'border-red-border bg-red-soft text-red'
-const modalIconSafe = 'border-green-border bg-green-soft text-green'
-const modalTitle = 'mt-[18px] mb-2 text-[18px]'
-const modalCopy = 'm-0 text-[11px] leading-[1.6] text-muted'
-const modalFoot = 'mt-[22px] flex justify-end gap-2'
-const modalLabel = 'mt-3 flex flex-col gap-1.5 text-[12px] text-muted'
-const modalControl = 'h-9 rounded-md border border-line-strong bg-subtle px-2.5 text-[13px] text-strong outline-none focus:border-blue'
 const inlineAdd = 'inline-flex cursor-pointer items-center gap-1 border-0 bg-transparent px-0 py-0.5 text-[12px] text-blue-text [&_svg]:size-[11px]'
 const fieldBlock = 'mt-3 flex min-w-0 flex-col gap-1.5 [&_select]:w-full [&_small]:text-[11px] [&_small]:leading-[1.45] [&_small]:text-faint'
 const fieldHeading = 'flex items-center justify-between text-[12px] text-muted'
@@ -51,7 +41,6 @@ const inlineCreate = 'mt-2.5 grid grid-cols-[1fr_1.4fr] gap-[9px] rounded-[7px] 
 const inlineError = 'mt-2.5 rounded-[5px] border border-red-border bg-red-soft p-2 text-[12px] text-red-text'
 const formRow = 'grid grid-cols-[1fr_130px] gap-2.5 max-[620px]:grid-cols-1'
 const externalBadge = 'rounded-full border border-blue-border bg-blue-soft px-1.5 py-[3px] text-[11px] tracking-[.06em] text-blue-text uppercase not-italic whitespace-nowrap'
-const chip = 'rounded-full border border-line bg-chip px-2.5 py-1 text-[12px] leading-[1.35] text-muted'
 const detailNote = 'my-[5px] mb-[18px] flex flex-col gap-[5px] rounded-md border border-blue-border bg-blue-soft p-[11px] [&_strong]:text-[12px] [&_strong]:text-blue-text [&_span]:text-[12px] [&_span]:leading-[1.5] [&_span]:text-muted'
 const textButton = 'flex cursor-pointer items-center gap-[5px] border-0 bg-transparent text-[11px] text-muted [&_svg]:size-[13px]'
 const drawerScrim = 'drawer-scrim fixed inset-0 z-[39] border-0 bg-overlay'
@@ -106,15 +95,15 @@ const portNote = 'mt-2 text-[12px] leading-[1.5] text-faint'
 const statusTone = (label: string) =>
   ['running', 'ready', 'listening', 'completed', 'connected', 'external_verified'].includes(label) ? 'text-green'
   : ['failed', 'killed', 'unhealthy'].includes(label) ? 'text-red'
-  : ['starting', 'stopping', 'waiting', 'checking', 'partial', 'degraded', 'restarting'].includes(label) ? 'text-amber'
-  : label === 'external' || label === 'started_unverified' ? 'text-blue'
+  : ['starting', 'stopping', 'waiting', 'checking', 'partial', 'degraded', 'restarting'].includes(label) ? 'text-amber-text'
+  : label === 'external' || label === 'started_unverified' ? 'text-blue-text'
   : 'text-secondary'
 
-const connectionDot = (status: string) => status === 'running' ? 'bg-green shadow-[0_0_9px_var(--green-glow)]' : status === 'stopping' ? 'bg-amber shadow-[0_0_9px_var(--amber-glow)]' : status === 'stopped' ? 'bg-red' : 'bg-faint'
+const connectionDot = (status: string) => status === 'running' ? 'bg-accent shadow-[0_0_9px_var(--green-glow)]' : status === 'stopping' ? 'bg-amber shadow-[0_0_9px_var(--amber-glow)]' : status === 'stopped' ? 'bg-red' : 'bg-faint'
 
-const runDot = (status?: string) => status === 'running' ? 'bg-green shadow-[0_0_8px_var(--green-glow)]' : status === 'starting' ? 'bg-amber' : status === 'failed' ? 'bg-red' : 'bg-faint'
+const runDot = (status?: string) => status === 'running' ? 'bg-accent shadow-[0_0_8px_var(--green-glow)]' : status === 'starting' ? 'bg-amber' : status === 'failed' ? 'bg-red' : 'bg-faint'
 
-const summaryTone = (tone: string) => tone === 'green' ? 'text-green' : tone === 'blue' ? 'text-blue' : tone === 'amber' ? 'text-amber' : tone === 'red' ? 'text-red' : 'text-muted'
+const summaryTone = (tone: string) => tone === 'green' ? 'text-green' : tone === 'blue' ? 'text-blue-text' : tone === 'amber' ? 'text-amber-text' : tone === 'red' ? 'text-red-text' : 'text-muted'
 
 const stackEdge = (status?: string) => status === 'running' ? 'border-l-green' : status === 'partial' ? 'border-l-amber' : status === 'stopped' ? 'border-l-line' : 'border-l-line-strong'
 
@@ -343,13 +332,13 @@ function Sidebar({ page, setPage, open, close, runtime, mode, pinned, onTogglePi
     onTogglePin()
   }
   const collapsed = !pinned && !peek
-  const navButton = 'relative flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-lg border-0 bg-transparent px-2.5 text-left text-[13px] text-ink enabled:hover:bg-hover enabled:hover:text-strong [&_svg]:size-4 [&_svg]:shrink-0'
-  const navLabel = cn('px-2.5 pb-2.5 text-[12px] tracking-[.08em] text-faint uppercase', railHidden)
+  const navButton = 'relative flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-lg border-0 bg-transparent px-2.5 text-left text-[14px] font-semibold text-secondary enabled:hover:bg-hover enabled:hover:text-strong [&_svg]:size-[18px] [&_svg]:shrink-0'
+  const navLabel = cn('px-2.5 pb-2 text-[11px] leading-4 font-semibold tracking-[.04em] text-faint uppercase', railHidden)
   return <>
     {open && <button className="sidebar-scrim hidden border-0 max-[880px]:fixed max-[880px]:inset-0 max-[880px]:z-[19] max-[880px]:block max-[880px]:bg-[var(--shadow-color-strong)]" aria-label="Close navigation" onClick={close} />}
     <aside
       className={cn(
-        'sidebar group/side fixed top-0 bottom-0 left-0 z-20 flex w-60 max-w-full min-w-0 flex-col overflow-hidden border-r border-line bg-sidebar px-3 pt-5 pb-3.5 backdrop-blur-[18px]',
+        'sidebar group/side fixed top-0 bottom-0 left-0 z-20 flex w-60 max-w-full min-w-0 flex-col overflow-hidden border-r border-line bg-sidebar px-3 pt-5 pb-3.5',
         'max-[880px]:w-[min(280px,90vw)] max-[880px]:transition-transform max-[880px]:duration-200',
         open ? 'sidebar-open max-[880px]:translate-x-0' : 'max-[880px]:-translate-x-full',
         pinned ? 'sidebar-pinned' : 'sidebar-rail min-[881px]:transition-[width,box-shadow] min-[881px]:duration-[180ms] min-[881px]:ease-[ease]',
@@ -368,8 +357,8 @@ function Sidebar({ page, setPage, open, close, runtime, mode, pinned, onTogglePi
         }
       }}
     >
-      <div className={cn('brand flex items-center gap-3 px-[7px] pb-4 text-[19px]', 'min-[881px]:group-data-[collapsed=true]/side:flex-col min-[881px]:group-data-[collapsed=true]/side:items-center min-[881px]:group-data-[collapsed=true]/side:gap-2 min-[881px]:group-data-[collapsed=true]/side:px-0 min-[881px]:group-data-[collapsed=true]/side:pb-3')}>
-        <span className="brand-mark flex size-[34px] shrink-0 items-center justify-center rounded-lg border border-line-strong text-strong [&_svg]:block [&_svg]:size-[22px]" aria-hidden="true"><BrandMark /></span>
+      <div className={cn('brand flex items-center gap-3 px-[7px] pb-4 text-[18px] font-bold', 'min-[881px]:group-data-[collapsed=true]/side:flex-col min-[881px]:group-data-[collapsed=true]/side:items-center min-[881px]:group-data-[collapsed=true]/side:gap-2 min-[881px]:group-data-[collapsed=true]/side:px-0 min-[881px]:group-data-[collapsed=true]/side:pb-3')}>
+        <span className="brand-mark flex size-[34px] shrink-0 items-center justify-center rounded-lg border border-line text-strong [&_svg]:block [&_svg]:size-[22px]" aria-hidden="true"><BrandMark /></span>
         <strong className={cn('min-w-0 flex-1', railHidden)}>AgentShell</strong>
         <IconButton testId="sidebar-pin" className={cn('sidebar-pin ml-auto !size-8 !min-h-8 max-[880px]:!hidden', 'min-[881px]:group-data-[collapsed=true]/side:!ml-0')} label={pinned ? 'Collapse sidebar' : 'Pin sidebar open'} pressed={pinned} onClick={togglePin}>{pinned ? <PanelLeftClose /> : <PanelLeftOpen />}</IconButton>
         <IconButton className="sidebar-close ml-auto !hidden max-[880px]:!inline-flex" label="Close navigation" onClick={close}><X /></IconButton>
@@ -383,11 +372,11 @@ function Sidebar({ page, setPage, open, close, runtime, mode, pinned, onTogglePi
       <nav className="min-h-0 flex-1 overflow-y-auto" aria-label="Main navigation">
         {groups.map(group => <div className={cn('nav-group mb-[22px] min-[881px]:group-data-[collapsed=true]/side:mb-2.5')} key={group.label}>
           <div className={navLabel}>{group.label}</div>
-          {group.links.map(([id, label, icon]) => <button key={id} type="button" aria-label={label} title={label} aria-current={page === id ? 'page' : undefined} className={cn(navButton, 'min-[881px]:group-data-[collapsed=true]/side:justify-center min-[881px]:group-data-[collapsed=true]/side:px-0', page === id && 'bg-nav text-green-strong')} onClick={() => { setPage(id); close() }}>{icon}<span className={cn('min-w-0 truncate', railHidden)}>{label}</span>{id === 'work-items' && workCount > 0 && <em data-testid="work-items-count" className={cn('ml-auto rounded-full bg-amber px-1.5 text-[11px] leading-[18px] font-semibold text-on-accent not-italic', railHidden)}>{workCount}</em>}{id === 'agents' && agentCount > 0 && <em data-testid="agents-count" className={cn('ml-auto rounded-full border border-line px-1.5 text-[11px] leading-[18px] text-muted not-italic', railHidden)}>{agentCount}</em>}{page === id && <i className={cn('absolute top-[9px] -left-3 bottom-[9px] w-[3px] rounded-sm bg-green', railHidden)} />}</button>)}
+          {group.links.map(([id, label, icon]) => <button key={id} type="button" aria-label={label} title={label} aria-current={page === id ? 'page' : undefined} className={cn(navButton, 'min-[881px]:group-data-[collapsed=true]/side:justify-center min-[881px]:group-data-[collapsed=true]/side:px-0', page === id && 'bg-nav font-bold text-green-strong')} onClick={() => { setPage(id); close() }}>{icon}<span className={cn('min-w-0 truncate', railHidden)}>{label}</span>{id === 'work-items' && workCount > 0 && <em data-testid="work-items-count" className={cn('ml-auto rounded-full bg-amber px-1.5 text-[11px] leading-[18px] font-semibold text-on-accent not-italic', railHidden)}>{workCount}</em>}{id === 'agents' && agentCount > 0 && <em data-testid="agents-count" className={cn('ml-auto rounded-full border border-line px-1.5 text-[11px] leading-[18px] text-muted not-italic', railHidden)}>{agentCount}</em>}{page === id && <i className={cn('absolute top-[9px] -left-3 bottom-[9px] w-[3px] rounded-sm bg-green', railHidden)} />}</button>)}
         </div>)}
         <div className="nav-group mb-[22px] min-[881px]:group-data-[collapsed=true]/side:mb-2.5"><div className={navLabel}>Resources</div><button type="button" disabled title="Databases" className={cn(navButton, 'min-[881px]:group-data-[collapsed=true]/side:justify-center min-[881px]:group-data-[collapsed=true]/side:px-0')}><Database /><span className={cn('min-w-0 truncate', railHidden)}>Databases</span><em className={cn('ml-auto rounded-[5px] bg-inset px-1.5 py-1 text-[12px] text-muted not-italic uppercase', railHidden)}>Soon</em></button><button type="button" disabled title="Containers" className={cn(navButton, 'min-[881px]:group-data-[collapsed=true]/side:justify-center min-[881px]:group-data-[collapsed=true]/side:px-0')}><Archive /><span className={cn('min-w-0 truncate', railHidden)}>Containers</span><em className={cn('ml-auto rounded-[5px] bg-inset px-1.5 py-1 text-[12px] text-muted not-italic uppercase', railHidden)}>Soon</em></button></div>
       </nav>
-      <div className="mt-auto border-t border-line pt-2.5"><button type="button" aria-label="Settings" title="Settings" className={cn(navButton, 'min-[881px]:group-data-[collapsed=true]/side:justify-center min-[881px]:group-data-[collapsed=true]/side:px-0', page === 'settings' && 'bg-nav text-green-strong')} onClick={() => { setPage('settings'); close() }}><Settings /><span className={cn('min-w-0 truncate', railHidden)}>Settings</span></button><div className={cn('flex justify-between px-[9px] pt-[15px] text-[12px] text-faint', railHidden)}><span>v0.2.1</span><span>{mode === 'demo' ? 'Demo' : runtime ? `PID ${runtime.pid}` : 'PID —'}</span></div></div>
+      <div className="mt-auto border-t border-line-soft pt-2.5"><button type="button" aria-label="Settings" title="Settings" className={cn(navButton, 'min-[881px]:group-data-[collapsed=true]/side:justify-center min-[881px]:group-data-[collapsed=true]/side:px-0', page === 'settings' && 'bg-nav font-bold text-green-strong')} onClick={() => { setPage('settings'); close() }}><Settings /><span className={cn('min-w-0 truncate', railHidden)}>Settings</span></button><div className={cn('flex justify-between px-[9px] pt-[15px] text-[12px] text-faint', railHidden)}><span>v0.2.1</span><span>{mode === 'demo' ? 'Demo' : runtime ? `PID ${runtime.pid}` : 'PID —'}</span></div></div>
     </aside>
   </>
 }
@@ -408,7 +397,7 @@ function SummaryCards({ snapshot, navigate }: { snapshot: Snapshot; navigate: (p
     ['Failed', snapshot.summary.failed, 'Last 24 hours', snapshot.summary.failed ? 'red' : 'gray', 'history'],
     ['Commands', snapshot.summary.commands, 'Today', 'gray', 'history'],
   ]
-  return <div className="mb-4 grid grid-cols-4 gap-3 max-[880px]:grid-cols-2 max-[620px]:gap-2">{cards.map(([label, value, caption, tone, target]) => <button type="button" key={label} className={cn(cardSurface, 'flex min-h-16 cursor-pointer items-center gap-3.5 px-4 py-3 text-left text-inherit hover:border-line-strong')} onClick={() => navigate(target)}><strong className={cn('min-w-[2ch] font-mono text-[22px] leading-none font-semibold', summaryTone(tone))}>{value}</strong><span className="min-w-0"><span className="block text-[13px] font-medium text-strong">{label}</span><span className="block truncate text-[11px] text-muted">{caption}</span></span></button>)}</div>
+  return <div className="mb-4 grid grid-cols-4 gap-3 max-[880px]:grid-cols-2 max-[620px]:gap-2">{cards.map(([label, value, caption, tone, target]) => <button type="button" key={label} className={cn(card, 'flex min-h-16 cursor-pointer items-center gap-3.5 px-4 py-3 text-left text-inherit hover:border-line-strong')} onClick={() => navigate(target)}><strong className={cn('min-w-[2ch] font-mono text-[22px] leading-none font-semibold', summaryTone(tone))}>{value}</strong><span className="min-w-0"><span className="block text-[13px] font-medium text-strong">{label}</span><span className="block truncate text-[11px] text-muted">{caption}</span></span></button>)}</div>
 }
 
 function PortAction({ port }: { port: Listener }) {
@@ -497,10 +486,6 @@ function RecentRunsList({ runs, onSelect, onPromote, onRunAgain, accepting = tru
 function PortsTable({ ports, full = false }: { ports: Listener[]; full?: boolean }) {
   const shown = full ? ports : ports.slice(0, 5)
   return <div className="overflow-x-auto [&_table]:w-full [&_table]:min-w-[560px] [&_table]:border-collapse [&_th]:h-9 [&_th]:border-t [&_th]:border-line [&_th]:bg-table [&_th]:px-3 [&_th]:text-left [&_th]:text-[12px] [&_th]:font-medium [&_th]:whitespace-nowrap [&_th]:text-muted [&_th:first-child]:pl-[15px] [&_td]:h-10 [&_td]:border-t [&_td]:border-line [&_td]:px-3 [&_td]:text-[12px] [&_td]:whitespace-nowrap [&_td]:text-secondary [&_td:first-child]:pl-[15px] [&_td:last-child]:text-right [&_td_strong]:font-medium [&_td_strong]:text-strong [&_tbody_tr]:cursor-pointer [&_tbody_tr:hover]:bg-hover"><table><thead><tr><th>Port</th><th>Service</th><th>Run</th><th>PID</th><th>Status</th><th /></tr></thead><tbody>{shown.map((port, index) => <tr key={`${port.port}-${index}`}><td><strong className="font-mono">{port.port}</strong></td><td>{port.name ?? port.protocol ?? 'Unknown'}</td><td>{port.run_label ?? '—'}</td><td>{port.pid || '—'}</td><td><Status value={port.status ?? 'listening'} />{port.attribution === 'external' && <small className="mt-1 block text-[11px] text-faint">External transition · {port.confidence ?? 'inferred'} confidence</small>}</td><td><PortAction port={port} /></td></tr>)}</tbody></table></div>
-}
-
-function Panel({ title, action, children, className = '' }: { title: string; action?: React.ReactNode; children: React.ReactNode; className?: string }) {
-  return <section className={cn('panel mb-4 overflow-hidden rounded-[7px] border border-line bg-glass shadow-card', className)}><header className="flex min-h-11 items-center justify-between px-[15px]"><h2 className="m-0 text-[13px]">{title}</h2>{action}</header>{children}</section>
 }
 
 const QUICK_LAUNCH_PREVIEW = 8
@@ -788,7 +773,6 @@ function CommandCard({ command, action, recreate, favorite, open, busy, acceptin
 	const isRunning = running(command.status)
 	const canStop = command.can_stop ?? isRunning
 	const activate = (event: React.KeyboardEvent) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); open() } }
-	const chip = 'rounded-full border border-line bg-chip px-2.5 py-1 text-[12px] leading-[1.35] text-muted'
 	return <article className="flex min-w-0 cursor-pointer flex-col overflow-hidden rounded-lg border border-line bg-[linear-gradient(145deg,var(--surface-gradient-a),var(--surface-gradient-b))] p-4 shadow-card transition-[border-color,transform] duration-150 hover:-translate-y-px hover:border-line-strong focus-visible:-translate-y-px focus-visible:border-line-strong" tabIndex={0} onKeyDown={activate} onClick={open} data-testid={`command-card-${command.id}`}><div className="flex min-w-0 items-center gap-3"><span className="flex size-9 shrink-0 items-center justify-center rounded-[7px] border border-line bg-raised [&_svg]:size-4">{command.kind === 'service' ? <Server /> : <Zap />}</span><div className="min-w-0 flex-1"><h3 className="mt-0 mb-[3px] truncate text-[14px]">{command.name}</h3><Status value={commandDisplayState(command)} /></div><span onClick={event => event.stopPropagation()}><IconButton ghost label={`${command.favorite ? 'Remove' : 'Add'} ${command.name} ${command.favorite ? 'from' : 'to'} favorites`} onClick={favorite} disabled={busy}><Star className={command.favorite ? 'text-amber' : ''} fill={command.favorite ? 'currentColor' : 'none'} /></IconButton></span></div>{command.description && <p className="mt-3 mb-0 text-[13px] leading-[1.5] text-secondary">{command.description}</p>}{command.driver === 'docker' && !!command.containers?.length && <DockerContainerRows containers={command.containers} />}<div className="catalog-command mt-4 flex items-start gap-2" onClick={event => event.stopPropagation()}><code className="line-clamp-3 max-h-[4.35em] min-w-0 flex-1 font-mono text-[12px] leading-[1.45] [overflow-wrap:anywhere]" title={command.command}>{command.command}</code><CopyButton text={command.command} label="Copy command" testId={`copy-command-${command.id}`} compact /></div><p className="mt-[7px] mb-[13px] truncate text-[12px] text-muted" title={command.cwd}>{command.cwd}</p><div className="flex min-h-[22px] flex-wrap gap-1.5">{command.driver === 'docker' ? <span className={chip} data-testid={`docker-chip-${command.id}`}>docker</span> : command.lifecycle_mode === 'external' && <span className={chip}>external lifecycle</span>}{command.expected_ports?.map(port => <ExpectedPortChip key={port.port} port={port} verification={command.port_verifications?.find(item => item.port === port.port)} external={command.lifecycle_mode === 'external'} />)}{command.tags?.map(t => onTag ? <button className={cn(chip, 'cursor-pointer font-[inherit] hover:border-green-border hover:bg-green-soft hover:text-green-strong')} type="button" key={t} data-testid={`command-tag-${t}`} onClick={event => { event.stopPropagation(); onTag(t) }}>{t}</button> : <span className={chip} key={t}>{t}</span>)}</div><DockerNote note={command.docker_note} />{command.state_detail && <small className="mt-2.5 block text-[12px] leading-[1.45] text-muted">{command.state_detail}</small>}{provenance(command) && <small className="mt-2 block text-[11px] text-muted">{provenance(command)}</small>}<div className="min-h-4 flex-1" /><footer className="flex justify-end gap-2 border-t border-line pt-3" onClick={event => event.stopPropagation()}>{command.status === 'stopping' ? <button className={cn(button, buttonDanger)} disabled><RefreshCw /> Stopping…</button> : canStop ? <><button data-testid={`stop-command-${command.id}`} className={cn(button, buttonDanger)} onClick={() => action('stop')} disabled={busy}><Square /> Stop</button><button data-testid={`restart-command-${command.id}`} className={button} onClick={() => action('restart')} disabled={busy || !accepting}><RotateCcw /> Restart</button>{recreate && !!command.docker?.compose_services?.length && <IconButton ghost testId={`recreate-command-${command.id}`} label="Recreate (apply compose changes)" onClick={recreate} disabled={busy || !accepting}><RefreshCcwDot /></IconButton>}</> : <button data-testid={`start-command-${command.id}`} className={cn(button, buttonPrimary)} onClick={() => action('start')} disabled={busy || !accepting}><Play /> {command.kind === 'task' ? 'Run' : 'Start'}</button>}</footer></article>
 }
 
@@ -1928,13 +1912,24 @@ export default function App() {
   return <div className={cn('app-shell group/shell min-h-screen', `runtime-${runtime?.status ?? 'loading'}`, sidebarOpen ? 'sidebar-pinned' : 'sidebar-collapsed')} data-testid="app-shell">
     <Sidebar agentCount={activeAgentCount(agents)} workCount={board?.waiting_count ?? 0} page={page} setPage={next => { if (next === 'work-items') setWorkItemKey(''); setPage(next) }} open={sidebar} close={() => setSidebar(false)} runtime={runtime} mode={api?.mode ?? 'live'} pinned={sidebarOpen} onTogglePin={toggleSidebarPin} data={data} workspaceID={workspaceID} onWorkspace={id => setWorkspace(id)} onNewWorkspace={() => setWorkspaceCreateOpen(true)} onManageWorkspaces={() => setWorkspaceManageOpen(true)} />
     <main className="main ml-0 min-h-screen min-[881px]:group-[.sidebar-pinned]/shell:ml-60 min-[881px]:group-[.sidebar-collapsed]/shell:ml-16">
-      <header className="flex items-center justify-between px-[26px] pt-[18px] pb-[15px] max-[620px]:px-3.5 max-[620px]:pt-3.5 max-[620px]:pb-3"><div className="flex items-center gap-2.5"><IconButton className="!hidden max-[880px]:!inline-flex" label="Open navigation" onClick={() => setSidebar(true)}><Menu /></IconButton><div><h1 className="m-0 text-[21px] leading-[1.2] max-[620px]:text-[17px]">{titles[page][0]}</h1><p className="mt-1.5 mb-0 text-[12px] text-muted max-[620px]:hidden">{titles[page][1]}</p></div></div><div className="flex items-center gap-[9px]"><label className="flex items-center rounded-md border border-line bg-subtle px-2.5 max-[880px]:hidden"><Search className="size-4 text-faint" /><input className="ml-[7px] h-8 w-[140px] border-0 bg-transparent text-strong outline-none" aria-label="Search" placeholder="Search…" value={query} onChange={e => setQuery(e.target.value)} /></label><button className={cn(button, 'border-green bg-green text-on-accent hover:border-green-strong hover:bg-green-strong hover:text-on-accent max-[620px]:!w-9 max-[620px]:!px-0 max-[620px]:!text-[0px]')} data-testid="all-runs" aria-label="View all active runs" onClick={() => setPage('runs')}><Activity /> All Runs</button><IconButton testId="theme-toggle" label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`} pressed={theme === 'dark'} onClick={() => setTheme(current => current === 'light' ? 'dark' : 'light')}>{theme === 'light' ? <Sun /> : <Moon />}</IconButton><IconButton className="max-[620px]:!hidden" label="Open settings" onClick={() => setPage('settings')}><Settings /></IconButton></div></header>
+      <PageHeader
+        title={titles[page][0]}
+        subtitle={titles[page][1]}
+        leading={<IconButton className="!hidden !size-11 max-[880px]:!inline-flex" label="Open navigation" onClick={() => setSidebar(true)}><Menu /></IconButton>}
+        actions={<div className="flex flex-wrap items-center gap-2">
+          <div id={PAGE_ACTIONS_ID} className="flex flex-wrap items-center gap-2" />
+          <label className="flex h-11 items-center gap-2 rounded-lg border border-line bg-surface px-3.5 text-muted focus-within:border-blue max-[880px]:hidden"><Search className="size-[18px]" /><input className="h-full w-[200px] border-0 bg-transparent text-[14px] text-strong outline-none placeholder:text-faint" aria-label="Search" placeholder="Search…" value={query} onChange={e => setQuery(e.target.value)} /></label>
+          <button className={cn(button, buttonPrimary, 'max-[620px]:!w-11 max-[620px]:!px-0 max-[620px]:!text-[0px]')} data-testid="all-runs" aria-label="View all active runs" onClick={() => setPage('runs')}><Activity /> All Runs</button>
+          <IconButton className="!size-11" testId="theme-toggle" label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`} pressed={theme === 'dark'} onClick={() => setTheme(current => current === 'light' ? 'dark' : 'light')}>{theme === 'light' ? <Sun /> : <Moon />}</IconButton>
+          <IconButton className="!size-11 max-[620px]:!hidden" label="Open settings" onClick={() => setPage('settings')}><Settings /></IconButton>
+        </div>}
+      />
       <DiskBanner disk={runtime?.disk} />
       {data.commands.some(command => command.driver === 'docker') && <DockerBanner status={dockerStatus} />}
-      {runtime?.status === 'stopping' && <div className="mx-[26px] mb-[15px] flex items-center gap-2.5 rounded-md border border-amber-border bg-amber-soft px-3 py-[9px] text-[11px] text-amber-text max-[620px]:mx-3.5 max-[620px]:mb-3 [&_svg]:size-[15px] [&_svg]:animate-spin" role="status"><RefreshCw /><span><strong>AgentShell is stopping.</strong> New starts are disabled while managed processes shut down.</span></div>}
-      {fallback && <div className="mx-[26px] mb-[15px] flex items-center gap-2.5 rounded-md border border-blue-border bg-blue-soft px-3 py-[9px] text-[11px] text-blue-text max-[620px]:mx-3.5 max-[620px]:mb-3 [&_svg]:size-[15px]" role="status"><Sparkles /><span><strong>Demo data</strong> — no live Runtime data is shown ({fallback}). Actions stay inside the isolated browser demo adapter.</span></div>}
-      {error && <div className="mx-[26px] mb-[15px] flex items-center justify-between gap-2.5 rounded-md border border-red-border bg-red-soft px-3 py-[9px] text-[11px] text-red-text max-[620px]:mx-3.5 max-[620px]:mb-3" role="alert"><span>{error}</span><button className="border-0 bg-transparent text-inherit underline" onClick={reload}>Try again</button></div>}
-      <div className="@container px-[26px] pb-[30px] max-[620px]:px-3.5 max-[620px]:pb-5">
+      {runtime?.status === 'stopping' && <div className="mx-6 mb-4 flex items-center gap-2.5 rounded-md border border-amber-border bg-amber-soft px-3 py-[9px] text-[11px] text-amber-text max-[620px]:mx-3.5 max-[620px]:mb-3 [&_svg]:size-[15px] [&_svg]:animate-spin" role="status"><RefreshCw /><span><strong>AgentShell is stopping.</strong> New starts are disabled while managed processes shut down.</span></div>}
+      {fallback && <div className="mx-6 mb-4 flex items-center gap-2.5 rounded-md border border-blue-border bg-blue-soft px-3 py-[9px] text-[11px] text-blue-text max-[620px]:mx-3.5 max-[620px]:mb-3 [&_svg]:size-[15px]" role="status"><Sparkles /><span><strong>Demo data</strong> — no live Runtime data is shown ({fallback}). Actions stay inside the isolated browser demo adapter.</span></div>}
+      {error && <div className="mx-6 mb-4 flex items-center justify-between gap-2.5 rounded-md border border-red-border bg-red-soft px-3 py-[9px] text-[11px] text-red-text max-[620px]:mx-3.5 max-[620px]:mb-3" role="alert"><span>{error}</span><button className="border-0 bg-transparent text-inherit underline" onClick={reload}>Try again</button></div>}
+      <div className="@container px-6 pb-8 max-[620px]:px-3.5 max-[620px]:pb-5">
 		{!loaded && !error ? <PageLoading /> : <>
 		{page === 'dashboard' && <Dashboard data={view} select={select} runAction={runAction} runAgain={runAgain} busy={busy} navigate={setPage} promote={setPromoteRun} accepting={accepting} commandAction={commandAction} recreateCommand={recreateCommand} stackAction={stackAction} openCommand={command => openCommand(command.id)} openStack={stack => setSelectedStackID(stack.id)} workspaceName={workspace?.name} />}
         {page === 'work-items' && api && (workItemKey

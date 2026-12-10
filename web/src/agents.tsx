@@ -4,7 +4,7 @@ import type { AgentShellApi } from './api/client'
 import { diffLines } from './lineDiff'
 import { ModalClose } from './modalClose'
 import type { AgentEvent, AgentSession, AgentState, ClaudeCLIInfo, ClaudeCodeIntegration } from './types'
-import { button, buttonPrimary, buttonDanger, buttonSmall, cn } from './ui'
+import { button, buttonPrimary, buttonDanger, buttonSmall, cn, modalScrim, modalShell as baseModalShell } from './ui'
 
 // Konuşma renkleri: açık ve koyu temada ayırt edilen sekiz ton. API'nin `color` dizini bu paleti seçer.
 export const AGENT_COLORS = ['#7c6bd6', '#0f9d9d', '#d6498a', '#e08a2e', '#3b82c4', '#5fa84a', '#a1745a', '#c4564a']
@@ -248,8 +248,7 @@ export function AgentDetail({ agent, events, now = new Date(), screenshotHref = 
 
 // ---- Ayarlar > Claude Code ----
 
-const modalScrim = 'modal-scrim fixed inset-0 z-[49] border-0 bg-overlay-strong'
-const modalShell = 'fixed top-1/2 left-1/2 z-50 max-h-[86vh] w-[min(760px,calc(100vw-28px))] -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-[10px] border border-line-strong bg-raised p-[25px] shadow-[0_24px_80px_var(--shadow-color-strong)]'
+const modalShell = cn(baseModalShell, 'w-[min(760px,calc(100vw-28px))]')
 
 // diffView değişen satırların etrafında iki satır bağlam bırakır, uzun aynı bölümleri "…" ile keser.
 function diffView(before: string, after: string) {

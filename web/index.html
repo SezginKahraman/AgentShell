@@ -3,10 +3,13 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#f6f8fb" />
+    <meta name="theme-color" content="#f8faf9" />
     <link rel="icon" type="image/svg+xml" href="/agent_shell_logo.svg" />
     <link rel="icon" type="image/png" sizes="32x32" href="/agent_shell_logo-32.png" />
     <link rel="apple-touch-icon" href="/agent_shell_logo-180.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;600;700;800&display=swap" rel="stylesheet" />
     <title>AgentShell</title>
     <script>
       try {
@@ -14,7 +17,7 @@
         const theme = savedTheme === 'dark' ? 'dark' : 'light'
         document.documentElement.dataset.theme = theme
         const color = document.querySelector('meta[name="theme-color"]')
-        if (color) color.setAttribute('content', theme === 'dark' ? '#090a09' : '#f6f8fb')
+        if (color) color.setAttribute('content', theme === 'dark' ? '#101211' : '#f8faf9')
       } catch (_) {
         document.documentElement.dataset.theme = 'light'
       }

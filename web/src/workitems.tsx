@@ -5,7 +5,7 @@ import { agentColor, agoText, clientLabel, clock, dayKey, dayLabel, folderOf, la
 import { Markdown, safeHref } from './markdown'
 import { ModalClose } from './modalClose'
 import type { AgentEvent, AgentSession, AgentState, BoardConversation, BoardItem, PhaseDuration, TimelineEntry, WorkAgent, WorkBoard, WorkFieldChange, WorkItemConversation, WorkItemDetail, WorkItemPatch, WorkPhase, WorkRef, WorkRefInput, WorkRefKind, WorkUpdateSource } from './types'
-import { button, buttonPrimary, buttonDangerSubtle, buttonSmall, cn } from './ui'
+import { button, buttonPrimary, buttonDangerSubtle, buttonSmall, cn, modalScrim, modalShell as baseModalShell } from './ui'
 
 const mono = 'font-mono'
 
@@ -502,8 +502,7 @@ export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged
 
 // ---- Maddeye bağla ----
 
-const modalScrim = 'modal-scrim fixed inset-0 z-[49] border-0 bg-overlay-strong'
-const modalShell = 'fixed top-1/2 left-1/2 z-50 max-h-[86vh] w-[min(460px,calc(100vw-28px))] -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-[10px] border border-line-strong bg-raised p-[25px] shadow-[0_24px_80px_var(--shadow-color-strong)]'
+const modalShell = cn(baseModalShell, 'w-[min(460px,calc(100vw-28px))]')
 const KEY_PATTERN = /^[A-Z][A-Z0-9]+-\d+$/
 
 // linkErrorText 409'u kullanıcının yapacağı işle anlatır; diğer hatalar sunucunun mesajıyla gösterilir.

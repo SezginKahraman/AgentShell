@@ -3,17 +3,11 @@ import { ArrowRight, Boxes, Container, Plus } from 'lucide-react'
 import type { AgentShellApi } from './api/client'
 import { ModalClose } from './modalClose'
 import type { Collection, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, Project, SavedCommand } from './types'
-import { button, buttonPrimary, cn } from './ui'
+import { button, buttonPrimary, cn, modalControl, modalCopy, modalFoot, modalIcon as baseModalIcon, modalIconSafe, modalLabel, modalScrim, modalShell as baseModalShell, modalTitle } from './ui'
 import { productWorkspaces } from './visibility'
 
-const modalScrim = 'modal-scrim fixed inset-0 z-[49] border-0 bg-overlay-strong'
-const modalShell = 'fixed top-1/2 left-1/2 z-50 max-h-[86vh] w-[min(560px,calc(100vw-28px))] -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-[10px] border border-line-strong bg-raised p-[25px] shadow-[0_24px_80px_var(--shadow-color-strong)]'
-const modalIcon = 'flex size-[42px] items-center justify-center rounded-lg border border-green-border bg-green-soft text-green [&_svg]:h-5 [&_svg]:w-auto'
-const modalTitle = 'mt-[18px] mb-2 text-[18px]'
-const modalCopy = 'm-0 text-[11px] leading-[1.6] text-muted'
-const modalFoot = 'mt-[22px] flex justify-end gap-2'
-const modalLabel = 'mt-3 flex flex-col gap-1.5 text-[12px] text-muted'
-const modalControl = 'h-9 rounded-md border border-line-strong bg-subtle px-2.5 text-[13px] text-strong outline-none focus:border-blue'
+const modalShell = cn(baseModalShell, 'w-[min(560px,calc(100vw-28px))]')
+const modalIcon = cn(baseModalIcon, modalIconSafe)
 const inlineError = 'mt-2.5 rounded-[5px] border border-red-border bg-red-soft p-2 text-[12px] text-red-text'
 const chip = 'rounded-full border border-line bg-chip px-2 py-0.5 text-[11px] leading-[1.35] text-muted'
 

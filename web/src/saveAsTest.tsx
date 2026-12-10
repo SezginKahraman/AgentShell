@@ -3,11 +3,9 @@ import { Check, Plus, TestTube2, X } from 'lucide-react'
 import type { AgentShellApi } from './api/client'
 import { assertionNeedsValue, ASSERTION_OPS, buildAssertions, defaultExpectedStatus, MAX_ASSERTIONS, suggestAssertionPaths } from './checkAssertions'
 import type { CheckAssertion, CheckAssertionOp, HTTPCollection, HTTPRequest, Stack } from './types'
-import { button, buttonPrimary, cn, iconButtonGhost } from './ui'
+import { button, buttonPrimary, cn, iconButtonGhost, modalControl, modalLabel } from './ui'
 
 const control = 'h-8 min-w-0 rounded-md border border-line-strong bg-subtle px-2 text-[12px] text-strong outline-none focus:border-blue'
-const modalControl = 'h-9 rounded-md border border-line-strong bg-subtle px-2.5 text-[13px] text-strong outline-none focus:border-blue'
-const modalLabel = 'mt-3 flex flex-col gap-1.5 text-[12px] text-muted'
 
 // Beklenti satırları: [yol][işlem][değer][sil]. Hem "Save as test" penceresinde hem check düzenleyicisinde kullanılır.
 export function AssertionRowsEditor({ rows, onChange, suggestions = [], testId }: { rows: CheckAssertion[]; onChange: (rows: CheckAssertion[]) => void; suggestions?: string[]; testId: string }) {

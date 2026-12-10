@@ -2,18 +2,11 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronDown, FolderOpen, Plus, Settings } from 'lucide-react'
 import type { Snapshot } from './types'
-import { button, buttonPrimary, cn } from './ui'
+import { button, buttonPrimary, cn, modalControl as modalInput, modalCopy as modalText, modalFoot as modalFooter, modalLabel, modalScrim as scrim, modalShell as modal, modalTitle } from './ui'
 import { workspaceStats, workspaceStatusLabel } from './workspace'
 import { focusWorkspaces, productWorkspaces, workspaceKind } from './visibility'
 
-const primaryButton = cn(button, buttonPrimary, 'border-green-border! bg-green-soft! text-green-strong! hover:border-green-border!')
-const scrim = 'modal-scrim fixed inset-0 z-[49] border-0 bg-overlay-strong'
-const modal = 'fixed top-1/2 left-1/2 z-50 max-h-[86vh] -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-[10px] border border-line-strong bg-raised p-[25px] shadow-float'
-const modalTitle = 'mt-[18px] mb-2 text-[18px]'
-const modalText = 'm-0 text-[11px] leading-[1.6] text-muted'
-const modalFooter = 'mt-[22px] flex justify-end gap-2'
-const modalLabel = 'mt-3 flex flex-col gap-1.5 text-[12px] text-muted'
-const modalInput = 'h-9 rounded-md border border-line-strong bg-subtle px-2.5 text-strong outline-none focus:border-blue'
+const primaryButton = cn(button, buttonPrimary)
 const railPicker = 'min-[881px]:[.sidebar.sidebar-rail:not(.sidebar-peek)_&]:mx-0 min-[881px]:[.sidebar.sidebar-rail:not(.sidebar-peek)_&]:mb-3'
 const railButton = 'min-[881px]:[.sidebar.sidebar-rail:not(.sidebar-peek)_&]:min-h-[42px] min-[881px]:[.sidebar.sidebar-rail:not(.sidebar-peek)_&]:justify-center min-[881px]:[.sidebar.sidebar-rail:not(.sidebar-peek)_&]:border-transparent min-[881px]:[.sidebar.sidebar-rail:not(.sidebar-peek)_&]:bg-transparent min-[881px]:[.sidebar.sidebar-rail:not(.sidebar-peek)_&]:p-0'
 const railHidden = 'min-[881px]:[.sidebar.sidebar-rail:not(.sidebar-peek)_&]:hidden'
@@ -130,8 +123,8 @@ export function WorkspaceCreateDialog({ close, submit, busy }: { close: () => vo
       <p className={modalText}>A product workspace owns launchers and stacks. A focus workspace is temporary: it can only reference them and keep its own HTTP collections.</p>
       <label className={modalLabel}>Name<input className={modalInput} autoFocus value={name} onChange={event => setName(event.target.value)} required /></label>
       <fieldset className="mb-3 flex gap-4 rounded-lg border border-line px-3 py-2.5"><legend className="px-1.5">Kind</legend>
-        <label className="flex items-center gap-1.5 text-[12px]"><input className={modalInput} type="radio" name="workspace-kind" checked={kind === 'product'} onChange={() => setKind('product')} /> Product</label>
-        <label className="flex items-center gap-1.5 text-[12px]"><input className={modalInput} type="radio" name="workspace-kind" checked={kind === 'focus'} onChange={() => setKind('focus')} /> Focus</label>
+        <label className="flex items-center gap-1.5 text-[12px]"><input type="radio" name="workspace-kind" checked={kind === 'product'} onChange={() => setKind('product')} /> Product</label>
+        <label className="flex items-center gap-1.5 text-[12px]"><input type="radio" name="workspace-kind" checked={kind === 'focus'} onChange={() => setKind('focus')} /> Focus</label>
       </fieldset>
       {kind === 'product' && <label className={modalLabel}>Root directory<input className={modalInput} value={root} onChange={event => setRoot(event.target.value)} placeholder="/Users/me/projects/hotel" required /></label>}
       <footer className={modalFooter}>
