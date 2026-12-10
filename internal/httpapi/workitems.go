@@ -685,6 +685,8 @@ type recordRef struct {
 	Type      string    `json:"type"`
 	Color     string    `json:"color"`
 	Icon      string    `json:"icon"`
+	// ClearFields adresle güncellemede açıkça boşaltılacak alanlardır (note, owner, since, status, title, type, color, icon); verilmeyen alan mevcut değeri korur.
+	ClearFields []string `json:"clear_fields"`
 }
 
 // recordStep ve recordStepMove adım yazımının istekteki biçimidir.
@@ -747,7 +749,7 @@ func (f recordFields) patch() (domain.WorkItemRecordPatch, error) {
 		}
 	}
 	for _, ref := range f.AddRefs {
-		add := domain.WorkItemRef{URL: ref.URL, Label: ref.Label, Kind: ref.Kind, Note: ref.Note, Relation: ref.Relation, Owner: ref.Owner, Since: ref.Since, Status: ref.Status, Title: ref.Title, ParentRaw: ref.Parent, Type: ref.Type, Color: ref.Color, Icon: ref.Icon}
+		add := domain.WorkItemRef{URL: ref.URL, Label: ref.Label, Kind: ref.Kind, Note: ref.Note, Relation: ref.Relation, Owner: ref.Owner, Since: ref.Since, Status: ref.Status, Title: ref.Title, ParentRaw: ref.Parent, Type: ref.Type, Color: ref.Color, Icon: ref.Icon, ClearFields: ref.ClearFields}
 		if ref.DependsOn != nil {
 			add.SetDependsOn, add.DependsOnRaw = true, *ref.DependsOn
 		}

@@ -950,3 +950,125 @@ func TestApplyRecordRefDependenciesStylesAndStepRefs(t *testing.T) {
 		t.Errorf("kenar tablosunda artık satır: %d", orphan)
 	}
 }
+
+// Adresle upsert: verilmeyen alan mevcut değeri korur (kind, label, note, owner, since, status, title, relation, parent, type, color, icon, bağımlılıklar); yalnız açık temizleme siler.
+func TestApplyRecordUpsertByURLKeepsEveryOmittedField(t *testing.T) {
+	s := agentStore(t)
+	ctx := context.Background()
+	const key = "HOT-40093"
+	url := "https://jira.example.com/browse/DEV-22072"
+	seed := []domain.WorkItemRef{
+		{URL: "https://jira.example.com/browse/HOT-1", Label: "HOT-1", Kind: "jira"},
+		{URL: "https://jira.example.com/browse/DEV-1", Label: "DEV-1", Kind: "jira"},
+		{URL: url, Label: "DEV-22072", Kind: "jira", Note: "SQL Request Adım 1", Relation: "blocked_by", Owner: "DevOps", Since: "2026-12-02", Status: "Open", Title: "Prod SQL", Type: "SQL", Color: "amber", Icon: "db", ParentRaw: "HOT-1", SetDependsOn: true, DependsOnRaw: []string{"DEV-1"}},
+	}
+	if _, _, err := s.ApplyWorkItemRecord(ctx, key, domain.WorkItemRecordPatch{AddRefs: seed}, domain.UpdateSourceAgent, "s1", workNow); err != nil {
+		t.Fatal(err)
+	}
+	find := func() domain.WorkItemRef {
+		refs, _ := s.WorkItemRefs(ctx, key)
+		for _, r := range refs {
+			if r.URL == url {
+				return r
+			}
+		}
+		t.Fatal("link yok")
+		return domain.WorkItemRef{}
+	}
+	before := find()
+	// Yalnız adres + tür + durum: başka hiçbir alan değişmez.
+	if _, _, err := s.ApplyWorkItemRecord(ctx, key, domain.WorkItemRecordPatch{AddRefs: []domain.WorkItemRef{{URL: url, Type: "SQL Request", Status: "Done"}}}, domain.UpdateSourceAgent, "s1", workNow); err != nil {
+		t.Fatal(err)
+	}
+	got := find()
+	want := before
+	want.Type, want.Status = "SQL Request", "Done"
+	if got.Kind != want.Kind || got.Label != want.Label || got.Note != want.Note || got.Relation != want.Relation || got.Owner != want.Owner || got.Since != want.Since || got.Title != want.Title ||
+		got.Type != want.Type || got.Status != want.Status || got.Color != want.Color || got.Icon != want.Icon || got.Parent != want.Parent || len(got.DependsOn) != 1 || got.DependsOn[0] != before.DependsOn[0] {
+		t.Fatalf("alanlar korunmadı:\nönce %+v\nsonra %+v", before, got)
+	}
+	// Açık kind değişir; verilmeyen kind kalır.
+	if _, _, err := s.ApplyWorkItemRecord(ctx, key, domain.WorkItemRecordPatch{AddRefs: []domain.WorkItemRef{{URL: url, Kind: "doc"}}}, domain.UpdateSourceAgent, "s1", workNow); err != nil {
+		t.Fatal(err)
+	}
+	if got = find(); got.Kind != "doc" || got.Label != "DEV-22072" || got.Note != "SQL Request Adım 1" {
+		t.Fatalf("açık kind: %+v", got)
+	}
+	// Açık temizleme: clear_fields seçili alanları boşaltır, diğerleri kalır; parent "none" ve boş depends_on önceki gibi çalışır.
+	if _, _, err := s.ApplyWorkItemRecord(ctx, key, domain.WorkItemRecordPatch{AddRefs: []domain.WorkItemRef{{URL: url, ClearFields: []string{"note", "owner", "status"}, ParentRaw: "none", SetDependsOn: true, DependsOnRaw: []string{}}}}, domain.UpdateSourceAgent, "s1", workNow); err != nil {
+		t.Fatal(err)
+	}
+	got = find()
+	if got.Note != "" || got.Owner != "" || got.Status != "" || got.Parent != "" || len(got.DependsOn) != 0 || got.Title != "Prod SQL" || got.Since != "2026-12-02" || got.Type != "SQL Request" || got.Label != "DEV-22072" {
+		t.Fatalf("temizleme: %+v", got)
+	}
+	// Temizlenemeyen alan adı ve aynı girdide hem değer hem temizleme reddedilir.
+	for name, add := range map[string]domain.WorkItemRef{
+		"label":   {URL: url, ClearFields: []string{"label"}},
+		"çakışma": {URL: url, Note: "yeni", ClearFields: []string{"note"}},
+	} {
+		if _, _, err := s.ApplyWorkItemRecord(ctx, key, domain.WorkItemRecordPatch{AddRefs: []domain.WorkItemRef{add}}, domain.UpdateSourceAgent, "s1", workNow); !errors.Is(err, domain.ErrWorkItemRef) {
+			t.Errorf("%s reddedilmeli: %v", name, err)
+		}
+	}
+}
+
+// depends_on, parent ve adım ref'i yazımdan sonraki duruma göre çözülür: aynı çağrıda eklenen linkin etiketi (büyük küçük harf önemsiz) ve adresindeki Jira anahtarı (kind ne olursa olsun) bulunur.
+func TestApplyRecordResolvesAgainstTheStateAfterTheBatch(t *testing.T) {
+	s := agentStore(t)
+	ctx := context.Background()
+	const key = "HOT-40093"
+	if _, _, err := s.ApplyWorkItemRecord(ctx, key, domain.WorkItemRecordPatch{
+		AddRefs: []domain.WorkItemRef{
+			// Etiketsiz ve türsüz: yalnız adres (eski hata: kind other + boş etiket anahtarı bulunmaz yapıyordu).
+			{URL: "https://jira.example.com/browse/DEV-22072", Type: "SQL Request"},
+			{Label: "Deployment", Kind: "external", Type: "Deployment", SetDependsOn: true, DependsOnRaw: []string{"DEV-22072"}},
+			{URL: "https://jira.example.com/browse/DEV-22078", Type: "SQL Request", SetDependsOn: true, DependsOnRaw: []string{"deployment"}},
+			{URL: "https://git.example.com/hotel/-/merge_requests/7", Label: "hotel !7", ParentRaw: "DEV-22072"},
+		},
+		SetSteps: true,
+		Steps:    []domain.WorkItemStepInput{{Title: "SQL Request 1", Ref: "DEV-22072"}, {Title: "Deployment", Ref: "DEPLOYMENT"}, {Title: "SQL Request 2", Ref: "https://jira.example.com/browse/DEV-22078"}},
+	}, domain.UpdateSourceAgent, "s1", workNow); err != nil {
+		t.Fatal(err)
+	}
+	refs, _ := s.WorkItemRefs(ctx, key)
+	id := map[string]string{}
+	for _, r := range refs {
+		switch {
+		case strings.HasSuffix(r.URL, "DEV-22072"):
+			id["1"] = r.RefID
+		case r.Label == "Deployment":
+			id["d"] = r.RefID
+		case strings.HasSuffix(r.URL, "DEV-22078"):
+			id["2"] = r.RefID
+		case r.Label == "hotel !7":
+			id["mr"] = r.RefID
+		}
+	}
+	for _, r := range refs {
+		switch r.RefID {
+		case id["d"]:
+			if len(r.DependsOn) != 1 || r.DependsOn[0] != id["1"] {
+				t.Errorf("Deployment anahtarla bağlanmadı: %+v", r)
+			}
+		case id["2"]:
+			if len(r.DependsOn) != 1 || r.DependsOn[0] != id["d"] {
+				t.Errorf("DEV-22078 etiketle bağlanmadı: %+v", r)
+			}
+		case id["mr"]:
+			if r.Parent != id["1"] {
+				t.Errorf("parent anahtarla çözülmedi: %+v", r)
+			}
+		}
+	}
+	steps, _ := s.WorkItemSteps(ctx, key)
+	if len(steps) != 3 || steps[0].Ref != id["1"] || steps[1].Ref != id["d"] || steps[2].Ref != id["2"] {
+		t.Fatalf("adım linkleri: %+v", steps)
+	}
+	// Çözüm sırası: etiket adresten önce gelir; belirsiz değer ref_id ister.
+	if _, _, err := s.ApplyWorkItemRecord(ctx, key, domain.WorkItemRecordPatch{AddRefs: []domain.WorkItemRef{
+		{URL: "https://jira.example.com/browse/DEV-22072", SetDependsOn: true, DependsOnRaw: []string{"HOT-999"}},
+	}}, domain.UpdateSourceAgent, "s1", workNow); !errors.Is(err, domain.ErrWorkItemRef) {
+		t.Fatalf("bilinmeyen anahtar reddedilmeli: %v", err)
+	}
+}

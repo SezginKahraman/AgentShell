@@ -369,7 +369,7 @@ function validateDemoRefStyle(type = '', color = '', icon = '') {
 function resolveDemoRef(raw: string, self: string, refs: WorkRef[], error: string): WorkRef {
   const value = raw.trim()
   const lower = value.toLowerCase()
-  const found = refs.find(ref => ref.ref_id !== self && (ref.ref_id === value || (ref.label ?? '').toLowerCase() === lower || ref.url.toLowerCase() === lower || (ref.title ?? '').toLowerCase() === lower || (ref.kind === 'jira' && `${ref.label} ${ref.url}`.includes(value))))
+  const found = refs.find(ref => ref.ref_id !== self && (ref.ref_id === value || (ref.label ?? '').toLowerCase() === lower || (/^[A-Z][A-Z0-9]+-\d+$/.test(value) && new RegExp(`/browse/${value}(?:[/?#]|$)`).test(ref.url)) || ref.url.toLowerCase() === lower || (ref.title ?? '').toLowerCase() === lower || (ref.kind === 'jira' && `${ref.label} ${ref.url}`.includes(value))))
   if (!found) throw new Error(`${error}: ${value} bu maddenin linkleri arasında yok`)
   return found
 }
@@ -437,11 +437,15 @@ function applyDemoPatchInner(state: DemoRecordState, patch: WorkItemPatch, title
     validateDemoRefStyle(add.type?.trim(), add.color?.trim().toLowerCase(), add.icon?.trim().toLowerCase())
     const refID = demoRefID(key, url || `label:${label.toLowerCase()}`)
     const existing = state.refs.find(ref => ref.ref_id === refID)
+    const clears = new Set(add.clear_fields ?? [])
+    for (const name of clears) if (!['note', 'owner', 'since', 'status', 'title', 'type', 'color', 'icon'].includes(name)) throw new Error(`clear_fields "${name}" geçersiz: note, owner, since, status, title, type, color, icon adlarından biri olmalı`)
     const fields = { label, kind: add.kind ?? 'other', note: add.note ?? '' }
     if (add.parent) parentRaws.set(refID, add.parent)
     if (add.depends_on !== undefined) dependencyRaws.set(refID, add.depends_on)
     if (existing) {
-      const next = { ...fields, relation: add.relation ?? existing.relation ?? 'related', owner: add.owner || existing.owner, since: add.since || existing.since, status: add.status || existing.status, title: add.title || existing.title, type: styled(add.type, existing.type), color: styled(add.color?.toLowerCase(), existing.color), icon: styled(add.icon?.toLowerCase(), existing.icon) }
+      // Verilmeyen alan mevcut değeri korur (sunucudaki kural); açıkça boşaltmak için clear_fields.
+      const kept = (name: string, value: string | undefined) => (clears.has(name) ? undefined : value)
+      const next = { label: label || existing.label, kind: add.kind ?? existing.kind, note: kept('note', add.note || existing.note), relation: add.relation ?? existing.relation ?? 'related', owner: kept('owner', add.owner || existing.owner), since: kept('since', add.since || existing.since), status: kept('status', add.status || existing.status), title: kept('title', add.title || existing.title), type: kept('type', styled(add.type, existing.type)), color: kept('color', styled(add.color?.toLowerCase(), existing.color)), icon: kept('icon', styled(add.icon?.toLowerCase(), existing.icon)) }
       if (JSON.stringify(Object.entries(next).map(([k, v]) => [k, v ?? ''])) !== JSON.stringify(Object.entries(next).map(([k]) => [k, (existing as unknown as Record<string, unknown>)[k] ?? '']))) { Object.assign(existing, next); refsChanged = true }
     } else {
       state.refs.push({ ref_id: refID, key, url, ...fields, relation: add.relation ?? 'related', ...(add.owner ? { owner: add.owner } : {}), ...(add.since ? { since: add.since } : {}), ...(add.status ? { status: add.status } : {}), ...(add.title ? { title: add.title } : {}), ...(styled(add.type, undefined) ? { type: styled(add.type, undefined) } : {}), ...(styled(add.color?.toLowerCase(), undefined) ? { color: styled(add.color?.toLowerCase(), undefined) } : {}), ...(styled(add.icon?.toLowerCase(), undefined) ? { icon: styled(add.icon?.toLowerCase(), undefined) } : {}), added_at: at })

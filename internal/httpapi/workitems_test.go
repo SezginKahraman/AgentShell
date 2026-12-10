@@ -1950,3 +1950,72 @@ func TestRefDependenciesStylesAndStepRefsOverHTTP(t *testing.T) {
 		}
 	}
 }
+
+// Adresle güncelleme (yalnız url + tür) kind, etiket ve notu korur; clear_fields açıkça temizler; depends_on aynı çağrıdaki linkin Jira anahtarıyla çözülür.
+func TestRefUpsertKeepsOmittedFieldsAndResolvesJiraKeysOverHTTP(t *testing.T) {
+	srv, m := testServer(t)
+	seedItem(t, m, domain.WorkItem{Key: "HOT-40093", Status: "In Development", Source: domain.WorkItemSourceManual})
+	url := "https://jira.example.com/browse/DEV-22072"
+	first := map[string]any{"add_refs": []map[string]any{{"url": url, "label": "DEV-22072", "kind": "jira", "note": "SQL Request Adım 1"}}}
+	if status := request(t, srv.Client(), "POST", srv.URL+"/api/work-items/HOT-40093/agent-update", first, nil); status != http.StatusOK {
+		t.Fatalf("ilk yazım: %d", status)
+	}
+	second := map[string]any{"add_refs": []map[string]any{
+		{"url": url, "type": "SQL Request", "status": "Done"},
+		{"label": "Deployment", "kind": "external", "depends_on": []string{"DEV-22072"}},
+	}}
+	if status := request(t, srv.Client(), "POST", srv.URL+"/api/work-items/HOT-40093/agent-update", second, nil); status != http.StatusOK {
+		t.Fatalf("upsert: %d", status)
+	}
+	type view struct {
+		Refs []struct {
+			RefID     string   `json:"ref_id"`
+			URL       string   `json:"url"`
+			Label     string   `json:"label"`
+			Kind      string   `json:"kind"`
+			Note      string   `json:"note"`
+			Type      string   `json:"type"`
+			Status    string   `json:"status"`
+			DependsOn []string `json:"depends_on"`
+		} `json:"refs"`
+	}
+	var detail view
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-items/HOT-40093", nil, &detail)
+	var head, deployment int = -1, -1
+	for i, r := range detail.Refs {
+		if r.URL == url {
+			head = i
+		}
+		if r.Label == "Deployment" {
+			deployment = i
+		}
+	}
+	if head < 0 || deployment < 0 {
+		t.Fatalf("linkler: %+v", detail.Refs)
+	}
+	if r := detail.Refs[head]; r.Kind != "jira" || r.Label != "DEV-22072" || r.Note != "SQL Request Adım 1" || r.Type != "SQL Request" || r.Status != "Done" {
+		t.Errorf("korunmadı: %+v", r)
+	}
+	if deps := detail.Refs[deployment].DependsOn; len(deps) != 1 || deps[0] != detail.Refs[head].RefID {
+		t.Errorf("Jira anahtarı çözülmedi: %+v", detail.Refs[deployment])
+	}
+	// clear_fields: not boşalır, etiket ve tür kalır; geçersiz ad 400.
+	clearNote := map[string]any{"add_refs": []map[string]any{{"url": url, "clear_fields": []string{"note"}}}}
+	if status := request(t, srv.Client(), "PUT", srv.URL+"/api/work-items/HOT-40093", clearNote, nil); status != http.StatusOK {
+		t.Fatalf("clear_fields: %d", status)
+	}
+	var cleared view // yeni değişken: boş alan yanıttan düştüğü için eski yapıya çözmek eski değeri bırakırdı
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-items/HOT-40093", nil, &cleared)
+	for _, r := range cleared.Refs {
+		if r.URL == url && (r.Note != "" || r.Label != "DEV-22072" || r.Type != "SQL Request") {
+			t.Errorf("temizleme: %+v", r)
+		}
+	}
+	var out struct {
+		Error string `json:"error"`
+	}
+	bad := map[string]any{"add_refs": []map[string]any{{"url": url, "clear_fields": []string{"label"}}}}
+	if status := request(t, srv.Client(), "PUT", srv.URL+"/api/work-items/HOT-40093", bad, &out); status != http.StatusBadRequest || !strings.Contains(out.Error, "note, owner") {
+		t.Errorf("geçersiz alan: %d %q", status, out.Error)
+	}
+}

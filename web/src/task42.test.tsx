@@ -255,4 +255,25 @@ describe('demo server', () => {
     const removed = await demo.updateWorkItem('HOT-38017', { remove_refs: [prep?.ref_id as string] })
     expect(removed.steps?.[0].ref).toBeUndefined()
   })
+
+  it('keeps omitted fields on an upsert by url, clears only on clear_fields and resolves a Jira key or a same-call label (server parity)', async () => {
+    const demo = api()
+    const url = 'https://jira.example.com/browse/DEV-22072'
+    await demo.updateWorkItem('HOT-38017', { add_refs: [{ url, label: 'DEV-22072', kind: 'jira', note: 'Adım 1', owner: 'DevOps' }] })
+    const upserted = await demo.updateWorkItem('HOT-38017', { add_refs: [
+      { url, type: 'SQL Request', status: 'Done' },
+      { url: '', label: 'Deployment', kind: 'external', depends_on: ['DEV-22072'] },
+      { url: 'https://jira.example.com/browse/DEV-22078', depends_on: ['deployment'] },
+    ] })
+    const head = upserted.refs.find(entry => entry.url === url)
+    expect(head).toMatchObject({ label: 'DEV-22072', kind: 'jira', note: 'Adım 1', owner: 'DevOps', type: 'SQL Request', status: 'Done' })
+    const deployment = upserted.refs.find(entry => entry.label === 'Deployment')
+    expect(deployment?.depends_on).toEqual([head?.ref_id])
+    expect(upserted.refs.find(entry => entry.url.endsWith('DEV-22078'))?.depends_on).toEqual([deployment?.ref_id])
+    const cleared = await demo.updateWorkItem('HOT-38017', { add_refs: [{ url, clear_fields: ['note', 'owner'] }] })
+    expect(cleared.refs.find(entry => entry.url === url)).toMatchObject({ label: 'DEV-22072', type: 'SQL Request' })
+    expect(cleared.refs.find(entry => entry.url === url)?.note).toBeFalsy()
+    expect(cleared.refs.find(entry => entry.url === url)?.owner).toBeUndefined()
+    await expect(demo.updateWorkItem('HOT-38017', { add_refs: [{ url, clear_fields: ['label'] }] })).rejects.toThrow(/clear_fields/)
+  })
 })

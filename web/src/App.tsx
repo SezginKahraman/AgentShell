@@ -1809,6 +1809,12 @@ export default function App() {
 		setGraphStackID('')
 		setWorkItemKey('')
 	}, [workspaceSlug])
+	// Sohbet sayfasının sol listesi: aynı sayfada başka konuşmaya geçer (geri düğmesinin döneceği yer ve madde korunur).
+	const switchChat = useCallback((id: string) => {
+		const target = buildPath(workspaceSlug, 'agents', id)
+		if (window.location.pathname !== target) window.history.pushState({ page: 'agents', workspaceSlug, agentID: id }, '', target)
+		setChatID(id)
+	}, [workspaceSlug])
 	const openStackGraph = useCallback((id: string) => {
 		const target = buildPath(workspaceSlug, 'stacks', undefined, id)
 		if (window.location.pathname !== target) window.history.pushState({ page: 'stacks', workspaceSlug, stackGraphID: id }, '', target)
@@ -2123,6 +2129,8 @@ export default function App() {
   useEffect(() => { void reloadAgents(); void reloadBoard() }, [workspaceID, reloadAgents, reloadBoard])
   const selectedAgent = agents.find(agent => agent.id === selectedAgentID)
   const chatAgent = chatID ? agents.find(agent => agent.id === chatID) : undefined
+  // Sohbet sayfası tam genişliktir: kabuk başlığı ve sayfa dolgusu yok, üç sütun görüntü alanını doldurur.
+  const chatFull = page === 'agents' && !!chatID && !!chatAgent
   const view = scopeSnapshot(data, workspaceID)
   const savePromotion = async (input: PromoteRunInput) => {
     if (!api || !promoteRun) return
@@ -2227,8 +2235,8 @@ export default function App() {
 
   return <div className={cn('app-shell group/shell min-h-screen', `runtime-${runtime?.status ?? 'loading'}`, sidebarOpen ? 'sidebar-pinned' : 'sidebar-collapsed')} data-testid="app-shell">
     <Sidebar agentCount={activeAgentCount(agents)} workCount={board?.waiting_count ?? 0} page={page} setPage={setPage} open={sidebar} close={() => setSidebar(false)} runtime={runtime} mode={api?.mode ?? 'live'} pinned={sidebarOpen} onTogglePin={toggleSidebarPin} data={data} workspaceID={workspaceID} onWorkspace={id => setWorkspace(id)} onNewWorkspace={() => setWorkspaceCreateOpen(true)} onManageWorkspaces={() => setWorkspaceManageOpen(true)} />
-    <main className="main ml-0 min-h-screen min-[881px]:group-[.sidebar-pinned]/shell:ml-60 min-[881px]:group-[.sidebar-collapsed]/shell:ml-16">
-      <PageHeader
+    <main className={cn('main ml-0 min-h-screen min-[881px]:group-[.sidebar-pinned]/shell:ml-60 min-[881px]:group-[.sidebar-collapsed]/shell:ml-16', chatFull && 'flex h-screen flex-col')}>
+      {!chatFull && <PageHeader
         title={titles[page][0]}
         subtitle={titles[page][1]}
         leading={<IconButton className="!hidden !size-11 max-[880px]:!inline-flex" label="Open navigation" onClick={() => setSidebar(true)}><Menu /></IconButton>}
@@ -2240,13 +2248,13 @@ export default function App() {
           <IconButton className="!size-11" testId="theme-toggle" label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`} pressed={theme === 'dark'} onClick={() => setTheme(current => current === 'light' ? 'dark' : 'light')}>{theme === 'light' ? <Sun /> : <Moon />}</IconButton>
           <IconButton className="!size-11 max-[620px]:!hidden" label="Open settings" onClick={() => setPage('settings')}><Settings /></IconButton>
         </div>}
-      />
+      />}
       <DiskBanner disk={runtime?.disk} />
       {data.commands.some(command => command.driver === 'docker') && <DockerBanner status={dockerStatus} />}
       {runtime?.status === 'stopping' && <div className="mx-6 mb-4 flex items-center gap-2.5 rounded-md border border-amber-border bg-amber-soft px-3 py-[9px] text-[11px] text-amber-text max-[620px]:mx-3.5 max-[620px]:mb-3 [&_svg]:size-[15px] [&_svg]:animate-spin" role="status"><RefreshCw /><span><strong>AgentShell is stopping.</strong> New starts are disabled while managed processes shut down.</span></div>}
       {fallback && <div className="mx-6 mb-4 flex items-center gap-2.5 rounded-md border border-blue-border bg-blue-soft px-3 py-[9px] text-[11px] text-blue-text max-[620px]:mx-3.5 max-[620px]:mb-3 [&_svg]:size-[15px]" role="status"><Sparkles /><span><strong>Demo data</strong> — no live Runtime data is shown ({fallback}). Actions stay inside the isolated browser demo adapter.</span></div>}
       {error && <div className="mx-6 mb-4 flex items-center justify-between gap-2.5 rounded-md border border-red-border bg-red-soft px-3 py-[9px] text-[11px] text-red-text max-[620px]:mx-3.5 max-[620px]:mb-3" role="alert"><span>{error}</span><button className="border-0 bg-transparent text-inherit underline" onClick={reload}>Try again</button></div>}
-      <div className="@container px-6 pb-8 max-[620px]:px-3.5 max-[620px]:pb-5">
+      <div className={cn('@container', chatFull ? 'flex min-h-0 flex-1 flex-col' : 'px-6 pb-8 max-[620px]:px-3.5 max-[620px]:pb-5')} data-testid={chatFull ? 'chat-shell' : undefined}>
 		{!loaded && !error ? <PageLoading /> : <>
 		{page === 'dashboard' && <Dashboard data={view} select={select} runAction={runAction} runAgain={runAgain} busy={busy} navigate={setPage} promote={setPromoteRun} accepting={accepting} commandAction={commandAction} recreateCommand={recreateCommand} stackAction={stackAction} openCommand={command => openCommand(command.id)} openStack={stack => setSelectedStackID(stack.id)} workspaceName={workspace?.name} />}
         {page === 'work-items' && api && (workItemKey
@@ -2254,7 +2262,7 @@ export default function App() {
           : <WorkBoardPage board={board} sprint={workSprint} onSprint={setWorkSprint} onOpen={openWorkItem} onMapStatus={openStatusMap} onReadJira={readJira} onLink={agent => setLinkTarget({ agent, canRemove: false })} onCreate={() => setCreateWorkOpen(true)} onNewChat={() => setNewChat({ from: 'work-items' })} onOpenChat={agent => openChat(agent.id, 'work-items')} />)}
         {page === 'agents' && (chatID
           ? chatAgent
-            ? <ChatPage api={api!} agent={chatAgent} backLabel={chatFrom === 'work-items' ? (chatReturnItem || 'Work items') : 'Agents'} onBack={() => chatFrom === 'work-items' && chatReturnItem ? openWorkItem(chatReturnItem) : setPage(chatFrom)} onOpenItem={chatAgent.work_item ? () => openWorkItem(chatAgent.work_item as string) : undefined} onDetails={() => setSelectedAgentID(chatAgent.id)} />
+            ? <ChatPage api={api!} agent={chatAgent} agents={agents} onSwitch={switchChat} onNewChat={() => setNewChat({ from: 'agents' })} itemStatus={chatAgent.work_item ? (board?.groups.flatMap(group => group.items).find(item => item.key === chatAgent.work_item)?.status || undefined) : undefined} leading={<IconButton className="!hidden !size-9 max-[880px]:!inline-flex" label="Open navigation" onClick={() => setSidebar(true)}><Menu /></IconButton>} backLabel={chatFrom === 'work-items' ? (chatReturnItem || 'Work items') : 'Agents'} onBack={() => chatFrom === 'work-items' && chatReturnItem ? openWorkItem(chatReturnItem) : setPage(chatFrom)} onOpenItem={chatAgent.work_item ? () => openWorkItem(chatAgent.work_item as string) : undefined} onDetails={() => setSelectedAgentID(chatAgent.id)} />
             : <section className="rounded-[7px] border border-line bg-glass p-6 text-center text-[12px] text-muted shadow-card" data-testid="chat-missing">{agentsLoaded ? 'Sohbet bulunamadı ya da takipte değil.' : 'Yükleniyor…'}<div className="mt-3"><button type="button" className={button} onClick={() => setPage('agents')}>Agents</button></div></section>
           : <AgentsPage agents={agents} onOpen={agent => openChat(agent.id)} onNewChat={() => setNewChat({ from: 'agents' })} />)}
         {page === 'runs' && <Panel title={`${filter(view.runs).filter(r => running(r.status)).length} active runs`}><div>{filter(view.runs).filter(r => running(r.status)).map(r => <RunCard key={r.id} run={r} select={tab => select(r, tab)} act={a => runAction(r, a)} busy={busy === r.id} accepting={accepting} />)}</div></Panel>}

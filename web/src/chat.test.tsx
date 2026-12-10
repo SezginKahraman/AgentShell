@@ -112,6 +112,10 @@ describe('ChatPage', () => {
     expect(await screen.findByTestId('chat-user')).toHaveTextContent('Bunu kalın yap')
     expect(within(screen.getByTestId('chat-user')).getByText('kalın').tagName).toBe('STRONG')
     expect(screen.getByTestId('chat-assistant')).toHaveTextContent('Yaptım: kod')
+    // Araçlar kapalı özet satırında toplanır; açınca araç satırı görünür.
+    expect(screen.getByTestId('chat-tools-toggle')).toHaveTextContent('1 araç kullandı · Bash')
+    expect(screen.queryByTestId('chat-tool-toolu_1')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('chat-tools-toggle'))
     const tool = screen.getByTestId('chat-tool-toolu_1')
     expect(tool.tagName).toBe('DETAILS')
     expect(tool).not.toHaveAttribute('open')

@@ -116,3 +116,79 @@ test('a deep link to a chat that is not tracked shows a not-found notice', async
   await page.goto('/agents/does-not-exist')
   await expect(page.getByTestId('chat-missing')).toBeVisible()
 })
+
+test('the wide chat page: switch conversations from the rail, collapse the tool run, toggle the Oturum panel and unlock the composer', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  await nav(page).getByRole('button', { name: 'Agents', exact: true }).click()
+  await page.locator('[data-testid^="agent-row-3f9c21ab"]').click()
+  await expect(page).toHaveURL(/\/agents\/3f9c21ab/)
+  // Tam genişlik: kabuk başlığı yok, üç sütun görünür.
+  await expect(page.getByTestId('chat-rail')).toBeVisible()
+  await expect(page.getByTestId('chat-panel')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Agents', level: 1 })).toHaveCount(0)
+  const rail = (await page.getByTestId('chat-rail').boundingBox())!
+  expect(Math.round(rail.width)).toBe(280)
+  await expect(page.getByTestId('rail-agent-3f9c21ab-5d7e-4c1a-9b0e-0a1b2c3d4e5f')).toHaveAttribute('aria-current', 'true')
+  // Araç çağrıları kapalı özette; açılınca liste.
+  const toggle = page.getByTestId('chat-tools-toggle').first()
+  if (await toggle.count()) {
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await toggle.click()
+    await expect(page.getByTestId('chat-tools-list').first()).toBeVisible()
+  }
+  // Sol listeden başka konuşmaya geç: sayfa yenilenmez, adres ve başlık değişir, liste aynı kalır.
+  await page.evaluate(() => { (window as unknown as { __marker: string }).__marker = 'same-page' })
+  await page.getByTestId('rail-agent-b71e04d2-8a31-4f6b-a2c4-1d2e3f405162').click()
+  await expect(page).toHaveURL(/\/agents\/b71e04d2/)
+  await expect(page.getByTestId('chat-page')).toHaveAttribute('data-session', OTS)
+  expect(await page.evaluate(() => (window as unknown as { __marker: string }).__marker)).toBe('same-page')
+  await expect(page.getByTestId('rail-agent-b71e04d2-8a31-4f6b-a2c4-1d2e3f405162')).toHaveAttribute('aria-current', 'true')
+  // Alt+Aşağı bir sonraki konuşmaya geçer.
+  const before = page.url()
+  await page.keyboard.press('Alt+ArrowDown')
+  await expect.poll(() => page.url()).not.toBe(before)
+  // Arama süzer; Ctrl+K odaklar.
+  await page.keyboard.press('Control+k')
+  await expect(page.getByTestId('rail-search')).toBeFocused()
+  const rows = page.locator('[data-testid^="rail-agent-"]')
+  const total = await rows.count()
+  await page.getByTestId('rail-search').fill('yatak')
+  await expect.poll(() => rows.count()).toBeLessThan(total)
+  await expect(page.getByTestId('rail-list')).toContainText('yatak')
+  await page.getByTestId('rail-search').fill('zzzz')
+  await expect(page.getByTestId('rail-empty')).toBeVisible()
+  await page.getByTestId('rail-search').fill('')
+  // Sağ panel: Ayrıntılar kapatır ve açar.
+  await page.getByTestId('chat-details').click()
+  await expect(page.getByTestId('chat-panel')).toHaveCount(0)
+  await page.getByTestId('chat-details').click()
+  await expect(page.getByTestId('chat-panel')).toBeVisible()
+  // Geri dön: ilk konuşma, başka yerde açık: yazma alanı kilitli, "Yine de buradan yaz" açar.
+  await page.getByTestId('rail-agent-3f9c21ab-5d7e-4c1a-9b0e-0a1b2c3d4e5f').click()
+  await expect(page.getByTestId('chat-elsewhere')).toContainText("Bu sohbet VS Code'da açık görünüyor")
+  await expect(page.getByTestId('chat-input')).toBeDisabled()
+  await expect(page.getByTestId('chat-input')).toHaveAttribute('placeholder', 'Başka yerde açık olduğu için kapalı')
+  await page.getByTestId('chat-write-anyway').click()
+  await expect(page.getByTestId('chat-input')).toBeEnabled()
+  // Daralt: simge şeridi ve tarayıcı geri.
+  await page.getByTestId('rail-toggle').click()
+  await expect(page.getByTestId('chat-rail')).toHaveAttribute('data-collapsed', 'true')
+  // Tarayıcı geri, Alt+Aşağı ile geçilen konuşmaya döner (geçişler geçmişe yazılır).
+  await page.goBack()
+  await expect(page).toHaveURL(/\/agents\/5713d0cc/)
+  await expect(page.getByTestId('chat-page')).toHaveAttribute('data-session', /^5713d0cc/)
+})
+
+test('below 1200px the Oturum panel is an overlay opened by Ayrıntılar', async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 800 })
+  await page.goto(`/agents/${OTS}`)
+  await expect(page.getByTestId('chat-page')).toBeVisible()
+  await expect(page.getByTestId('chat-panel')).toHaveCount(0)
+  await page.getByTestId('chat-details').click()
+  await expect(page.getByTestId('chat-panel')).toBeVisible()
+  await page.getByTestId('chat-panel-scrim').click({ position: { x: 20, y: 200 } })
+  await expect(page.getByTestId('chat-panel')).toHaveCount(0)
+  await page.setViewportSize({ width: 800, height: 800 })
+  await expect(page.getByTestId('chat-rail')).toHaveAttribute('data-collapsed', 'true')
+})

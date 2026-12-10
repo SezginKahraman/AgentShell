@@ -105,7 +105,7 @@ test('the Agents drawer offers "Maddeye bağla" and can remove the link again', 
   const nav = page.getByRole('navigation', { name: 'Main navigation' })
   await nav.getByRole('button', { name: 'Agents', exact: true }).click()
   await page.locator('[data-testid^="agent-row-b71e04d2"]').click()
-  await page.getByTestId('chat-details').click()
+  await page.getByTestId('chat-open-drawer').click()
   await page.getByTestId('agent-link-work-item').click()
   const dialog = page.getByTestId('link-dialog')
   await expect(dialog.getByTestId('link-remove')).toBeVisible()

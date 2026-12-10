@@ -239,11 +239,16 @@ func (s *Store) ApplyWorkItemRecord(ctx context.Context, key string, patch domai
 			if !explicitRelation {
 				merged.Relation = existing.Relation
 			}
+			// Verilmeyen alan mevcut değeri korur (adresle güncellemede yalnız söylenen değişir); bir alanı boşaltmanın yolu ClearFields'tır.
 			keep := func(incoming, current string) string {
 				if incoming == "" {
 					return current
 				}
 				return incoming
+			}
+			merged.Label, merged.Note = keep(norm.Label, existing.Label), keep(norm.Note, existing.Note)
+			if strings.TrimSpace(add.Kind) == "" {
+				merged.Kind = existing.Kind
 			}
 			merged.Owner, merged.Since = keep(norm.Owner, existing.Owner), keep(norm.Since, existing.Since)
 			merged.Status, merged.Title = keep(norm.Status, existing.Status), keep(norm.Title, existing.Title)
@@ -258,6 +263,26 @@ func (s *Store) ApplyWorkItemRecord(ctx context.Context, key string, patch domai
 				return incoming
 			}
 			merged.Type, merged.Color, merged.Icon = style(norm.Type, existing.Type), style(norm.Color, existing.Color), style(norm.Icon, existing.Icon)
+			for _, field := range add.ClearFields {
+				switch field {
+				case "note":
+					merged.Note = ""
+				case "owner":
+					merged.Owner = ""
+				case "since":
+					merged.Since = ""
+				case "status":
+					merged.Status = ""
+				case "title":
+					merged.Title = ""
+				case "type":
+					merged.Type = ""
+				case "color":
+					merged.Color = ""
+				case "icon":
+					merged.Icon = ""
+				}
+			}
 			merged.AddedAt, merged.SessionID, merged.Parent, merged.DependsOn = existing.AddedAt, existing.SessionID, existing.Parent, existing.DependsOn
 			if existing.Type == merged.Type && existing.Color == merged.Color && existing.Icon == merged.Icon && existing.Label == merged.Label && existing.Kind == merged.Kind && existing.Note == merged.Note && existing.Relation == merged.Relation &&
 				existing.Owner == merged.Owner && existing.Since == merged.Since && existing.Status == merged.Status && existing.Title == merged.Title {

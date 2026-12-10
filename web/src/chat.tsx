@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, Bot, Check, ChevronRight, Copy, Folder, GitBranch, MessageSquarePlus, Monitor, Send, ShieldQuestion, Square, X } from 'lucide-react'
-import { agentColor, agentTitle, baseName, clientLabel, folderOf, latestRepo, StatePill, stateText } from './agents'
+import type { ReactNode } from 'react'
+import { Check, ChevronLeft, ChevronRight, Copy, MessageSquarePlus, Monitor, Send, ShieldQuestion, Square, X } from 'lucide-react'
+import { agentTitle, clientLabel, stateText } from './agents'
 import type { AgentShellApi } from './api/client'
+import { SessionPanel } from './chatPanel'
+import { AgentRail, PANEL_KEY, RAIL_KEY, railBadge, readFlag, useMediaQuery, writeFlag } from './chatRail'
 import { Markdown } from './markdown'
 import { ModalClose } from './modalClose'
 import type { AgentSession, ChatApproval, ChatDecision, ChatEvent, ChatFolders, ChatMessage, ChatState, ChatToolCall, ChatToolResult } from './types'
@@ -129,46 +132,100 @@ export function buildRows(history: ChatMessage[], live: LiveModel): ChatRow[] {
   return rows
 }
 
+// ---- Araç özeti ----
+
+const APP_NAMES: Record<string, string> = { agentshell: 'AgentShell', jira: 'Jira', playwright: 'Playwright', jenkins: 'Jenkins', graylog: 'Graylog', sonarqube: 'SonarQube', notediscovery: 'NoteDiscovery', paperclip: 'Paperclip' }
+const APP_NOISE = new Set(['weg', 'plugin', 'claude', 'ai'])
+
+// toolApp aracın hangi uygulamaya ait olduğunu söyler: yerleşik araçlar adıyla (Bash, Edit), MCP araçları sunucu adıyla (mcp__weg-jira__x -> Jira).
+export function toolApp(name: string): string {
+  const mcp = /^mcp__(.+?)__/.exec(name)
+  if (!mcp) return name
+  const words = mcp[1].split(/[-_]/).filter(Boolean).filter((word, index, all) => word.toLowerCase() !== all[index - 1]?.toLowerCase()).filter(word => !APP_NOISE.has(word.toLowerCase()))
+  const joined = words.join(' ')
+  return APP_NAMES[joined.toLowerCase()] ?? (joined.charAt(0).toUpperCase() + joined.slice(1) || name)
+}
+
+// toolWhat satırdaki kısa kod metnidir: MCP araçlarında işlev adı ve özet, diğerlerinde girdi özeti.
+export function toolWhat(tool: ChatToolCall): string {
+  const fn = /^mcp__.+?__(.+)$/.exec(tool.name)?.[1]
+  return [fn, tool.input_summary].filter(Boolean).join(' ')
+}
+
+export interface ToolEntry { tool: ChatToolCall; result?: ChatToolResult }
+export type DisplayRow = ChatRow | { key: string; type: 'tools'; tools: ToolEntry[] }
+
+// groupTools ardışık araç satırlarını tek özet satırında toplar ("4 araç kullandı · Bash, Jira"); anahtar grubun ilk aracından gelir, grup büyürken açık/kapalı durumu korunur.
+export function groupTools(rows: ChatRow[]): DisplayRow[] {
+  const out: DisplayRow[] = []
+  for (const row of rows) {
+    if (row.type !== 'tool') { out.push(row); continue }
+    const last = out[out.length - 1]
+    const entry = { tool: row.tool, result: row.result }
+    if (last?.type === 'tools') last.tools.push(entry)
+    else out.push({ key: `tools-${row.key}`, type: 'tools', tools: [entry] })
+  }
+  return out
+}
+
+export const toolSummaryText = (tools: ToolEntry[]) => {
+  const apps = [...new Set(tools.map(entry => toolApp(entry.tool.name)))]
+  return `${tools.length} araç kullandı · ${apps.slice(0, 4).join(', ')}${apps.length > 4 ? ` +${apps.length - 4}` : ''}`
+}
+
 // ---- Parçalar ----
 
 const clock = (iso: string) => new Date(iso).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })
 
 const toText = (value: unknown) => typeof value === 'string' ? value : JSON.stringify(value, null, 2)
 
-function ToolRow({ tool, result }: { tool: ChatToolCall; result?: ChatToolResult }) {
-  return <details className={cn('group overflow-hidden rounded-[10px] border bg-raised text-[13px]', rowDivider)} data-testid={`chat-tool-${tool.id}`}>
-    <summary className="flex cursor-pointer list-none items-center gap-2.5 px-3.5 py-2 [&::-webkit-details-marker]:hidden">
-      <ChevronRight className="size-3.5 shrink-0 text-muted transition-transform group-open:rotate-90" aria-hidden="true" />
-      <strong className="shrink-0 rounded bg-chip px-1.5 text-[11px] leading-5 font-bold text-secondary">{tool.name}</strong>
-      <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-secondary">{tool.input_summary}</span>
+// ToolDetail tek aracın satırıdır: uygulama, kısa kod, durum; açılınca girdi ve sonuç.
+function ToolDetail({ tool, result }: ToolEntry) {
+  return <details className="group text-[13px] leading-5 text-secondary" data-testid={`chat-tool-${tool.id}`}>
+    <summary className="flex cursor-pointer list-none items-center gap-2 py-0.5 [&::-webkit-details-marker]:hidden">
+      <strong className="shrink-0 font-bold text-strong">{toolApp(tool.name)}</strong>
+      <code className="min-w-0 flex-1 truncate font-mono text-[12px]">{toolWhat(tool)}</code>
       {result
-        ? <span className={cn('inline-flex shrink-0 items-center gap-1 text-[12px] font-semibold [&_svg]:size-3', result.is_error ? 'text-red-text' : 'text-green-strong')}>{result.is_error ? <X aria-hidden="true" /> : <Check aria-hidden="true" />}{result.is_error ? 'hata' : 'tamam'}</span>
-        : <span className="shrink-0 text-[12px] text-muted">çalışıyor</span>}
+        ? <span className={cn('shrink-0 font-bold', result.is_error ? 'text-red-text' : 'text-green-strong')} aria-label={result.is_error ? 'hata' : 'tamam'} data-testid="chat-tool-mark">{result.is_error ? '✗' : '✓'}</span>
+        : <span className="shrink-0 text-[12px] text-muted" data-testid="chat-tool-mark">çalışıyor</span>}
     </summary>
-    <div className={cn('border-t px-3.5 py-2.5', rowDivider)}>
+    <div className="mt-1 mb-1.5">
       {tool.input !== undefined && <pre className="m-0 max-h-48 overflow-auto rounded-lg bg-inset p-2.5 font-mono text-[12px] whitespace-pre-wrap [overflow-wrap:anywhere]">{toText(tool.input)}</pre>}
       {result && <pre className={cn('m-0 mt-2 max-h-48 overflow-auto rounded-lg bg-inset p-2.5 font-mono text-[12px] whitespace-pre-wrap [overflow-wrap:anywhere]', result.is_error && 'text-red-text')} data-testid="chat-tool-result">{result.preview}{result.truncated ? '\n…' : ''}</pre>}
     </div>
   </details>
 }
 
-// AgentAvatar asistan mesajlarının solundaki konuşma rengiyle boyanmış simge kutusudur.
-function AgentAvatar({ color }: { color: string }) {
-  return <span className="flex size-8 shrink-0 items-center justify-center rounded-[10px] [&_svg]:size-[17px]" style={{ backgroundColor: `color-mix(in srgb, ${color} 16%, transparent)`, color }} aria-hidden="true"><Bot /></span>
+// ToolSummary ardışık araç çağrılarının kapalı özetidir; açılınca her aracın satırı ✓/✗ ile listelenir.
+function ToolSummary({ tools }: { tools: ToolEntry[] }) {
+  const [open, setOpen] = useState(false)
+  return <div className="flex flex-col gap-2" data-testid="chat-tools">
+    <button type="button" aria-expanded={open} className="flex cursor-pointer items-center gap-2 self-start rounded-lg border-0 bg-transparent py-1.5 pr-2.5 pl-1.5 text-[13px] text-muted hover:bg-hover" data-testid="chat-tools-toggle" onClick={() => setOpen(value => !value)}>
+      <ChevronRight className={cn('size-3.5 transition-transform', open && 'rotate-90')} aria-hidden="true" />{toolSummaryText(tools)}
+    </button>
+    {open && <ol className="m-0 -mt-1 ml-3 flex list-none flex-col gap-1 border-l-2 border-line-soft py-0 pl-7" data-testid="chat-tools-list">
+      {tools.map(entry => <li key={entry.tool.id}><ToolDetail {...entry} /></li>)}
+    </ol>}
+  </div>
 }
 
-function RowView({ row, color }: { row: ChatRow; color: string }) {
+// Asistan metni makale tipografisidir (16/28): başlıklar, listeler ve kod aynı ölçekte.
+const ARTICLE = 'text-[16px] leading-7 text-strong [&_[role=heading]]:mt-2 [&_[role=heading]]:mb-0 [&_[role=heading]]:text-[16px] [&_[role=heading]]:leading-[26px] [&_[role=heading]]:font-bold [&_p]:my-0 [&_table]:text-[14px] [&_pre]:text-[13px] [&_pre]:leading-6 [&>*+*]:mt-3.5 [&_ul]:flex [&_ul]:flex-col [&_ul]:gap-1.5 [&_ol]:flex [&_ol]:flex-col [&_ol]:gap-2 [&_ul]:pl-[22px] [&_ol]:pl-[22px]'
+
+function RowView({ row }: { row: DisplayRow }) {
   switch (row.type) {
     case 'user':
-      return <div className="flex justify-end" data-testid="chat-user"><div className="max-w-[78%] rounded-xl border border-blue-border bg-blue-soft px-3.5 py-2.5"><Markdown text={row.text} className="text-strong" /><span className="mt-1 block text-right text-[11px] text-muted">{clock(row.at)}</span></div></div>
+      return <div className="flex" data-testid="chat-user"><div className="max-w-[86%] rounded-r-xl border-l-[3px] border-blue bg-blue-soft px-4 py-2.5"><Markdown text={row.text} className="text-[15px] leading-6 text-strong" /><span className="mt-1 block text-[11px] text-muted">{clock(row.at)}</span></div></div>
     case 'assistant':
-      return <div className="flex gap-3.5" data-testid="chat-assistant"><AgentAvatar color={color} /><div className="min-w-0 max-w-[88%] flex-1"><Markdown text={row.text} className="text-strong" /></div></div>
+      return <article data-testid="chat-assistant"><Markdown text={row.text} className={ARTICLE} /></article>
     case 'tool':
-      return <ToolRow tool={row.tool} result={row.result} />
+      return <ToolSummary tools={[{ tool: row.tool, result: row.result }]} />
+    case 'tools':
+      return <ToolSummary tools={row.tools} />
     case 'divider':
       return <div className="flex items-center gap-3 py-1 text-[12px] text-muted" data-testid="chat-divider"><span className={cn('h-px flex-1 bg-line-soft')} />{row.text}<span className="h-px flex-1 bg-line-soft" /></div>
     case 'subagent':
-      return <details className="rounded-[10px] border border-dashed border-line px-3.5 py-2 text-[13px] text-muted" data-testid="chat-subagent"><summary className="cursor-pointer">alt ajan çalışması · {row.steps.length} adım</summary><div className="mt-2 grid gap-2">{row.steps.map(step => <RowView key={step.key} row={step} color={color} />)}</div></details>
+      return <details className="rounded-[10px] border border-dashed border-line px-3.5 py-2 text-[13px] text-muted" data-testid="chat-subagent"><summary className="cursor-pointer">alt ajan çalışması · {row.steps.length} adım</summary><div className="mt-2 grid gap-2">{groupTools(row.steps).map(step => <RowView key={step.key} row={step} />)}</div></details>
     case 'result':
       return <div className={cn('flex items-center gap-2 text-[12px]', row.isError ? 'text-red-text' : 'text-muted')} data-testid="chat-result"><span className="h-px flex-1 bg-line-soft" /><span>{row.isError ? `Tur hatayla bitti${row.reason ? ` (${row.reason})` : ''}` : 'Tur bitti'}</span><span className="h-px flex-1 bg-line-soft" /></div>
     default:
@@ -225,7 +282,26 @@ const HISTORY_PAGE = 40
 
 // ChatPage bir konuşmanın sayfasıdır: geçmiş konuşma dosyasından (yukarı kaydırınca eski sayfalar), canlı olaylar akıştan gelir.
 // Onaylar satır içi çözülür, Durdur turu keser; konuşma başka yerde açık görünüyorsa yazma alanı kapalıdır (tek yazıcı kuralı).
-export function ChatPage({ api, agent, backLabel = 'Agents', onBack, onDetails, onOpenItem, now = new Date() }: { api: ChatApi; agent: AgentSession; backLabel?: string; onBack: () => void; onDetails?: () => void; onOpenItem?: () => void; now?: Date }) {
+export interface ChatPageProps {
+  api: ChatApi
+  agent: AgentSession
+  backLabel?: string
+  onBack: () => void
+  onDetails?: () => void
+  onOpenItem?: () => void
+  // Sol sütun: takipteki konuşmalar (yoksa yalnız bu konuşma), yerinde geçiş ve "Yeni sohbet".
+  agents?: AgentSession[]
+  onSwitch?: (id: string) => void
+  onNewChat?: () => void
+  // itemStatus bağlı maddenin Jira durumudur; leading dar ekranda gezinme düğmesini taşır.
+  itemStatus?: string
+  leading?: ReactNode
+  now?: Date
+}
+
+// ChatPage bir konuşmanın sayfasıdır: üç sütun (sol konuşma listesi, orta sohbet, sağ "Oturum" paneli). Geçmiş konuşma dosyasından (yukarı kaydırınca eski sayfalar),
+// canlı olaylar akıştan gelir. Onaylar satır içi çözülür, Durdur turu keser; konuşma başka yerde açık görünüyorsa yazma alanı kapalıdır (tek yazıcı kuralı).
+export function ChatPage({ api, agent, backLabel = 'Agents', onBack, onDetails, onOpenItem, agents, onSwitch, onNewChat, itemStatus, leading, now = new Date() }: ChatPageProps) {
   const [history, setHistory] = useState<ChatMessage[]>([])
   const [next, setNext] = useState('')
   const [historyError, setHistoryError] = useState('')
@@ -261,7 +337,7 @@ export function ChatPage({ api, agent, backLabel = 'Agents', onBack, onDetails, 
     }
   }, [api, id])
 
-  useEffect(() => { known.current = new Set(); setHistory([]); setNext(''); setLive(emptyLive()); setStateKnown(false); setForced(false); void loadNewest() }, [id, loadNewest])
+  useEffect(() => { known.current = new Set(); stick.current = true; setHistory([]); setNext(''); setLive(emptyLive()); setStateKnown(false); setForced(false); setText(''); setSendError(''); setCopied(false); void loadNewest() }, [id, loadNewest])
 
   // Tur bitince konuşma dosyasından yeniden okunur; yeni mesajlar geldiyse canlı satırlar çıkarılır (dosya geç yazılırsa bir kez daha denenir).
   const reconcile = useCallback((attempt = 0) => {
@@ -328,78 +404,78 @@ export function ChatPage({ api, agent, backLabel = 'Agents', onBack, onDetails, 
     try { await navigator.clipboard.writeText(resumeCommand(agent)) } catch { /* pano kullanılamıyorsa komut yine de gösterilir */ }
     setCopied(true)
   }
-  const repo = latestRepo(agent)
-  const cwd = agent.cwd || repo?.repo_root || ''
+  const cwd = agent.cwd || agent.repo_root || agent.repos?.[0]?.repo_root || ''
 
-  const color = agentColor(agent)
+  // Sütunlar: sol liste daraltılabilir (tercih saklanır; 900 px altında hep simge şeridi), sağ panel "Ayrıntılar" ile açılıp kapanır (tercih saklanır;
+  // 1200 px altında satır içi değil, üstte açılan bir katmandır ve her açılışta kapalı başlar).
+  const [railCollapsed, setRailCollapsedState] = useState(() => !readFlag(RAIL_KEY, true))
+  const setRailCollapsed = useCallback((collapsed: boolean) => { setRailCollapsedState(collapsed); writeFlag(RAIL_KEY, !collapsed) }, [])
+  const overlay = useMediaQuery('(max-width: 1199px)')
+  const [panelWide, setPanelWide] = useState(() => readFlag(PANEL_KEY, true))
+  const [panelOverlay, setPanelOverlay] = useState(false)
+  const panelOpen = overlay ? panelOverlay : panelWide
+  const togglePanel = () => { if (overlay) setPanelOverlay(open => !open); else { setPanelWide(open => !open); writeFlag(PANEL_KEY, !panelWide) } }
+
+  const displayRows = useMemo(() => groupTools(rows), [rows])
   const pillState = state.pending_approvals.length ? 'needs_approval' : state.turn ? 'working' : agent.effective_state
-  const sessionRows: [string, string][] = [['Session', agent.id], ['Klasör', cwd || '-'], ['Repo', repo ? `${baseName(repo.repo_root)}${repo.branch ? ` · ${repo.branch}` : ''}` : '-'], ['Model', agent.model || '-']]
-  if (agent.work_item) sessionRows.push(['Madde', agent.work_item])
+  const stateLabel = state.pending_approvals.length ? 'onay bekliyor' : state.turn ? 'çalışıyor' : stateText(agent, now)
+  const badge = railBadge(pillState)
+  const toneText = badge.pill.split(' ').filter(token => token.startsWith('text-')).join(' ')
+  const headerButton = 'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border-0 bg-transparent px-2.5 text-[13px] font-semibold text-secondary hover:bg-hover hover:text-strong [&_svg]:size-4'
 
-  return <section className="flex flex-col gap-4" data-testid="chat-page" data-session={id}>
-    <button type="button" className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 self-start border-0 bg-transparent p-0 text-[14px] font-semibold text-secondary hover:text-strong [&_svg]:size-4" data-testid="chat-back" onClick={onBack}><ArrowLeft /> {backLabel}</button>
-    <header className="flex flex-wrap items-start justify-between gap-4">
-      <div className="flex min-w-0 flex-[1_1_480px] flex-col gap-2">
-        <h2 className="m-0 text-[22px] leading-7 font-bold tracking-[-0.01em] [overflow-wrap:anywhere]" data-testid="chat-title">{agentTitle(agent)}</h2>
-        <div className="flex flex-wrap items-center gap-2 text-[12px] leading-[18px] text-secondary">
-          <StatePill state={pillState}><span data-testid="chat-state">{state.pending_approvals.length ? 'onay bekliyor' : state.turn ? 'çalışıyor' : stateText(agent, now)}</span></StatePill>
-          <span className="rounded bg-chip px-1.5 py-px font-bold">{clientLabel(agent.client)}</span>
-          {agent.model && <span className="rounded bg-chip px-1.5 py-px font-mono">{agent.model}</span>}
-          {cwd && <span className="inline-flex items-center gap-1 font-mono [&_svg]:size-[13px]" data-testid="chat-cwd" title={cwd}><Folder aria-hidden="true" />{folderOf(agent) || baseName(cwd)}</span>}
-          {repo?.branch && <span className="inline-flex items-center gap-1 font-mono [&_svg]:size-[13px]"><GitBranch aria-hidden="true" />{repo.branch}</span>}
-          {agent.work_item && onOpenItem && <button type="button" className="inline-flex cursor-pointer items-center gap-1 rounded border-0 bg-blue-soft px-1.5 py-px font-mono font-bold text-blue-text hover:underline" data-testid="chat-item-link" onClick={onOpenItem} title="Madde sayfasını aç">{agent.work_item}</button>}
+  return <section className="relative flex h-full min-h-0 w-full flex-1 bg-surface" data-testid="chat-page" data-session={id}>
+    <AgentRail agents={agents ?? [agent]} currentID={id} collapsed={railCollapsed} onCollapsed={setRailCollapsed} onSwitch={next => { if (next !== id) onSwitch?.(next) }} onNewChat={onNewChat} now={now} />
+    <div className="flex min-w-0 flex-1 flex-col">
+      <header className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-1 border-b border-line-soft px-5 py-2 max-[620px]:px-3">
+        {leading}
+        <button type="button" className={cn(headerButton, '-ml-2 shrink-0')} data-testid="chat-back" title={`${backLabel}'e dön`} onClick={onBack}><ChevronLeft />{backLabel}</button>
+        <h2 className="m-0 min-w-0 flex-[0_1_auto] truncate text-[18px] leading-7 font-bold" data-testid="chat-title" title={agentTitle(agent)}>{agentTitle(agent)}</h2>
+        <span className={cn('inline-flex shrink-0 items-center gap-1.5 text-[13px] leading-5 font-semibold', toneText)}><span className={cn('size-[7px] rounded-full', badge.dot, badge.pulse && 'animate-pulse')} aria-hidden="true" /><span data-testid="chat-state">{stateLabel}</span></span>
+        <span className="shrink-0 text-[13px] leading-5 text-muted" data-testid="chat-client">{clientLabel(agent.client)}{agent.model ? ` · ${agent.model}` : ''}</span>
+        <div className="ml-auto flex items-center gap-1">
+          {state.turn && <button type="button" className={cn(headerButton, 'text-red-text hover:bg-red-soft hover:text-red-text')} data-testid="chat-stop" onClick={() => void api.interruptChat(id).catch(() => undefined)}><Square /> Durdur</button>}
+          <button type="button" className={headerButton} data-testid="chat-open-vscode" onClick={() => void copyResume()} title="Komutu panoya kopyalar"><Copy /> VS Code'da aç</button>
+          <button type="button" className={cn(headerButton, panelOpen && 'bg-hover text-strong')} aria-pressed={panelOpen} data-testid="chat-details" onClick={togglePanel}>Ayrıntılar</button>
         </div>
-      </div>
-      <div className="flex flex-wrap gap-2">
-        <button type="button" className={button} data-testid="chat-open-vscode" onClick={() => void copyResume()} title="Komutu panoya kopyalar"><Copy /> VS Code'da aç</button>
-        {onDetails && <button type="button" className={button} data-testid="chat-details" onClick={onDetails}>Ayrıntılar</button>}
-        {state.turn && <button type="button" className={cn(button, buttonDanger)} data-testid="chat-stop" onClick={() => void api.interruptChat(id).catch(() => undefined)}><Square /> Durdur</button>}
-      </div>
-    </header>
-    {copied && <div className="rounded-lg border border-green-border bg-green-soft px-3 py-2 text-[13px] text-green-strong" role="status" data-testid="chat-resume-note">Panoya kopyalandı: <code className="font-mono">{resumeCommand(agent)}</code>{cwd && <> · klasör <code className="font-mono">{cwd}</code></>}</div>}
-    <div className="flex flex-wrap items-start gap-5">
-      <div className={cn(card, 'flex h-[calc(100vh-380px)] min-h-[460px] min-w-0 flex-[999_1_640px] flex-col overflow-hidden')}>
-        <div ref={scroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto px-7 py-6 max-[620px]:px-3.5 max-[620px]:py-4" data-testid="chat-messages">
-          <div className="mx-auto grid max-w-[820px] gap-4">
-            {next && <button type="button" className={cn(button, buttonSmall, 'justify-self-center')} data-testid="chat-older" disabled={loadingOlder} onClick={() => void loadOlder()}>{loadingOlder ? 'Yükleniyor…' : 'Daha eski mesajlar'}</button>}
-            {historyError && <div className="rounded-lg border border-amber-border bg-amber-soft p-2.5 text-[13px] text-amber-text" role="status" data-testid="chat-history-error">{historyError}</div>}
-            {!rows.length && !historyError && <div className="py-10 text-center text-[13px] text-faint" data-testid="chat-empty">Henüz mesaj yok.</div>}
-            {rows.map(row => <RowView key={row.key} row={row} color={color} />)}
-            {state.pending_approvals.map(approval => <ApprovalCard key={approval.request_id} approval={approval} onDecide={decide(approval)} />)}
-            {state.last_error && !state.running && <div className="text-center text-[12px] text-red-text" data-testid="chat-last-error">{state.last_error}</div>}
-          </div>
-        </div>
-        <footer className={cn('border-t bg-raised px-7 py-4 max-[620px]:px-3.5', rowDivider)}>
-          <div className="mx-auto flex max-w-[820px] flex-col gap-2.5">
-            {elsewhere && <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-[13px] leading-[19px] text-secondary" role="status" data-testid="chat-elsewhere">
-              <Monitor className="size-4 shrink-0 text-amber-text" aria-hidden="true" />
-              <span className="min-w-60 flex-1">Bu sohbet VS Code'da açık görünüyor. İki yerden yazmak çakışma yaratabilir.</span>
-              <button type="button" className={cn(button, buttonSmall)} data-testid="chat-write-anyway" onClick={() => setForced(true)}>Yine de buradan yaz</button>
-            </div>}
-            <div className={cn('flex flex-col gap-2 rounded-xl py-2.5 pr-2.5 pl-3.5', elsewhere ? 'border border-line-soft bg-inset' : 'border-[1.5px] border-accent bg-surface shadow-[0_0_0_3px_var(--green-soft)]')}>
-              <textarea className="resize-none border-0 bg-transparent text-[14px] leading-5 text-strong outline-none placeholder:text-faint disabled:cursor-not-allowed" rows={2} placeholder={elsewhere ? 'Başka yerde açık olduğu için kapalı' : 'Mesaj yaz (Enter gönderir, Shift+Enter satır ekler)'} aria-label="Mesaj" data-testid="chat-input" value={text} disabled={elsewhere} onChange={event => setText(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send() } }} />
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] leading-4 text-faint">Enter gönderir · Shift+Enter yeni satır</span>
-                <button type="button" aria-label="Gönder" className={cn('flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-[10px] border-0 bg-accent text-on-primary hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-line-strong disabled:opacity-60 [&_svg]:size-4')} data-testid="chat-send" disabled={elsewhere || sending || !text.trim()} onClick={() => void send()}><Send /></button>
-              </div>
+      </header>
+      {copied && <div className="mx-5 mt-3 rounded-lg border border-green-border bg-green-soft px-3 py-2 text-[13px] text-green-strong" role="status" data-testid="chat-resume-note">Panoya kopyalandı: <code className="font-mono">{resumeCommand(agent)}</code>{cwd && <> · klasör <code className="font-mono">{cwd}</code></>}</div>}
+      <div className="flex min-h-0 flex-1">
+        <main className="flex min-w-0 flex-1 flex-col">
+          <div ref={scroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto px-8 pt-8 pb-6 max-[620px]:px-3.5 max-[620px]:pt-5" data-testid="chat-messages">
+            <div className="mx-auto flex w-full max-w-[760px] flex-col gap-5">
+              {next && <button type="button" className={cn(button, buttonSmall, 'self-center')} data-testid="chat-older" disabled={loadingOlder} onClick={() => void loadOlder()}>{loadingOlder ? 'Yükleniyor…' : 'Daha eski mesajlar'}</button>}
+              {historyError && <div className="rounded-lg border border-amber-border bg-amber-soft p-2.5 text-[13px] text-amber-text" role="status" data-testid="chat-history-error">{historyError}</div>}
+              {!rows.length && !historyError && <div className="py-10 text-center text-[13px] text-faint" data-testid="chat-empty">Henüz mesaj yok.</div>}
+              {displayRows.map(row => <RowView key={row.key} row={row} />)}
+              {state.pending_approvals.map(approval => <ApprovalCard key={approval.request_id} approval={approval} onDecide={decide(approval)} />)}
+              {state.last_error && !state.running && <div className="text-center text-[12px] text-red-text" data-testid="chat-last-error">{state.last_error}</div>}
             </div>
-            {sendError && <div className="text-[13px] text-red-text" role="alert" data-testid="chat-send-error">{sendError}</div>}
           </div>
-        </footer>
+          <footer className="px-8 pb-6 max-[620px]:px-3.5 max-[620px]:pb-4">
+            <div className="mx-auto flex w-full max-w-[760px] flex-col gap-2">
+              {elsewhere && <div className="flex items-center gap-2 text-[12px] leading-[18px] text-muted" role="status" data-testid="chat-elsewhere">
+                <Monitor className="size-4 shrink-0 text-amber-text" aria-hidden="true" />
+                <span className="flex-1">Bu sohbet VS Code'da açık görünüyor. İki yerden yazmak çakışma yaratabilir.</span>
+                <button type="button" className="h-7 shrink-0 cursor-pointer rounded-md border-0 bg-transparent px-2.5 text-[12px] font-bold text-blue-text hover:bg-hover" data-testid="chat-write-anyway" onClick={() => setForced(true)}>Yine de buradan yaz</button>
+              </div>}
+              <div className={cn('flex flex-col gap-2 rounded-2xl px-4 py-3', elsewhere ? 'border border-line-soft bg-inset' : 'border border-line bg-surface shadow-[0_1px_2px_rgba(0,0,0,.04)] focus-within:border-blue focus-within:shadow-[0_0_0_3px_var(--blue-soft)]')}>
+                <textarea className="resize-none border-0 bg-transparent text-[15px] leading-[22px] text-strong outline-none placeholder:text-faint disabled:cursor-not-allowed" rows={2} placeholder={elsewhere ? 'Başka yerde açık olduğu için kapalı' : 'Mesaj yaz (Enter gönderir, Shift+Enter satır ekler)'} aria-label="Mesaj" data-testid="chat-input" value={text} disabled={elsewhere} onChange={event => setText(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send() } }} />
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] leading-4 text-faint">Enter gönderir · Shift+Enter yeni satır</span>
+                  <button type="button" aria-label="Gönder" className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-[10px] border-0 bg-blue text-white hover:brightness-110 disabled:cursor-not-allowed disabled:bg-line-strong disabled:opacity-60 [&_svg]:size-4" data-testid="chat-send" disabled={elsewhere || sending || !text.trim()} onClick={() => void send()}><Send /></button>
+                </div>
+              </div>
+              {sendError && <div className="text-[13px] text-red-text" role="alert" data-testid="chat-send-error">{sendError}</div>}
+            </div>
+          </footer>
+        </main>
+        {panelOpen && !overlay && <SessionPanel agent={agent} stateLabel={stateLabel} itemStatus={itemStatus} onOpenItem={onOpenItem} resume={resumeCommand(agent)} resumeCopied={copied} onCopyResume={() => void copyResume()} onDetails={onDetails} />}
       </div>
-      <aside className="flex min-w-0 flex-[1_1_300px] flex-col gap-4" aria-label="Oturum">
-        <section className={cn(card, 'flex flex-col gap-2.5 px-[18px] py-4')}>
-          <h3 className="m-0 text-[11px] font-extrabold tracking-[.06em] text-muted uppercase">Oturum</h3>
-          <dl className="m-0 grid grid-cols-[72px_1fr] gap-x-2.5 gap-y-2 text-[13px] leading-[19px]">
-            {sessionRows.map(([key, value]) => <div key={key} className="contents"><dt className="text-muted">{key}</dt><dd className="m-0 font-mono text-[12px] [overflow-wrap:anywhere]">{value}</dd></div>)}
-          </dl>
-          <div className="flex items-center gap-2 rounded-lg bg-terminal px-2.5 py-2">
-            <code className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-terminal-text before:mr-1.5 before:text-terminal-green before:content-['$']">{resumeCommand(agent)}</code>
-            <button type="button" aria-label="Resume komutunu kopyala" className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md border border-terminal-line bg-transparent text-terminal-text hover:bg-terminal-surface [&_svg]:size-[13px]" onClick={() => void copyResume()}>{copied ? <Check /> : <Copy />}</button>
-          </div>
-        </section>
-      </aside>
     </div>
+    {panelOpen && overlay && <>
+      <button type="button" className="absolute inset-0 z-10 cursor-default border-0 bg-overlay-strong/40" aria-label="Paneli kapat" data-testid="chat-panel-scrim" onClick={() => setPanelOverlay(false)} />
+      <SessionPanel agent={agent} stateLabel={stateLabel} itemStatus={itemStatus} onOpenItem={onOpenItem} resume={resumeCommand(agent)} resumeCopied={copied} onCopyResume={() => void copyResume()} onDetails={onDetails} onClose={() => setPanelOverlay(false)} overlay />
+    </>}
   </section>
 }
 

@@ -87,6 +87,15 @@ var ErrWorkItemRefParent = errors.New("geçersiz üst link")
 const RefTreeDepthMax = 3
 
 var jiraKeyInText = regexp.MustCompile(`\b[A-Z][A-Z0-9]+-\d+\b`)
+var jiraBrowseKeyPattern = regexp.MustCompile(`/browse/([A-Z][A-Z0-9]+-\d+)(?:[/?#]|$)`)
+
+// jiraBrowseKey bir Jira adresinden (…/browse/DEV-1) anahtarı çıkarır; Jira adresi değilse boş döner.
+func jiraBrowseKey(url string) string {
+	if m := jiraBrowseKeyPattern.FindStringSubmatch(url); m != nil {
+		return m[1]
+	}
+	return ""
+}
 
 // ResolveRefParent bir isteğin ham "parent" değerini linkler arasındaki bir ref_id'ye çözer: önce ref_id, sonra etiket, adres ve başlık (büyük küçük harf önemsiz),
 // sonra jira türündeki bir linkin etiketinde ya da adresinde geçen Jira anahtarı. Aynı değer birden çok linke uyarsa belirsizdir (hata). self kendi ref_id'sidir.
@@ -129,6 +138,8 @@ func resolveRefTarget(raw, self string, refs []WorkItemRef, sentinel error, what
 	}
 	for _, match := range []func(WorkItemRef) bool{
 		func(r WorkItemRef) bool { return strings.ToLower(r.Label) == lower },
+		// Adresteki Jira anahtarı (/browse/DEV-1): link türü ne olursa olsun (türsüz yazılmış linkte de) bulunur.
+		func(r WorkItemRef) bool { return jiraBrowseKey(r.URL) == value },
 		func(r WorkItemRef) bool { return r.URL != "" && strings.ToLower(r.URL) == lower },
 		func(r WorkItemRef) bool { return strings.ToLower(r.Title) == lower },
 		func(r WorkItemRef) bool {

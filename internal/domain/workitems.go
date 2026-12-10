@@ -174,6 +174,25 @@ type WorkItemRef struct {
 	Type  string `json:"type,omitempty"`
 	Color string `json:"color,omitempty"`
 	Icon  string `json:"icon,omitempty"`
+	// ClearFields yazım isteğinde açıkça boşaltılacak alanlardır (RefClearable): verilmeyen alan mevcut değeri korur, bir alanı silmenin tek yolu budur. Saklanmaz.
+	ClearFields []string `json:"-"`
+}
+
+// RefClearable adresle güncellemede ClearFields ile boşaltılabilen alanlardır (etiket ve tür kimliğin parçası olduğundan boşaltılamaz; renk ve simge ayrıca "none" ile de silinir).
+var RefClearable = []string{"note", "owner", "since", "status", "title", "type", "color", "icon"}
+
+// ValidateRefClear ClearFields adlarını ve "hem değer hem temizleme" çakışmasını doğrular.
+func ValidateRefClear(ref WorkItemRef) error {
+	values := map[string]string{"note": ref.Note, "owner": ref.Owner, "since": ref.Since, "status": ref.Status, "title": ref.Title, "type": ref.Type, "color": ref.Color, "icon": ref.Icon}
+	for _, field := range ref.ClearFields {
+		if !slices.Contains(RefClearable, field) {
+			return fmt.Errorf("clear_fields %q geçersiz: %s adlarından biri olmalı", field, strings.Join(RefClearable, ", "))
+		}
+		if strings.TrimSpace(values[field]) != "" {
+			return fmt.Errorf("%s hem verilmiş hem clear_fields içinde: ya değer ver ya temizle", field)
+		}
+	}
+	return nil
 }
 
 // RefID anahtar ve kimlikten (adres, adressizde küçük harfli etiket) kararlı bir kısa kimlik üretir.
@@ -219,6 +238,9 @@ func NormalizeRef(ref WorkItemRef) (WorkItemRef, error) {
 	}
 	ref.Type, ref.Color, ref.Icon = strings.TrimSpace(ref.Type), strings.ToLower(strings.TrimSpace(ref.Color)), strings.ToLower(strings.TrimSpace(ref.Icon))
 	if err := ValidateRefStyle(ref.Type, ref.Color, ref.Icon); err != nil {
+		return ref, err
+	}
+	if err := ValidateRefClear(ref); err != nil {
 		return ref, err
 	}
 	ref.RefID = RefID(ref.Key, RefIdentity(ref.URL, ref.Label))

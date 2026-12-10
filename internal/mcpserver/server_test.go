@@ -971,3 +971,72 @@ func TestMCPRefDependenciesStylesAndStepRefs(t *testing.T) {
 		t.Errorf("get_work_item açıklaması: %q", get)
 	}
 }
+
+// clear_fields daemon'a gider, geçersiz ad ve "hem değer hem temizleme" daemon'a gitmeden reddedilir; açıklama "verilmeyen alan korunur" kuralını ve çözüm kurallarını söyler.
+func TestMCPRefClearFieldsAndUpsertGuidance(t *testing.T) {
+	var bodies []map[string]any
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		var body map[string]any
+		_ = json.Unmarshal(raw, &body)
+		bodies = append(bodies, body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"key":"HOT-6","update_id":0,"summary":""}`)
+	}))
+	t.Cleanup(daemon.Close)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	server, err := NewServer(Config{BaseURL: daemon.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	go func() { _ = server.Run(ctx, serverTransport) }()
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "test"}, nil).Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+	ok := callTool(t, session, "update_work_item", map[string]any{"key": "HOT-6", "add_refs": []any{map[string]any{"url": "https://jira/DEV-1", "type": "SQL Request", "clear_fields": []any{"note", "owner"}}}})
+	if ok.IsError {
+		t.Fatalf("geçerli: %#v", ok.Content)
+	}
+	ref := bodies[0]["add_refs"].([]any)[0].(map[string]any)
+	if fields, _ := ref["clear_fields"].([]any); len(fields) != 2 || fields[0] != "note" {
+		t.Errorf("clear_fields gitmedi: %v", ref)
+	}
+	if _, has := ref["kind"]; has {
+		t.Errorf("verilmeyen kind gitmemeli: %v", ref)
+	}
+	calls := len(bodies)
+	for name, fields := range map[string][]any{"label": {"label"}, "kind": {"kind"}} {
+		res := callTool(t, session, "update_work_item", map[string]any{"key": "HOT-6", "add_refs": []any{map[string]any{"url": "https://jira/DEV-1", "clear_fields": fields}}})
+		text := ""
+		for _, c := range res.Content {
+			if tc, ok := c.(*mcp.TextContent); ok {
+				text += tc.Text
+			}
+		}
+		if !res.IsError || !strings.Contains(text, "note, owner, since, status, title, type, color, icon") {
+			t.Errorf("%s: %v %q", name, res.IsError, text)
+		}
+	}
+	conflict := callTool(t, session, "update_work_item", map[string]any{"key": "HOT-6", "add_refs": []any{map[string]any{"url": "https://jira/DEV-1", "note": "yeni", "clear_fields": []any{"note"}}}})
+	if !conflict.IsError {
+		t.Errorf("çakışma reddedilmeli")
+	}
+	if len(bodies) != calls {
+		t.Errorf("geçersiz çağrılar daemon'a gitmemeli: %d", len(bodies)-calls)
+	}
+	list, _ := session.ListTools(ctx, nil)
+	for _, tool := range list.Tools {
+		if tool.Name != "update_work_item" {
+			continue
+		}
+		for _, want := range []string{"verilmeyen alan mevcut değeri korur", "clear_fields", "Jira anahtarı (DEV-22072)", "aynı çağrıdaki yeni linkleri"} {
+			if !strings.Contains(tool.Description, want) {
+				t.Errorf("açıklamada %q yok", want)
+			}
+		}
+	}
+}

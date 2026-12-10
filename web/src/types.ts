@@ -541,7 +541,7 @@ export type TimelineEntry =
   | { type: 'update'; id: string; at: string; session: TimelineSession | null; source: WorkUpdateSource; summary: string; changes: WorkFieldChange[] }
 export interface TimelinePage { entries: TimelineEntry[]; next_cursor: string }
 // WorkRefInput.parent: başka bir linkin ref_id'si, etiketi, adresi ya da Jira anahtarı; "none" bağı kaldırır.
-export interface WorkRefInput { url: string; label?: string; kind?: WorkRefKind; note?: string; relation?: WorkRefRelation; owner?: string; since?: string; status?: string; title?: string; parent?: string; depends_on?: string[]; type?: string; color?: string; icon?: string }
+export interface WorkRefInput { url: string; label?: string; kind?: WorkRefKind; note?: string; relation?: WorkRefRelation; owner?: string; since?: string; status?: string; title?: string; parent?: string; depends_on?: string[]; type?: string; color?: string; icon?: string; clear_fields?: string[] }
 export type WorkStepStatus = 'todo' | 'current' | 'done' | 'skipped' | 'blocked'
 // WorkStep maddenin kendi sıralı planındaki bir adımdır (Jira fazından bağımsız).
 export interface WorkStep { id: string; position: number; title: string; status: WorkStepStatus; url?: string; note?: string; done_at?: string; ref?: string }
