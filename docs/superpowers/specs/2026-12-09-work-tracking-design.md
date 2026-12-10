@@ -213,7 +213,7 @@ A conversation with no key is listed under "Maddesiz chat'ler" on the board.
 
 **Phase 2c: Conversations on the web.** One chat page: read a tracked conversation's messages, start a new conversation from the board or an item ("Yeni sohbet"), continue it, approve its tool calls and stop it. AgentShell runs Claude Code itself (Remote Control is disabled by company policy). See "Conversations on the web". (The former 2c and 2d were merged on 2026-12-09: reading and sending share one page.)
 
-**Phase 3: Connectors.** Read-only Jira and GitLab connectors in Settings (base URL, token as a secret, never shown again). For every item on the board they fetch status, assignee, due, epic and the changelog every 5 minutes, and MR state and pipelines for MRs seen in events. Transitions by people and automation appear on the timeline.
+**Phase 3: Connectors (dropped for Jira, 2026-12-10: conversations keep Jira state fresh; GitLab undecided).** Read-only Jira and GitLab connectors in Settings (base URL, token as a secret, never shown again). For every item on the board they fetch status, assignee, due, epic and the changelog every 5 minutes, and MR state and pipelines for MRs seen in events. Transitions by people and automation appear on the timeline.
 
 Each phase ships on its own and is useful alone.
 
@@ -324,6 +324,16 @@ The user wants to manage conversations from AgentShell like from Claude Code: op
 - "Yeni sohbet" dialog: folder (recent repos of tracked conversations, `~/projects` subfolders, free path), model, permission mode, first message; from an item page the key is prefilled into the message and linked.
 
 **Errors.** CLI missing or not executable: the dialog says so and links Settings. The process exits with an error: the chat shows the last stderr lines and "Tekrar dene" (resume). `result.is_error`: shown as a red row with `terminal_reason`.
+
+## Item phase decided with the user (2026-12-10)
+
+Jira often lags the work (an item is coded while Jira still says Backlog). The user decided: AgentShell does not move items by itself, and there is no built-in Jira connector; conversations keep Jira state fresh and ask the user.
+
+- `work_items.phase` (optional): `todo`, `development`, `review`, `testing`, `uat`, `live` or empty. When set, the board uses it; otherwise the phase comes from the Jira status. The card and the item page show both when they differ ("AgentShell: Geliştirme · Jira: Backlog").
+- `update_work_item` takes `phase`; the item page has a phase selector for the user.
+- Conversations read the issue with `jira_get_issue` when they start work on an item and before they write its record, so the observed status stays fresh.
+- When a conversation's own work suggests a new phase (code started, MR opened, stage or prod deploy), it asks the user whether to move the Jira status and which AgentShell phase to set, and changes nothing without a yes. Epics never go to Done (CLAUDE.md).
+- Layout: under Bağlantılar, Yolculuk on the left and Aktivite on the right.
 
 ## Tracking a conversation
 
