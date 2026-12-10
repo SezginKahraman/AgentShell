@@ -343,6 +343,12 @@ Jira often lags the work (an item is coded while Jira still says Backlog). The u
 - **Unknown status:** `update_work_item` on an item whose Jira status is empty answers with a warning "Jira durumu bilinmiyor, jira_get_issue(<KEY>) çağır". The board's "Durum bilinmiyor" card says "Bu madde için Jira hiç okunmadı" and offers "Jira'yı oku": for a web-run, idle conversation it sends that request; otherwise it copies the request text for the user to paste.
 - **Journey from links:** when no MR or deploy event was seen, Yolculuk uses the item's links (`mr`, `build`, `env` kinds) instead of saying "görülmedi".
 
+## Item steps and the full network (2026-12-10)
+
+- **Steps:** an item can carry its own ordered plan, separate from the Jira phase bar (user request: "SQL Request 1, then the deployment, then SQL Request 2; we are at the deployment"). `work_item_steps`: `key`, `id`, `position`, `title`, `status` (`todo`, `current`, `done`, `skipped`, `blocked`), optional `url`, `note`, `done_at`. `update_work_item` takes `steps` (the whole ordered list, replacing it) and `step` (`{id or title, status}` to move one step); every change is an update row ("Adımlar"). The item page shows the steps as a stepper under the phase bar with the current one highlighted; the board card shows "Adım 2/3 · Deployment"; Yolculuk shows the current step. Agents write steps when the user describes the plan and move them as the work goes, asking before marking a step done that they did not do themselves.
+- **Full network:** the Bağlantılar graph shows every node (no "+N ilişkili" collapse) and supports zoom (buttons, Ctrl or Cmd + wheel, pinch), pan (drag, scroll) and "Sığdır" (fit). Large graphs start fitted.
+- **Activity height:** Aktivite always has the same height as Yolculuk when they sit side by side, even with few rows.
+
 ## Tracking a conversation
 
 - `/agentshell:track` in a conversation tracks it from that moment; `/agentshell:untrack` stops. Earlier history of the conversation is not backfilled. Untracking keeps the recorded history; tracking again resumes on the same row.
