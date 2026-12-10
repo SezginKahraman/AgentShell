@@ -1,5 +1,11 @@
 import { expect, test } from '@playwright/test'
 
+// Varsayılan Kart; bu dosyadaki testlerin çoğu liste satırlarını sınar, görünümü Liste'ye alır (kart varsayılanı ve kalıcılık ayrı testte).
+test.beforeEach(async ({ page }, info) => {
+  if (info.title.includes('Kart view')) return
+  await page.addInitScript(() => window.localStorage.setItem('agentshell.work.view', 'list'))
+})
+
 test('the nav lists Work items right before Agents with the waiting count', async ({ page }) => {
   await page.goto('/')
   const nav = page.getByRole('navigation', { name: 'Main navigation' })
@@ -123,8 +129,13 @@ test('the item page shows the record, and editing Durum adds an update row to th
   await expect(record.getByTestId('record-status').getByRole('link', { name: 'WSU-1127' })).toHaveAttribute('rel', 'noopener noreferrer')
   await expect(record.getByTestId('record-next')).toContainText('PM onayı')
   await expect(record.getByTestId('record-open')).toContainText('Wegsuite ödeme sayfası proxy 502')
-  await expect(record.getByTestId('record-ref-row')).toHaveCount(4)
+  // Linkler ilk beşle sınırlıdır; "Tümünü göster" kalanı açar.
+  await expect(record.getByTestId('record-ref-row')).toHaveCount(5)
+  await record.getByTestId('record-refs-toggle').click()
+  await expect(record.getByTestId('record-ref-row')).toHaveCount(8)
   await expect(record.getByTestId('ref-path')).toContainText('search-indexes-how-it-works.md')
+  await record.getByTestId('record-refs-toggle').click()
+  await expect(record.getByTestId('record-ref-row')).toHaveCount(5)
   // Ayrıntılar kapalı gelir.
   await expect(record.getByTestId('record-details')).not.toContainText('Stage çıkışı')
   await record.getByTestId('record-details-toggle').click()
@@ -190,4 +201,21 @@ test('the board has no notes import', async ({ page }) => {
   await expect(page.getByTestId('work-create-open')).toBeVisible()
   await expect(page.getByTestId('work-import-open')).toHaveCount(0)
   await expect(page.getByText('Notlardan içe al')).toHaveCount(0)
+})
+
+test('Work items opens in the Kart view with five columns and no horizontal overflow at 1440 px, and remembers Liste', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await page.goto('/')
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Work items', exact: true }).click()
+  const kanban = page.getByTestId('work-kanban')
+  await expect(kanban).toBeVisible()
+  await expect(kanban.locator('> section')).toHaveCount(5)
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+  expect(overflow).toBeLessThanOrEqual(0)
+  await expect(page.getByTestId('work-group-done').getByRole('heading')).toHaveText('Canlıda')
+  await page.getByTestId('work-view-list').click()
+  await page.reload()
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Work items', exact: true }).click()
+  await expect(page.getByTestId('work-view-list')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByTestId('work-kanban')).toHaveCount(0)
 })

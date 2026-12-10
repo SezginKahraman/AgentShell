@@ -216,6 +216,10 @@ export function demoRecords(now: Date): Map<string, DemoRecordState> {
       refSeed('HOT-38017', 'https://git.example.com/EnuygunCom/hotel/-/merge_requests/7840', 'hotel !7840', 'mr', 'Kod: master\'a merge edildi', at(1800), CHAT1),
       refSeed('HOT-38017', 'https://jenkins.example.com/job/stage-deployer/1288/', 'stage-deployer #1288', 'build', 'Stage deploy', at(60), CHAT1),
       refSeed('HOT-38017', '~/projects/.claude/lessons/search-indexes-how-it-works.md', 'search-indexes-how-it-works.md', 'doc', 'indeks nasıl çalışır', at(2000)),
+      refSeed('HOT-38017', 'https://jira.example.com/browse/WSU-1127', 'Jira WSU-1127', 'jira', 'Wegsuite yatak adedi', at(1700)),
+      refSeed('HOT-38017', 'https://git.example.com/EnuygunCom/hotel-next-js/-/merge_requests/2211', 'hotel-next-js !2211', 'mr', 'Detay sayfası yatak seçimi', at(1500), CHAT1),
+      refSeed('HOT-38017', 'https://jenkins.example.com/job/stage-deployer/1301/', 'stage-deployer #1301', 'build', 'Next stage deploy', at(55), CHAT1),
+      refSeed('HOT-38017', 'https://git.example.com/snippets/9511', 'snippet 9511', 'snippet', 'SQL Request: yatak kolonları', at(900)),
     ],
     updates: [
       { id: 3, key: 'HOT-38017', at: at(40), session_id: CHAT1, source: 'agent', summary: 'Durum, Sıradaki güncellendi', changes: [

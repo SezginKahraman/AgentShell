@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { Info } from 'lucide-react'
 import { card, cn } from './ui'
 
 // Kabuk başlığındaki sağ eylem alanının kimliği: sayfalar PageActions ile buraya basar.
@@ -53,4 +54,36 @@ export function StatCard({ icon, value, label, tone = 'neutral', trailing, onCli
 // Başlıklı kart bölümü. Başlık 15/22 700; çocuklar kartın kenarına kadar uzanır (tablo, liste).
 export function Panel({ title, action, children, className = '' }: { title: string; action?: ReactNode; children: ReactNode; className?: string }) {
   return <section className={cn(card, 'panel mb-4 overflow-hidden', className)}><header className="flex min-h-12 items-center justify-between gap-3 px-4"><h2 className="m-0 text-[15px] leading-[22px] font-bold">{title}</h2>{action}</header>{children}</section>
+}
+
+// shortLine uzun bir açıklamanın kartta gösterilen tek satırlık özetidir: ilk satır ve ilk cümle, en çok max karakter. Tam metin InfoTip'te kalır.
+export function shortLine(text: string | undefined, max = 90): { line: string; truncated: boolean } {
+  const clean = (text ?? '').replace(/\s+/g, ' ').trim()
+  if (!clean) return { line: '', truncated: false }
+  const sentence = clean.match(/^.*?[.!?](?=\s|$)/)?.[0] ?? clean
+  const line = sentence.length > max ? `${sentence.slice(0, max - 1).trimEnd()}…` : sentence
+  return { line, truncated: line !== clean }
+}
+
+// InfoTip uzun açıklamayı kartın dışına alan ⓘ düğmesidir: üstüne gelince ya da odaklanınca açılır; Esc ve odak kaybı (ya da fare ayrılınca) kapatır.
+// Düğme aria-describedby ile açıklamaya bağlanır (kapalıyken de DOM'da, gizli). Kart içinde tıklama kartı açmaz.
+export function InfoTip({ text, label = 'Açıklama', className, testId, align = 'left' }: { text: ReactNode; label?: string; className?: string; testId?: string; align?: 'left' | 'right' }) {
+  const id = useId()
+  const [open, setOpen] = useState(false)
+  return <span className={cn('relative inline-flex shrink-0 align-middle', className)} onClick={event => event.stopPropagation()} onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
+    <button type="button" aria-label={label} aria-describedby={id} aria-expanded={open} data-testid={testId ? `${testId}-button` : undefined} className="inline-flex size-6 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-muted hover:bg-control-hover hover:text-strong focus-visible:bg-control-hover focus-visible:text-strong"
+      onFocus={() => setOpen(true)} onBlur={() => setOpen(false)} onKeyDown={event => { if (event.key === 'Escape' && open) { event.stopPropagation(); setOpen(false) } }}><Info className="size-4" aria-hidden="true" /></button>
+    <span id={id} role="tooltip" hidden={!open} data-testid={testId} className={cn('absolute top-full z-50 mt-1 w-[min(340px,80vw)] rounded-lg border border-line bg-surface px-3 py-2 text-left text-[13px] leading-[19px] font-normal whitespace-normal text-secondary shadow-float', align === 'right' ? 'right-0' : 'left-0')}>{text}</span>
+  </span>
+}
+
+// CollapsibleList ilk limit kaydı gösterir; fazlası "Tümünü göster (N)" ile açılır, "Daha az göster" ile kapanır. Kaydırma yerine sayfanın sonsuz uzamasını önler.
+export function CollapsibleList<T>({ items, limit = 5, render, testId, className, showAllLabel = 'Tümünü göster', showLessLabel = 'Daha az göster' }: { items: T[]; limit?: number; render: (item: T, index: number) => ReactNode; testId?: string; className?: string; showAllLabel?: string; showLessLabel?: string }) {
+  const [expanded, setExpanded] = useState(false)
+  const hidden = Math.max(0, items.length - limit)
+  const shown = expanded || hidden === 0 ? items : items.slice(0, limit)
+  return <>
+    {shown.map((item, index) => render(item, index))}
+    {hidden > 0 && <button type="button" data-testid={testId ? `${testId}-toggle` : undefined} aria-expanded={expanded} className={cn('mt-1 inline-flex h-8 cursor-pointer items-center self-start border-0 bg-transparent px-0 text-[13px] font-semibold text-blue-text hover:underline', className)} onClick={() => setExpanded(value => !value)}>{expanded ? showLessLabel : `${showAllLabel} (${items.length})`}</button>}
+  </>
 }

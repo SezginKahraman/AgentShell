@@ -5,8 +5,9 @@ import { buildTimeline, conversationSummary, CreateWorkItemDialog, createTrailin
 import type { AgentEvent, AgentSession, BoardGroup, BoardItem, TimelineEntry, WorkAgent, WorkBoard, WorkItemConversation, WorkItemDetail, WorkItemPatch } from './types'
 
 // Sayfa düğmeleri kabuk başlığındaki yuvaya basılır; testte yuvayı biz koyarız.
-beforeEach(() => { const host = document.createElement('div'); host.id = PAGE_ACTIONS_ID; document.body.appendChild(host) })
-afterEach(() => { cleanup(); vi.useRealTimers(); document.getElementById(PAGE_ACTIONS_ID)?.remove() })
+// Çoğu test listeyi sınar: varsayılan Kart olduğundan görünümü açıkça Liste'ye alır; varsayılan ve kalıcılık ayrı bir testte sınanır.
+beforeEach(() => { window.localStorage.setItem('agentshell.work.view', 'list'); const host = document.createElement('div'); host.id = PAGE_ACTIONS_ID; document.body.appendChild(host) })
+afterEach(() => { window.localStorage.clear(); cleanup(); vi.useRealTimers(); document.getElementById(PAGE_ACTIONS_ID)?.remove() })
 
 const now = new Date(2026, 11, 9, 12, 0, 0)
 const minutesAgo = (minutes: number) => new Date(now.getTime() - minutes * 60_000).toISOString()
@@ -448,8 +449,38 @@ describe('item record', () => {
     expect(screen.getByTestId('record-details')).not.toHaveTextContent('Ortam')
     fireEvent.click(screen.getByTestId('record-details-toggle'))
     expect(screen.getByTestId('record-details')).toHaveTextContent('Ortam')
-    expect(screen.getByTestId('record-blocked-empty')).toHaveTextContent("Sohbetten 'maddenin güncel halini AgentShell'e yaz' diyebilirsin.")
+    // Bloklu olmayan maddede blokaj bandı yoktur; ipucu ⓘ içindedir.
+    expect(screen.queryByTestId('record-blocked')).not.toBeInTheDocument()
     expect(screen.getByTestId('record-refs-empty')).toHaveTextContent("Sohbetten 'maddenin güncel halini AgentShell'e yaz' diyebilirsin.")
+    expect(within(screen.getByTestId('record-refs-empty')).getByRole('button', { name: 'Linkler nasıl dolar' })).toBeInTheDocument()
+  })
+
+  it('shows the blocker band only when the item is blocked, and offers "+ Blokaj ekle" otherwise', async () => {
+    const base = detail()
+    const { api: free } = fakeApi({ ...base, item: { ...base.item, blocked: false, blocked_reason: undefined }, record: { ...base.record, blocked_by: '' } })
+    render(<WorkItemPage api={free} itemKey="HOT-1" onBack={() => undefined} now={now} />)
+    await screen.findByTestId('record-refs')
+    expect(screen.queryByTestId('record-blocked')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('record-blocked-add'))
+    expect(screen.getByTestId('record-blocked-by-input')).toBeInTheDocument()
+    cleanup()
+    const { api: blocked } = fakeApi({ ...base, item: { ...base.item, blocked: true, blocked_reason: 'SQL bekliyor' }, record: { ...base.record, blocked_by: 'DEV-21407' } })
+    render(<WorkItemPage api={blocked} itemKey="HOT-1" onBack={() => undefined} now={now} />)
+    expect(await screen.findByTestId('record-blocked-view')).toHaveTextContent('DEV-21407 · SQL bekliyor')
+    expect(screen.queryByTestId('record-blocked-add')).not.toBeInTheDocument()
+  })
+
+  it('limits Linkler to five rows with "Tümünü göster (N)" and collapses again', async () => {
+    const base = detail()
+    const refs = Array.from({ length: 8 }, (_, i) => ({ key: 'HOT-1', url: `https://example.com/${i}`, label: `Link ${i}`, kind: 'doc' as const, note: '', added_at: new Date(now.getTime() - i * 60000).toISOString() }))
+    const { api } = fakeApi({ ...base, refs })
+    render(<WorkItemPage api={api} itemKey="HOT-1" onBack={() => undefined} now={now} />)
+    await screen.findByTestId('record-refs')
+    expect(screen.getAllByTestId('record-ref-row')).toHaveLength(5)
+    fireEvent.click(screen.getByRole('button', { name: 'Tümünü göster (8)' }))
+    expect(screen.getAllByTestId('record-ref-row')).toHaveLength(8)
+    fireEvent.click(screen.getByRole('button', { name: 'Daha az göster' }))
+    expect(screen.getAllByTestId('record-ref-row')).toHaveLength(5)
   })
 
   it('edits a section with Kaydet and puts the returned item on the page, or cancels with Vazgeç', async () => {
@@ -552,16 +583,16 @@ describe('board card record and board actions', () => {
     expect(within(screen.getByTestId('work-row-HOT-3')).queryByTestId('work-status-note')).not.toBeInTheDocument()
   })
 
-  it('makes "Madde ekle" the main action next to "Yeni sohbet"', () => {
+  it('makes "Yeni sohbet" the main action next to a secondary "Madde ekle"', () => {
     const onNewChat = vi.fn()
     const onOpenChat = vi.fn()
     const loose = workAgent('aaaaaaaa-1', { title: 'AgentShell' })
     render(<WorkBoardPage board={board({ unlinked: [loose] })} onOpen={() => undefined} onLink={() => undefined} onCreate={() => undefined} onNewChat={onNewChat} onOpenChat={onOpenChat} now={now} />)
     const main = screen.getByTestId('work-new-chat')
     expect(main).toHaveTextContent('Yeni sohbet')
-    expect(main.className).not.toContain('bg-accent')
+    expect(main.className).toContain('bg-accent')
     expect(screen.getByTestId('work-create-open')).toHaveTextContent('Madde ekle')
-    expect(screen.getByTestId('work-create-open').className).toContain('bg-accent')
+    expect(screen.getByTestId('work-create-open').className).not.toContain('bg-accent')
     fireEvent.click(main)
     expect(onNewChat).toHaveBeenCalledTimes(1)
     fireEvent.click(screen.getByTestId('chat-open-aaaaaaaa-1'))
@@ -602,5 +633,35 @@ describe('create dialog', () => {
     fireEvent.change(screen.getByTestId('create-title-input'), { target: { value: 'x' } })
     await act(async () => { fireEvent.click(screen.getByTestId('create-submit')) })
     expect(await screen.findByTestId('create-error')).toHaveTextContent('Bu madde zaten panoda.')
+  })
+})
+
+
+describe('board view default and kanban layout', () => {
+  it('opens in the Kart view when nothing is stored, and remembers a switch to Liste', () => {
+    window.localStorage.clear()
+    const { unmount } = render(<WorkBoardPage board={board()} onOpen={() => undefined} onLink={() => undefined} now={now} />)
+    expect(screen.getByTestId('work-view-cards')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('work-kanban')).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('work-view-list'))
+    expect(screen.queryByTestId('work-kanban')).not.toBeInTheDocument()
+    expect(window.localStorage.getItem('agentshell.work.view')).toBe('list')
+    unmount()
+    render(<WorkBoardPage board={board()} onOpen={() => undefined} onLink={() => undefined} now={now} />)
+    expect(screen.getByTestId('work-view-list')).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(screen.getByTestId('work-view-cards'))
+    expect(window.localStorage.getItem('agentshell.work.view')).toBe('cards')
+  })
+
+  it('draws the five design columns always, folds Tamamlananlar into "Canlıda" and keeps unknown and todo below the columns', () => {
+    window.localStorage.clear()
+    render(<WorkBoardPage board={board()} onOpen={() => undefined} onLink={() => undefined} now={now} />)
+    const kanban = screen.getByTestId('work-kanban')
+    const ids = Array.from(kanban.children).map(node => node.getAttribute('data-testid'))
+    expect(ids).toEqual(['work-group-blocked', 'work-group-development', 'work-group-testing', 'work-group-uat', 'work-group-done'])
+    expect(within(screen.getByTestId('work-group-done')).getByRole('heading')).toHaveTextContent('Canlıda')
+    expect(within(screen.getByTestId('work-group-uat')).getByRole('heading')).toHaveTextContent(/^UAT$/)
+    expect(kanban.className).toContain('@[1000px]:grid-cols-5')
+    expect(kanban.parentElement?.className).not.toContain('overflow-x')
   })
 })

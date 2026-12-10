@@ -5,11 +5,13 @@ import type { AgentShellApi } from './api/client'
 import { agentColor, agoText, clientLabel, clock, dayKey, dayLabel, folderOf, latestRepo, shortDuration, shortId, stateText, stateTone } from './agents'
 import { Markdown, safeHref } from './markdown'
 import { ModalClose } from './modalClose'
-import { PageActions, StatCard } from './pageKit'
+import { CollapsibleList, InfoTip, PageActions, StatCard } from './pageKit'
 import type { AgentEvent, AgentSession, AgentState, BoardConversation, BoardGroup, BoardItem, PhaseDuration, TimelineEntry, WorkAgent, WorkBoard, WorkFieldChange, WorkGroupID, WorkItemConversation, WorkItemDetail, WorkItemPatch, WorkPhase, WorkRef, WorkRefInput, WorkRefKind, WorkUpdateSource } from './types'
 import { button, buttonPrimary, buttonDangerSubtle, buttonSmall, card, cn, field as fieldControl, fieldSmall, modalControl, modalCopy, modalFoot, modalIcon, modalIconSafe, modalLabel, modalScrim, modalShell as baseModalShell, modalTitle, segmentItem, segmentItemActive, segmented } from './ui'
 
 // Pano boşken gösterilen metin: madde bir sohbetten ya da "Madde ekle" ile eklenir (notlar okunmaz).
+const KANBAN_LABELS: Partial<Record<WorkGroupID, string>> = { blocked: 'Bloklu', development: 'Geliştirme · Code Review', testing: 'Testing', uat: 'UAT', done: 'Canlıda' }
+const UNKNOWN_HINT = "Bir chat bu maddeyi Jira'da okuyunca durumu dolar."
 const EMPTY_BOARD = "Henüz madde yok. Bir sohbette 'HOT-123'ü AgentShell'e al' de ya da Madde ekle bağlantısını kullan."
 
 // ---- Yardımcılar ----
@@ -172,10 +174,20 @@ function boardStats(board: WorkBoard) {
 
 type WorkView = 'list' | 'cards'
 
+// Görünüm tercihi tarayıcıda saklanır; kayıt yoksa (ilk ziyaret) Kart açılır.
+export const WORK_VIEW_KEY = 'agentshell.work.view'
+export function readWorkView(): WorkView {
+  try { return window.localStorage.getItem(WORK_VIEW_KEY) === 'list' ? 'list' : 'cards' } catch { return 'cards' }
+}
+function writeWorkView(view: WorkView) {
+  try { window.localStorage.setItem(WORK_VIEW_KEY, view) } catch { /* depolama kapalı olabilir */ }
+}
+
 // WorkBoardPage maddeleri gruplara bölerek listeler ya da sütunlu kartlar olarak gösterir; Tamamlananlar varsayılan kapalıdır. Boş gruplar gösterilmez.
 export function WorkBoardPage({ board, onOpen, onLink, onCreate, onNewChat, onOpenChat, now = new Date() }: { board: WorkBoard | null; onOpen: (key: string) => void; onLink: (agent: WorkAgent) => void; onCreate?: () => void; onNewChat?: () => void; onOpenChat?: (agent: WorkAgent) => void; now?: Date }) {
   const [doneOpen, setDoneOpen] = useState(false)
-  const [view, setView] = useState<WorkView>('list')
+  const [view, setViewState] = useState<WorkView>(readWorkView)
+  const setView = (next: WorkView) => { setViewState(next); writeWorkView(next) }
   const [tab, setTab] = useState('all')
   if (!board) return <section className={cn(card, 'p-6 text-center text-[13px] text-muted')} data-testid="work-board">Yükleniyor…</section>
   const groups = board.groups.filter(group => group.items.length)
@@ -191,14 +203,19 @@ export function WorkBoardPage({ board, onOpen, onLink, onCreate, onNewChat, onOp
   const doneToggle = (done: BoardGroup) => <button type="button" data-testid="work-done-toggle" aria-expanded={doneShown} className="flex cursor-pointer items-center gap-2.5 border-0 bg-transparent p-0 text-left" onClick={() => setDoneOpen(open => !open)}>
     <ChevronRight className={cn('size-4 text-muted transition-transform', doneShown && 'rotate-90')} aria-hidden="true" /><span className={groupTitle}>{done.label}</span><span className={countPill} data-testid="work-count-done">{done.items.length}</span>
   </button>
+  // Kart görünümü tasarımdaki beş eşit sütundur: Bloklu, Geliştirme · Code Review, Testing, UAT · Canlıda ve Canlıda (biten maddeler). Tasarımda olmayan
+  // "Durum bilinmiyor" ve "Yapılacak" sütunlara girmez: sütunların altında kendi satır listelerinde görünür.
+  const columnIDs: WorkGroupID[] = ['blocked', 'development', 'testing', 'uat', 'done']
+  const kanbanColumns = columnIDs.map(id => { const group = groups.find(item => item.id === id); return { id, label: KANBAN_LABELS[id] ?? group?.label ?? id, items: group?.items ?? [] } })
+  const sideGroups = groups.filter(group => !columnIDs.includes(group.id))
   return <div className="flex flex-col gap-6" data-testid="work-board">
     <PageActions>
       <div role="group" aria-label="Görünüm" className={cn(segmented, 'max-[620px]:hidden')}>
         <button type="button" data-testid="work-view-list" aria-pressed={view === 'list'} className={cn(segmentItem, view === 'list' && segmentItemActive)} onClick={() => setView('list')}><List className="size-4" aria-hidden="true" />Liste</button>
         <button type="button" data-testid="work-view-cards" aria-pressed={view === 'cards'} className={cn(segmentItem, view === 'cards' && segmentItemActive)} onClick={() => setView('cards')}><Columns3 className="size-4" aria-hidden="true" />Kart</button>
       </div>
-      {onNewChat && <button type="button" className={button} data-testid="work-new-chat" onClick={onNewChat}><MessageSquarePlus /> Yeni sohbet</button>}
-      {onCreate && <button type="button" className={cn(button, buttonPrimary)} data-testid="work-create-open" onClick={onCreate}><Plus /> Madde ekle</button>}
+      {onCreate && <button type="button" className={button} data-testid="work-create-open" onClick={onCreate}><Plus /> Madde ekle</button>}
+      {onNewChat && <button type="button" className={cn(button, buttonPrimary)} data-testid="work-new-chat" onClick={onNewChat}><MessageSquarePlus /> Yeni sohbet</button>}
     </PageActions>
     {empty && <div className={cn(card, 'flex min-h-40 flex-col items-center justify-center gap-2 p-6 text-center text-faint [&_svg]:size-5')} data-testid="work-empty"><ClipboardList /><strong className="text-[13px] text-ink">{EMPTY_BOARD}</strong></div>}
     {!empty && view === 'list' && <section aria-label="Özet" className="flex flex-wrap gap-3">
@@ -219,8 +236,7 @@ export function WorkBoardPage({ board, onOpen, onLink, onCreate, onNewChat, onOp
     </nav>}
     {view === 'list' && <>
       {active.map(group => <section key={group.id} data-testid={`work-group-${group.id}`} className="flex flex-col gap-2">
-        <div className="flex items-center gap-2.5 px-1"><span className={cn('size-2.5 rounded-full', groupDot[group.id])} /><h2 className={groupTitle}>{group.label}</h2><span className={countPill} data-testid={`work-count-${group.id}`}>{group.items.length}</span></div>
-        {group.id === 'unknown' && <p className="m-0 px-1 text-[12px] text-faint" data-testid="work-unknown-hint">Bir chat bu maddeyi Jira'da okuyunca durumu dolar.</p>}
+        <div className="flex items-center gap-2.5 px-1"><span className={cn('size-2.5 rounded-full', groupDot[group.id])} /><h2 className={groupTitle}>{group.label}</h2><span className={countPill} data-testid={`work-count-${group.id}`}>{group.items.length}</span>{group.id === 'unknown' && <InfoTip text={UNKNOWN_HINT} label="Durum bilinmiyor açıklaması" testId="work-unknown-hint" />}</div>
         <div className={cn(card, 'overflow-hidden')}>{group.items.map(item => <BoardRow key={item.key} item={item} onOpen={onOpen} now={now} />)}</div>
       </section>)}
       {showUnlinked && <UnlinkedSection agents={board.unlinked} onLink={onLink} onOpenChat={onOpenChat} now={now} />}
@@ -230,17 +246,17 @@ export function WorkBoardPage({ board, onOpen, onLink, onCreate, onNewChat, onOp
       </section>}
     </>}
     {view === 'cards' && <>
-      {groups.length > 0 && <div className="-mx-1 overflow-x-auto px-1 pb-2"><div className="grid items-start gap-4" style={{ gridTemplateColumns: `repeat(${groups.length}, minmax(240px, 1fr))` }}>
-        {groups.map(group => <section key={group.id} data-testid={`work-group-${group.id}`} className={cn('flex min-w-0 flex-col gap-2.5 rounded-xl p-3', group.id === 'blocked' ? 'bg-red-soft/50' : 'bg-inset/70')}>
-          <div className="flex items-center gap-2.5 px-1 pt-1 pb-0.5">
-            {group.id === 'done'
-              ? doneToggle(group)
-              : <><span className={cn('size-2.5 shrink-0 rounded-full', groupDot[group.id])} /><h2 className={cn(groupTitle, 'min-w-0 flex-1')}>{group.label}</h2><span className={cn(countPill, 'border border-line bg-surface')} data-testid={`work-count-${group.id}`}>{group.items.length}</span></>}
-          </div>
-          {group.id === 'unknown' && <p className="m-0 px-1 text-[12px] text-faint" data-testid="work-unknown-hint">Bir chat bu maddeyi Jira'da okuyunca durumu dolar.</p>}
-          {(group.id !== 'done' || doneOpen) && group.items.map(item => <BoardCard key={item.key} item={item} onOpen={onOpen} now={now} />)}
+      {groups.length > 0 && <div className="grid items-start gap-4 @[640px]:grid-cols-2 @[1000px]:grid-cols-5" data-testid="work-kanban">
+        {kanbanColumns.map(column => <section key={column.id} data-testid={`work-group-${column.id}`} className={cn('flex min-w-0 flex-col gap-2.5 rounded-xl p-3', column.id === 'blocked' ? 'bg-red-soft/50' : 'bg-inset/70')}>
+          <div className="flex items-center gap-2.5 px-1 pt-1 pb-0.5"><span className={cn('size-2.5 shrink-0 rounded-full', groupDot[column.id])} /><h2 className={cn(groupTitle, 'min-w-0 flex-1')}>{column.label}</h2><span className={cn(countPill, 'border border-line bg-surface')} data-testid={`work-count-${column.id}`}>{column.items.length}</span></div>
+          {column.items.length === 0 && <p className="m-0 px-1 py-2 text-[12px] text-faint">Madde yok</p>}
+          <CollapsibleList items={column.items} limit={column.id === 'done' ? 3 : 8} testId={`work-${column.id}-more`} render={item => <BoardCard key={item.key} item={item} onOpen={onOpen} now={now} />} />
         </section>)}
-      </div></div>}
+      </div>}
+      {sideGroups.map(group => <section key={group.id} data-testid={`work-group-${group.id}`} className="flex flex-col gap-2">
+        <div className="flex items-center gap-2.5 px-1"><span className={cn('size-2.5 rounded-full', groupDot[group.id])} /><h2 className={groupTitle}>{group.label}</h2><span className={countPill} data-testid={`work-count-${group.id}`}>{group.items.length}</span>{group.id === 'unknown' && <InfoTip text={UNKNOWN_HINT} label="Durum bilinmiyor açıklaması" testId="work-unknown-hint" />}</div>
+        <div className={cn(card, 'overflow-hidden')}>{group.items.map(item => <BoardRow key={item.key} item={item} onOpen={onOpen} now={now} />)}</div>
+      </section>)}
       {showUnlinked && <UnlinkedSection agents={board.unlinked} onLink={onLink} onOpenChat={onOpenChat} now={now} />}
     </>}
   </div>
@@ -493,22 +509,23 @@ export function RecordText({ label, field, value, save, rows = 4, collapsible = 
         </form>
       : value
         ? (open ? <Markdown text={value} className="text-[14px] leading-[21px]" /> : <div className="text-[13px] leading-[19px] text-muted">Gizli · {value.length} karakter</div>)
-        : <div className="text-[13px] leading-[19px] text-faint" data-testid={`${testid}-empty`}>{EMPTY_HINT}</div>}
+        : <div className="flex items-center gap-1 text-[13px] leading-[19px] text-faint" data-testid={`${testid}-empty`}>Henüz yazılmadı<InfoTip text={EMPTY_HINT} label={`${label} nasıl dolar`} /></div>}
   </div>
 }
 
-// RecordBlocked "Kim blokluyor" bölümüdür: kim (anahtar, rol ya da ekip) ve neden. İkisi de boşaltılırsa blokaj kalkar.
-// Doluyken sayfanın üstünde kırmızı blokaj kutusu olur, boşken ince bir satırdır.
-export function RecordBlocked({ blockedBy, reason, save }: { blockedBy: string; reason: string; save: SaveFn }) {
+// RecordBlocked blokaj bandıdır: yalnız madde bloklu olduğunda (ya da düzenlenirken) görünür. Bloklu değilken yalnız küçük bir "Blokaj ekle" bağlantısı kalır.
+// kim (anahtar, rol ya da ekip) ve neden alanları ikisi de boşaltılırsa blokaj kalkar.
+export function RecordBlocked({ blockedBy, reason, blocked = false, save }: { blockedBy: string; reason: string; blocked?: boolean; save: SaveFn }) {
   const section = useSection(save)
   const [by, setBy] = useState(blockedBy)
   const [why, setWhy] = useState(reason)
-  const filled = Boolean(blockedBy || reason)
+  const filled = blocked || Boolean(blockedBy || reason)
   const submit = () => {
     const patch: WorkItemPatch = { blocked_by: by, blocked_reason: why }
     patch.blocked = by.trim() !== '' || why.trim() !== ''
     void section.run(patch)
   }
+  if (!filled && !section.editing) return <div><button type="button" className={editLink} data-testid="record-blocked-add" onClick={() => { setBy(''); setWhy(''); section.setEditing(true) }}>+ Blokaj ekle</button></div>
   return <div className={cn(filled ? 'rounded-xl border border-red-border bg-red-soft px-5 py-4' : cn(card, 'px-5 py-3'))} data-testid="record-blocked">
     <div className="flex items-center justify-between gap-2">
       <span className={cn('flex items-center gap-2 text-[12px] leading-[18px] font-bold tracking-[.04em] uppercase', filled ? 'text-red-text' : 'text-muted')}>{filled && <OctagonAlert className="size-4" aria-hidden="true" />}Kim blokluyor</span>
@@ -521,9 +538,7 @@ export function RecordBlocked({ blockedBy, reason, save }: { blockedBy: string; 
           {section.error && <div className="text-[13px] text-red-text" role="alert">{section.error}</div>}
           <SectionEditorButtons busy={section.busy} onCancel={() => { section.setEditing(false); section.setError('') }} testid="record-blocked" />
         </form>
-      : filled
-        ? <div className="mt-1 text-[15px] leading-[22px]" data-testid="record-blocked-view">{blockedBy && <strong className="font-bold text-red-text">{blockedBy}</strong>}{blockedBy && reason && ' · '}{reason}</div>
-        : <div className="text-[13px] text-faint" data-testid="record-blocked-empty">{EMPTY_HINT}</div>}
+      : <div className="mt-1 text-[15px] leading-[22px]" data-testid="record-blocked-view">{blockedBy && <strong className="font-bold text-red-text">{blockedBy}</strong>}{blockedBy && reason && ' · '}{reason || (!blockedBy && 'Bloklu')}</div>}
   </div>
 }
 
@@ -563,15 +578,15 @@ export function RecordRefs({ refs, save }: { refs: WorkRef[]; save: SaveFn }) {
   return <div className={cn(asideCard, 'px-5')} data-testid="record-refs">
     <div className="mb-1 flex items-center justify-between gap-2"><h3 className={asideTitle}>Linkler</h3>{!section.editing && <button type="button" className={editLink} data-testid="record-refs-add" onClick={() => section.setEditing(true)}>+ Link ekle</button>}</div>
     {refs.length > 0
-      ? refs.map(reference => <div key={reference.url} className="flex items-start gap-3 border-t border-line-soft py-2.5 first:border-t-0" data-testid="record-ref-row">
+      ? <CollapsibleList items={refs} limit={5} testId="record-refs" render={reference => <div key={reference.url} className="flex items-start gap-3 border-t border-line-soft py-2.5 first:border-t-0" data-testid="record-ref-row">
           <span className={cn('flex size-8 shrink-0 items-center justify-center rounded-lg [&_svg]:size-4', refLook[reference.kind]?.tone ?? refLook.other.tone)} aria-hidden="true">{(refLook[reference.kind] ?? refLook.other).icon}</span>
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="min-w-0 text-[14px] leading-5"><RefLabel reference={reference} /></span>
             <span className="flex flex-wrap items-center gap-1.5 text-[12px] leading-[18px] text-muted"><span className="rounded bg-chip px-1.5 font-semibold text-secondary" data-testid="ref-kind">{kindLabel(reference.kind)}</span>{reference.note && <span>{reference.note}</span>}</span>
           </div>
           <button type="button" className={cn(editLink, 'h-7 shrink-0 px-1.5 text-[12px] text-muted')} aria-label={`${reference.label || reference.url} linkini kaldır`} data-testid="ref-remove" disabled={section.busy} onClick={() => void section.run({ remove_refs: [reference.url] })}>Kaldır</button>
-        </div>)
-      : !section.editing && <div className="text-[13px] leading-[19px] text-faint" data-testid="record-refs-empty">{EMPTY_HINT}</div>}
+        </div>} />
+      : !section.editing && <div className="flex items-center gap-1 text-[13px] leading-[19px] text-faint" data-testid="record-refs-empty">Henüz link yok<InfoTip text={EMPTY_HINT} label="Linkler nasıl dolar" /></div>}
     {section.editing && <form className="mt-2 grid gap-2" onSubmit={event => { event.preventDefault(); add() }}>
       <input className={textInput} value={url} placeholder="https://… ya da yerel yol" data-testid="ref-url-input" onChange={event => setUrl(event.target.value)} autoFocus />
       <div className="grid grid-cols-[1fr_130px] gap-2 max-[620px]:grid-cols-1"><input className={textInput} value={label} placeholder="Ad" data-testid="ref-label-input" onChange={event => setLabel(event.target.value)} /><select className={textInput} value={kind} data-testid="ref-kind-select" onChange={event => setKind(event.target.value as WorkRefKind)}>{REF_KINDS.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></div>
@@ -633,7 +648,7 @@ export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged
     </header>
     <PhaseBar phase={item.phase} durations={detail.phase_durations} labels />
     <div className="flex flex-col gap-5" data-testid="work-record">
-      <RecordBlocked blockedBy={detail.record.blocked_by} reason={item.blocked_reason ?? ''} save={save} />
+      <RecordBlocked blockedBy={detail.record.blocked_by} reason={item.blocked_reason ?? ''} blocked={item.blocked} save={save} />
       <div className="grid items-start gap-5 @[960px]:grid-cols-[minmax(0,1fr)_minmax(320px,380px)]">
         <div className="flex min-w-0 flex-col gap-5">
           <section className={cn(card, 'grid grid-cols-1 overflow-hidden @[640px]:grid-cols-2')}>
@@ -648,7 +663,7 @@ export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged
           <section className={asideCard} data-testid="work-conversations">
             <div className="mb-1 flex items-center gap-2 px-5"><h3 className={asideTitle}>Konuşmalar</h3><span className={countPill}>{detail.conversations.length}</span></div>
             {detail.conversations.length
-              ? detail.conversations.map(conversation => <ConversationRow key={conversation.agent.id} conversation={conversation} selected={session === conversation.agent.id} onToggle={toggle} onOpen={onOpenChat} now={now} />)
+              ? <CollapsibleList items={detail.conversations} limit={5} testId="work-conversations" className="mx-5" render={conversation => <ConversationRow key={conversation.agent.id} conversation={conversation} selected={session === conversation.agent.id} onToggle={toggle} onOpen={onOpenChat} now={now} />} />
               : <div className="px-5 py-2 text-[13px] text-faint">Bu maddeye bağlı konuşma yok.</div>}
           </section>
           <section className={cn(asideCard, 'gap-3 px-5')}>
