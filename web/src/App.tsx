@@ -1423,26 +1423,87 @@ function AgentDrawer({ agent, api, close, untrack, onLink }: { agent: AgentSessi
   return <><button className={drawerScrim} aria-label="Close conversation details" onClick={close} /><aside className={drawerShell} data-testid="agent-detail-drawer" aria-label="Conversation details"><header className={drawerHead}><AgentHeading agent={agent} /><IconButton label="Close conversation details" onClick={close}><X /></IconButton></header><div className={drawerBody}><AgentDetail agent={agent} events={events} hasMore={!!next} onMore={() => void more()} screenshotHref={api.mode === 'demo' ? demoScreenshotHref : undefined} />{untrackError && <div className="mt-3 rounded-md border border-red-border bg-red-soft p-2 text-[12px] text-red-text" role="alert">{untrackError}</div>}</div><footer className={drawerActions}><button className={button} data-testid="agent-link-work-item" onClick={onLink}>Maddeye bağla</button><button className={cn(button, buttonDangerSubtle)} data-testid="agent-untrack" disabled={untracking} onClick={() => { setUntracking(true); setUntrackError(''); untrack().catch((e: unknown) => { setUntrackError(e instanceof Error ? e.message : 'Takipten çıkarılamadı'); setUntracking(false) }) }}>Takibi bırak</button></footer></aside></>
 }
 
-function SettingsPage({ runtime, mode, api, onShutdown }: { runtime?: RuntimeInfo; mode: AgentShellApi['mode']; api: AgentShellApi; onShutdown: () => void }) {
-  return <div className="grid grid-cols-[minmax(360px,1.15fr)_minmax(300px,0.85fr)] items-start gap-4 max-[880px]:grid-cols-1">
-    <Panel title="Runtime">
-      <div className="p-4">
-        <div className="mb-5 flex items-center justify-between border-b border-line pb-4"><div className="flex items-center gap-3"><Status value={runtime?.status ?? 'unknown'} /><h3 className="m-0 text-[14px]">{mode === 'demo' ? 'Browser demo adapter' : 'AgentShell Runtime'}</h3></div><button className={cn(button, buttonSmall, buttonDangerSubtle)} data-testid="open-shutdown" onClick={onShutdown} disabled={!runtime || runtime.status !== 'running'}><Power /> Stop AgentShell</button></div>
-        <Definition className="[&>div]:grid-cols-[120px_1fr]" rows={[[mode === 'demo' ? 'Mode' : 'Instance ID', mode === 'demo' ? 'Isolated demo data' : runtime?.instance_id ?? '—'], ['PID', runtime?.pid ? String(runtime.pid) : '—'], ['API', runtime?.api_url ?? '—'], ['Started', runtime?.started_at ? new Date(runtime.started_at).toLocaleString() : '—'], ['Managed Runs', String(runtime?.managed_runs ?? 0)], ['Database', runtime?.database.path ?? '—']]} />
+// Settings sayfasının bölümleri: sol gezinme bağlantıları ve her bölümün kart kimliği buradan türer.
+const settingsSectionIDs = ['runtime', 'claude', 'mcp', 'env', 'http', 'shutdown'] as const
+type SettingsSectionID = typeof settingsSectionIDs[number]
+const settingsAnchor = (id: SettingsSectionID) => `settings-${id}`
+
+function SettingsSection({ id, title, subtitle, icon, iconClass, badge, action, danger, children }: { id: SettingsSectionID; title: string; subtitle?: React.ReactNode; icon?: React.ReactNode; iconClass?: string; badge?: React.ReactNode; action?: React.ReactNode; danger?: boolean; children?: React.ReactNode }) {
+  return <section id={settingsAnchor(id)} aria-labelledby={`${settingsAnchor(id)}-title`} className={cn(card, 'scroll-mt-4 overflow-hidden', danger && 'border-red-border')}>
+    <div className={cn('flex flex-wrap items-center gap-4 px-6 py-5 max-[620px]:px-4', !!children && 'border-b border-line-soft')}>
+      {icon && <span className={cn('flex size-11 shrink-0 items-center justify-center rounded-[10px] [&_svg]:size-[22px]', iconClass)}>{icon}</span>}
+      <div className="flex min-w-0 flex-[1_1_320px] flex-col gap-0.5">
+        <h2 id={`${settingsAnchor(id)}-title`} className={cn('m-0 flex items-center gap-2 text-[18px] leading-[26px] font-bold', danger && 'text-red-text')}>{title}{badge}</h2>
+        {subtitle && <div className="text-[13px] leading-[19px] text-muted">{subtitle}</div>}
       </div>
-    </Panel>
-    <Panel title={`MCP clients (${runtime?.mcp.count ?? 0})`}>
-      <div className="px-[15px] pb-[15px]">{!runtime ? <Empty title="MCP status loading" detail="Waiting for a verified Runtime status." /> : runtime.mcp.clients.length ? runtime.mcp.clients.map(client => <article className="flex min-h-[66px] items-center gap-[11px] border-t border-line" key={client.id}><span className="flex size-[34px] items-center justify-center rounded-md border border-green-border bg-green-soft text-green [&_svg]:size-4"><Terminal /></span><div className="flex flex-1 flex-col gap-[5px]"><strong className="text-[12px]">{client.name}</strong><small className="text-[12px] text-muted">Bridge PID {client.pid ?? 'unknown'} · connected {duration(client.connected_at)}</small></div><Status value="connected" /></article>) : <Empty title="No MCP clients connected" detail="The runtime is available, but no initialized MCP client currently holds a live lease." />}</div>
-    </Panel>
-    <EnvironmentsPanel api={api} />
-    <Panel title="HTTP requests"><HTTPHistorySetting api={api} /></Panel>
-    <Panel title="Claude Code"><ClaudeCodeSettings api={api} /></Panel>
+      {action}
+    </div>
+    {children}
+  </section>
+}
+
+function SettingsNavLink({ id, label, dot, active, count, danger, onSelect }: { id: SettingsSectionID; label: string; dot: string; active: boolean; count?: React.ReactNode; danger?: boolean; onSelect: (id: SettingsSectionID) => void }) {
+  return <a href={`#${settingsAnchor(id)}`} aria-current={active ? 'true' : undefined} className={cn('flex h-10 shrink-0 items-center gap-2.5 rounded-lg px-3 text-[14px] font-semibold whitespace-nowrap no-underline hover:bg-hover', danger ? 'text-red-text' : 'text-strong', active && 'bg-nav font-bold text-green-strong hover:bg-nav')} onClick={event => { event.preventDefault(); onSelect(id) }}>
+    <span className={cn('size-2 shrink-0 rounded-full', dot)} />
+    <span className="flex-1">{label}</span>
+    {count !== undefined && <span className="text-[12px] font-normal text-faint">{count}</span>}
+  </a>
+}
+
+function SettingsPage({ runtime, mode, api, onShutdown }: { runtime?: RuntimeInfo; mode: AgentShellApi['mode']; api: AgentShellApi; onShutdown: () => void }) {
+  const [active, setActive] = useState<SettingsSectionID>('runtime')
+  // Kaydırırken vurgulanan bağlantı, ekranın üst kısmına gelen bölümü izler.
+  useEffect(() => {
+    if (typeof IntersectionObserver === 'undefined') return
+    const observer = new IntersectionObserver(entries => {
+      const hit = entries.filter(entry => entry.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0]
+      const found = settingsSectionIDs.find(id => settingsAnchor(id) === hit?.target.id)
+      if (found) setActive(found)
+    }, { rootMargin: '-10% 0px -70% 0px' })
+    for (const id of settingsSectionIDs) { const element = document.getElementById(settingsAnchor(id)); if (element) observer.observe(element) }
+    return () => observer.disconnect()
+  }, [])
+  const select = (id: SettingsSectionID) => { setActive(id); document.getElementById(settingsAnchor(id))?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }
+  const clients = runtime?.mcp.clients ?? []
+  const facts: Array<[string, string]> = [[mode === 'demo' ? 'Mode' : 'Instance ID', mode === 'demo' ? 'Isolated demo data' : runtime?.instance_id ?? '—'], ['PID', runtime?.pid ? String(runtime.pid) : '—'], ['API', runtime?.api_url ?? '—'], ['Database', runtime?.database.path ?? '—']]
+  const nav = (id: SettingsSectionID, label: string, dot: string, extra?: { count?: React.ReactNode; danger?: boolean }) => <SettingsNavLink id={id} label={label} dot={dot} active={active === id} onSelect={select} {...extra} />
+  return <div className="grid items-start gap-6 @min-[860px]:grid-cols-[200px_minmax(0,1fr)]">
+    <nav aria-label="Settings sections" className="flex gap-0.5 overflow-x-auto @min-[860px]:sticky @min-[860px]:top-4 @min-[860px]:flex-col @min-[860px]:overflow-visible">
+      {nav('runtime', 'Runtime', runtime?.status === 'running' ? 'bg-accent' : runtime?.status === 'stopping' ? 'bg-amber' : 'bg-line-strong')}
+      {nav('claude', 'Claude Code', 'bg-transparent')}
+      {nav('mcp', 'MCP clients', clients.length ? 'bg-accent' : 'bg-line-strong', { count: runtime?.mcp.count ?? 0 })}
+      {nav('env', 'Environments', 'bg-transparent')}
+      {nav('http', 'HTTP requests', 'bg-transparent')}
+      {nav('shutdown', 'Shutdown', 'bg-transparent', { danger: true })}
+    </nav>
+    <div className="flex min-w-0 flex-col gap-5">
+      <SettingsSection id="runtime" title={mode === 'demo' ? 'Browser demo adapter' : 'AgentShell Runtime'} icon={<Terminal />} iconClass="bg-green-soft text-green-strong"
+        subtitle={<span className="inline-flex flex-wrap items-center gap-x-1.5 font-semibold"><Status value={runtime?.status ?? 'unknown'} className="text-[13px] font-semibold" /><span className="font-normal text-muted">· started {runtime?.started_at ? new Date(runtime.started_at).toLocaleString() : '—'} · {runtime?.managed_runs ?? 0} managed runs</span></span>}>
+        <dl className="m-0 grid grid-cols-[repeat(auto-fit,minmax(300px,1fr))] max-[620px]:grid-cols-1">
+          {facts.map(([key, value]) => <div className="flex min-w-0 flex-col gap-1 border-b border-line-soft px-6 py-3.5 last:border-b-0 max-[620px]:px-4" key={key}>
+            <dt className="text-[12px] leading-[18px] font-semibold text-muted">{key}</dt>
+            <dd className="m-0 flex min-w-0 items-center gap-2"><code className="min-w-0 flex-1 truncate font-mono text-[13px] leading-5 text-strong" title={value}>{value}</code><CopyButton text={value === '—' ? '' : value} label={`Copy ${key}`} /></dd>
+          </div>)}
+        </dl>
+      </SettingsSection>
+      <SettingsSection id="claude" title="Claude Code" subtitle="Sohbetleri takip eden eklenti ve kanca" icon={<Bot />} iconClass="bg-amber-soft text-amber-text"><ClaudeCodeSettings api={api} /></SettingsSection>
+      <SettingsSection id="mcp" title="MCP clients" icon={<Network />} iconClass="bg-chip text-muted"
+        badge={<><span className="sr-only"> ({runtime?.mcp.count ?? 0})</span><span aria-hidden="true" className="rounded-full bg-chip px-2 text-[12px] leading-[18px] font-bold text-secondary">{runtime?.mcp.count ?? 0}</span></>}
+        subtitle={!runtime ? <><strong className="font-semibold text-strong">MCP status loading</strong>. Waiting for a verified Runtime status.</> : clients.length ? undefined : <><strong className="font-semibold text-strong">No MCP clients connected</strong><span className="block">The runtime is available, but no initialized MCP client currently holds a live lease.</span></>}>
+        {clients.length > 0 && <div>{clients.map(client => <article className="flex min-h-[66px] items-center gap-3 border-b border-line-soft px-6 py-3 last:border-b-0 max-[620px]:px-4" key={client.id}><span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-green-soft text-green-strong [&_svg]:size-4"><Terminal /></span><div className="flex min-w-0 flex-1 flex-col gap-0.5"><strong className="text-[14px]">{client.name}</strong><small className="text-[12px] text-muted">Bridge PID {client.pid ?? 'unknown'} · connected {duration(client.connected_at)}</small></div><Status value="connected" /></article>)}</div>}
+      </SettingsSection>
+      <div id={settingsAnchor('env')} className="scroll-mt-4 [&>section]:mb-0 [&>section]:rounded-xl"><EnvironmentsPanel api={api} /></div>
+      <SettingsSection id="http" title="HTTP requests"><HTTPHistorySetting api={api} /></SettingsSection>
+      <SettingsSection id="shutdown" title="Shutdown" danger
+        subtitle={<span className="text-secondary">Stops the AgentShell runtime. The {runtime?.managed_runs ?? 0} managed runs{runtime?.api_url && /^https?:\/\//.test(runtime.api_url) ? <> and the dashboard at {runtime.api_url.replace(/^https?:\/\//, '')}</> : ' and the dashboard'} go down with it.</span>}
+        action={<button className={cn(button, 'border-red bg-red font-bold text-on-primary hover:border-red hover:bg-red hover:brightness-95')} data-testid="open-shutdown" onClick={onShutdown} disabled={!runtime || runtime.status !== 'running'}><Power /> Stop AgentShell</button>} />
+    </div>
   </div>
 }
 
 function ShutdownDialog({ data, close, confirm, busy, mode }: { data: Snapshot; close: () => void; confirm: () => void; busy: boolean; mode: AgentShellApi['mode'] }) {
   const activeRuns = data.runs.filter(run => running(run.status))
-  return <><button className={modalScrim} aria-label="Cancel shutdown" onClick={close} /><section className={modalShell} role="dialog" aria-modal="true" aria-labelledby="shutdown-title"><ModalClose /><span className={cn(modalIcon, modalIconDanger)}><Power /></span><h2 className={modalTitle} id="shutdown-title">Stop AgentShell?</h2><p className={modalCopy}>{mode === 'demo' ? 'This stops only the isolated browser demo.' : 'The runtime will gracefully stop every process group it manages, then close the dashboard API.'}</p><div className="shutdown-impact my-5 grid grid-cols-2 gap-2 [&>div]:rounded-md [&>div]:border [&>div]:border-line [&>div]:bg-surface [&>div]:p-3 [&_strong]:block [&_strong]:font-mono [&_strong]:text-[18px] [&_span]:text-[12px] [&_span]:text-muted"><div><strong>{activeRuns.length}</strong><span>active runs</span></div><div><strong>{data.ports.length}</strong><span>listening ports</span></div></div>{activeRuns.length > 0 && <ul className="m-0 list-none rounded-md border border-line p-0 [&_li]:flex [&_li]:flex-col [&_li]:gap-1 [&_li]:border-b [&_li]:border-line [&_li]:px-3 [&_li]:py-2.5 [&_li:last-child]:border-b-0 [&_span]:text-[11px] [&_code]:font-mono [&_code]:text-[12px] [&_code]:text-muted [&_em]:ml-2 [&_em]:font-mono [&_em]:text-[12px] [&_em]:text-green [&_em]:not-italic">{activeRuns.slice(0, 5).map(run => <li key={run.id}><span>{run.label}{run.listeners?.length ? <em>{run.listeners.map(listener => `:${listener.port}`).join(' ')}</em> : null}</span><code>{run.command}</code></li>)}</ul>}<footer className={modalFoot}><button className={button} onClick={close} disabled={busy}>Cancel</button><button className={cn(button, buttonDanger)} data-testid="confirm-shutdown" onClick={confirm} disabled={busy}><Power />{busy ? 'Stopping…' : 'Stop runtime and runs'}</button></footer></section></>
+  return <><button className={modalScrim} aria-label="Cancel shutdown" onClick={close} /><section className={modalShell} role="dialog" aria-modal="true" aria-labelledby="shutdown-title"><ModalClose /><span className={cn(modalIcon, modalIconDanger)}><Power /></span><h2 className={modalTitle} id="shutdown-title">Stop AgentShell?</h2><p className={modalCopy}>{mode === 'demo' ? 'This stops only the isolated browser demo.' : 'The runtime will gracefully stop every process group it manages, then close the dashboard API.'}</p><div className="shutdown-impact my-5 grid grid-cols-2 gap-2 [&>div]:rounded-[10px] [&>div]:bg-raised [&>div]:px-3.5 [&>div]:py-3 [&_strong]:block [&_strong]:text-[24px] [&_strong]:leading-8 [&_strong]:font-bold [&_span]:text-[13px] [&_span]:text-muted"><div><strong>{activeRuns.length}</strong><span>active runs</span></div><div><strong>{data.ports.length}</strong><span>listening ports</span></div></div>{activeRuns.length > 0 && <ul className="m-0 list-none overflow-hidden rounded-[10px] border border-line p-0 [&_li]:flex [&_li]:flex-col [&_li]:gap-1 [&_li]:border-b [&_li]:border-line-soft [&_li]:px-3.5 [&_li]:py-2.5 [&_li:last-child]:border-b-0 [&_span]:text-[13px] [&_span]:font-semibold [&_code]:truncate [&_code]:font-mono [&_code]:text-[12px] [&_code]:text-muted [&_em]:ml-2 [&_em]:font-mono [&_em]:text-[12px] [&_em]:font-normal [&_em]:text-green-strong [&_em]:not-italic">{activeRuns.slice(0, 5).map(run => <li key={run.id}><span>{run.label}{run.listeners?.length ? <em>{run.listeners.map(listener => `:${listener.port}`).join(' ')}</em> : null}</span><code>{run.command}</code></li>)}</ul>}<footer className={modalFoot}><button className={button} onClick={close} disabled={busy}>Cancel</button><button className={cn(button, buttonDanger)} data-testid="confirm-shutdown" onClick={confirm} disabled={busy}><Power />{busy ? 'Stopping…' : 'Stop runtime and runs'}</button></footer></section></>
 }
 
 function StackPrerequisitesDialog({ request, close }: { request: PrerequisiteRequest; close: () => void }) {
@@ -1889,7 +1950,7 @@ export default function App() {
     tests: ['Tests', workspace ? `${workspace.name} workspace` : 'HTTP and task checks across stacks, launchers and Runs'],
     http: ['HTTP collections', workspace ? `${workspace.name} workspace` : 'Saved API requests, interpolated from stack environments'],
     stacks: ['Stacks', workspace ? `${workspace.name} workspace` : 'Start and stop complete environments'],
-    settings: ['Settings', workspace ? `${workspace.name} workspace` : 'Runtime identity, MCP clients and shutdown'],
+    settings: ['Settings', workspace ? `${workspace.name} workspace` : 'Runtime identity, integrations, environments and shutdown'],
   }
   const filter = <T extends { name?: string; label?: string; command?: string; tags?: string[] }>(items: T[]) => items.filter(i => `${i.name} ${i.label} ${i.command} ${(i.tags ?? []).join(' ')}`.toLowerCase().includes(query.toLowerCase()))
   const commands = filter(view.commands)
