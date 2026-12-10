@@ -709,3 +709,62 @@ test('canlıya çıkış and Jira Done are separate dates: shown apart, edited i
   await expect(chips.first()).toHaveAttribute('data-testid', 'card-live')
   await expect(chips.last()).toHaveAttribute('data-testid', 'card-done')
 })
+
+test('Kart view summary chips filter the board, survive a view switch and a reload through ?f=, keep the totals and combine with the sprint', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await page.goto('/work-items')
+  const count = async (id: string) => parseInt(((await page.getByTestId(`work-filter-${id}`).textContent()) ?? '0').trim())
+  const total = await count('total')
+  const blocked = await count('blocked')
+  expect(total).toBeGreaterThan(3)
+  expect(blocked).toBe(1)
+  const rows = page.locator('[data-testid^="work-row-"]')
+  await expect(rows).toHaveCount(total)
+  // Bloklu: yalnız bloklu kart; sayılar toplamda kalır; URL ?f= alır.
+  await page.getByTestId('work-filter-blocked').click()
+  await expect(page.getByTestId('work-filter-blocked')).toHaveAttribute('aria-pressed', 'true')
+  await expect(rows).toHaveCount(1)
+  await expect(page.getByTestId('work-row-HOT-39734')).toBeVisible()
+  await expect(page).toHaveURL(/\?f=blocked$/)
+  expect(await count('total')).toBe(total)
+  // Liste görünümüne geçince süzgeç kalır; yenilemeden sonra da.
+  await page.getByTestId('work-view-list').click()
+  await expect(page.getByTestId('work-stat-blocked')).toHaveAttribute('aria-pressed', 'true')
+  await expect(rows).toHaveCount(1)
+  await page.reload()
+  await expect(page).toHaveURL(/\?f=blocked$/)
+  await expect(page.getByTestId('work-stat-blocked')).toHaveAttribute('aria-pressed', 'true')
+  await expect(rows).toHaveCount(1)
+  await page.getByTestId('work-view-cards').click()
+  // Başka çipe geçmek öncekini bırakır: çalışan chat'i olan kartlar.
+  await page.getByTestId('work-filter-working').click()
+  await expect(page.getByTestId('work-filter-blocked')).toHaveAttribute('aria-pressed', 'false')
+  await expect(page).toHaveURL(/\?f=working$/)
+  const working = await rows.count()
+  expect(working).toBeGreaterThan(0)
+  expect(working).toBeLessThan(total)
+  await expect(page.getByTestId('work-row-HOT-40480')).toBeVisible()
+  // Sprint seçiciyle birleşir: Tümü'ne geçince süzgeç kalır ve sayılar kapsamı izler.
+  await page.getByTestId('work-sprint-all').click()
+  await expect(page.getByTestId('work-filter-working')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page).toHaveURL(/\?f=working$/)
+  expect(await rows.count()).toBeGreaterThanOrEqual(working)
+  await page.getByTestId('work-sprint-current').click()
+  // Aynı çipe tekrar tıklamak süzgeci kaldırır; "madde" de kaldırır.
+  await page.getByTestId('work-filter-working').click()
+  await expect(rows).toHaveCount(total)
+  await expect(page).not.toHaveURL(/\?f=/)
+  await page.getByTestId('work-filter-waiting').click()
+  await expect(rows.first()).toBeVisible()
+  await page.getByTestId('work-filter-total').click()
+  await expect(rows).toHaveCount(total)
+  // Sıfır sayılı çip soluktur ve tıklanmaz; süzgeç boş bıraktığında mesaj ve "Filtreyi kaldır" çıkar (URL'den gelen sessiz süzgeci boş kapsamda dene).
+  await page.goto('/work-items?f=quiet')
+  if ((await count('quiet')) === 0) {
+    await expect(page.getByTestId('work-filter-empty')).toHaveText(/Bu filtreye uyan madde yok/)
+    await page.getByTestId('work-filter-clear').click()
+    await expect(rows).toHaveCount(total)
+  } else {
+    await expect(rows.first()).toBeVisible()
+  }
+})

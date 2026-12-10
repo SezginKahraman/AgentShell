@@ -120,34 +120,61 @@ func TestBlockedPeriodsFromUpdatesAndBlockerRefs(t *testing.T) {
 }
 
 func TestInSprintMembershipRule(t *testing.T) {
-	from := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
-	to := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
 	m := DefaultPhaseMap()
-	check := func(name string, item domain.WorkItem, f Facts, want bool) {
+	december := [2]time.Time{time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)}
+	november := [2]time.Time{time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC), december[0]}
+	at := func(month time.Month, d, hour int) time.Time {
+		return time.Date(2026, month, d, hour, 0, 0, 0, time.UTC)
+	}
+	check := func(name string, month [2]time.Time, item domain.WorkItem, f Facts, want bool) {
 		t.Helper()
-		if got := InSprint(from, to, item, m.Dates(item, f, dNow), f); got != want {
+		if got := InSprint(month[0], month[1], item, m.Dates(item, f, dNow), f); got != want {
 			t.Errorf("%s: %v, beklenen %v", name, got, want)
 		}
 	}
-	nov := time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC)
-	// Aralıkta olay, güncelleme ya da geçiş olduysa üyedir (madde o sırada bitmiş de olsa).
-	check("olay", domain.WorkItem{Key: "A", UpdatedAt: nov}, Facts{EventInRange: true, FirstEventAt: nov}, true)
-	check("güncelleme", domain.WorkItem{Key: "A", UpdatedAt: nov}, Facts{Updates: []domain.WorkItemUpdate{upd(3, change("status_note", "", "x"))}}, true)
-	check("geçiş", domain.WorkItem{Key: "A", Status: "Done"}, Facts{Transitions: []domain.WorkItemTransition{{At: nov, ToStatus: "In Progress"}, tr(4, "Done")}}, true)
-	// Kasım'da görülmüş ve hâlâ açık (hiçbir şey olmadı): Aralık sprintinde açıktaydı.
-	check("açık madde", domain.WorkItem{Key: "B", Status: "In Progress", UpdatedAt: nov}, Facts{FirstEventAt: nov, Transitions: []domain.WorkItemTransition{{At: nov, ToStatus: "In Progress"}}}, true)
-	// Kasım'da bitti, Aralık'ta hiçbir şey olmadı: üye değil.
+	nov := at(time.November, 10, 9)
+
+	// Kayıt düzenlemeleri ve bugünkü jira_status gözlemi sayılmaz: 23 Kasım'da Jira'da Done olan, 10 Aralık'ta içe aktarılıp kaydı düzenlenen madde yalnız Kasım'dadır.
+	imported := domain.WorkItem{Key: "IMP-1", Status: "Done", StatusChangedAt: at(time.November, 23, 15), UpdatedAt: day(10, 9)}
+	importedFacts := Facts{Updates: []domain.WorkItemUpdate{upd(10, change("status_note", "", "içe aktarıldı")), upd(10, change("refs", "0 link", "2 link"))}}
+	check("içe aktarılan bitmiş madde Aralık'ta", december, imported, importedFacts, false)
+	check("içe aktarılan bitmiş madde Kasım'da", november, imported, importedFacts, true)
+	// Gerçek tarihi bilinmeyen (bugün gözlenen) Jira geçişi tek başına üyelik vermez: kapanış bilinen ay dışındaki aya sızmaz.
+	withObserved := Facts{Updates: importedFacts.Updates, FirstEventAt: time.Time{}}
+	check("kayıt satırları + açık olmayan madde", december, imported, withObserved, false)
+
+	// Açık madde başladığı aydan itibaren her ayda sayılır.
+	openNov := domain.WorkItem{Key: "OPEN-1", Status: "In Progress", UpdatedAt: day(10, 9)}
+	openFacts := Facts{Transitions: []domain.WorkItemTransition{{At: nov, ToStatus: "In Progress"}}}
+	check("Kasım'da başlayan açık madde Aralık'ta", december, openNov, openFacts, true)
+	check("Kasım'da başlayan açık madde Kasım'da", november, openNov, openFacts, true)
+	check("açık madde başlamadan önceki ayda yok", [2]time.Time{time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC), november[0]}, openNov, openFacts, false)
+
+	// Bitmiş maddede o ay içinde bağlı bir konuşma gerçekten çalıştıysa (agent_events) madde o ayda da sayılır.
+	closedWithChat := domain.WorkItem{Key: "CHAT-1", Status: "Done", StatusChangedAt: at(time.November, 23, 15), UpdatedAt: day(10, 9)}
+	check("bitmiş madde + Aralık'ta konuşma", december, closedWithChat, Facts{EventInRange: true, FirstEventAt: day(5, 9)}, true)
+	check("aynı madde konuşma olmadan", december, closedWithChat, Facts{FirstEventAt: day(5, 9)}, false)
+
+	// 28 Kasım'da başlayıp 3 Aralık'ta canlıya çıkan madde iki ayda da sayılır.
+	spans := domain.WorkItem{Key: "SPAN-1", Status: "Testing", UpdatedAt: day(10, 9), LiveAtExplicit: day(3, 9).Format(time.RFC3339)}
+	spanFacts := Facts{Transitions: []domain.WorkItemTransition{{At: at(time.November, 28, 9), ToStatus: "In Development"}}}
+	check("28.11 - 03.12 Kasım'da", november, spans, spanFacts, true)
+	check("28.11 - 03.12 Aralık'ta", december, spans, spanFacts, true)
+	check("28.11 - 03.12 Ocak'ta değil", [2]time.Time{december[1], time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC)}, spans, spanFacts, false)
+
+	// Kasım'da bitti, Aralık'ta hiçbir şey olmadı: Aralık üyesi değil. Ocak'ta ilk görülen madde Aralık'ta yoktu. Hiçbir geçmişi olmayan taze madde o ayın sprintindedir.
 	doneNov := domain.WorkItem{Key: "C", Status: "Done", UpdatedAt: nov}
-	check("önceki sprintte bitti", doneNov, Facts{Transitions: []domain.WorkItemTransition{{At: nov, ToStatus: "Done"}}}, false)
-	// Ocak'ta ilk kez görülen madde Aralık'ta yoktu.
-	check("sonradan doğdu", domain.WorkItem{Key: "D", UpdatedAt: time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC)}, Facts{}, false)
-	// Hiçbir geçmişi olmayan taze madde (yalnız updated_at) o ayın sprintindedir.
-	check("taze", domain.WorkItem{Key: "E", UpdatedAt: day(9, 9)}, Facts{}, true)
-	// Aralık'ta bitmiş ve o sırada açıktaydı: bitiş aralığın başından önce değil.
-	check("aralıkta bitti", domain.WorkItem{Key: "F", Status: "Done", UpdatedAt: day(6, 9)}, Facts{FirstEventAt: nov, Transitions: []domain.WorkItemTransition{{At: nov, ToStatus: "In Progress"}}, Updates: nil}, true)
-	// Kasım'da canlıya çıktı, Jira hâlâ Backlog, Aralık'ta hiçbir şey olmadı: canlı gününde kapanmış sayılır, üye değil.
+	check("önceki sprintte bitti", december, doneNov, Facts{Transitions: []domain.WorkItemTransition{{At: at(time.November, 5, 9), ToStatus: "In Progress"}, {At: nov, ToStatus: "Done"}}}, false)
+	check("sonradan doğdu", december, domain.WorkItem{Key: "D", UpdatedAt: time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC)}, Facts{}, false)
+	check("taze", december, domain.WorkItem{Key: "E", UpdatedAt: day(9, 9)}, Facts{}, true)
+	// Aralık'ta bitmiş ve o sırada açıktaydı.
+	check("aralıkta bitti", december, domain.WorkItem{Key: "F", Status: "Done", UpdatedAt: day(6, 9)}, Facts{Transitions: []domain.WorkItemTransition{{At: nov, ToStatus: "In Progress"}, {At: day(6, 9), ToStatus: "Done"}}}, true)
+	// Jira kapanmadan Kasım'da canlıya çıktı, Aralık'ta hiçbir şey olmadı: canlı gününde kapanmış sayılır.
 	liveNov := domain.WorkItem{Key: "G", Status: "Backlog", UpdatedAt: nov, LiveAtExplicit: nov.Format(time.RFC3339)}
-	check("Jira kapanmadan canlıya çıktı", liveNov, Facts{FirstEventAt: nov}, false)
+	check("Jira kapanmadan canlıya çıktı", december, liveNov, Facts{FirstEventAt: nov}, false)
+	// Jira Done Kasım'da, canlıya çıkış Aralık'ta: canlıya çıkış gerçek bir olaydır, Aralık'ta da sayılır.
+	liveLater := domain.WorkItem{Key: "H", Status: "Done", UpdatedAt: day(10, 9), StatusChangedAt: nov, LiveAtExplicit: day(8, 9).Format(time.RFC3339)}
+	check("Jira Done Kasım, canlı Aralık", december, liveLater, Facts{}, true)
 }
 
 func TestSprintEventsChips(t *testing.T) {

@@ -866,6 +866,9 @@ func TestMCPLiveAtIsSeparateFromDoneAt(t *testing.T) {
 	if get := tools["get_work_item"]; !strings.Contains(get, "live_at") || !strings.Contains(get, "live_explicit") || !strings.Contains(get, "never merged") {
 		t.Errorf("get_work_item açıklaması: %q", get)
 	}
+	if listDesc := tools["list_work_items"]; !strings.Contains(listDesc, "record edits alone do not count") || !strings.Contains(listDesc, "work interval (start to Jira Done, else live date)") {
+		t.Errorf("sprint üyelik açıklaması: %q", listDesc)
+	}
 	if listDesc := tools["list_work_items"]; !strings.Contains(listDesc, "live_from / live_to") || !strings.Contains(listDesc, "live_at") {
 		t.Errorf("list_work_items açıklaması: %q", listDesc)
 	}

@@ -40,15 +40,15 @@ const statIconTone: Record<StatTone, string> = {
 }
 
 // Özet kartı: 44px ikon kutusu, 28/34 değer, 13/18 etiket. tone=red kartı kırmızı zemine boyar (uyarı durumu).
-export function StatCard({ icon, value, label, tone = 'neutral', trailing, onClick, className, testId }: { icon: ReactNode; value: ReactNode; label: ReactNode; tone?: StatTone; trailing?: ReactNode; onClick?: () => void; className?: string; testId?: string }) {
+export function StatCard({ icon, value, label, tone = 'neutral', trailing, onClick, className, testId, pressed, disabled }: { icon: ReactNode; value: ReactNode; label: ReactNode; tone?: StatTone; trailing?: ReactNode; onClick?: () => void; className?: string; testId?: string; pressed?: boolean; disabled?: boolean }) {
   const alert = tone === 'red'
   const body = <>
     <span className={cn('flex size-11 shrink-0 items-center justify-center rounded-[10px] [&_svg]:size-[22px]', statIconTone[tone])}>{icon}</span>
     <span className="flex min-w-0 flex-1 flex-col"><span className={cn('text-[28px] leading-[34px] font-bold', alert && 'text-red-text')}>{value}</span><span className={cn('truncate text-[13px] leading-[18px] text-muted', alert && 'text-secondary')}>{label}</span></span>
     {trailing && <span className={cn('shrink-0 text-[13px] font-bold', alert && 'text-red-text')}>{trailing}</span>}
   </>
-  const shell = cn(card, 'flex min-w-0 flex-[1_1_220px] items-center gap-4 px-5 py-4 text-left text-inherit', alert && 'border-red-border bg-red-soft', onClick && 'cursor-pointer hover:border-line-strong', className)
-  return onClick ? <button type="button" className={shell} data-testid={testId} onClick={onClick}>{body}</button> : <div className={shell} data-testid={testId}>{body}</div>
+  const shell = cn(card, 'flex min-w-0 flex-[1_1_220px] items-center gap-4 px-5 py-4 text-left text-inherit', alert && 'border-red-border bg-red-soft', onClick && !disabled && 'cursor-pointer hover:border-line-strong', pressed && 'border-strong ring-2 ring-strong', disabled && 'cursor-not-allowed opacity-60', className)
+  return onClick ? <button type="button" className={shell} data-testid={testId} onClick={onClick} aria-pressed={pressed} disabled={disabled}>{body}</button> : <div className={shell} data-testid={testId}>{body}</div>
 }
 
 // Başlıklı kart bölümü. Başlık 15/22 700; çocuklar kartın kenarına kadar uzanır (tablo, liste).

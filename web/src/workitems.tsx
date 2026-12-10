@@ -268,11 +268,42 @@ function UnlinkedSection({ agents, onLink, onOpenChat, now }: { agents: WorkAgen
   </section>
 }
 
-// boardStats özet satırının ve kartlarının sayılarını tahtadan çıkarır.
+// boardStats özet satırının ve kartlarının sayılarını tahtadan çıkarır; sayılar tahtanın kapsamındakilerdir (sprint), seçili süzgeçten etkilenmez.
+// "Senden bekleyen" kapsamdaki bekleme nedeni olan kartların sayısıdır (süzgeçle birebir aynı tanım).
 function boardStats(board: WorkBoard) {
   const items = board.groups.flatMap(group => group.items)
   const states = [...items.flatMap(item => item.conversations.map(conversation => conversation.state)), ...board.unlinked.map(agent => agent.effective_state)]
-  return { total: items.length, blocked: items.filter(item => item.blocked).length, working: states.filter(state => state === 'working').length, quiet: states.filter(state => state === 'stale').length, waiting: board.waiting_count }
+  return { total: items.length, blocked: items.filter(item => item.blocked).length, working: states.filter(state => state === 'working').length, quiet: states.filter(state => state === 'stale').length, waiting: items.filter(item => !!item.waiting_reason).length }
+}
+
+// Özet sayılarının süzgeç olarak çalışması: bir seferde biri seçili; seçim URL'deki ?f= ile saklanır.
+export type BoardFilter = 'blocked' | 'working' | 'quiet' | 'waiting'
+export const BOARD_FILTERS: BoardFilter[] = ['blocked', 'working', 'quiet', 'waiting']
+export const readBoardFilter = (): BoardFilter | null => {
+  try { const value = new URLSearchParams(window.location.search).get('f'); return BOARD_FILTERS.find(id => id === value) ?? null } catch { return null }
+}
+function writeBoardFilter(filter: BoardFilter | null) {
+  try {
+    const url = new URL(window.location.href)
+    if (filter) url.searchParams.set('f', filter); else url.searchParams.delete('f')
+    window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`)
+  } catch { /* adres çubuğu yazılamıyorsa süzgeç yalnız bellekte kalır */ }
+}
+
+// itemMatches bir kartın süzgece uyup uymadığıdır: bloklu, çalışan chat'i olan, sessiz (stale) chat'i olan ya da bekleme nedeni olan.
+export function itemMatches(item: BoardItem, filter: BoardFilter): boolean {
+  switch (filter) {
+    case 'blocked': return item.blocked
+    case 'working': return item.conversations.some(conversation => conversation.state === 'working')
+    case 'quiet': return item.conversations.some(conversation => conversation.state === 'stale')
+    case 'waiting': return !!item.waiting_reason
+  }
+}
+
+// filterBoard tahtayı süzgece göre daraltır: kartlar itemMatches ile, maddesiz konuşmalar durumlarıyla (bloklu ve bekleyen süzgeçlerinde hiçbiri) süzülür.
+function filterBoard(board: WorkBoard, filter: BoardFilter): WorkBoard {
+  const state = filter === 'working' ? 'working' : filter === 'quiet' ? 'stale' : null
+  return { ...board, groups: board.groups.map(group => ({ ...group, items: group.items.filter(item => itemMatches(item, filter)) })), unlinked: state ? board.unlinked.filter(agent => agent.effective_state === state) : [] }
 }
 
 type WorkView = 'list' | 'cards'
@@ -316,6 +347,9 @@ function SprintSelector({ board, sprint, onSprint }: { board: WorkBoard; sprint:
   </div>
 }
 
+// filterChip özet satırındaki süzgeç çipinin sınıfıdır: seçili çip koyu, seçilmemiş çip çerçeveli; sayısı 0 olan çip soluk ve tıklanmaz.
+const filterChip = (pressed: boolean) => cn('inline-flex h-8 cursor-pointer items-center gap-1 rounded-full border px-3 text-[13px] leading-5 disabled:cursor-not-allowed disabled:opacity-50', pressed ? 'border-strong bg-strong text-surface [&_strong]:!text-surface' : 'border-line bg-surface text-secondary hover:border-line-strong')
+
 // WorkBoardPage maddeleri gruplara bölerek listeler ya da sütunlu kartlar olarak gösterir; Tamamlananlar varsayılan kapalıdır. Boş gruplar gösterilmez.
 export function WorkBoardPage({ board, onOpen, onLink, onCreate, onNewChat, onOpenChat, onMapStatus, onReadJira, sprint = 'all', onSprint, now = new Date() }: { board: WorkBoard | null; onOpen: (key: string) => void; onLink: (agent: WorkAgent) => void; onCreate?: () => void; onNewChat?: () => void; onOpenChat?: (agent: WorkAgent) => void; onMapStatus?: () => void; onReadJira?: (item: BoardItem) => Promise<string>; sprint?: string; onSprint?: (ref: string) => void; now?: Date }) {
   const [notice, setNotice] = useState('')
@@ -325,17 +359,23 @@ export function WorkBoardPage({ board, onOpen, onLink, onCreate, onNewChat, onOp
   const [view, setViewState] = useState<WorkView>(readWorkView)
   const setView = (next: WorkView) => { setViewState(next); writeWorkView(next) }
   const [tab, setTab] = useState('all')
+  const [filter, setFilterState] = useState<BoardFilter | null>(readBoardFilter)
+  const setFilter = (next: BoardFilter | null) => { setFilterState(next); writeBoardFilter(next) }
   if (!board) return <section className={cn(card, 'p-6 text-center text-[13px] text-muted')} data-testid="work-board">Yükleniyor…</section>
-  const groups = board.groups.filter(group => group.items.length)
-  const empty = !groups.length && !board.unlinked.length
   const stats = boardStats(board)
+  const scopeEmpty = !board.groups.some(group => group.items.length) && !board.unlinked.length
+  // Süzgeç seçiliyse tahta daraltılır; sayılar (stats) ve kapsam boşluğu (scopeEmpty) süzülmemiş tahtadan gelir.
+  const visible = filter ? filterBoard(board, filter) : board
+  const groups = visible.groups.filter(group => group.items.length)
+  const empty = !groups.length && !visible.unlinked.length
+  const filterEmpty = !!filter && empty && !scopeEmpty
   const sprintFiltered = !!onSprint && sprint !== 'all'
   // Süzgeç hiç madde bırakmadıysa (maddesiz sohbetler görünse bile) boş durum yine söylenir.
-  const showEmpty = empty || (sprintFiltered && !groups.length)
-  const tabs: { id: string; label: string; count: number }[] = [{ id: 'all', label: 'Tümü', count: stats.total }, ...groups.map(group => ({ id: group.id, label: group.label, count: group.items.length })), ...(board.unlinked.length ? [{ id: 'unlinked', label: "Maddesiz chat'ler", count: board.unlinked.length }] : [])]
+  const showEmpty = scopeEmpty || (sprintFiltered && !filter && !groups.length)
+  const tabs: { id: string; label: string; count: number }[] = [{ id: 'all', label: 'Tümü', count: stats.total }, ...groups.map(group => ({ id: group.id, label: group.label, count: group.items.length })), ...(visible.unlinked.length ? [{ id: 'unlinked', label: "Maddesiz chat'ler", count: visible.unlinked.length }] : [])]
   const activeTab = tabs.some(item => item.id === tab) ? tab : 'all'
   const shown = view === 'list' && activeTab !== 'all' ? groups.filter(group => group.id === activeTab) : groups
-  const showUnlinked = board.unlinked.length > 0 && (view === 'cards' || activeTab === 'all' || activeTab === 'unlinked')
+  const showUnlinked = visible.unlinked.length > 0 && (view === 'cards' || activeTab === 'all' || activeTab === 'unlinked')
   const active = shown.filter(group => group.id !== 'done')
   const done = shown.find(group => group.id === 'done')
   const doneShown = doneOpen || (view === 'list' && activeTab === 'done')
@@ -358,18 +398,23 @@ export function WorkBoardPage({ board, onOpen, onLink, onCreate, onNewChat, onOp
       {onNewChat && <button type="button" className={cn(button, buttonPrimary)} data-testid="work-new-chat" onClick={onNewChat}><MessageSquarePlus /> Yeni sohbet</button>}
     </PageActions>
     {onSprint && <SprintSelector board={board} sprint={sprint} onSprint={onSprint} />}
-    {(!empty || sprintFiltered) && view === 'list' && <section aria-label="Özet" className="flex flex-wrap gap-3">
-      <StatCard testId="work-stat-total" icon={<ClipboardList />} value={stats.total} label="Toplam madde" />
-      <StatCard testId="work-stat-blocked" icon={<OctagonAlert />} value={stats.blocked} label="Bloklu" tone={stats.blocked ? 'red' : 'neutral'} />
-      <StatCard testId="work-stat-working" icon={<MessageSquare />} value={stats.working} label="Çalışan chat" tone="green" trailing={stats.quiet ? `${stats.quiet} sessiz` : undefined} />
-      <StatCard testId="work-stat-waiting" icon={<Hourglass />} value={stats.waiting} label="Senden bekleyen" tone="amber" />
+    {(!scopeEmpty || sprintFiltered) && view === 'list' && <section aria-label="Özet" className="flex flex-wrap gap-3">
+      <StatCard testId="work-stat-total" icon={<ClipboardList />} value={stats.total} label="Toplam madde" pressed={!filter} onClick={() => setFilter(null)} />
+      <StatCard testId="work-stat-blocked" icon={<OctagonAlert />} value={stats.blocked} label="Bloklu" tone={stats.blocked ? 'red' : 'neutral'} pressed={filter === 'blocked'} disabled={!stats.blocked && filter !== 'blocked'} onClick={() => setFilter(filter === 'blocked' ? null : 'blocked')} />
+      <StatCard testId="work-stat-working" icon={<MessageSquare />} value={stats.working} label="Çalışan chat" tone="green" pressed={filter === 'working'} disabled={!stats.working && filter !== 'working'} onClick={() => setFilter(filter === 'working' ? null : 'working')} />
+      <StatCard testId="work-stat-quiet" icon={<Clock />} value={stats.quiet} label="Sessiz chat" tone="neutral" pressed={filter === 'quiet'} disabled={!stats.quiet && filter !== 'quiet'} onClick={() => setFilter(filter === 'quiet' ? null : 'quiet')} />
+      <StatCard testId="work-stat-waiting" icon={<Hourglass />} value={stats.waiting} label="Senden bekleyen" tone="amber" pressed={filter === 'waiting'} disabled={!stats.waiting && filter !== 'waiting'} onClick={() => setFilter(filter === 'waiting' ? null : 'waiting')} />
     </section>}
-    {(!empty || sprintFiltered) && view === 'cards' && <p className="m-0 flex flex-wrap items-center gap-x-5 gap-y-1 text-[13px] leading-5 text-secondary" data-testid="work-summary">
-      <span><strong className="text-strong">{stats.total}</strong> madde</span>
-      <span><strong className={stats.blocked ? 'text-red-text' : 'text-strong'}>{stats.blocked}</strong> bloklu</span>
-      <span><strong className="text-green-strong">{stats.working}</strong> chat çalışıyor{stats.quiet > 0 && <> · <strong className="text-amber-text">{stats.quiet}</strong> sessiz</>}</span>
-      <span><strong className="text-amber-text">{stats.waiting}</strong> senden bekleyen</span>
-    </p>}
+    {(!scopeEmpty || sprintFiltered) && view === 'cards' && <div className="flex flex-wrap items-center gap-2 text-[13px] leading-5 text-secondary" role="group" aria-label="Özet ve süzgeç" data-testid="work-summary">
+      <button type="button" className={filterChip(!filter)} aria-pressed={!filter} data-testid="work-filter-total" onClick={() => setFilter(null)}><strong className="text-strong">{stats.total}</strong> madde</button>
+      {([
+        ['blocked', stats.blocked, 'bloklu', stats.blocked ? 'text-red-text' : 'text-strong'],
+        ['working', stats.working, 'chat çalışıyor', 'text-green-strong'],
+        ['quiet', stats.quiet, 'sessiz', 'text-amber-text'],
+        ['waiting', stats.waiting, 'senden bekleyen', 'text-amber-text'],
+      ] as const).map(([id, count, text, tone]) => <button key={id} type="button" className={filterChip(filter === id)} aria-pressed={filter === id} disabled={!count && filter !== id} data-testid={`work-filter-${id}`} onClick={() => setFilter(filter === id ? null : id)}><strong className={tone}>{count}</strong> {text}</button>)}
+    </div>}
+    {filterEmpty && <div className={cn(card, 'flex min-h-32 flex-col items-center justify-center gap-3 p-6 text-center')} data-testid="work-filter-empty"><strong className="text-[13px] text-ink">Bu filtreye uyan madde yok</strong><button type="button" className={button} data-testid="work-filter-clear" onClick={() => setFilter(null)}>Filtreyi kaldır</button></div>}
     {!empty && view === 'list' && <nav aria-label="Filtre" className="flex flex-wrap items-center justify-between gap-3">
       <div className="flex flex-wrap gap-2">{tabs.map(item => <button key={item.id} type="button" data-testid={`work-tab-${item.id}`} aria-pressed={activeTab === item.id} className={cn('inline-flex h-10 cursor-pointer items-center gap-2 rounded-full border px-3.5 text-[13px] font-semibold', activeTab === item.id ? 'border-strong bg-strong text-surface' : 'border-line bg-surface text-secondary hover:border-line-strong')} onClick={() => setTab(item.id)}>{item.label}<span className={cn('rounded-full px-[7px] text-[12px] font-bold', activeTab === item.id ? 'bg-surface/20 text-surface' : 'bg-chip text-secondary')}>{item.count}</span></button>)}</div>
       <div className="flex items-center gap-4 text-[12px] leading-[18px] text-muted" aria-hidden="true">{([['bg-accent', 'Tamamlandı'], ['bg-amber', 'Şu an'], ['bg-line', 'Sırada']] as const).map(([tone, text]) => <span key={text} className="flex items-center gap-1.5"><i className={cn('h-1.5 w-4 rounded-[3px]', tone)} />{text}</span>)}</div>
@@ -380,7 +425,7 @@ export function WorkBoardPage({ board, onOpen, onLink, onCreate, onNewChat, onOp
         <div className="flex items-center gap-2.5 px-1"><span className={cn('size-2.5 rounded-full', groupDot[group.id])} /><h2 className={groupTitle}>{group.label}</h2><span className={countPill} data-testid={`work-count-${group.id}`}>{group.items.length}</span>{group.id === 'unknown' && <InfoTip text={UNKNOWN_HINT} label="Durum bilinmiyor açıklaması" testId="work-unknown-hint" />}</div>
         <div className={cn(card, 'overflow-hidden')}>{group.items.map(item => <BoardRow key={item.key} item={item} onOpen={onOpen} now={now} actions={actions} />)}</div>
       </section>)}
-      {showUnlinked && <UnlinkedSection agents={board.unlinked} onLink={onLink} onOpenChat={onOpenChat} now={now} />}
+      {showUnlinked && <UnlinkedSection agents={visible.unlinked} onLink={onLink} onOpenChat={onOpenChat} now={now} />}
       {done && <section data-testid="work-group-done" className="flex flex-col gap-2">
         <div className="px-1">{doneToggle(done)}</div>
         {doneShown && <div className={cn(card, 'overflow-hidden')}>{done.items.map(item => <BoardRow key={item.key} item={item} onOpen={onOpen} now={now} actions={actions} />)}</div>}
@@ -398,7 +443,7 @@ export function WorkBoardPage({ board, onOpen, onLink, onCreate, onNewChat, onOp
         <div className="flex items-center gap-2.5 px-1"><span className={cn('size-2.5 rounded-full', groupDot[group.id])} /><h2 className={groupTitle}>{group.label}</h2><span className={countPill} data-testid={`work-count-${group.id}`}>{group.items.length}</span>{group.id === 'unknown' && <InfoTip text={UNKNOWN_HINT} label="Durum bilinmiyor açıklaması" testId="work-unknown-hint" />}</div>
         <div className={cn(card, 'overflow-hidden')}>{group.items.map(item => <BoardRow key={item.key} item={item} onOpen={onOpen} now={now} actions={actions} />)}</div>
       </section>)}
-      {showUnlinked && <UnlinkedSection agents={board.unlinked} onLink={onLink} onOpenChat={onOpenChat} now={now} />}
+      {showUnlinked && <UnlinkedSection agents={visible.unlinked} onLink={onLink} onOpenChat={onOpenChat} now={now} />}
     </>}
   </div>
 }

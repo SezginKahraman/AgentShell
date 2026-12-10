@@ -1802,3 +1802,72 @@ func TestLiveAtAndJiraDoneStaySeparate(t *testing.T) {
 		t.Errorf("geçersiz live_from: %d", status)
 	}
 }
+
+// Sprint üyeliği çalışma aralığına bağlıdır, kayıt işlemlerine değil: Kasım'da Jira Done olan madde, Aralık'ta içe aktarılıp kaydı düzenlense ve durumu gözlense de
+// Aralık'ta değildir; kayıt yazan MCP çağrıları da sayılmaz. Bitmiş maddede o ay gerçekten çalışan bir konuşma varsa sayılır; Kasım'da başlayan açık madde Aralık'tadır.
+func TestSprintMembershipFollowsTheWorkIntervalNotBookkeepingWrites(t *testing.T) {
+	srv, m := testServer(t)
+	ctx := context.Background()
+	now := time.Now()
+	thisMonth := func(day int) time.Time { return time.Date(now.Year(), now.Month(), day, 10, 0, 0, 0, time.Local) }
+	lastMonth := func(day int) time.Time { return time.Date(now.Year(), now.Month()-1, day, 10, 0, 0, 0, time.Local) }
+	explicitDone := func(key string) {
+		if _, _, err := m.Store().ApplyWorkItemRecord(ctx, key, domain.WorkItemRecordPatch{DoneAt: strPtr(lastMonth(23).Format("2006-01-02"))}, domain.UpdateSourceAgent, "", lastMonth(23)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bookkeeping := func(key string) {
+		if _, _, err := m.Store().ApplyWorkItemRecord(ctx, key, domain.WorkItemRecordPatch{StatusNote: strPtr("içe aktarıldı"), Step: nil}, domain.UpdateSourceAgent, "", now); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.Store().ObserveWorkItemStatus(ctx, key, "Done", "done", now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A: geçen ay Done, bugün içe aktarma işlemleri ve yalnız AgentShell/Jira araç çağrıları. B: aynısı ama bu ay gerçek bir iş etkinliği (Bash) var. C: geçen ay başlamış açık madde.
+	seedItem(t, m, domain.WorkItem{Key: "IMP-1", Status: "Done", Source: domain.WorkItemSourceManual, UpdatedAt: now})
+	seedItem(t, m, domain.WorkItem{Key: "IMP-2", Status: "Done", Source: domain.WorkItemSourceManual, UpdatedAt: now})
+	for _, key := range []string{"IMP-1", "IMP-2"} {
+		explicitDone(key)
+		bookkeeping(key)
+	}
+	event := func(id, key, tool, kind string) {
+		seedEvent(t, m, domain.AgentEvent{ID: id, SessionID: "s-" + id, At: thisMonth(5), Kind: kind, ToolName: tool, WorkItem: key, OK: true})
+	}
+	event("e1", "IMP-1", "mcp__agentshell__update_work_item", "item_update")
+	event("e2", "IMP-1", "mcp__agentshell__get_work_item", "activity")
+	event("e3", "IMP-1", "mcp__weg-jira__jira_get_issue", "activity")
+	event("e4", "IMP-2", "Bash", "activity")
+	seedItem(t, m, domain.WorkItem{Key: "OPEN-1", Status: "In Progress", Source: domain.WorkItemSourceManual, UpdatedAt: now})
+	tr := domain.WorkItemTransition{Key: "OPEN-1", At: lastMonth(8), ToStatus: "In Progress"}
+	if err := m.Store().InsertWorkItemTransition(ctx, &tr); err != nil {
+		t.Fatal(err)
+	}
+	keys := func(sprint string) map[string]bool {
+		var b boardView
+		if status := request(t, srv.Client(), "GET", srv.URL+"/api/work-items?sprint="+sprint, nil, &b); status != http.StatusOK {
+			t.Fatalf("%s: %d", sprint, status)
+		}
+		out := map[string]bool{}
+		for _, group := range b.Groups {
+			for _, item := range group.Items {
+				out[item.Key] = true
+			}
+		}
+		return out
+	}
+	current := keys("current")
+	previous := keys(lastMonth(1).Format("2006-01"))
+	if current["IMP-1"] {
+		t.Errorf("kayıt işlemleri ve araç çağrıları üyelik vermemeli: %v", current)
+	}
+	if !current["IMP-2"] {
+		t.Errorf("bitmiş maddede bu ay gerçek çalışma varsa sayılmalı: %v", current)
+	}
+	if !current["OPEN-1"] || !previous["OPEN-1"] {
+		t.Errorf("geçen ay başlayan açık madde iki ayda da: current=%v previous=%v", current, previous)
+	}
+	if !previous["IMP-1"] || !previous["IMP-2"] {
+		t.Errorf("geçen ay biten maddeler geçen ayda: %v", previous)
+	}
+}

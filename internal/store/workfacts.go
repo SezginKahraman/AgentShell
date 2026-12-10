@@ -8,6 +8,10 @@ import (
 	"github.com/agentshell/agentshell/internal/workitems"
 )
 
+// realActivity bir konuşmanın maddede GERÇEKTEN çalıştığını gösteren etkinlikleri seçer: madde kaydını yazan etkinlikler (item_update) ile AgentShell ve Jira araçlarının
+// çağrıları (kayıt okuma/yazma, Jira okuma ve geçiş) muhasebedir, çalışma sayılmaz; sprint üyeliği ve ilk görülme bunlara bakmaz.
+const realActivity = "kind<>'item_update' AND NOT (substr(tool_name,1,5)='mcp__' AND (instr(tool_name,'agentshell')>0 OR instr(lower(tool_name),'jira')>0))"
+
 // WorkItemFacts bütün maddelerin tarih ve sprint hesabı için gereken geçmişini madde sayısından bağımsız sabit sayıda sorguyla okur: geçişler, güncelleme satırları,
 // bloklayan linkler ve olay zamanları. [from, to) sıfırdan farklıysa Facts.EventInRange o aralıkta maddeye ait bir olay olup olmadığını söyler.
 func (s *Store) WorkItemFacts(ctx context.Context, from, to time.Time) (map[string]*workitems.Facts, error) {
@@ -106,7 +110,7 @@ func (s *Store) workItemFacts(ctx context.Context, only string, from, to time.Ti
 		return nil, err
 	}
 
-	query, args = scope(`SELECT work_item, MIN(at) FROM agent_events WHERE work_item<>''`, "work_item", true)
+	query, args = scope(`SELECT work_item, MIN(at) FROM agent_events WHERE work_item<>'' AND `+realActivity, "work_item", true)
 	rows, err = s.db.QueryContext(ctx, query+` GROUP BY work_item`, args...)
 	if err != nil {
 		return nil, err
@@ -124,7 +128,7 @@ func (s *Store) workItemFacts(ctx context.Context, only string, from, to time.Ti
 	}
 
 	if !from.IsZero() && !to.IsZero() {
-		rows, err = s.db.QueryContext(ctx, `SELECT DISTINCT work_item FROM agent_events WHERE work_item<>'' AND at>=? AND at<?`, agentTS(from), agentTS(to))
+		rows, err = s.db.QueryContext(ctx, `SELECT DISTINCT work_item FROM agent_events WHERE work_item<>'' AND at>=? AND at<? AND `+realActivity, agentTS(from), agentTS(to))
 		if err != nil {
 			return nil, err
 		}

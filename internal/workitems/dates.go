@@ -242,43 +242,53 @@ func (m PhaseMap) Dates(item domain.WorkItem, f Facts, now time.Time) ItemDates 
 	return d
 }
 
-// InSprint maddenin [from, to) aralığındaki sprinte ait olup olmadığıdır: aralıkta maddede bir şey olduysa (olay, güncelleme, geçiş) ya da madde o sırada
-// açıktaysa (aralığın bitiminden önce görülmüş ve bitişi aralığın başından önce olmamış).
+// InSprint maddenin [from, to) aralığındaki sprinte ait olup olmadığıdır. Üyelik bir ÇALIŞMA ARALIĞINA bağlıdır, kayıt işlemlerine değil:
+//   - Aralık [başlangıç, kapanış]: başlangıç started_at, yoksa en eski gerçek işaret (ilk Jira geçişi, ilk gerçek konuşma etkinliği, ilk görülme: ilk güncelleme satırı ya
+//     da maddenin güncellenme anı); kapanış done_at (Jira Done), yoksa live_at, yoksa açık. Başlangıç kapanıştan sonra çıkarsa (bugün içe aktarılmış bitmiş madde)
+//     başlangıç kapanışa çekilir: madde yalnız kapandığı ayda sayılır.
+//   - Madde, aralık o ayla kesişiyorsa o sprinttedir; açık madde başladığı aydan itibaren her ayda sayılır.
+//   - Kayıt düzenlemeleri, jira_status gözlemleri, link/adım düzenlemeleri ve diğer work_item_updates satırları tek başına sayılmaz; bugün gözlenen ve gerçek tarihi
+//     bilinmeyen Jira geçişleri de. İstisnalar: bitmiş maddede o ay içinde bağlı bir konuşma gerçekten çalıştıysa (agent_events, kayıt yazımı ve Jira okuması hariç) ve
+//     canlıya çıkış (live_at) o ay içindeyse madde yine sayılır.
 func InSprint(from, to time.Time, item domain.WorkItem, d ItemDates, f Facts) bool {
-	in := func(t time.Time) bool { return !t.IsZero() && !t.Before(from) && t.Before(to) }
-	if f.EventInRange || (d.LiveAt != nil && in(*d.LiveAt)) {
-		return true
-	}
-	first := f.FirstEventAt
-	earlier := func(t time.Time) {
-		if !t.IsZero() && (first.IsZero() || t.Before(first)) {
-			first = t
+	start := time.Time{}
+	if d.StartedAt != nil {
+		start = *d.StartedAt
+	} else {
+		earlier := func(t time.Time) {
+			if !t.IsZero() && (start.IsZero() || t.Before(start)) {
+				start = t
+			}
 		}
-	}
-	for _, t := range f.Transitions {
-		if in(t.At) {
-			return true
+		earlier(f.FirstEventAt)
+		for _, t := range f.Transitions {
+			earlier(t.At)
 		}
-		earlier(t.At)
-	}
-	for _, u := range f.Updates {
-		if in(u.At) {
-			return true
+		for _, u := range f.Updates {
+			earlier(u.At)
 		}
-		earlier(u.At)
-	}
-	if first.IsZero() {
-		first = item.UpdatedAt
-	}
-	if first.IsZero() || !first.Before(to) {
-		return false
+		if start.IsZero() {
+			earlier(item.UpdatedAt)
+		}
 	}
 	// Kapanış Jira Done'dır; Jira kapanmadan canlıya çıkmış madde canlı gününde kapanmış sayılır, yoksa sonraki her sprintte açık görünür.
 	closed := d.DoneAt
 	if closed == nil {
 		closed = d.LiveAt
 	}
-	return closed == nil || !closed.Before(from)
+	if !start.IsZero() {
+		if closed != nil && start.After(*closed) {
+			start = *closed
+		}
+		if start.Before(to) && (closed == nil || !closed.Before(from)) {
+			return true
+		}
+	}
+	// Canlıya çıkış gerçek bir olaydır: Jira Done'dan sonra bile olsa, çıktığı ayda madde sayılır (kartta "bu sprintte canlıya çıktı" çipi de orada görünür).
+	if d.LiveAt != nil && !d.LiveAt.Before(from) && d.LiveAt.Before(to) {
+		return true
+	}
+	return f.EventInRange
 }
 
 // SprintEvents kartın "bu sprintte başladı / canlıya çıktı / bitti / bloklandı" çiplerinin anahtarlarıdır (started, live, done, blocked); done Jira Done'dır.
