@@ -391,6 +391,9 @@ function PageLoading() {
   </div>
 }
 
+// Başlıktaki arama kutusunun süzdüğü sayfalar.
+const searchPages: Page[] = ['dashboard', 'runs', 'history', 'services', 'tasks', 'stacks']
+
 function SummaryCards({ snapshot, navigate }: { snapshot: Snapshot; navigate: (page: Page) => void }) {
   // Kartlar ilgili sayfaya götürür. Hata varsa dördüncü kart kırmızıya döner ve "Review" çağrısı gösterir.
   const { running, ports, failed, commands } = snapshot.summary
@@ -2153,8 +2156,9 @@ export default function App() {
         leading={<IconButton className="!hidden !size-11 max-[880px]:!inline-flex" label="Open navigation" onClick={() => setSidebar(true)}><Menu /></IconButton>}
         actions={<div className="flex flex-wrap items-center gap-2">
           <div id={PAGE_ACTIONS_ID} className="flex flex-wrap items-center gap-2" />
-          <label className="flex h-11 items-center gap-2 rounded-lg border border-line bg-surface px-3.5 text-muted focus-within:border-blue max-[880px]:hidden"><Search className="size-[18px]" /><input className="h-full w-[200px] border-0 bg-transparent text-[14px] text-strong outline-none placeholder:text-faint" aria-label="Search" placeholder="Search…" value={query} onChange={e => setQuery(e.target.value)} /></label>
-          <button className={cn(button, buttonPrimary, 'max-[620px]:!w-11 max-[620px]:!px-0 max-[620px]:!text-[0px]')} data-testid="all-runs" aria-label="View all active runs" onClick={() => setPage('runs')}><Activity /> All Runs</button>
+          {/* Arama yalnız listeyi süzdüğü sayfalarda, All Runs yalnız Dashboard'da (tasarımdaki gibi). */}
+          {searchPages.includes(page) && <label className="flex h-11 items-center gap-2 rounded-lg border border-line bg-surface px-3.5 text-muted focus-within:border-blue max-[880px]:hidden"><Search className="size-[18px]" /><input className="h-full w-[200px] border-0 bg-transparent text-[14px] text-strong outline-none placeholder:text-faint" aria-label="Search" placeholder="Search…" value={query} onChange={e => setQuery(e.target.value)} /></label>}
+          {page === 'dashboard' && <button className={cn(button, buttonPrimary, 'max-[620px]:!w-11 max-[620px]:!px-0 max-[620px]:!text-[0px]')} data-testid="all-runs" aria-label="View all active runs" onClick={() => setPage('runs')}><Activity /> All Runs</button>}
           <IconButton className="!size-11" testId="theme-toggle" label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`} pressed={theme === 'dark'} onClick={() => setTheme(current => current === 'light' ? 'dark' : 'light')}>{theme === 'light' ? <Sun /> : <Moon />}</IconButton>
           <IconButton className="!size-11 max-[620px]:!hidden" label="Open settings" onClick={() => setPage('settings')}><Settings /></IconButton>
         </div>}
