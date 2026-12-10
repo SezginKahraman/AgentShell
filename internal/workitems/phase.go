@@ -30,11 +30,13 @@ func (p Phase) Label() string { return phaseLabels[p] }
 // defaultPhaseMap spec'teki varsayılan durum adı -> faz eşlemesidir (HOT iş akışı); anahtarlar küçük harfli.
 // Phase 3 bunu Ayarlar'da düzenlenebilir yapar.
 var defaultPhaseMap = map[string]Phase{
+	"backlog": PhaseTodo, "to do": PhaseTodo, "todo": PhaseTodo, "open": PhaseTodo, "new": PhaseTodo, "reopened": PhaseTodo,
+	"selected for development": PhaseTodo, "ready for development": PhaseTodo,
 	"development": PhaseDevelopment, "in development": PhaseDevelopment, "in progress": PhaseDevelopment,
 	"code review": PhaseReview,
 	"testing":     PhaseTesting,
 	"uat":         PhaseUAT, "ready for deployment": PhaseUAT, "control": PhaseUAT, "w4d": PhaseUAT,
-	"done": PhaseLive, "closed": PhaseLive,
+	"done": PhaseLive, "closed": PhaseLive, "resolved": PhaseLive,
 }
 
 // PhaseOf durum adını (büyük küçük harf ve kenar boşlukları önemsiz) varsayılan haritayla faza çevirir. Tanınmayan ad

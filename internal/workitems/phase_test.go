@@ -18,6 +18,11 @@ func TestPhaseOfDefaultMap(t *testing.T) {
 		{"W4D", "", PhaseUAT},
 		{"Done", "", PhaseLive},
 		{"Closed", "", PhaseLive},
+		// weg-jira statüyü kategorisiz düz metin döner: yapılacak adları da haritada olmalı.
+		{"Backlog", "", PhaseTodo},
+		{"To Do", "", PhaseTodo},
+		{"Selected for Development", "", PhaseTodo},
+		{"Resolved", "", PhaseLive},
 		// Büyük küçük harf ve baştaki/sondaki boşluk önemsiz; durum adı kategoriden önce gelir.
 		{"  code review ", "todo", PhaseReview},
 		{"TESTING", "done", PhaseTesting},
