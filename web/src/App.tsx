@@ -7,6 +7,7 @@ import {
   Layers3, Check, Tag, Save, ArrowLeft, ArrowRight, Globe2, Trash2, ChevronDown, ChevronUp, Sun, TestTube2,
   PanelLeftClose, PanelLeftOpen, RefreshCcwDot, Bot, ClipboardList,
 } from 'lucide-react'
+import { CircleAlert } from 'lucide-react'
 import { ChatPage, NewChatDialog } from './chat'
 import { activeAgentCount, AgentDetail, AgentHeading, AgentsPage, ClaudeCodeSettings, demoScreenshotHref } from './agents'
 import { CreateWorkItemDialog, createTrailingThrottle, LinkWorkItemDialog, workItemSuggestions, WorkBoardPage, WorkItemPage } from './workitems'
@@ -31,7 +32,7 @@ import type { AgentEvent, AgentSession, CheckAssertion, CheckDefinition, CheckIn
 import { type AppPage, buildPath, parseLocation, projectForSlug, projectSlug, scopeSnapshot } from './workspace'
 import { WorkspaceCreateDialog, WorkspaceManageDialog, WorkspacePicker } from './workspacePicker'
 import { button, buttonCopied, buttonDanger, buttonDangerSubtle, buttonPrimary, buttonSmall, card, chip, cn, iconButton, iconButtonGhost, modalControl, modalCopy, modalFoot, modalIcon, modalIconDanger, modalIconSafe, modalLabel, modalScrim, modalShell, modalTitle } from './ui'
-import { Panel, PageActions, PageHeader, PAGE_ACTIONS_ID } from './pageKit'
+import { Panel, PageActions, PageHeader, PAGE_ACTIONS_ID, StatCard } from './pageKit'
 
 const railHidden = 'min-[881px]:group-data-[collapsed=true]/side:hidden'
 const inlineAdd = 'inline-flex cursor-pointer items-center gap-1 border-0 bg-transparent px-0 py-0.5 text-[12px] text-blue-text [&_svg]:size-[11px]'
@@ -42,7 +43,8 @@ const inlineError = 'mt-2.5 rounded-[5px] border border-red-border bg-red-soft p
 const formRow = 'grid grid-cols-[1fr_130px] gap-2.5 max-[620px]:grid-cols-1'
 const externalBadge = 'rounded-full border border-blue-border bg-blue-soft px-1.5 py-[3px] text-[11px] tracking-[.06em] text-blue-text uppercase not-italic whitespace-nowrap'
 const detailNote = 'my-[5px] mb-[18px] flex flex-col gap-[5px] rounded-md border border-blue-border bg-blue-soft p-[11px] [&_strong]:text-[12px] [&_strong]:text-blue-text [&_span]:text-[12px] [&_span]:leading-[1.5] [&_span]:text-muted'
-const textButton = 'flex cursor-pointer items-center gap-[5px] border-0 bg-transparent text-[11px] text-muted [&_svg]:size-[13px]'
+// Kart başlığındaki "View all →" bağlantı düğmesi: 13/18 600, mavi metin.
+const textButton = 'inline-flex min-h-8 cursor-pointer items-center gap-1 border-0 bg-transparent px-1 text-[13px] font-semibold text-blue-text hover:underline [&_svg]:size-3.5'
 const drawerScrim = 'drawer-scrim fixed inset-0 z-[39] border-0 bg-overlay'
 const drawerShell = 'drawer fixed top-0 right-0 bottom-0 z-40 flex w-[min(455px,94vw)] flex-col border-l border-line-strong bg-surface shadow-[-20px_0_55px_var(--shadow-color)] max-[620px]:top-[7vh] max-[620px]:w-full max-[620px]:border-l-0'
 const drawerHead = 'drawer-head flex min-h-[75px] items-center justify-between px-5 py-3 max-[620px]:min-h-[62px]'
@@ -102,8 +104,6 @@ const statusTone = (label: string) =>
 const connectionDot = (status: string) => status === 'running' ? 'bg-accent shadow-[0_0_9px_var(--green-glow)]' : status === 'stopping' ? 'bg-amber shadow-[0_0_9px_var(--amber-glow)]' : status === 'stopped' ? 'bg-red' : 'bg-faint'
 
 const runDot = (status?: string) => status === 'running' ? 'bg-accent shadow-[0_0_8px_var(--green-glow)]' : status === 'starting' ? 'bg-amber' : status === 'failed' ? 'bg-red' : 'bg-faint'
-
-const summaryTone = (tone: string) => tone === 'green' ? 'text-green' : tone === 'blue' ? 'text-blue-text' : tone === 'amber' ? 'text-amber-text' : tone === 'red' ? 'text-red-text' : 'text-muted'
 
 const stackEdge = (status?: string) => status === 'running' ? 'border-l-green' : status === 'partial' ? 'border-l-amber' : status === 'stopped' ? 'border-l-line' : 'border-l-line-strong'
 
@@ -390,14 +390,14 @@ function PageLoading() {
 }
 
 function SummaryCards({ snapshot, navigate }: { snapshot: Snapshot; navigate: (page: Page) => void }) {
-  // Kartlar ilgili sayfaya götürür; sayı ve başlık tek satırda durur, pano dikeyde yer kazanır.
-  const cards: [string, number, string, string, Page][] = [
-    ['Running', snapshot.summary.running, 'Active processes', 'green', 'runs'],
-    ['Listening Ports', snapshot.summary.ports, 'Open on localhost', 'blue', 'ports'],
-    ['Failed', snapshot.summary.failed, 'Last 24 hours', snapshot.summary.failed ? 'red' : 'gray', 'history'],
-    ['Commands', snapshot.summary.commands, 'Today', 'gray', 'history'],
-  ]
-  return <div className="mb-4 grid grid-cols-4 gap-3 max-[880px]:grid-cols-2 max-[620px]:gap-2">{cards.map(([label, value, caption, tone, target]) => <button type="button" key={label} className={cn(card, 'flex min-h-16 cursor-pointer items-center gap-3.5 px-4 py-3 text-left text-inherit hover:border-line-strong')} onClick={() => navigate(target)}><strong className={cn('min-w-[2ch] font-mono text-[22px] leading-none font-semibold', summaryTone(tone))}>{value}</strong><span className="min-w-0"><span className="block text-[13px] font-medium text-strong">{label}</span><span className="block truncate text-[11px] text-muted">{caption}</span></span></button>)}</div>
+  // Kartlar ilgili sayfaya götürür. Hata varsa dördüncü kart kırmızıya döner ve "Review" çağrısı gösterir.
+  const { running, ports, failed, commands } = snapshot.summary
+  return <section aria-label="Summary" className="mb-6 flex flex-wrap gap-3 max-[620px]:gap-2">
+    <StatCard tone="green" icon={<Play />} value={running} label="Running · active processes" onClick={() => navigate('runs')} />
+    <StatCard tone="blue" icon={<Network />} value={ports} label="Listening ports · localhost" onClick={() => navigate('ports')} />
+    <StatCard tone={failed ? 'red' : 'neutral'} icon={<CircleAlert />} value={failed} label="Failed · last 24h" trailing={failed ? 'Review →' : undefined} onClick={() => navigate('history')} />
+    <StatCard icon={<Terminal />} value={commands} label="Commands · today" onClick={() => navigate('history')} />
+  </section>
 }
 
 function PortAction({ port }: { port: Listener }) {
@@ -456,30 +456,65 @@ function RunCard({ run, select, act, busy, accepting = true }: { run: Run; selec
   </article>
 }
 
+function RunStatusMark({ status }: { status?: string }) {
+  const failed = status === 'failed' || status === 'killed'
+  const tone = status === 'completed' || status === 'running' ? 'bg-green-soft text-green-strong' : failed ? 'bg-red-soft text-red-text' : running(status) ? 'bg-amber-soft text-amber-text' : 'bg-chip text-muted'
+  return <span role="img" aria-label={status ?? 'unknown'} title={status ?? 'unknown'} className={cn('flex size-[18px] shrink-0 items-center justify-center rounded-full [&_svg]:size-[11px]', tone)}>{status === 'completed' ? <Check strokeWidth={3.2} /> : failed ? <X strokeWidth={3.2} /> : <i className="size-1.5 rounded-full bg-current" />}</span>
+}
+
+// Geçmiş, çalışma klasörüne göre gruplanmış kartlar: her grup bir klasör başlığı ve komut satırlarıdır.
 function HistoryTable({ runs, onSelect, onRunAgain, onPromote, full = false, accepting = true }: { runs: Run[]; onSelect: (r: Run, tab?: DetailTab) => void; onRunAgain?: (r: Run) => void; onPromote?: (r: Run) => void; full?: boolean; accepting?: boolean }) {
   const shown = full ? runs : runs.slice(0, 5)
   const showActions = full || !!onPromote
-  const table = 'overflow-x-auto [&_table]:w-full [&_table]:min-w-[920px] [&_table]:table-fixed [&_table]:border-collapse [&_th]:h-9 [&_th]:border-t [&_th]:border-line [&_th]:bg-table [&_th]:px-3 [&_th]:text-left [&_th]:text-[12px] [&_th]:font-medium [&_th]:whitespace-nowrap [&_th]:text-muted [&_td]:h-9 [&_td]:border-t [&_td]:border-line [&_td]:px-3 [&_td]:text-[12px] [&_td]:whitespace-nowrap [&_td]:text-secondary [&_td_strong]:font-medium [&_td_strong]:text-strong [&_tbody_tr]:cursor-default [&_tbody_tr:hover]:bg-hover [&_td:nth-child(2)]:min-w-0 [&_td:nth-child(2)]:overflow-hidden'
-  const historyButton = cn(button, buttonSmall)
-  return <div className={table}><table><colgroup><col className="w-[105px]" /><col /><col className="w-[90px]" /><col className="w-[76px]" /><col className="w-[105px]" />{showActions && <col className={full ? 'w-[336px]' : 'w-[148px]'} />}</colgroup><thead><tr><th>Time</th><th>Command & output</th><th>Status</th><th>Duration</th><th>Source</th>{showActions && <th className="!text-right">Actions</th>}</tr></thead><tbody>{shown.map(run => {
-		const preview = outputTail(run.output_preview ?? '')
-		return <tr key={run.id}><td>{time(run.started_at)}</td><td><div className="min-w-0 px-0 pt-1 pb-1.5"><button className="command-link flex w-full max-w-full min-w-0 cursor-pointer flex-col gap-[3px] overflow-hidden border-0 bg-transparent px-0 pt-[3px] pb-[5px] text-left text-inherit" data-testid={`history-command-${run.id}`} title={run.command} onClick={() => onSelect(run)}><strong className="block max-w-full truncate">{run.command}</strong><small className="block max-w-full truncate text-[12px] text-faint">{run.cwd}</small></button>{preview ? <button className="grid w-full max-w-full cursor-pointer grid-cols-[auto_minmax(0,1fr)] items-start gap-[7px] rounded-[5px] border border-line bg-inset px-[7px] py-[5px] text-left text-secondary hover:border-line-strong hover:bg-hover" data-testid={`history-output-${run.id}`} title="Open complete logs" onClick={() => onSelect(run, 'Logs')}><span className="text-[11px] leading-[1.4] text-faint uppercase">Output</span><code className="line-clamp-2 max-h-[2.8em] min-w-0 font-mono text-[12px] leading-[1.4] whitespace-pre-wrap [overflow-wrap:anywhere]">{preview}</code></button> : <span className="block pb-1 text-[11px] text-faint">Output · No output captured</span>}</div></td><td><Status value={run.status} /></td><td>{duration(run.started_at, run.ended_at)}</td><td><span className={cn('rounded border border-line bg-chip px-[5px] py-[3px]', sourceTone(run.source))}>{run.source ?? 'User'}</span></td>{showActions && <td><div className={cn('grid justify-end gap-1.5 max-[620px]:justify-start', full ? 'grid-cols-[72px_104px_124px]' : 'grid-cols-[124px]')}>{full && <button className={historyButton} data-testid={`history-logs-${run.id}`} onClick={() => onSelect(run, 'Logs')}><ScrollText /> Logs</button>}{full && (running(run.status) ? <span /> : <button className={historyButton} data-testid={`history-rerun-${run.id}`} onClick={() => onRunAgain?.(run)} disabled={!accepting}><Play /> Run again</button>)}{run.command_definition_id ? <span className="inline-flex items-center justify-center gap-[5px] text-[12px] text-green [&_svg]:size-3.5"><Check /> Saved</span> : <button className={historyButton} data-testid={`history-promote-${run.id}`} onClick={() => onPromote?.(run)}><BookmarkPlus /> Save launcher</button>}</div></td>}</tr>
-	})}</tbody></table></div>
+  if (!shown.length) return <div className={card}><Empty title="No commands yet" detail="Commands run through AgentShell appear here." /></div>
+  const groups = new Map<string, Run[]>()
+  for (const run of shown) groups.set(run.cwd, [...(groups.get(run.cwd) ?? []), run])
+  const rowAction = cn(iconButtonGhost, 'size-[34px]')
+  return <div className="flex flex-col gap-5">{[...groups].map(([cwd, items]) => <section className={cn(card, 'overflow-hidden')} key={cwd} data-testid="history-group">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line-soft bg-table px-5 py-3">
+      <FolderOpen className="size-4 shrink-0 text-faint" />
+      <code className="font-mono text-[13px] font-bold text-strong" title={cwd}>{cwd.split('/').filter(Boolean).slice(-2).join('/') || cwd}</code>
+      <span className="min-w-0 truncate text-[12px] text-faint">{cwd} · {items.length} command{items.length === 1 ? '' : 's'}</span>
+    </div>
+    {items.map(run => {
+      const preview = outputTail(run.output_preview ?? '')
+      return <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 border-b border-line-soft px-5 py-2.5 last:border-b-0 hover:bg-hover max-[620px]:px-3.5" key={run.id}>
+        <span className="w-[92px] shrink-0 text-[12px] leading-[18px] text-muted tabular-nums">{time(run.started_at)}</span>
+        <RunStatusMark status={run.status} />
+        <div className="flex min-w-0 flex-[1_1_240px] flex-col gap-0.5">
+          <button type="button" className="command-link min-w-0 max-w-full cursor-pointer border-0 bg-transparent p-0 text-left text-inherit" data-testid={`history-command-${run.id}`} title={run.command} onClick={() => onSelect(run)}><strong className="block max-w-full truncate font-mono text-[13px] leading-5 font-normal text-strong">{run.command}</strong></button>
+          {preview ? <button type="button" className="flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-left font-mono text-[12px] leading-[18px] text-faint hover:text-secondary" data-testid={`history-output-${run.id}`} title="Open complete logs" onClick={() => onSelect(run, 'Logs')}><span aria-hidden="true">→</span><span className="truncate">{preview}</span></button> : <span className="text-[12px] leading-[18px] text-faint">No output captured</span>}
+        </div>
+        <span className={sourceBadge(run.source)}>{run.source ?? 'User'}</span>
+        <span className="min-w-10 shrink-0 text-right text-[12px] leading-[18px] font-semibold text-secondary tabular-nums">{duration(run.started_at, run.ended_at)}</span>
+        {showActions && <div className="flex shrink-0 items-center gap-0.5">
+          {full && <button type="button" className={rowAction} data-testid={`history-logs-${run.id}`} aria-label={`Open complete logs for ${run.command}`} title="Open complete logs" onClick={() => onSelect(run, 'Logs')}><ScrollText /></button>}
+          {full && (running(run.status) ? <span className="size-[34px]" /> : <button type="button" className={cn(rowAction, 'text-green hover:text-green')} data-testid={`history-rerun-${run.id}`} aria-label={`Run ${run.command} again`} title="Run again" onClick={() => onRunAgain?.(run)} disabled={!accepting}><Play /></button>)}
+          {run.command_definition_id ? <span className="flex size-[34px] items-center justify-center text-green [&_svg]:size-4" role="img" aria-label="Saved as a launcher" title="Saved as a launcher"><Check /></span> : <button type="button" className={rowAction} data-testid={`history-promote-${run.id}`} aria-label={`Save ${run.command} as a launcher`} title="Save launcher" onClick={() => onPromote?.(run)}><BookmarkPlus /></button>}
+        </div>}
+      </div>
+    })}
+  </section>)}</div>
 }
 
+// Kaynak rozeti: AI istemcileri mavi, diğerleri nötr. Pano ve geçmiş aynı rozeti kullanır.
+const sourceBadge = (source?: string, extra = '') => cn('max-w-28 shrink-0 truncate rounded bg-chip px-1.5 text-[11px] leading-[18px] font-bold whitespace-nowrap text-secondary', sourceTone(source), extra)
+
 // Pano için tek satırlık komut listesi; çıktı ve ayrıntı satıra tıklayınca açılan run panelinde.
-// Tam tablo History sayfasında kalır.
+// Tam liste History sayfasında kalır.
 function RecentRunsList({ runs, onSelect, onPromote, onRunAgain, accepting = true, limit = 6 }: { runs: Run[]; onSelect: (r: Run, tab?: DetailTab) => void; onPromote?: (r: Run) => void; onRunAgain?: (r: Run) => void; accepting?: boolean; limit?: number }) {
   const shown = runs.slice(0, limit)
-  if (!shown.length) return <p className="m-0 border-t border-line px-[15px] py-3 text-[12px] text-muted">No commands yet.</p>
-  return <ul className="m-0 list-none border-t border-line p-0">{shown.map(run => <li key={run.id} className="grid min-h-10 grid-cols-[88px_8px_minmax(0,1fr)_64px_96px_28px_28px] items-center gap-3 border-b border-line pr-[9px] pl-[15px] last:border-b-0 hover:bg-hover max-[620px]:grid-cols-[8px_minmax(0,1fr)_28px_28px] max-[620px]:[&>.optional]:hidden" data-testid={`recent-run-${run.id}`}>
-    <span className="optional font-mono text-[12px] text-muted">{time(run.started_at)}</span>
-    <i className={cn('block size-2 rounded-full', runDot(run.status))} title={run.status} />
-    <button type="button" className="command-link min-w-0 cursor-pointer border-0 bg-transparent p-0 text-left text-inherit" data-testid={`history-command-${run.id}`} title={run.command} onClick={() => onSelect(run, 'Logs')}><strong className="block truncate font-mono text-[12px] font-normal text-strong">{run.command}</strong></button>
-    <span className="optional text-right font-mono text-[12px] text-muted">{duration(run.started_at, run.ended_at)}</span>
-    <span className={cn('optional max-w-full justify-self-start truncate rounded border border-line bg-chip px-[5px] py-[2px] text-[11px] whitespace-nowrap', sourceTone(run.source))}>{run.source ?? 'User'}</span>
-    {onRunAgain && !running(run.status) ? <button type="button" className={cn(iconButtonGhost, '!size-7')} data-testid={`recent-rerun-${run.id}`} aria-label={`Run ${run.command} again`} title="Run again" onClick={() => onRunAgain(run)} disabled={!accepting}><Play /></button> : <span />}
-    {run.command_definition_id ? <span className="flex justify-center text-green [&_svg]:size-3.5" title="Saved as a launcher"><Check /></span> : <button type="button" className={cn(iconButtonGhost, '!size-7')} data-testid={`history-promote-${run.id}`} aria-label={`Save ${run.command} as a launcher`} title="Save launcher" onClick={() => onPromote?.(run)}><BookmarkPlus /></button>}
+  if (!shown.length) return <p className="m-0 border-t border-line-soft px-5 py-4 text-[13px] text-muted">No commands yet.</p>
+  return <ul className="m-0 list-none border-t border-line-soft p-0">{shown.map(run => <li key={run.id} className="flex min-h-12 items-center gap-3.5 border-b border-line-soft py-1.5 pr-3 pl-5 last:border-b-0 hover:bg-hover max-[620px]:gap-2.5 max-[620px]:pl-3.5" data-testid={`recent-run-${run.id}`}>
+    <span className="w-[84px] shrink-0 text-[12px] text-faint tabular-nums max-[620px]:hidden">{time(run.started_at)}</span>
+    <i className={cn('block size-2 shrink-0 rounded-full', runDot(run.status))} title={run.status} />
+    <button type="button" className="command-link min-w-0 flex-1 cursor-pointer border-0 bg-transparent p-0 text-left text-inherit" data-testid={`history-command-${run.id}`} title={run.command} onClick={() => onSelect(run, 'Logs')}><strong className="block truncate font-mono text-[13px] leading-5 font-normal text-strong">{run.command}</strong></button>
+    <span className="min-w-9 shrink-0 text-right text-[12px] text-faint tabular-nums max-[620px]:hidden">{duration(run.started_at, run.ended_at)}</span>
+    <span className={sourceBadge(run.source, 'max-[620px]:hidden')}>{run.source ?? 'User'}</span>
+    <div className="flex shrink-0 items-center">
+      {onRunAgain && !running(run.status) ? <button type="button" className={iconButtonGhost} data-testid={`recent-rerun-${run.id}`} aria-label={`Run ${run.command} again`} title="Run again" onClick={() => onRunAgain(run)} disabled={!accepting}><Play /></button> : <span className="size-8" />}
+      {run.command_definition_id ? <span className="flex size-8 items-center justify-center text-green [&_svg]:size-4" role="img" aria-label="Saved as a launcher" title="Saved as a launcher"><Check /></span> : <button type="button" className={iconButtonGhost} data-testid={`history-promote-${run.id}`} aria-label={`Save ${run.command} as a launcher`} title="Save launcher" onClick={() => onPromote?.(run)}><BookmarkPlus /></button>}
+    </div>
   </li>)}</ul>
 }
 
@@ -515,61 +550,86 @@ function QuickLaunchPanel({ data, busy, accepting, commandAction, recreateComman
     return Number(rightActive) - Number(leftActive)
   })
   const preview = favorites.slice(0, QUICK_LAUNCH_PREVIEW)
+  const previewStacks = preview.flatMap(entry => entry.type === 'stack' ? [entry.item] : [])
+  const previewCommands = preview.flatMap(entry => entry.type === 'command' ? [entry.item] : [])
+  const track = useRef<HTMLDivElement>(null)
+  const scrollTrack = (direction: -1 | 1) => track.current?.scrollBy({ left: direction * 624, behavior: 'smooth' })
   const allFavoritesButton = <button type="button" className={textButton} data-testid="all-favorites" onClick={manage}>All favorites{favorites.length ? ` (${favorites.length})` : ''} <ChevronRight /></button>
-  // Favoriler yan yana kutucuklar: üstte ad, kapsam ve durum; ortada komut ya da yığın ilerlemesi; altta eylemler.
-  // Sol şerit Active Runs ile aynı dilde canlı durumu gösterir.
-  const tile = 'flex min-w-0 flex-col rounded-[10px] border border-line border-l-[3px] bg-surface hover:bg-hover'
-  const tileMain = 'grid min-w-0 flex-1 cursor-pointer grid-cols-[28px_minmax(0,1fr)_auto] content-start items-start gap-x-2.5 gap-y-2 border-0 bg-transparent px-3 pt-3 pb-2 text-left text-inherit'
-  const launchIcon = 'flex size-7 items-center justify-center rounded-md border border-line bg-raised text-secondary [&_svg]:size-3.5'
-  const launchName = (name: string, kind: string, scopeText: string) => <span className="flex min-w-0 flex-col gap-0.5"><strong className="truncate text-[13px] font-medium text-strong" title={name}>{name}</strong><span className="truncate text-[11px] text-faint" title={scopeText}><span className="uppercase">{kind}</span> · {scopeText}</span></span>
-  const launchDetail = 'col-span-full flex h-[22px] min-w-0 items-center gap-2'
-  const tileEdge = (state?: string) => liveEdge(state).replace('border-l-transparent', 'border-l-line')
-  const tileActions = 'flex items-center justify-end gap-1.5 border-t border-line px-3 py-2'
+  const scrollButton = 'rounded-full text-secondary'
+  // Yığınlar tam genişlikte satır, komutlar yatay kayan kartlar: tasarımın "Quick launch" düzeni.
+  const stackIconTone = (status?: string) => status === 'running' ? 'bg-green-soft text-green-strong' : status === 'partial' ? 'bg-amber-soft text-amber-text' : 'bg-chip text-secondary'
   const launchAction = cn(button, buttonSmall, 'whitespace-nowrap')
 
-  return <Panel title="Favorites & Quick launch" action={allFavoritesButton}>
-    {!favorites.length ? <Empty title="No favorites yet" detail="Star a saved launcher or stack to keep it ready here." /> : <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-2.5 px-3 pb-3">
-      {preview.map(entry => {
-        if (entry.type === 'command') {
-          const command = entry.item
+  return <section className="mb-6 flex flex-col gap-3" aria-labelledby="quick-launch-title">
+    <div className="flex items-center justify-between gap-3">
+      <h2 id="quick-launch-title" className="m-0 text-[18px] leading-[26px] font-bold">Favorites & Quick launch</h2>
+      <div className="flex items-center gap-3">
+        {allFavoritesButton}
+        {previewCommands.length > 1 && <div className="flex gap-1.5 max-[620px]:hidden">
+          <button type="button" className={cn(iconButton, scrollButton)} aria-label="Scroll favorites left" onClick={() => scrollTrack(-1)}><ChevronRight className="rotate-180" /></button>
+          <button type="button" className={cn(iconButton, scrollButton)} aria-label="Scroll favorites right" onClick={() => scrollTrack(1)}><ChevronRight /></button>
+        </div>}
+      </div>
+    </div>
+    {!favorites.length && <div className={card}><Empty title="No favorites yet" detail="Star a saved launcher or stack to keep it ready here." /></div>}
+    {previewStacks.map(stack => {
+      const members = stack.members ?? stack.commands ?? []
+      const total = stack.total_count ?? members.length
+      const active = stack.running_count ?? members.filter(member => running(member.status)).length
+      const missing = Math.max(total - active, 0)
+      const isActive = isStackActive(stack)
+      return <article className={cn(card, 'flex flex-wrap items-center gap-x-6 gap-y-4 px-5 py-4')} key={stack.id} data-testid={`quick-stack-${stack.id}`}>
+        <button type="button" className="flex min-w-0 flex-[1_1_240px] cursor-pointer items-center gap-4 border-0 bg-transparent p-0 text-left text-inherit" onClick={() => openStack(stack)} aria-label={`View ${stack.name} details`}>
+          <span className={cn('flex size-11 shrink-0 items-center justify-center rounded-[10px] [&_svg]:size-[22px]', stackIconTone(stack.status))}><Boxes /></span>
+          <span className="flex min-w-0 flex-col gap-0.5">
+            <span className="flex flex-wrap items-center gap-2.5"><strong className="text-[16px] leading-6 font-bold" title={stack.name}>{stack.name}</strong><span className="inline-flex items-center rounded bg-chip px-1.5 text-[11px] leading-[18px] font-bold tracking-[.04em] text-secondary">STACK</span><Status value={stack.status} className="font-bold" /></span>
+            <span className="truncate text-[13px] leading-[18px] text-muted">{scope(stack.project_id, stack.collection_id)} · {stack.resolved_environment || stack.environment || 'local'}</span>
+          </span>
+        </button>
+        <div className="flex flex-[1_1_260px] flex-col gap-1.5" aria-label={`${active} of ${total} running`}>
+          <div className="flex justify-between text-[13px] leading-[18px]"><span className="font-bold">{active} of {total} running</span>{missing > 0 && active > 0 && <span className="font-semibold text-amber-text">{missing} missing</span>}</div>
+          <div className="flex gap-[3px]" aria-hidden="true">
+            {active > 0 && <span className="h-2 rounded bg-accent" style={{ flex: active }} />}
+            {missing > 0 && <span className={cn('h-2 rounded', active > 0 ? 'bg-amber-border' : 'bg-inset')} style={{ flex: missing }} />}
+          </div>
+        </div>
+        <div className="flex gap-2">
+          {isActive && <button data-testid={`quick-stop-stack-${stack.id}`} className={cn(launchAction, buttonDanger)} onClick={() => stackAction(stack, 'stop')} disabled={busy === stack.id}><Square /> Stop all</button>}
+          {(!isActive || active < total) && <button data-testid={`quick-start-stack-${stack.id}`} className={cn(launchAction, buttonPrimary)} onClick={() => stackAction(stack, 'start')} disabled={busy === stack.id || !accepting}><Play /> {isActive ? `Start missing${missing ? ` (${missing})` : ''}` : 'Start all'}</button>}
+        </div>
+      </article>
+    })}
+    {previewCommands.length > 0 && <div className="relative">
+      <div ref={track} className="flex snap-x snap-mandatory gap-3 overflow-x-auto scroll-smooth px-0.5 pt-0.5 pb-2.5 [scrollbar-width:thin]">
+        {previewCommands.map(command => {
           const canStop = isCommandActive(command)
           const state = commandDisplayState(command)
-          return <article className={cn(tile, tileEdge(canStop ? state : 'stopped'))} key={command.id} data-testid={`quick-command-${command.id}`}>
-            <button className={tileMain} onClick={() => openCommand(command)} aria-label={`View ${command.name} details`}>
-              <span className={launchIcon}>{command.kind === 'service' ? <Server /> : <Zap />}</span>
-              {launchName(command.name, command.driver === 'docker' ? `${command.kind} · docker` : command.lifecycle_mode === 'external' ? `${command.kind} · external` : command.kind, scope(command.project_id, command.collection_id))}
+          const kindLabel = command.driver === 'docker' ? `${command.kind} · docker` : command.lifecycle_mode === 'external' ? `${command.kind} · external` : command.kind
+          const busyNow = busy === command.id
+          return <article className={cn(card, 'flex w-[300px] flex-none snap-start flex-col gap-2.5 px-4 py-3.5 max-[620px]:w-[262px]')} key={command.id} data-testid={`quick-command-${command.id}`}>
+            <div className="flex items-start gap-3">
+              <button type="button" className="flex min-w-0 flex-1 cursor-pointer items-start gap-3 border-0 bg-transparent p-0 text-left text-inherit" onClick={() => openCommand(command)} aria-label={`View ${command.name} details`}>
+                <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-chip text-secondary [&_svg]:size-[18px]">{command.kind === 'service' ? <Server /> : <Zap />}</span>
+                <span className="flex min-w-0 flex-1 flex-col"><strong className="truncate text-[14px] leading-5 font-bold" title={command.name}>{command.name}</strong><span className="truncate text-[12px] leading-[18px] text-muted" title={scope(command.project_id, command.collection_id)}><span className="capitalize">{kindLabel}</span> · {scope(command.project_id, command.collection_id)}</span></span>
+              </button>
+              {command.status === 'stopping' ? <button className={cn(iconButton, buttonDanger, 'shrink-0')} aria-label={`Stopping ${command.name}`} disabled><RefreshCw /></button>
+                : canStop ? <button data-testid={`quick-stop-command-${command.id}`} className={cn(iconButton, buttonDanger, 'shrink-0')} aria-label={`Stop ${command.name}`} title="Stop" onClick={() => commandAction(command, 'stop')} disabled={busyNow}><Square /></button>
+                : <button data-testid={`quick-start-command-${command.id}`} className={cn(iconButton, 'shrink-0 border-green-border bg-green-soft text-green-strong hover:border-accent hover:bg-green-soft')} aria-label={`${command.kind === 'task' ? 'Run' : 'Start'} ${command.name}`} title={command.kind === 'task' ? 'Run' : 'Start'} onClick={() => commandAction(command, 'start')} disabled={busyNow || !accepting}><Play /></button>}
+            </div>
+            <code className="block truncate rounded-md border border-line-soft bg-table px-2.5 py-1.5 font-mono text-[12px] leading-[18px] text-secondary" title={command.command}>{command.command}</code>
+            <div className="flex min-h-8 items-center justify-between gap-2">
               <Status value={state} />
-              <span className={launchDetail}><code className="min-w-0 truncate rounded border border-line bg-inset px-1.5 py-0.5 font-mono text-[11px] text-secondary" title={command.command}>{command.command}</code></span>
-            </button>
-            <footer className={tileActions}>
-              {command.status === 'stopping' ? <button className={cn(launchAction, buttonDanger)} disabled><RefreshCw /> Stopping…</button> : canStop ? <>
-                <IconButton className={rowIconButton} testId={`quick-restart-command-${command.id}`} label={`Restart ${command.name}`} onClick={() => commandAction(command, 'restart')} disabled={busy === command.id || !accepting}><RotateCcw /></IconButton>
-                {!!command.docker?.compose_services?.length && <IconButton className={rowIconButton} testId={`quick-recreate-command-${command.id}`} label={`Recreate ${command.name} (apply compose changes)`} onClick={() => recreateCommand(command)} disabled={busy === command.id || !accepting}><RefreshCcwDot /></IconButton>}
-                <button data-testid={`quick-stop-command-${command.id}`} className={cn(launchAction, buttonDanger)} onClick={() => commandAction(command, 'stop')} disabled={busy === command.id}><Square /> Stop</button>
-              </> : <button data-testid={`quick-start-command-${command.id}`} className={cn(launchAction, buttonPrimary)} onClick={() => commandAction(command, 'start')} disabled={busy === command.id || !accepting}><Play /> {command.kind === 'task' ? 'Run' : 'Start'}</button>}
-            </footer>
+              {canStop && command.status !== 'stopping' && <div className="flex items-center">
+                <IconButton ghost testId={`quick-restart-command-${command.id}`} label={`Restart ${command.name}`} onClick={() => commandAction(command, 'restart')} disabled={busyNow || !accepting}><RotateCcw /></IconButton>
+                {!!command.docker?.compose_services?.length && <IconButton ghost testId={`quick-recreate-command-${command.id}`} label={`Recreate ${command.name} (apply compose changes)`} onClick={() => recreateCommand(command)} disabled={busyNow || !accepting}><RefreshCcwDot /></IconButton>}
+              </div>}
+            </div>
           </article>
-        }
-        const stack = entry.item
-        const members = stack.members ?? stack.commands ?? []
-        const total = stack.total_count ?? members.length
-        const active = stack.running_count ?? members.filter(member => running(member.status)).length
-        const isActive = isStackActive(stack)
-        return <article className={cn(tile, tileEdge(stack.status))} key={stack.id} data-testid={`quick-stack-${stack.id}`}>
-          <button className={tileMain} onClick={() => openStack(stack)} aria-label={`View ${stack.name} details`}>
-            <span className={launchIcon}><Boxes /></span>
-            {launchName(stack.name, 'stack', scope(stack.project_id, stack.collection_id))}
-            <Status value={stack.status} />
-            <span className={launchDetail} aria-label={`${active} of ${total} running`}><i className="block h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-inset"><b className="block h-full rounded-full bg-green" style={{ width: `${total ? Math.round((active / total) * 100) : 0}%` }} /></i><small className="shrink-0 font-mono text-[11px] text-muted">{active}/{total} running</small><span className="shrink-0 rounded-full border border-line bg-chip px-1.5 py-px text-[11px] text-muted">{stack.resolved_environment || stack.environment || 'local'}</span></span>
-          </button>
-          <footer className={tileActions}>
-            {isActive && <button data-testid={`quick-stop-stack-${stack.id}`} className={cn(launchAction, buttonDanger)} onClick={() => stackAction(stack, 'stop')} disabled={busy === stack.id}><Square /> Stop all</button>}
-            {(!isActive || active < total) && <button data-testid={`quick-start-stack-${stack.id}`} className={cn(launchAction, buttonPrimary)} onClick={() => stackAction(stack, 'start')} disabled={busy === stack.id || !accepting}><Play /> {isActive ? 'Start missing' : 'Start all'}</button>}
-          </footer>
-        </article>
-      })}
+        })}
+      </div>
+      <div aria-hidden="true" className="pointer-events-none absolute top-0 right-0 bottom-2.5 w-12 bg-gradient-to-r from-transparent to-bg max-[620px]:hidden" />
     </div>}
-  </Panel>
+  </section>
 }
 
 function Dashboard({ data, select, runAction, runAgain, busy, navigate, promote, accepting, commandAction, recreateCommand, stackAction, openCommand, openStack, workspaceName }: { data: Snapshot; select: (r: Run, tab?: DetailTab) => void; runAction: (r: Run, a: 'stop' | 'restart') => void; runAgain: (r: Run) => void; busy: string; navigate: (p: Page) => void; promote: (r: Run) => void; accepting: boolean; commandAction: (command: SavedCommand, action: 'start' | 'stop' | 'restart') => void; recreateCommand: (command: SavedCommand) => void; stackAction: (stack: Stack, action: 'start' | 'stop' | 'restart') => void; openCommand: (command: SavedCommand) => void; openStack: (stack: Stack) => void; workspaceName?: string }) {
@@ -585,7 +645,7 @@ function Dashboard({ data, select, runAction, runAgain, busy, navigate, promote,
         }).map(stack => {
           const total = stack.total_count ?? (stack.members ?? stack.commands ?? []).length
           const active = stack.running_count ?? 0
-          return <button type="button" className={cn('grid min-h-16 w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-[10px] border border-line border-l-[3px] bg-surface py-[11px] pr-3 pl-[11px] text-left text-inherit hover:bg-hover', stackEdge(stack.status))} data-testid={`workspace-stack-${stack.id}`} key={stack.id} onClick={() => openStack(stack)}>
+          return <button type="button" className={cn('grid min-h-16 w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-lg border border-line border-l-[3px] bg-surface py-[11px] pr-3 pl-[11px] text-left text-inherit hover:bg-hover', stackEdge(stack.status))} data-testid={`workspace-stack-${stack.id}`} key={stack.id} onClick={() => openStack(stack)}>
             <span className="grid min-w-0 gap-1"><strong className="truncate text-[13px]">{stack.name}</strong><small className="font-mono text-[11px] leading-[1.3] text-muted">{active}/{total} running</small></span>
             <span className="flex shrink-0 flex-nowrap items-center gap-2"><EnvBadge stack={stack} /><Status value={stack.status} /></span>
           </button>
@@ -732,25 +792,35 @@ function ExpectedPortChip({ port, verification, external }: { port: ExpectedPort
   return <span className={cn('inline-flex items-center gap-[5px] rounded-full border border-line bg-chip px-2.5 py-1 text-[12px] leading-[1.35] text-muted [&_small]:border-l [&_small]:border-line-strong [&_small]:pl-[5px] [&_small]:text-[11px]', portTone(status))} title={title}>:{port.port} {port.name}{label && <small>{label}</small>}</span>
 }
 
-function TaggedCommandGrid({ commands, collections, busy, accepting, action, recreate, favorite, open, onAddCollection, onAddFromCompose }: { commands: SavedCommand[]; collections?: Collection[]; busy: string; accepting: boolean; action: (command: SavedCommand, a: 'start' | 'stop' | 'restart') => void; recreate: (command: SavedCommand) => void; favorite: (command: SavedCommand) => void; open: (command: SavedCommand) => void; onAddCollection?: () => void; onAddFromCompose?: () => void }) {
+function TaggedCommandGrid({ commands, collections, busy, accepting, action, recreate, favorite, open, onAddCollection, onAddFromCompose, noun }: { commands: SavedCommand[]; collections?: Collection[]; busy: string; accepting: boolean; action: (command: SavedCommand, a: 'start' | 'stop' | 'restart') => void; recreate: (command: SavedCommand) => void; favorite: (command: SavedCommand) => void; open: (command: SavedCommand) => void; onAddCollection?: () => void; onAddFromCompose?: () => void; noun: 'services' | 'tasks' }) {
   const [selectedTags, setSelectedTags] = useState<string[]>([])
   const [selectedCollection, setSelectedCollection] = useState('all')
   const tags = collectTags(commands)
   const folders = (collections ?? []).filter(item => !item.parent_id).sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
   const visible = commands.filter(command => (selectedCollection === 'all' || command.collection_id === selectedCollection) && hasAllTags(command.tags, selectedTags))
+  const favorites = visible.filter(command => command.favorite)
+  const others = visible.filter(command => !command.favorite)
+  const groups: [string, SavedCommand[]][] = [['Favorites', favorites], [favorites.length ? `Other ${noun}` : `All ${noun}`, others]]
+  const collectionPill = 'cursor-pointer rounded-full border border-line bg-surface px-3 py-1 text-[12px] leading-[1.35] font-semibold whitespace-nowrap text-secondary hover:border-line-strong'
+  const collectionPillOn = 'border-green-border bg-green-soft text-green-strong hover:border-green-border'
   return <>
-    {(folders.length > 0 || onAddCollection || onAddFromCompose) && <div className="mb-3.5 flex flex-wrap items-center justify-between gap-3">
-      <div className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto pb-0.5" role="group" aria-label="Filter by collection">
-        <button type="button" className={cn('cursor-pointer rounded-full border border-line bg-subtle px-2.5 py-1 text-[12px] leading-[1.35] whitespace-nowrap text-muted', selectedCollection === 'all' && 'border-green-border bg-green-soft text-green-strong')} onClick={() => setSelectedCollection('all')}>All</button>
-        {folders.map(item => <button type="button" className={cn('cursor-pointer rounded-full border border-line bg-subtle px-2.5 py-1 text-[12px] leading-[1.35] whitespace-nowrap text-muted', selectedCollection === item.id && 'border-green-border bg-green-soft text-green-strong')} onClick={() => setSelectedCollection(item.id)} key={item.id}>{item.name}</button>)}
-      </div>
-      <div className="flex shrink-0 items-center gap-2">
-        {onAddFromCompose ? <button className={cn(button, buttonSmall)} data-testid="new-docker-launcher" onClick={onAddFromCompose}><Plus /> From compose</button> : null}
-        {onAddCollection ? <button className={cn(button, buttonSmall)} data-testid="add-collection" onClick={onAddCollection}><Plus /> Collection</button> : null}
-      </div>
+    {(onAddFromCompose || onAddCollection) && <PageActions>
+      {onAddFromCompose ? <button className={button} data-testid="new-docker-launcher" onClick={onAddFromCompose}><Plus /> From compose</button> : null}
+      {onAddCollection ? <button className={button} data-testid="add-collection" onClick={onAddCollection}><Plus /> Collection</button> : null}
+    </PageActions>}
+    {(folders.length > 0 || tags.length > 0) && <div className="mb-5 flex flex-col gap-2.5">
+      {folders.length > 0 && <div className="flex min-w-0 gap-1.5 overflow-x-auto pb-0.5" role="group" aria-label="Filter by collection">
+        <button type="button" className={cn(collectionPill, selectedCollection === 'all' && collectionPillOn)} onClick={() => setSelectedCollection('all')}>All</button>
+        {folders.map(item => <button type="button" className={cn(collectionPill, selectedCollection === item.id && collectionPillOn)} onClick={() => setSelectedCollection(item.id)} key={item.id}>{item.name}</button>)}
+      </div>}
+      <TagFilter tags={tags} selected={selectedTags} onChange={setSelectedTags} />
     </div>}
-    <TagFilter tags={tags} selected={selectedTags} onChange={setSelectedTags} />
-    {!visible.length ? <Empty title="No matching launchers" detail="Clear the tag or collection filter to see every launcher on this page." /> : <div className="grid grid-cols-[repeat(auto-fill,minmax(290px,1fr))] gap-3.5">{visible.map(command => <CommandCard key={command.id} command={command} busy={busy === command.id} accepting={accepting} action={a => action(command, a)} recreate={() => recreate(command)} favorite={() => favorite(command)} open={() => open(command)} onTag={tag => setSelectedTags(current => toggleTag(current, tag))} />)}</div>}
+    {!visible.length ? <div className={card}><Empty title="No matching launchers" detail="Clear the tag or collection filter to see every launcher on this page." /></div> : <div className="flex flex-col gap-5">
+      {groups.filter(([, items]) => items.length > 0).map(([title, items]) => <section className="flex flex-col gap-2" key={title}>
+        <h2 className="m-0 flex items-center gap-2 px-1 text-[13px] leading-[18px] font-bold tracking-[.04em] text-secondary uppercase">{title} <span className="rounded-full bg-chip px-2 text-[12px] tracking-normal text-secondary">{items.length}</span></h2>
+        <div className={cn(card, 'overflow-hidden')}>{items.map(command => <CommandCard key={command.id} command={command} busy={busy === command.id} accepting={accepting} action={a => action(command, a)} recreate={() => recreate(command)} favorite={() => favorite(command)} open={() => open(command)} onTag={tag => setSelectedTags(current => toggleTag(current, tag))} />)}</div>
+      </section>)}
+    </div>}
   </>
 }
 
@@ -769,11 +839,40 @@ function VisibilityShortcuts({ ownerID, ownerName, visibleIn, workspaceID, proje
 	</div>
 }
 
+// Kayıtlı komut satırı: yıldız, simge, ad + komut, port ve etiketler, durum, eylemler. Satıra tıklamak ayrıntı çekmecesini açar.
 function CommandCard({ command, action, recreate, favorite, open, busy, accepting, onTag }: { command: SavedCommand; action: (a: 'start' | 'stop' | 'restart') => void; recreate?: () => void; favorite: () => void; open: () => void; busy: boolean; accepting: boolean; onTag?: (tag: string) => void }) {
 	const isRunning = running(command.status)
 	const canStop = command.can_stop ?? isRunning
 	const activate = (event: React.KeyboardEvent) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); open() } }
-	return <article className="flex min-w-0 cursor-pointer flex-col overflow-hidden rounded-lg border border-line bg-[linear-gradient(145deg,var(--surface-gradient-a),var(--surface-gradient-b))] p-4 shadow-card transition-[border-color,transform] duration-150 hover:-translate-y-px hover:border-line-strong focus-visible:-translate-y-px focus-visible:border-line-strong" tabIndex={0} onKeyDown={activate} onClick={open} data-testid={`command-card-${command.id}`}><div className="flex min-w-0 items-center gap-3"><span className="flex size-9 shrink-0 items-center justify-center rounded-[7px] border border-line bg-raised [&_svg]:size-4">{command.kind === 'service' ? <Server /> : <Zap />}</span><div className="min-w-0 flex-1"><h3 className="mt-0 mb-[3px] truncate text-[14px]">{command.name}</h3><Status value={commandDisplayState(command)} /></div><span onClick={event => event.stopPropagation()}><IconButton ghost label={`${command.favorite ? 'Remove' : 'Add'} ${command.name} ${command.favorite ? 'from' : 'to'} favorites`} onClick={favorite} disabled={busy}><Star className={command.favorite ? 'text-amber' : ''} fill={command.favorite ? 'currentColor' : 'none'} /></IconButton></span></div>{command.description && <p className="mt-3 mb-0 text-[13px] leading-[1.5] text-secondary">{command.description}</p>}{command.driver === 'docker' && !!command.containers?.length && <DockerContainerRows containers={command.containers} />}<div className="catalog-command mt-4 flex items-start gap-2" onClick={event => event.stopPropagation()}><code className="line-clamp-3 max-h-[4.35em] min-w-0 flex-1 font-mono text-[12px] leading-[1.45] [overflow-wrap:anywhere]" title={command.command}>{command.command}</code><CopyButton text={command.command} label="Copy command" testId={`copy-command-${command.id}`} compact /></div><p className="mt-[7px] mb-[13px] truncate text-[12px] text-muted" title={command.cwd}>{command.cwd}</p><div className="flex min-h-[22px] flex-wrap gap-1.5">{command.driver === 'docker' ? <span className={chip} data-testid={`docker-chip-${command.id}`}>docker</span> : command.lifecycle_mode === 'external' && <span className={chip}>external lifecycle</span>}{command.expected_ports?.map(port => <ExpectedPortChip key={port.port} port={port} verification={command.port_verifications?.find(item => item.port === port.port)} external={command.lifecycle_mode === 'external'} />)}{command.tags?.map(t => onTag ? <button className={cn(chip, 'cursor-pointer font-[inherit] hover:border-green-border hover:bg-green-soft hover:text-green-strong')} type="button" key={t} data-testid={`command-tag-${t}`} onClick={event => { event.stopPropagation(); onTag(t) }}>{t}</button> : <span className={chip} key={t}>{t}</span>)}</div><DockerNote note={command.docker_note} />{command.state_detail && <small className="mt-2.5 block text-[12px] leading-[1.45] text-muted">{command.state_detail}</small>}{provenance(command) && <small className="mt-2 block text-[11px] text-muted">{provenance(command)}</small>}<div className="min-h-4 flex-1" /><footer className="flex justify-end gap-2 border-t border-line pt-3" onClick={event => event.stopPropagation()}>{command.status === 'stopping' ? <button className={cn(button, buttonDanger)} disabled><RefreshCw /> Stopping…</button> : canStop ? <><button data-testid={`stop-command-${command.id}`} className={cn(button, buttonDanger)} onClick={() => action('stop')} disabled={busy}><Square /> Stop</button><button data-testid={`restart-command-${command.id}`} className={button} onClick={() => action('restart')} disabled={busy || !accepting}><RotateCcw /> Restart</button>{recreate && !!command.docker?.compose_services?.length && <IconButton ghost testId={`recreate-command-${command.id}`} label="Recreate (apply compose changes)" onClick={recreate} disabled={busy || !accepting}><RefreshCcwDot /></IconButton>}</> : <button data-testid={`start-command-${command.id}`} className={cn(button, buttonPrimary)} onClick={() => action('start')} disabled={busy || !accepting}><Play /> {command.kind === 'task' ? 'Run' : 'Start'}</button>}</footer></article>
+	const tagClass = 'rounded border border-line-soft bg-table px-1.5 text-[11px] leading-[18px] text-muted'
+	return <article className="cursor-pointer border-b border-line-soft last:border-b-0 hover:bg-hover focus-visible:bg-hover focus-visible:outline-none" tabIndex={0} onKeyDown={activate} onClick={open} data-testid={`command-card-${command.id}`}>
+		<div className="flex flex-wrap items-center gap-x-5 gap-y-2.5 px-5 py-3.5 max-[620px]:px-3.5">
+			<div className="flex min-w-0 flex-[999_1_300px] items-start gap-3">
+				<span onClick={event => event.stopPropagation()}><IconButton ghost label={`${command.favorite ? 'Remove' : 'Add'} ${command.name} ${command.favorite ? 'from' : 'to'} favorites`} onClick={favorite} disabled={busy}><Star className={command.favorite ? 'text-amber' : 'text-faint'} fill={command.favorite ? 'currentColor' : 'none'} /></IconButton></span>
+				<span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-[7px] border border-line-soft bg-table text-secondary [&_svg]:size-4">{command.kind === 'service' ? <Server /> : <Zap />}</span>
+				<div className="flex min-w-0 flex-1 flex-col gap-0.5">
+					<h3 className="m-0 truncate text-[15px] leading-[22px] font-bold" title={command.name}>{command.name}</h3>
+					{command.description && <p className="m-0 line-clamp-1 text-[13px] leading-[19px] text-secondary">{command.description}</p>}
+					<div className="catalog-command flex items-start gap-1" onClick={event => event.stopPropagation()}><code className="line-clamp-3 max-h-[4.35em] min-w-0 font-mono text-[12px] leading-[19px] text-secondary [overflow-wrap:anywhere]" title={command.command}>{command.command}</code><CopyButton text={command.command} label="Copy command" testId={`copy-command-${command.id}`} compact /></div>
+					<p className="m-0 truncate font-mono text-[11px] leading-4 text-faint" title={command.cwd}>{command.cwd}</p>
+					{command.driver === 'docker' && !!command.containers?.length && <DockerContainerRows containers={command.containers} />}
+					<DockerNote note={command.docker_note} />
+					{command.state_detail && <small className="mt-1 block text-[12px] leading-[1.45] text-muted">{command.state_detail}</small>}
+					{provenance(command) && <small className="mt-1 block text-[11px] text-muted">{provenance(command)}</small>}
+				</div>
+			</div>
+			<div className="ml-auto flex flex-[0_1_auto] flex-wrap items-center gap-x-4 gap-y-2.5 max-[620px]:ml-0">
+				<div className="flex w-[220px] max-w-full flex-wrap gap-1 max-[880px]:w-auto">{command.driver === 'docker' ? <span className={chip} data-testid={`docker-chip-${command.id}`}>docker</span> : command.lifecycle_mode === 'external' && <span className={chip}>external lifecycle</span>}{command.expected_ports?.map(port => <ExpectedPortChip key={port.port} port={port} verification={command.port_verifications?.find(item => item.port === port.port)} external={command.lifecycle_mode === 'external'} />)}</div>
+				<div className="flex w-[140px] max-w-full flex-wrap gap-1 max-[880px]:w-auto">{command.tags?.map(t => onTag ? <button className={cn(tagClass, 'cursor-pointer font-[inherit] hover:border-green-border hover:bg-green-soft hover:text-green-strong')} type="button" key={t} data-testid={`command-tag-${t}`} onClick={event => { event.stopPropagation(); onTag(t) }}>{t}</button> : <span className={tagClass} key={t}>{t}</span>)}</div>
+				<Status className="w-[108px]" value={commandDisplayState(command)} />
+				<div className="flex min-w-[156px] justify-end gap-1.5" onClick={event => event.stopPropagation()}>{command.status === 'stopping' ? <button className={cn(button, buttonSmall, buttonDanger)} disabled><RefreshCw /> Stopping…</button> : canStop ? <>
+					<button data-testid={`stop-command-${command.id}`} className={cn(button, buttonSmall, buttonDanger)} onClick={() => action('stop')} disabled={busy}><Square /> Stop</button>
+					<button data-testid={`restart-command-${command.id}`} className={cn(button, buttonSmall)} onClick={() => action('restart')} disabled={busy || !accepting}><RotateCcw /> Restart</button>
+					{recreate && !!command.docker?.compose_services?.length && <IconButton ghost testId={`recreate-command-${command.id}`} label="Recreate (apply compose changes)" onClick={recreate} disabled={busy || !accepting}><RefreshCcwDot /></IconButton>}
+				</> : <button data-testid={`start-command-${command.id}`} className={cn(button, buttonSmall, 'border-green-border bg-green-soft text-green-strong hover:border-accent hover:bg-green-soft')} onClick={() => action('start')} disabled={busy || !accepting}><Play /> {command.kind === 'task' ? 'Run' : 'Start'}</button>}</div>
+			</div>
+		</div>
+	</article>
 }
 
 function StackCard({ stack, commands, workspaceID, action, favorite, remove, open, busy, accepting }: { stack: Stack; commands: SavedCommand[]; workspaceID: string | null; action: (a: 'start' | 'stop' | 'restart') => void; favorite: () => void; remove: () => void; open: () => void; busy: boolean; accepting: boolean }) {
@@ -1943,9 +2042,9 @@ export default function App() {
         {page === 'runs' && <Panel title={`${filter(view.runs).filter(r => running(r.status)).length} active runs`}><div>{filter(view.runs).filter(r => running(r.status)).map(r => <RunCard key={r.id} run={r} select={tab => select(r, tab)} act={a => runAction(r, a)} busy={busy === r.id} accepting={accepting} />)}</div></Panel>}
         {page === 'ports' && <Panel title={`${view.ports.length} listening ports`}><PortsTable ports={view.ports} full /></Panel>}
         {page === 'logs' && api && <LogsPage data={view} api={api} workspaceLocked={!!workspaceID} />}
-        {page === 'history' && <Panel title={`${view.history.length} commands`}><HistoryTable runs={filter(view.history)} onSelect={select} onRunAgain={runAgain} onPromote={setPromoteRun} accepting={accepting} full /></Panel>}
-		{page === 'services' && <TaggedCommandGrid commands={commands.filter(c => c.kind === 'service')} recreate={recreateCommand} onAddFromCompose={() => setComposeOpen(true)}collections={workspaceID ? view.collections : undefined} busy={busy} accepting={accepting} action={commandAction} favorite={favoriteCommand} open={command => openCommand(command.id)} onAddCollection={workspace && workspaceKind(workspace) === 'product' ? () => setCollectionOpen(true) : undefined} />}
-		{page === 'tasks' && <TaggedCommandGrid commands={commands.filter(c => c.kind === 'task')} recreate={recreateCommand}collections={workspaceID ? view.collections : undefined} busy={busy} accepting={accepting} action={commandAction} favorite={favoriteCommand} open={command => openCommand(command.id)} onAddCollection={workspace && workspaceKind(workspace) === 'product' ? () => setCollectionOpen(true) : undefined} />}
+        {page === 'history' && <><p className="mt-0 mb-4 text-[14px] leading-5 text-muted"><strong className="text-strong">{view.history.length} commands</strong></p><HistoryTable runs={filter(view.history)} onSelect={select} onRunAgain={runAgain} onPromote={setPromoteRun} accepting={accepting} full /></>}
+		{page === 'services' && <TaggedCommandGrid noun="services" commands={commands.filter(c => c.kind === 'service')} recreate={recreateCommand} onAddFromCompose={() => setComposeOpen(true)}collections={workspaceID ? view.collections : undefined} busy={busy} accepting={accepting} action={commandAction} favorite={favoriteCommand} open={command => openCommand(command.id)} onAddCollection={workspace && workspaceKind(workspace) === 'product' ? () => setCollectionOpen(true) : undefined} />}
+		{page === 'tasks' && <TaggedCommandGrid noun="tasks" commands={commands.filter(c => c.kind === 'task')} recreate={recreateCommand}collections={workspaceID ? view.collections : undefined} busy={busy} accepting={accepting} action={commandAction} favorite={favoriteCommand} open={command => openCommand(command.id)} onAddCollection={workspace && workspaceKind(workspace) === 'product' ? () => setCollectionOpen(true) : undefined} />}
 		{page === 'tests' && <TestsPage data={view} query={query} busy={busy} accepting={accepting} run={checkAction} open={openCheck} openOwner={openCheckOwner} />}
 		{page === 'http' && api && <HTTPCollectionsPage data={view} api={api} busy={busy} accepting={accepting} refresh={reload} openStack={stack => { setEditStackID(''); setSelectedStackID(stack.id) }} openTests={() => setPage('tests')} projects={data.projects} workspaceID={workspaceID ?? undefined} />}
 		{page === 'stacks' && <><div className="mb-3.5 flex items-center justify-between rounded-[7px] border border-line bg-surface px-[13px] py-[11px]"><div className="flex flex-col gap-1"><strong className="text-[11px]">Reusable environments</strong><span className="text-[11px] text-faint">Dependency-aware groups of saved launchers.</span></div><button className={cn(button, buttonPrimary)} data-testid="new-stack" onClick={() => setStackOpen(true)}><Plus /> New stack</button></div><div className="grid grid-cols-[repeat(auto-fill,minmax(290px,1fr))] gap-3.5">{filter(view.stacks).map(s => <StackCard key={s.id} stack={s} commands={data.commands} workspaceID={workspaceID} busy={busy === s.id} accepting={accepting} action={a => stackAction(s, a)} favorite={() => favoriteStack(s)} remove={() => setDeleteTarget({ type: 'stack', item: s })} open={() => { setEditStackID(''); setSelectedStackID(s.id) }} />)}</div></>}
