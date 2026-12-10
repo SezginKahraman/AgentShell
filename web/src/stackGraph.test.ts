@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { layoutGraph } from './graph'
-import { buildStackGraph, layerMembers } from './stackGraph'
+import { buildStackGraph, connectedStacks, layerMembers, neighbours } from './stackGraph'
 
 const m = (id: string, depends_on: string[] = [], extra: object = {}) => ({ id, name: id.toUpperCase(), state: 'stopped', depends_on, ...extra })
 
@@ -84,5 +84,40 @@ describe('layoutGraph', () => {
     expect(layout.nodes.a.x).toBe(10)
     expect(layout.edges).toHaveLength(2)
     expect(layout.height).toBe(10 + 90 + 10)
+  })
+})
+
+describe('neighbours', () => {
+  const members = [m('gw'), m('sd'), m('ix'), m('core', ['gw', 'sd', 'ix', 'ghost']), m('funnel', ['core'])]
+  it('derives Waits for from depends_on and Needed by from who depends on the member', () => {
+    expect(neighbours(members, 'core')).toEqual({ waitsFor: [{ id: 'gw', name: 'GW' }, { id: 'sd', name: 'SD' }, { id: 'ix', name: 'IX' }], neededBy: [{ id: 'funnel', name: 'FUNNEL' }] })
+    expect(neighbours(members, 'gw')).toEqual({ waitsFor: [], neededBy: [{ id: 'core', name: 'CORE' }] })
+    expect(neighbours(members, 'funnel')).toEqual({ waitsFor: [{ id: 'core', name: 'CORE' }], neededBy: [] })
+  })
+  it('ignores unknown members and self dependencies', () => {
+    expect(neighbours([m('a', ['a'])], 'a')).toEqual({ waitsFor: [], neededBy: [] })
+    expect(neighbours(members, 'nope')).toEqual({ waitsFor: [], neededBy: [] })
+  })
+})
+
+describe('connectedStacks', () => {
+  const stack = (id: string, commandIDs: string[], extra: object = {}) => ({ id, name: id.toUpperCase(), members: commandIDs.map(command_id => ({ command_id })), running_count: 1, total_count: commandIDs.length, ...extra })
+  const all = [
+    stack('ui', ['gw', 'sd', 'core'], { depends_on_stacks: [{ stack_id: 'infra' }] }),
+    stack('infra', ['vault', 'mysql'], { running_count: 7, total_count: 9 }),
+    stack('debug', ['gw', 'core', 'x']),
+    stack('next', ['n1'], { depends_on_stacks: [{ stack_id: 'ui' }] }),
+    stack('lonely', ['z']),
+  ]
+  it('lists prerequisites, stacks that depend on this one and stacks sharing members, with up/total', () => {
+    const connected = connectedStacks(all[0], all, id => id.toUpperCase())
+    expect(connected.map(item => [item.id, item.relation])).toEqual([['infra', 'prerequisite'], ['next', 'dependent'], ['debug', 'shares']])
+    expect(connected[0]).toMatchObject({ up: 7, total: 9 })
+    expect(connected[2].shared).toEqual(['GW', 'CORE'])
+    expect(connected.find(item => item.id === 'lonely')).toBeUndefined()
+  })
+  it('reports each stack once, prerequisite first, even when it also shares members', () => {
+    const shared = [stack('a', ['m1'], { depends_on_stacks: [{ stack_id: 'b' }] }), stack('b', ['m1'])]
+    expect(connectedStacks(shared[0], shared, id => id).map(item => [item.id, item.relation])).toEqual([['b', 'prerequisite']])
   })
 })

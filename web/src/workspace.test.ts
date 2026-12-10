@@ -123,3 +123,14 @@ describe('workspace scope', () => {
     expect(workspaceStatusLabel(workspaceStats(data, 'project-web'))).toBe('1 failed')
   })
 })
+
+describe('stack graph routes', () => {
+  it('parses and builds /stacks/{id}/graph', () => {
+    expect(parseLocation('/stacks/stack-internal/graph')).toEqual({ page: 'stacks', workspaceSlug: null, stackGraphID: 'stack-internal' })
+    expect(parseLocation('/w/hotel/stacks/abc/graph')).toEqual({ page: 'stacks', workspaceSlug: 'hotel', stackGraphID: 'abc' })
+    expect(parseLocation('/stacks')).toEqual({ page: 'stacks', workspaceSlug: null })
+    expect(buildPath(null, 'stacks', undefined, 'stack-internal')).toBe('/stacks/stack-internal/graph')
+    expect(buildPath('hotel', 'stacks', undefined, 'abc')).toBe('/w/hotel/stacks/abc/graph')
+    expect(buildPath(null, 'logs', undefined, 'abc')).toBe('/logs')
+  })
+})

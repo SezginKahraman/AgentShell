@@ -3,7 +3,7 @@ import { isVisibleIn } from './visibility'
 
 export type AppPage = 'dashboard' | 'work-items' | 'agents' | 'runs' | 'ports' | 'logs' | 'history' | 'services' | 'tasks' | 'tests' | 'http' | 'stacks' | 'settings'
 
-export type Route = { page: AppPage; workspaceSlug: string | null; agentID?: string }
+export type Route = { page: AppPage; workspaceSlug: string | null; agentID?: string; stackGraphID?: string }
 
 const pageSegment: Record<AppPage, string> = {
   dashboard: '',
@@ -66,9 +66,11 @@ export function projectForSlug(projects: Project[], slug: string | null): Projec
 }
 
 // agentSegment "agents/<kimlik>" biçimindeki sohbet sayfası yolunu çözer.
-const agentRoute = (rest: string): { page: AppPage; agentID?: string } | null => {
+const agentRoute = (rest: string): { page: AppPage; agentID?: string; stackGraphID?: string } | null => {
   const match = rest.match(/^agents\/([^/]+)$/)
-  return match ? { page: 'agents', agentID: decodeURIComponent(match[1]) } : null
+  if (match) return { page: 'agents', agentID: decodeURIComponent(match[1]) }
+  const graph = rest.match(/^stacks\/([^/]+)\/graph$/)
+  return graph ? { page: 'stacks', stackGraphID: decodeURIComponent(graph[1]) } : null
 }
 
 export function parseLocation(pathname: string): Route {
@@ -88,8 +90,8 @@ export function parseLocation(pathname: string): Route {
   return { page: page ?? 'dashboard', workspaceSlug: null }
 }
 
-export function buildPath(workspaceSlug: string | null, page: AppPage, agentID?: string): string {
-  const segment = agentID && page === 'agents' ? `agents/${encodeURIComponent(agentID)}` : pageSegment[page]
+export function buildPath(workspaceSlug: string | null, page: AppPage, agentID?: string, stackGraphID?: string): string {
+  const segment = agentID && page === 'agents' ? `agents/${encodeURIComponent(agentID)}` : stackGraphID && page === 'stacks' ? `stacks/${encodeURIComponent(stackGraphID)}/graph` : pageSegment[page]
   if (!workspaceSlug) return segment ? `/${segment}` : '/'
   return segment ? `/w/${workspaceSlug}/${segment}` : `/w/${workspaceSlug}`
 }

@@ -79,3 +79,44 @@ export function buildStackGraph(members: StackGraphMember[], prerequisites: Stac
   const warnings = cycle.length ? [`Dairesel bağımlılık: ${cycle.map(id => memberName.get(id) ?? id).join(', ')}. Bu üyelerin sırası belirlenemedi.`] : []
   return { nodes, edges, layerLabels, warnings }
 }
+
+// neighbours bir üyenin komşularını döner: Waits for (bağımlılıkları, yani önce başlaması gerekenler) ve Needed by (onu bekleyenler). Bilinmeyen kimlikler atlanır.
+export function neighbours(members: Pick<StackGraphMember, 'id' | 'name' | 'depends_on'>[], id: string): { waitsFor: { id: string; name: string }[]; neededBy: { id: string; name: string }[] } {
+  const known = new Map(members.map(member => [member.id, member]))
+  const self = known.get(id)
+  const waitsFor = (self?.depends_on ?? []).filter(dep => known.has(dep) && dep !== id).map(dep => ({ id: dep, name: known.get(dep)?.name ?? dep }))
+  const neededBy = members.filter(member => member.id !== id && (member.depends_on ?? []).includes(id)).map(member => ({ id: member.id, name: member.name }))
+  return { waitsFor, neededBy }
+}
+
+export interface ConnectedStack {
+  id: string
+  name: string
+  // prerequisite: bu yığının önkoşulu (önce çalışmalı); dependent: bu yığını önkoşul sayan yığın; shares: ortak üyeleri olan yığın.
+  relation: 'prerequisite' | 'dependent' | 'shares'
+  shared: string[]
+  up: number
+  total: number
+}
+
+interface ConnectableStack { id: string; name: string; members?: { command_id: string; name?: string }[]; commands?: { command_id: string; name?: string }[]; depends_on_stacks?: { stack_id: string }[]; running_count?: number; total_count?: number }
+
+// connectedStacks bir yığınla bağlantılı yığınları mevcut veriden çıkarır: önkoşulları, onu önkoşul sayanlar ve ortak üye (launcher) paylaşanlar. Bir yığın birden çok
+// ilişkiye uyuyorsa önkoşul, sonra bağımlı, sonra paylaşım olarak tek satırda görünür; paylaşılan üye adları satırda listelenir.
+export function connectedStacks(stack: ConnectableStack, all: ConnectableStack[], nameOf: (commandID: string) => string): ConnectedStack[] {
+  const membersOf = (item: ConnectableStack) => item.members ?? item.commands ?? []
+  const mine = new Set(membersOf(stack).map(member => member.command_id))
+  const out: ConnectedStack[] = []
+  const add = (item: ConnectableStack, relation: ConnectedStack['relation']) => {
+    const shared = membersOf(item).filter(member => mine.has(member.command_id)).map(member => member.name ?? nameOf(member.command_id))
+    out.push({ id: item.id, name: item.name, relation, shared, up: item.running_count ?? 0, total: item.total_count ?? membersOf(item).length })
+  }
+  const prerequisites = new Set((stack.depends_on_stacks ?? []).map(edge => edge.stack_id))
+  for (const item of all) if (item.id !== stack.id && prerequisites.has(item.id)) add(item, 'prerequisite')
+  for (const item of all) if (item.id !== stack.id && !prerequisites.has(item.id) && (item.depends_on_stacks ?? []).some(edge => edge.stack_id === stack.id)) add(item, 'dependent')
+  for (const item of all) {
+    if (item.id === stack.id || out.some(entry => entry.id === item.id)) continue
+    if (membersOf(item).some(member => mine.has(member.command_id))) add(item, 'shares')
+  }
+  return out
+}
