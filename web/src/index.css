@@ -50,6 +50,10 @@
   --color-orange-soft: var(--orange-soft);
   --color-orange-border: var(--orange-border);
   --color-orange-text: var(--orange-text);
+  --color-teal: var(--teal);
+  --color-teal-soft: var(--teal-soft);
+  --color-teal-border: var(--teal-border);
+  --color-teal-text: var(--teal-text);
   --color-indigo: var(--indigo);
   --color-indigo-soft: var(--indigo-soft);
   --color-indigo-border: var(--indigo-border);
@@ -127,6 +131,10 @@
   --orange-soft: #fff1de;
   --orange-border: #fbcf94;
   --orange-text: #9a4d00;
+  --teal: #0f9d94;
+  --teal-soft: #dff4f2;
+  --teal-border: #a4dcd6;
+  --teal-text: #0a6b65;
   --indigo: #4f5bd5;
   --indigo-soft: #eceefc;
   --indigo-border: #c5caf2;
@@ -205,6 +213,10 @@
   --orange-soft: #35210a;
   --orange-border: #7a4a12;
   --orange-text: #ffc27a;
+  --teal: #3cc7bd;
+  --teal-soft: #0d2e2c;
+  --teal-border: #1f6862;
+  --teal-text: #7fe0d8;
   --indigo: #8b95f0;
   --indigo-soft: #1b1e3a;
   --indigo-border: #3c4390;

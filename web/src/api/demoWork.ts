@@ -31,6 +31,7 @@ export const demoWorkItems: DemoWorkItem[] = [
   { key: 'HOT-38017', title: 'Yatak tipi ve adedi', status: 'Testing', phase: 'testing', milestone: { minutes: 180, kind: 'deploy', summary: "stage'e deploy · v16.3.42-stage" },
     journey: { mr: { at: new Date(Date.now() - 30 * 3600_000).toISOString(), summary: 'MR açtı: hotel !7840', ok: true, url: 'https://git.example.com/EnuygunCom/hotel/-/merge_requests/7840' }, deploy_stage: { at: new Date(Date.now() - 3 * 3600_000).toISOString(), summary: "Stage'e deploy etti: stage-deployer #1288 ✓", ok: true, version: 'v16.3.42-stage' } } },
   { key: 'HOT-40499', title: 'Misafir badge', status: 'UAT', phase: 'uat', milestone: { minutes: 1500, kind: 'deploy', summary: 'canlıda · v14.112.0' } },
+  { key: 'HOT-41171', title: 'B2B OTS acente bildirimleri', status: 'Doğrulamaya Hazır', phase: 'uat', milestone: { minutes: 150, kind: 'commit', summary: 'mcp-hub: acente bildirim şablonu eklendi' } },
   { key: 'HOT-39880', title: 'Kampanya e-posta şablonu', status: '', phase: 'unknown' },
   { key: 'HOT-39200', title: 'Dil seçici düzeltmesi', status: 'Done', phase: 'live', milestone: { minutes: 3 * 24 * 60, kind: 'deploy', summary: 'canlıda · v14.109.2' } },
 ]
@@ -79,10 +80,17 @@ const groupLabels: [WorkGroupID, string][] = [['blocked', 'Bloklu'], ['developme
 const withEffective = (item: DemoSession, now: Date): AgentSession => ({ ...item, effective_state: effectiveAgentState(item, now) })
 const workAgent = (item: DemoSession, now: Date): WorkAgent => ({ ...withEffective(item, now), short_id: shortId(item.id) })
 
-const conversationOf = (item: AgentSession): BoardConversation => ({ id: item.id, title: item.title, short_id: shortId(item.id), state: item.effective_state, color: item.color })
+const conversationOf = (item: AgentSession): BoardConversation => ({ id: item.id, title: item.title, short_id: shortId(item.id), state: item.effective_state, color: item.color, ...(item.web_run ? { web_run: true } : {}) })
+
+// demoDefaultPhaseMap sunucudaki yerleşik durum eşlemesidir (Ayarlar'daki tablonun ilk hâli).
+export const demoDefaultPhaseMap = (): Record<string, string> => ({
+  Backlog: 'todo', 'To Do': 'todo', Open: 'todo', New: 'todo', Reopened: 'todo', 'Selected for Development': 'todo', 'Ready for Development': 'todo',
+  Development: 'development', 'In Development': 'development', 'In Progress': 'development', 'Code Review': 'review', Testing: 'testing',
+  UAT: 'uat', 'Ready for Deployment': 'uat', Control: 'uat', W4D: 'uat', 'Doğrulamaya Hazır': 'uat', Done: 'live', Closed: 'live', Resolved: 'live',
+})
 
 // demoBoard bağlara göre tahtayı kurar: onay bekleyen konuşma, bloklu madde ve sessiz madde bekleme nedenidir (sunucudaki v1 kuralları).
-export function demoBoard(items: DemoWorkItem[], sessions: DemoSession[], links: Map<string, string>, now: Date): WorkBoard {
+export function demoBoard(items: DemoWorkItem[], sessions: DemoSession[], links: Map<string, string>, now: Date, mapped: (status: string) => boolean = () => true): WorkBoard {
   const effective = sessions.map(item => withEffective(item, now))
   const groups: BoardGroup[] = groupLabels.map(([id, label]) => ({ id, label, items: [] }))
   let waiting = 0
@@ -92,6 +100,7 @@ export function demoBoard(items: DemoWorkItem[], sessions: DemoSession[], links:
     const card: BoardItem = {
       key: item.key, title: item.title, status: item.status, phase: effectivePhase(item), jira_phase: item.phase, ...(item.agentshellPhase ? { agentshell_phase: item.agentshellPhase } : {}), children: [], blocked: !!item.blocked, blocked_reason: item.blocked_reason,
       url: `https://jira.example.com/browse/${item.key}`,
+      ...(item.status && !mapped(item.status) ? { status_unmapped: true } : {}),
       ...(item.statusNote ? { status_note: item.statusNote.split('\n').find(line => line.trim())?.trim() ?? '' } : {}),
       ...(item.blockedBy ? { blocked_by: item.blockedBy } : {}),
       last_milestone: item.milestone ? { at: new Date(now.getTime() - item.milestone.minutes * 60_000).toISOString(), kind: item.milestone.kind, summary: item.milestone.summary, ok: item.milestone.ok ?? true } : null,
@@ -127,7 +136,7 @@ const demoDurations = (item: DemoWorkItem): PhaseDuration[] => {
 
 export interface DemoRecordState { record: WorkRecord; refs: WorkRef[]; updates: WorkUpdate[] }
 
-export function demoDetail(item: DemoWorkItem, sessions: DemoSession[], links: Map<string, string>, board: WorkBoard, now: Date, state: DemoRecordState): WorkItemDetail {
+export function demoDetail(item: DemoWorkItem, sessions: DemoSession[], links: Map<string, string>, board: WorkBoard, now: Date, state: DemoRecordState, mapped: (status: string) => boolean = () => true): WorkItemDetail {
   const card = board.groups.flatMap(group => group.items).find(entry => entry.key === item.key)
   const mine: WorkItemConversation[] = sessions.filter(candidate => links.get(candidate.id) === item.key).map(candidate => ({
     agent: workAgent(candidate, now),
@@ -140,7 +149,7 @@ export function demoDetail(item: DemoWorkItem, sessions: DemoSession[], links: M
   const phaseLabel = phaseLabels[phase]
   const work: WorkItem = {
     key: item.key, title: item.title, status: item.status, blocked: !!item.blocked, blocked_reason: item.blocked_reason, hidden: false, in_notes: true, source: 'note',
-    updated_at: now.toISOString(), phase, phase_label: phaseLabel, jira_phase: item.phase, jira_phase_label: phaseLabels[item.phase], ...(item.agentshellPhase ? { agentshell_phase: item.agentshellPhase } : {}), url: `https://jira.example.com/browse/${item.key}`, ...(item.parent ? { parent_key: item.parent } : {}),
+    updated_at: now.toISOString(), phase, phase_label: phaseLabel, jira_phase: item.phase, jira_phase_label: phaseLabels[item.phase], ...(item.agentshellPhase ? { agentshell_phase: item.agentshellPhase } : {}), ...(item.status && !mapped(item.status) ? { status_unmapped: true } : {}), url: `https://jira.example.com/browse/${item.key}`, ...(item.parent ? { parent_key: item.parent } : {}),
   }
   return {
     item: work, children: [], conversations: mine, phase_durations: demoDurations(item), ...(card?.waiting_reason ? { waiting_reason: card.waiting_reason } : {}),
@@ -257,6 +266,18 @@ export function demoRecords(now: Date): Map<string, DemoRecordState> {
       refSeed('HOT-39734', 'https://jira.example.com/browse/HOT-39741', 'HOT-39741', 'jira', 'Mutabakat tablosu işi', at(9 * 24 * 60), '', { relation: 'related', title: 'NEXO mutabakat tablosu' }),
       refSeed('HOT-39734', '~/projects/hotel/src/Nexo/WebhookHandler.php', 'WebhookHandler.php', 'doc', 'Webhook gövdesi buradan okundu', at(7 * 24 * 60), CHAT1, { relation: 'source' }),
       refSeed('HOT-39734', '~/projects/hotel/translations/sms.tr.yaml', 'sms.tr.yaml', 'doc', 'Bugünkü Türkçe metinler', at(7 * 24 * 60), CHAT1, { relation: 'source' }),
+    ],
+    updates: [],
+  })
+  // HOT-41171: MR ve ortam linkleri var ama hiç MR/deploy olayı görülmedi; Yolculuk şeritleri linklerden dolar.
+  const mr = (repo: string, number: number, minutes: number) => refSeed('HOT-41171', `https://git.example.com/EnuygunCom/${repo}/-/merge_requests/${number}`, `${repo} !${number}`, 'mr', `${repo} değişikliği`, at(minutes))
+  states.set('HOT-41171', {
+    record: { ...emptyRecord(), status_note: 'Üç repoda MR açık; stage ortamında doğrulama bekleniyor.' },
+    refs: [
+      mr('b2b-ots-api', 8, 6 * 24 * 60), mr('b2b-ots-api', 9, 5 * 24 * 60), mr('b2b-ots-ui', 8, 4 * 24 * 60), mr('b2b-ots-ui', 9, 3 * 24 * 60),
+      mr('mcp-hub', 262, 2 * 24 * 60), mr('mcp-hub', 268, 24 * 60), mr('mcp-hub', 294, 3 * 60),
+      refSeed('HOT-41171', 'https://hot-b2b-ots.example.com', 'hot-b2b-ots stage', 'env', 'Doğrulama ortamı', at(4 * 24 * 60)),
+      refSeed('HOT-41171', 'https://mcp-hub.example.com', 'mcp-hub stage', 'env', 'MCP ortamı', at(2 * 24 * 60)),
     ],
     updates: [],
   })

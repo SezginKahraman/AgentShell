@@ -58,6 +58,8 @@ type settingsPatch struct {
 	HTTPHistoryLimit    *int    `json:"http_history_limit"`
 	WorkItemURLTemplate *string `json:"work_item_url_template"`
 	ClaudeCLIPath       *string `json:"claude_cli_path"`
+	// WorkItemPhaseMap Jira durum adı -> faz eşlemesini tümüyle değiştirir; yalnız panelden yazılabilir (konuşmalar tahtanın fazlarını kendiliğinden değiştirmesin).
+	WorkItemPhaseMap *map[string]string `json:"work_item_phase_map"`
 }
 
 // settingsAPI GET/PUT /api/settings: çalışma alanı ayarlarını okur ve (verilen alanları) yazar.
@@ -91,6 +93,20 @@ func (s *Server) settingsAPI(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			s.catalog("settings.updated", map[string]string{"work_item_url_template": *patch.WorkItemURLTemplate})
+		}
+		if patch.WorkItemPhaseMap != nil {
+			if !s.dashboardOnly(w, r) {
+				return
+			}
+			if err := s.store.SetWorkItemPhaseMap(ctx, *patch.WorkItemPhaseMap); err != nil {
+				if errors.Is(err, domain.ErrWorkItemPhaseMap) {
+					writeError(w, http.StatusBadRequest, err.Error())
+					return
+				}
+				fail(w, err)
+				return
+			}
+			s.catalog("settings.updated", map[string]string{"work_item_phase_map": "updated"})
 		}
 		if patch.ClaudeCLIPath != nil {
 			// Bu ayar sohbet çalıştırıcısının yürüteceği ikiliyi seçer: sohbet uçları gibi yalnız panelden değiştirilebilir.

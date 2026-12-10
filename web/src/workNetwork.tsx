@@ -200,14 +200,32 @@ export function NetworkSection({ network, notice }: { network: ItemNetwork; noti
 
 // ---- Yolculuk ----
 
-export interface JourneyLane { id: string; type: NodeType; mark: '✓' | '!' | '–' | '…'; lane: string; title: string; meta?: string }
+// link şeridin bağlantılı başlığıdır (yalnız http/https); mark '…' şeridin linklerden (olay görülmeden) kurulduğunu ya da henüz bitmediğini söyler.
+export interface JourneyLane { id: string; type: NodeType; mark: '✓' | '!' | '–' | '…'; lane: string; title: string; meta?: string; link?: { href: string; text: string } }
 
 const dayText = (iso: string, now: Date) => agoText(iso, now)
 
-const eventLane = (id: string, type: NodeType, lane: string, event: JourneyEvent | undefined, none: string, now: Date): JourneyLane =>
-  event
-    ? { id, type, mark: event.ok ? '✓' : '!', lane, title: event.version ? `${event.summary} · ${event.version}` : event.summary, meta: dayText(event.at, now) }
-    : { id, type, mark: '–', lane, title: none, meta: 'Bu maddeye bağlı bir olay görülmedi' }
+// refsOf bir türdeki linkleri en yeni önce (added_at) döner.
+const refsOf = (refs: WorkRef[], match: (ref: WorkRef) => boolean) => refs.filter(match).sort((a, b) => b.added_at.localeCompare(a.added_at))
+
+const newestLink = (ref: WorkRef): JourneyLane['link'] => {
+  const href = safeHref(ref.url)
+  return href ? { href, text: refName(ref) } : undefined
+}
+
+// eventLane olay görüldüyse onu (olay linkten önceliklidir), görülmediyse bağlı linklerden kurulan özeti, o da yoksa "görülmedi" der.
+const eventLane = (id: string, type: NodeType, lane: string, event: JourneyEvent | undefined, none: string, now: Date, linked: WorkRef[] = [], linkedWord = ''): JourneyLane => {
+  if (event) {
+    const href = event.url ? safeHref(event.url) : null
+    return { id, type, mark: event.ok ? '✓' : '!', lane, title: event.version ? `${event.summary} · ${event.version}` : event.summary, meta: dayText(event.at, now), ...(href ? { link: { href, text: 'Aç' } } : {}) }
+  }
+  if (linked.length) {
+    const newest = linked[0]
+    const link = newestLink(newest)
+    return { id, type, mark: '…', lane, title: `${linked.length} ${linkedWord} bağlı`, meta: `Olay görülmedi; linklerden${link ? '' : ` · en yeni ${refName(newest)}`}`, ...(link ? { link } : {}) }
+  }
+  return { id, type, mark: '–', lane, title: none, meta: 'Bu maddeye bağlı bir olay görülmedi' }
+}
 
 // journeyLanes Yolculuk şeritlerini eldeki veriden kurar; bilinmeyen şerit "bilinmiyor" ya da "görülmedi" der, hiçbir şey uydurulmaz.
 export function journeyLanes(input: { item: Pick<WorkItem, 'status' | 'blocked' | 'blocked_reason'>; refs: WorkRef[]; blockedBy: string; journey?: WorkJourney; now: Date }): JourneyLane[] {
@@ -227,9 +245,15 @@ export function journeyLanes(input: { item: Pick<WorkItem, 'status' | 'blocked' 
   } else {
     lanes.push({ id: 'blocker', type: 'external', mark: '–', lane: 'Blokaj', title: 'Blokaj yok' })
   }
-  lanes.push(eventLane('code', 'git', 'Kod · GitLab', journey?.mr, 'MR görülmedi', now))
-  lanes.push(eventLane('stage', 'build', 'Jenkins · stage', journey?.deploy_stage, 'Deploy görülmedi', now))
-  lanes.push(eventLane('prod', 'build', 'Jenkins · prod', journey?.deploy_prod, 'Deploy görülmedi', now))
+  // Olay görülmediyse linkler konuşur: mr linkleri Kod şeridini, build linkleri Jenkins şeritlerini, env linkleri "Ortam" bilgisini doldurur.
+  // Build linki adında ya da adresinde "prod" geçiyorsa (stage geçmiyorsa) prod şeridine, diğerleri stage şeridine yazılır.
+  const builds = refsOf(refs, ref => ref.kind === 'build')
+  const isProd = (ref: WorkRef) => /prod/i.test(`${ref.label ?? ''} ${ref.url}`) && !/stage/i.test(`${ref.label ?? ''} ${ref.url}`)
+  lanes.push(eventLane('code', 'git', 'Kod · GitLab', journey?.mr, 'MR görülmedi', now, refsOf(refs, ref => ref.kind === 'mr'), 'MR'))
+  lanes.push(eventLane('stage', 'build', 'Jenkins · stage', journey?.deploy_stage, 'Deploy görülmedi', now, builds.filter(ref => !isProd(ref)), 'build'))
+  lanes.push(eventLane('prod', 'build', 'Jenkins · prod', journey?.deploy_prod, 'Deploy görülmedi', now, builds.filter(isProd), 'build'))
+  const envs = refsOf(refs, ref => ref.kind === 'env')
+  if (envs.length) lanes.push({ id: 'env', type: 'build', mark: '…', lane: 'Ortam', title: `${envs.length} ortam bağlı`, meta: envs.slice(0, 3).map(refName).join(' · ') })
   return lanes
 }
 
@@ -242,13 +266,13 @@ export function JourneyPanel({ lanes, summary }: { lanes: JourneyLane[]; summary
     <ol className="m-0 flex list-none flex-col p-0">
       {lanes.map(lane => <li key={lane.id} data-testid={`journey-${lane.id}`} className="flex items-start gap-3 border-t border-line-soft py-2.5 first:border-t-0">
         <span className={cn('relative flex size-7 shrink-0 items-center justify-center rounded-lg [&_svg]:size-4', NODE_STYLES[lane.type].soft)} data-testid={`journey-type-${lane.type}`} aria-hidden="true">{typeIcon(lane.type)}<span className={cn('absolute -right-1 -bottom-1 flex size-3.5 items-center justify-center rounded-full border border-surface text-[9px] leading-none font-bold', markTone[lane.mark])}>{lane.mark}</span></span>
-        <span className="flex min-w-0 flex-col gap-0.5"><span className="text-[11px] leading-4 font-bold tracking-[.04em] text-muted uppercase">{lane.lane}</span><span className="text-[13px] leading-[18px] font-semibold text-strong [overflow-wrap:anywhere]">{lane.title}</span>{lane.meta && <span className="text-[12px] leading-4 text-muted [overflow-wrap:anywhere]">{lane.meta}</span>}</span>
+        <span className="flex min-w-0 flex-col gap-0.5"><span className="text-[11px] leading-4 font-bold tracking-[.04em] text-muted uppercase">{lane.lane}</span><span className="text-[13px] leading-[18px] font-semibold text-strong [overflow-wrap:anywhere]">{lane.title}{lane.link && <> · <a href={lane.link.href} target="_blank" rel="noopener noreferrer" className="font-bold text-blue-text hover:underline" data-testid={`journey-${lane.id}-link`}>{lane.link.text}</a></>}</span>{lane.meta && <span className="text-[12px] leading-4 text-muted [overflow-wrap:anywhere]">{lane.meta}</span>}</span>
       </li>)}
     </ol>
   </section>
 }
 
-export const journeySummary = (journey?: WorkJourney) => `${journey?.mr ? 'MR var' : 'MR görülmedi'} · ${journey?.deploy_stage || journey?.deploy_prod ? 'deploy var' : 'deploy görülmedi'}`
+export const journeySummary = (journey?: WorkJourney, refs: WorkRef[] = []) => `${journey?.mr || refs.some(ref => ref.kind === 'mr') ? 'MR var' : 'MR görülmedi'} · ${journey?.deploy_stage || journey?.deploy_prod || refs.some(ref => ref.kind === 'build') ? 'deploy var' : 'deploy görülmedi'}`
 
 // ---- Hatırlatma yaz ----
 

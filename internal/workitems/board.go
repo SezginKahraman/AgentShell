@@ -26,12 +26,17 @@ func IsRecordItem(item domain.WorkItem) bool { return item.Source == domain.Work
 // status_changed_at'ten (bilinmiyorsa updated_at'ten) sonra 30 gün "Tamamlananlar" grubunda kalır, sonra panodan çıkar. Sonuç anahtara göre sıralıdır.
 // Pano, istek başına bir sorguyla okunan maddeler ve active kümesiyle hesaplanır; madde başına sorgu yoktur.
 func Board(now time.Time, items []domain.WorkItem, active map[string]bool) []BoardEntry {
+	return BoardWith(defaultPhaseMap, now, items, active)
+}
+
+// BoardWith Board ile aynıdır; fazları verilen durum eşlemesiyle türetir.
+func BoardWith(phases PhaseMap, now time.Time, items []domain.WorkItem, active map[string]bool) []BoardEntry {
 	out := make([]BoardEntry, 0, len(items))
 	for _, item := range items {
 		if item.Hidden || !(IsRecordItem(item) || active[item.Key]) {
 			continue
 		}
-		phase := EffectivePhase(item)
+		phase := phases.EffectivePhase(item)
 		entry := BoardEntry{Item: item, Phase: phase, Blocked: item.Blocked, Completed: phase == PhaseLive}
 		if entry.Completed {
 			changed := item.StatusChangedAt

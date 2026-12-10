@@ -8,7 +8,7 @@ import { assertionLine, evaluateAssertions } from '../checkAssertions'
 import { diffJSONBodies } from '../compareDiff'
 import { effectiveAgentState } from '../agents'
 import { DemoChats } from './demoChat'
-import { applyDemoPatch, demoBoard, demoDetail, demoItemTimeline, demoRecords, demoTimeline38017, demoUpdateEntries, demoWorkItems, demoWorkLinks, demoWorkSessions, emptyRecord, pageTimeline } from './demoWork'
+import { applyDemoPatch, demoBoard, demoDefaultPhaseMap, demoDetail, demoItemTimeline, demoRecords, demoTimeline38017, demoUpdateEntries, demoWorkItems, demoWorkLinks, demoWorkSessions, emptyRecord, pageTimeline } from './demoWork'
 import type { DemoRecordState, DemoWorkItem } from './demoWork'
 
 const now = Date.now()
@@ -636,9 +636,11 @@ export class DemoApi implements AgentShellApi {
       return { ...merged, statusNote: record?.status_note || undefined, blockedBy: blockedBy || undefined, blocked: merged.blocked || blockedBy !== '' }
     })
   }
+  private phaseMap: Record<string, string> = demoDefaultPhaseMap()
+  private statusMapped = (status: string) => Object.keys(this.phaseMap).some(name => name.trim().toLowerCase() === status.trim().toLowerCase())
   private workSessions() { return [...demoAgentSessions.filter(agent => !this.untrackedAgents.has(agent.id)), ...this.chats.sessions, ...demoWorkSessions] }
   async listWorkItems(projectID?: string): Promise<WorkBoard> {
-    const board = { ...demoBoard(this.workItems(), this.workSessions(), this.workLinks, new Date()) }
+    const board = { ...demoBoard(this.workItems(), this.workSessions(), this.workLinks, new Date(), this.statusMapped) }
     if (!projectID) return structuredClone(board)
     // Çalışma alanı süzgeci: yalnız kökü proje içinde olan bir konuşması bulunan kartlar ve maddesiz konuşmalar kalır.
     const project = projects.find(item => item.id === projectID)
@@ -656,7 +658,7 @@ export class DemoApi implements AgentShellApi {
     const item = this.workItems().find(entry => entry.key === key)
     if (!item) throw demoError('not found', 404)
     const sessions = this.workSessions()
-    return structuredClone(demoDetail(item, sessions, this.workLinks, demoBoard(this.workItems(), sessions, this.workLinks, new Date()), new Date(), this.recordOf(key)))
+    return structuredClone(demoDetail(item, sessions, this.workLinks, demoBoard(this.workItems(), sessions, this.workLinks, new Date(), this.statusMapped), new Date(), this.recordOf(key), this.statusMapped))
   }
   async workItemTimeline(key: string, options: { cursor?: string; session?: string; limit?: number } = {}): Promise<TimelinePage> {
     const item = this.workItems().find(entry => entry.key === key)
@@ -728,7 +730,7 @@ export class DemoApi implements AgentShellApi {
   interruptChat(id: string) { return this.chats.interrupt(id) }
   decideChat(id: string, requestID: string, decision: ChatDecision) { return this.chats.decide(id, requestID, decision) }
   subscribeChat(id: string, onEvent: (event: ChatEvent) => void) { return this.chats.subscribe(id, onEvent) }
-	async getSettings(): Promise<WorkspaceSettings> { return { http_history_limit: httpHistoryLimit, claude_cli_path: this.claudeCLIPath } }
+	async getSettings(): Promise<WorkspaceSettings> { return { http_history_limit: httpHistoryLimit, claude_cli_path: this.claudeCLIPath, work_item_phase_map: { ...this.phaseMap } } }
 	async updateSettings(input: Partial<WorkspaceSettings>): Promise<WorkspaceSettings> {
 		if (input.http_history_limit !== undefined) {
 			if (!Number.isInteger(input.http_history_limit) || input.http_history_limit < 1 || input.http_history_limit > 50) throw demoError('http_history_limit must be between 1 and 50', 400)
@@ -738,7 +740,17 @@ export class DemoApi implements AgentShellApi {
 			if (input.claude_cli_path !== '' && !input.claude_cli_path.startsWith('/')) throw demoError('claude_cli_path must be an absolute path to an executable file', 400)
 			this.claudeCLIPath = input.claude_cli_path
 		}
-		return { http_history_limit: httpHistoryLimit, claude_cli_path: this.claudeCLIPath }
+		if (input.work_item_phase_map !== undefined) {
+			const seen = new Set<string>()
+			for (const [name, phase] of Object.entries(input.work_item_phase_map)) {
+				const key = name.trim().toLowerCase()
+				if (!key || seen.has(key) || !['todo', 'development', 'review', 'testing', 'uat', 'live'].includes(phase)) throw demoError('geçersiz durum eşlemesi', 400)
+				seen.add(key)
+			}
+			this.phaseMap = Object.fromEntries(Object.entries(input.work_item_phase_map).map(([name, phase]) => [name.trim(), phase]))
+			this.emit()
+		}
+		return { http_history_limit: httpHistoryLimit, claude_cli_path: this.claudeCLIPath, work_item_phase_map: { ...this.phaseMap } }
 	}
   async importHTTPRequest(collectionID: string, curl: string) {
 		const collection = httpCollections.find(value => value.id === collectionID)

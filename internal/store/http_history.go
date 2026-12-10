@@ -107,5 +107,5 @@ func (s *Store) SetHTTPHistoryLimit(ctx context.Context, limit int) error {
 // Settings çalışma alanı ayarlarının güncel değerlerini döner.
 func (s *Store) Settings(ctx context.Context) (domain.Settings, error) {
 	limit, err := s.HTTPHistoryLimit(ctx)
-	return domain.Settings{HTTPHistoryLimit: limit, WorkItemURLTemplate: s.WorkItemURLTemplate(ctx), ClaudeCLIPath: s.ClaudeCLIPath(ctx)}, err
+	return domain.Settings{HTTPHistoryLimit: limit, WorkItemURLTemplate: s.WorkItemURLTemplate(ctx), ClaudeCLIPath: s.ClaudeCLIPath(ctx), WorkItemPhaseMap: s.WorkItemPhaseEntries(ctx)}, err
 }

@@ -55,6 +55,7 @@ type boardView struct {
 			Phase           string   `json:"phase"`
 			AgentShellPhase string   `json:"agentshell_phase"`
 			JiraPhase       string   `json:"jira_phase"`
+			StatusUnmapped  bool     `json:"status_unmapped"`
 			Children        []string `json:"children"`
 			URL             string   `json:"url"`
 			Blocked         bool     `json:"blocked"`
@@ -1216,5 +1217,96 @@ func TestAgentShellPhaseOverridesJiraPhaseOverHTTP(t *testing.T) {
 	detail = cleared
 	if detail.Item.Phase != "todo" || detail.Item.AgentShellPhase != "" || len(detail.Updates) != 2 || detail.Updates[0].Source != "agent" {
 		t.Fatalf("temizleme: %+v", detail)
+	}
+}
+
+// Durum eşlemesi Ayarlar'dan düzenlenir (yalnız panelden), yerleşik adlarla tohumlanır ve eşlemede olmayan ad kartta "bilinmeyen statü" işaretlenir.
+func TestPhaseMapSettingSeedsEditsAndFlagsUnmappedStatus(t *testing.T) {
+	srv, m := testServer(t)
+	seedItem(t, m, domain.WorkItem{Key: "HOT-1", Status: "Doğrulamaya Hazır", Source: domain.WorkItemSourceManual})
+	seedItem(t, m, domain.WorkItem{Key: "HOT-2", Status: "Kontrol Bekliyor", StatusCategory: "in_progress", Source: domain.WorkItemSourceManual})
+	seedItem(t, m, domain.WorkItem{Key: "HOT-3", Status: "", Source: domain.WorkItemSourceManual})
+	var settings struct {
+		PhaseMap map[string]string `json:"work_item_phase_map"`
+	}
+	request(t, srv.Client(), "GET", srv.URL+"/api/settings", nil, &settings)
+	if settings.PhaseMap["Doğrulamaya Hazır"] != "uat" || settings.PhaseMap["Backlog"] != "todo" || settings.PhaseMap["Resolved"] != "live" {
+		t.Fatalf("tohum eşleme: %v", settings.PhaseMap)
+	}
+	var board boardView
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-items", nil, &board)
+	find := func(key string) (phase string, unmapped bool) {
+		for _, group := range board.Groups {
+			for _, item := range group.Items {
+				if item.Key == key {
+					return item.Phase, item.StatusUnmapped
+				}
+			}
+		}
+		t.Fatalf("%s tahtada yok", key)
+		return
+	}
+	if phase, unmapped := find("HOT-1"); phase != "uat" || unmapped {
+		t.Errorf("Doğrulamaya Hazır uat olmalı: %s %v", phase, unmapped)
+	}
+	// Eşlemede olmayan ad kategoriye düşer ve işaretlenir; boş durum "eşle" çipi almaz (o başka bir durumdur).
+	if phase, unmapped := find("HOT-2"); phase != "development" || !unmapped {
+		t.Errorf("eşlenmemiş ad kategoriye düşmeli ve işaretlenmeli: %s %v", phase, unmapped)
+	}
+	if phase, unmapped := find("HOT-3"); phase != "unknown" || unmapped {
+		t.Errorf("boş durum unknown, eşle çipi yok: %s %v", phase, unmapped)
+	}
+	// Panel dışı istek 403; geçersiz eşleme 400; panelden yazılınca board yeni eşlemeyi kullanır.
+	custom := map[string]any{"work_item_phase_map": map[string]string{"Kontrol Bekliyor": "testing", "Doğrulamaya Hazır": "uat"}}
+	if status, _ := panelDo(t, srv, http.MethodPut, "/api/settings", custom, map[string]string{}); status != http.StatusForbidden {
+		t.Errorf("panel dışı: %d", status)
+	}
+	for _, bad := range []map[string]string{{"": "todo"}, {"A": "done"}, {"A": ""}, {"A": "todo", " a ": "live"}} {
+		if status, _ := panelDo(t, srv, http.MethodPut, "/api/settings", map[string]any{"work_item_phase_map": bad}, nil); status != http.StatusBadRequest {
+			t.Errorf("%v: %d", bad, status)
+		}
+	}
+	if status, raw := panelDo(t, srv, http.MethodPut, "/api/settings", custom, nil); status != http.StatusOK {
+		t.Fatalf("panel: %d %s", status, raw)
+	}
+	board = boardView{}
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-items", nil, &board)
+	if phase, unmapped := find("HOT-2"); phase != "testing" || unmapped {
+		t.Errorf("eşleme yazılınca testing ve işaretsiz olmalı: %s %v", phase, unmapped)
+	}
+	// Eşlemeden çıkarılan ad artık bilinmeyen statüdür.
+	if status, _ := panelDo(t, srv, http.MethodPut, "/api/settings", map[string]any{"work_item_phase_map": map[string]string{"Testing": "testing"}}, nil); status != http.StatusOK {
+		t.Fatal("eşleme yazılamadı")
+	}
+	board = boardView{}
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-items", nil, &board)
+	if _, unmapped := find("HOT-1"); !unmapped {
+		t.Error("eşlemeden çıkan ad işaretlenmeli")
+	}
+	var detail struct {
+		Item struct {
+			StatusUnmapped bool `json:"status_unmapped"`
+		} `json:"item"`
+	}
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-items/HOT-1", nil, &detail)
+	if !detail.Item.StatusUnmapped {
+		t.Error("madde sayfası da işaretlemeli")
+	}
+}
+
+// Jira durumu boş madde için update_work_item yanıtı uyarı taşır; durumu bilinen maddede uyarı yoktur.
+func TestAgentUpdateWarnsWhenJiraStatusIsUnknown(t *testing.T) {
+	srv, m := testServer(t)
+	seedItem(t, m, domain.WorkItem{Key: "HOT-5", Status: "Testing", Source: domain.WorkItemSourceManual})
+	var empty, known struct {
+		Warning string `json:"warning"`
+	}
+	request(t, srv.Client(), "POST", srv.URL+"/api/work-items/HOT-6/agent-update", map[string]any{"status_note": "x"}, &empty)
+	if empty.Warning != "Jira durumu bilinmiyor, jira_get_issue(HOT-6) çağır" {
+		t.Errorf("warning = %q", empty.Warning)
+	}
+	request(t, srv.Client(), "POST", srv.URL+"/api/work-items/HOT-5/agent-update", map[string]any{"status_note": "x"}, &known)
+	if known.Warning != "" {
+		t.Errorf("durumu bilinen maddede uyarı olmamalı: %q", known.Warning)
 	}
 }

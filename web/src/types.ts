@@ -264,7 +264,7 @@ export interface HTTPHistoryEntry {
 	truncated?: boolean
 	error?: string
 }
-export interface WorkspaceSettings { http_history_limit: number; claude_cli_path?: string; work_item_url_template?: string }
+export interface WorkspaceSettings { http_history_limit: number; claude_cli_path?: string; work_item_url_template?: string; work_item_phase_map?: Record<string, string> }
 export interface HTTPCompareResult {
 	request_id: string
 	method: string
@@ -407,7 +407,7 @@ export interface ClaudeCodeChange { before?: string; after?: string; after_sha25
 export type WorkPhase = 'unknown' | 'todo' | 'development' | 'review' | 'testing' | 'uat' | 'live'
 export type WorkGroupID = 'blocked' | 'development' | 'testing' | 'uat' | 'unknown' | 'todo' | 'done'
 export interface WorkMilestone { at: string; summary: string; kind: AgentEventKind; ok: boolean }
-export interface BoardConversation { id: string; title: string; short_id: string; state: AgentState; color: number; child_key?: string }
+export interface BoardConversation { id: string; title: string; short_id: string; state: AgentState; color: number; child_key?: string; web_run?: boolean }
 export interface BoardItem {
   key: string
   title: string
@@ -416,6 +416,8 @@ export interface BoardItem {
   phase: WorkPhase
   agentshell_phase?: WorkPhase | ''
   jira_phase?: WorkPhase
+  // status_unmapped Jira durum adı doluyken Ayarlar'daki durum eşlemesinde yoksa true (kart "Bilinmeyen statü: X · eşle" der).
+  status_unmapped?: boolean
   issue_type?: string
   parent_key?: string
   children: string[]
@@ -454,6 +456,7 @@ export interface WorkItem {
   agentshell_phase?: WorkPhase | ''
   jira_phase?: WorkPhase
   jira_phase_label?: string
+  status_unmapped?: boolean
   url?: string
 }
 export interface WorkItemLink { id: number; session_id: string; key: string; source: string; from: string; to?: string }

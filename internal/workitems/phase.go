@@ -31,16 +31,74 @@ var phaseLabels = map[Phase]string{
 // Label fazın panoda gösterilen Türkçe adıdır.
 func (p Phase) Label() string { return phaseLabels[p] }
 
-// defaultPhaseMap spec'teki varsayılan durum adı -> faz eşlemesidir (HOT iş akışı); anahtarlar küçük harfli.
-// Phase 3 bunu Ayarlar'da düzenlenebilir yapar.
-var defaultPhaseMap = map[string]Phase{
-	"backlog": PhaseTodo, "to do": PhaseTodo, "todo": PhaseTodo, "open": PhaseTodo, "new": PhaseTodo, "reopened": PhaseTodo,
-	"selected for development": PhaseTodo, "ready for development": PhaseTodo,
-	"development": PhaseDevelopment, "in development": PhaseDevelopment, "in progress": PhaseDevelopment,
-	"code review": PhaseReview,
-	"testing":     PhaseTesting,
-	"uat":         PhaseUAT, "ready for deployment": PhaseUAT, "control": PhaseUAT, "w4d": PhaseUAT,
-	"done": PhaseLive, "closed": PhaseLive, "resolved": PhaseLive,
+// PhaseEntry bir Jira durum adının hangi faza eşlendiğidir (Ayarlar'daki eşleme tablosunun bir satırı).
+type PhaseEntry struct {
+	Name  string `json:"name"`
+	Phase Phase  `json:"phase"`
+}
+
+// DefaultPhaseEntries yerleşik durum adı -> faz eşlemesidir (HOT iş akışı); Ayarlar'daki düzenlenebilir tablonun ilk (tohum) değeridir.
+var DefaultPhaseEntries = []PhaseEntry{
+	{"Backlog", PhaseTodo}, {"To Do", PhaseTodo}, {"Open", PhaseTodo}, {"New", PhaseTodo}, {"Reopened", PhaseTodo},
+	{"Selected for Development", PhaseTodo}, {"Ready for Development", PhaseTodo},
+	{"Development", PhaseDevelopment}, {"In Development", PhaseDevelopment}, {"In Progress", PhaseDevelopment},
+	{"Code Review", PhaseReview},
+	{"Testing", PhaseTesting},
+	{"UAT", PhaseUAT}, {"Ready for Deployment", PhaseUAT}, {"Control", PhaseUAT}, {"W4D", PhaseUAT}, {"Doğrulamaya Hazır", PhaseUAT},
+	{"Done", PhaseLive}, {"Closed", PhaseLive}, {"Resolved", PhaseLive},
+}
+
+// PhaseMap durum adı (küçük harfli, kenar boşluksuz) -> faz eşlemesidir; kullanıcı Ayarlar'dan düzenler (work_item_phase_map).
+type PhaseMap map[string]Phase
+
+func phaseKey(name string) string { return strings.ToLower(strings.TrimSpace(name)) }
+
+// NewPhaseMap girdilerden eşleme kurar; boş ad ya da faz olmayan faz atlanır.
+func NewPhaseMap(entries []PhaseEntry) PhaseMap {
+	out := PhaseMap{}
+	for _, entry := range entries {
+		if key := phaseKey(entry.Name); key != "" {
+			out[key] = entry.Phase
+		}
+	}
+	return out
+}
+
+// DefaultPhaseMap yerleşik eşlemedir.
+func DefaultPhaseMap() PhaseMap { return NewPhaseMap(DefaultPhaseEntries) }
+
+var defaultPhaseMap = DefaultPhaseMap()
+
+// Known durum adının eşlemede olup olmadığıdır (büyük küçük harf ve kenar boşlukları önemsiz).
+func (m PhaseMap) Known(status string) bool {
+	_, ok := m[phaseKey(status)]
+	return ok
+}
+
+// PhaseOf durum adını eşlemeyle faza çevirir. Eşlemede olmayan ad kategoriye düşer: todo (ya da new) -> todo, in_progress -> development,
+// done -> live. Kategori de bilinmiyorsa (boş ya da tanınmayan) faz unknown'dır: durumu hiç öğrenilmemiş madde "Yapılacak" gibi görünmez.
+func (m PhaseMap) PhaseOf(status, category string) Phase {
+	if phase, ok := m[phaseKey(status)]; ok {
+		return phase
+	}
+	switch category {
+	case "todo", "new":
+		return PhaseTodo
+	case "in_progress":
+		return PhaseDevelopment
+	case "done":
+		return PhaseLive
+	}
+	return PhaseUnknown
+}
+
+// EffectivePhase maddenin tahtada ve faz çubuğunda kullanılan fazıdır: AgentShell fazı (kullanıcının ya da bir sohbetin onaylı kararı) doluysa o,
+// değilse Jira durumundan türeyen faz.
+func (m PhaseMap) EffectivePhase(item domain.WorkItem) Phase {
+	if phase, ok := ParsePhase(item.Phase); ok && phase != "" {
+		return phase
+	}
+	return m.PhaseOf(item.Status, item.StatusCategory)
 }
 
 // ParsePhase kullanıcının ya da bir sohbetin verdiği AgentShell fazını doğrular: todo, development, review, testing, uat, live ya da boş (Jira'dan türet).
@@ -58,29 +116,8 @@ func ParsePhase(value string) (Phase, bool) {
 	return "", false
 }
 
-// EffectivePhase maddenin tahtada ve faz çubuğunda kullanılan fazıdır: AgentShell fazı (kullanıcının ya da bir sohbetin onaylı kararı) doluysa o,
-// değilse Jira durumundan türeyen faz.
-func EffectivePhase(item domain.WorkItem) Phase {
-	if phase, ok := ParsePhase(item.Phase); ok && phase != "" {
-		return phase
-	}
-	return PhaseOf(item.Status, item.StatusCategory)
-}
+// PhaseOf durum adını yerleşik eşlemeyle faza çevirir (bkz. PhaseMap.PhaseOf).
+func PhaseOf(status, category string) Phase { return defaultPhaseMap.PhaseOf(status, category) }
 
-// PhaseOf durum adını (büyük küçük harf ve kenar boşlukları önemsiz) varsayılan haritayla faza çevirir. Tanınmayan ad
-// kategoriye düşer: todo (ya da new) -> todo, in_progress -> development, done -> live. Kategori de bilinmiyorsa (boş ya da tanınmayan) faz
-// unknown'dır: durumu hiç öğrenilmemiş madde "Yapılacak" gibi görünmez.
-func PhaseOf(status, category string) Phase {
-	if phase, ok := defaultPhaseMap[strings.ToLower(strings.TrimSpace(status))]; ok {
-		return phase
-	}
-	switch category {
-	case "todo", "new":
-		return PhaseTodo
-	case "in_progress":
-		return PhaseDevelopment
-	case "done":
-		return PhaseLive
-	}
-	return PhaseUnknown
-}
+// EffectivePhase yerleşik eşlemeyle etkin fazı verir (bkz. PhaseMap.EffectivePhase).
+func EffectivePhase(item domain.WorkItem) Phase { return defaultPhaseMap.EffectivePhase(item) }

@@ -5,27 +5,30 @@ import { cn } from './ui'
 // Madde sayfasının tek renk paleti: grafik düğümleri, Linkler simgeleri, Yolculuk şeritleri ve Aktivite satırları aynı türü aynı renkle çizer.
 // Renkler Wingie belirteçlerindendir (index.css); turuncu, indigo ve lacivert bu iş için eklendi.
 
-export type NodeType = 'item' | 'jira' | 'git' | 'chat' | 'build' | 'doc' | 'analysis' | 'external' | 'neutral'
+export type NodeType = 'item' | 'jira' | 'git' | 'chat' | 'build' | 'doc' | 'analysis' | 'test' | 'external' | 'neutral'
 
 export interface NodeStyle {
   label: string
   // box düğüm kartının sınıfları (zemin, kenar, metin); soft/text küçük simge kutusu ve çiplerdir; bar sol çubuk rengi.
   box: string
+  // ring simge kutusunun ince kenarıdır (Aktivite satırlarında türü gösterir).
+  ring: string
   soft: string
   text: string
   bar: string
 }
 
 export const NODE_STYLES: Record<NodeType, NodeStyle> = {
-  item: { label: 'Madde', box: 'border-navy bg-navy text-white', soft: 'bg-navy text-white', text: 'text-white', bar: 'bg-navy' },
-  jira: { label: 'Jira', box: 'border-blue-border bg-blue-soft text-strong', soft: 'bg-blue-soft text-blue-text', text: 'text-blue-text', bar: 'bg-blue' },
-  git: { label: 'Git · GitLab', box: 'border-green-border bg-green-soft text-strong', soft: 'bg-green-soft text-green-strong', text: 'text-green-strong', bar: 'bg-accent' },
-  chat: { label: 'Chat · Claude Code', box: 'border-orange-border bg-orange-soft text-strong', soft: 'bg-orange-soft text-orange-text', text: 'text-orange-text', bar: 'bg-orange' },
-  build: { label: 'Build · Jenkins', box: 'border-indigo-border bg-indigo-soft text-strong', soft: 'bg-indigo-soft text-indigo-text', text: 'text-indigo-text', bar: 'bg-indigo' },
-  doc: { label: 'Doküman · kaynak', box: 'border-line bg-raised text-strong', soft: 'bg-chip text-secondary', text: 'text-secondary', bar: 'bg-line-strong' },
-  analysis: { label: 'Analiz', box: 'border-purple-border bg-purple-soft text-strong', soft: 'bg-purple-soft text-purple-text', text: 'text-purple-text', bar: 'bg-purple' },
-  external: { label: 'Dış · bloklayan', box: 'border-red bg-red-soft text-strong border-2', soft: 'bg-red-soft text-red-text', text: 'text-red-text', bar: 'bg-red' },
-  neutral: { label: 'Diğer', box: 'border-line bg-surface text-strong', soft: 'bg-chip text-muted', text: 'text-muted', bar: 'bg-line-strong' },
+  item: { label: 'Madde', box: 'border-navy bg-navy text-white', ring: 'ring-navy', soft: 'bg-navy text-white', text: 'text-white', bar: 'bg-navy' },
+  jira: { label: 'Jira', box: 'border-blue-border bg-blue-soft text-strong', ring: 'ring-blue-border', soft: 'bg-blue-soft text-blue-text', text: 'text-blue-text', bar: 'bg-blue' },
+  git: { label: 'Git · GitLab', box: 'border-green-border bg-green-soft text-strong', ring: 'ring-green-border', soft: 'bg-green-soft text-green-strong', text: 'text-green-strong', bar: 'bg-accent' },
+  chat: { label: 'Chat · Claude Code', box: 'border-orange-border bg-orange-soft text-strong', ring: 'ring-orange-border', soft: 'bg-orange-soft text-orange-text', text: 'text-orange-text', bar: 'bg-orange' },
+  build: { label: 'Build · Jenkins', box: 'border-indigo-border bg-indigo-soft text-strong', ring: 'ring-indigo-border', soft: 'bg-indigo-soft text-indigo-text', text: 'text-indigo-text', bar: 'bg-indigo' },
+  doc: { label: 'Doküman · kaynak', box: 'border-line bg-raised text-strong', ring: 'ring-line', soft: 'bg-chip text-secondary', text: 'text-secondary', bar: 'bg-line-strong' },
+  analysis: { label: 'Analiz', box: 'border-purple-border bg-purple-soft text-strong', ring: 'ring-purple-border', soft: 'bg-purple-soft text-purple-text', text: 'text-purple-text', bar: 'bg-purple' },
+  test: { label: 'Test', box: 'border-teal-border bg-teal-soft text-strong', ring: 'ring-teal-border', soft: 'bg-teal-soft text-teal-text', text: 'text-teal-text', bar: 'bg-teal' },
+  external: { label: 'Dış · bloklayan', box: 'border-red bg-red-soft text-strong border-2', ring: 'ring-red-border', soft: 'bg-red-soft text-red-text', text: 'text-red-text', bar: 'bg-red' },
+  neutral: { label: 'Diğer', box: 'border-line bg-surface text-strong', ring: 'ring-line', soft: 'bg-chip text-muted', text: 'text-muted', bar: 'bg-line-strong' },
 }
 
 // boxClass düğüm kartının sınıflarıdır; blocked açıksa türün zemini kalır, kenar kırmızı ve kalın olur (bloklayan her türde kırmızı çerçeve taşır).
@@ -53,6 +56,7 @@ export function typeOfEvent(kind: string): NodeType {
     case 'deploy': return 'build'
     case 'jira_transition': return 'jira'
     case 'item_update': return 'chat'
+    case 'test_run': case 'browser_test': return 'test'
     default: return 'neutral'
   }
 }
@@ -69,7 +73,7 @@ export function ClaudeMark({ className }: { className?: string }) {
 }
 
 const ICONS: Record<NodeType, ReactNode> = {
-  item: <Diamond />, jira: <Diamond />, git: <GitMerge />, chat: <ClaudeMark />, build: <Hammer />, doc: <FileText />, analysis: <FileSearch />, external: <Users />, neutral: <Server />,
+  item: <Diamond />, jira: <Diamond />, git: <GitMerge />, chat: <ClaudeMark />, build: <Hammer />, doc: <FileText />, analysis: <FileSearch />, test: <FlaskConical />, external: <Users />, neutral: <Server />,
 }
 
 // TypeIcon türün simgesidir; boyutu çağıran verir (size-4 vb.).

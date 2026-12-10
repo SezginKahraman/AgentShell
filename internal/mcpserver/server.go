@@ -191,6 +191,13 @@ func addTool[T any](server *mcp.Server, name, title, description string, annotat
 		if err != nil {
 			return nil, nil, err
 		}
+		// Yanıtta uyarı varsa (ör. Jira durumu bilinmiyor) model onu ayrı bir metin satırı olarak da görür.
+		if warning, ok := output["warning"].(string); ok && warning != "" {
+			raw, marshalErr := json.Marshal(output)
+			if marshalErr == nil {
+				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(raw)}, &mcp.TextContent{Text: "Uyarı: " + warning}}}, output, nil
+			}
+		}
 		return nil, output, nil
 	})
 }

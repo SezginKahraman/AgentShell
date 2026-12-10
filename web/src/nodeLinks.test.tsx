@@ -123,7 +123,7 @@ describe('node click targets', () => {
 describe('node colours', () => {
   it('maps ref and event kinds to one palette', () => {
     expect(['jira', 'mr', 'build', 'env', 'analysis', 'external', 'doc', 'snippet', 'other'].map(typeOfRef)).toEqual(['jira', 'git', 'build', 'build', 'analysis', 'external', 'doc', 'doc', 'doc'])
-    expect(['commit', 'mr', 'deploy', 'jira_transition', 'item_update', 'test_run'].map(typeOfEvent)).toEqual(['git', 'git', 'build', 'jira', 'chat', 'neutral'])
+    expect(['commit', 'mr', 'deploy', 'jira_transition', 'item_update', 'test_run', 'browser_test', 'activity'].map(typeOfEvent)).toEqual(['git', 'git', 'build', 'jira', 'chat', 'test', 'test', 'neutral'])
   })
 
   it('paints each node type with its colour: jira blue, git green, chat orange, build indigo, doc grey, analysis purple, item navy, blockers red border', () => {

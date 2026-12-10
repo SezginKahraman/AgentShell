@@ -3,11 +3,14 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/agentshell/agentshell/internal/domain"
+	"github.com/agentshell/agentshell/internal/workitems"
 )
 
 // WorkBoardSnapshot tahtayı kurmak için gereken her şeyi sabit sayıda sorguyla (madde sayısından bağımsız) toplar.
@@ -180,6 +183,64 @@ func (s *Store) SetWorkItemURLTemplate(ctx context.Context, template string) err
 		return err
 	}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, workItemURLTemplateKey, strings.TrimSpace(template))
+	return err
+}
+
+const workItemPhaseMapKey = "work_item_phase_map"
+
+// WorkItemPhaseEntries durum adı -> faz eşlemesini (ad kullanıcının yazdığı biçimde) döner; hiç yazılmamışsa yerleşik adlarla tohumlanmıştır.
+// Bozuk saklı değer yerleşik eşlemeye düşer.
+func (s *Store) WorkItemPhaseEntries(ctx context.Context) map[string]string {
+	out := map[string]string{}
+	var raw string
+	if err := s.db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key=?`, workItemPhaseMapKey).Scan(&raw); err == nil {
+		if json.Unmarshal([]byte(raw), &out) == nil {
+			return out
+		}
+		out = map[string]string{}
+	}
+	for _, entry := range workitems.DefaultPhaseEntries {
+		out[entry.Name] = string(entry.Phase)
+	}
+	return out
+}
+
+// WorkItemPhaseMap tahtanın ve madde sayfasının kullandığı durum eşlemesidir (bkz. WorkItemPhaseEntries).
+func (s *Store) WorkItemPhaseMap(ctx context.Context) workitems.PhaseMap {
+	entries := []workitems.PhaseEntry{}
+	for name, phase := range s.WorkItemPhaseEntries(ctx) {
+		if parsed, ok := workitems.ParsePhase(phase); ok && parsed != "" {
+			entries = append(entries, workitems.PhaseEntry{Name: name, Phase: parsed})
+		}
+	}
+	return workitems.NewPhaseMap(entries)
+}
+
+// SetWorkItemPhaseMap eşlemeyi tümüyle değiştirir: ad boş olamaz (en çok 80 karakter), aynı ad (büyük küçük harf önemsiz) iki kez yazılamaz,
+// faz todo, development, review, testing, uat ya da live olmalıdır. Eşlemeden çıkarılan ad "bilinmeyen statü" olur.
+func (s *Store) SetWorkItemPhaseMap(ctx context.Context, entries map[string]string) error {
+	seen := map[string]bool{}
+	clean := make(map[string]string, len(entries))
+	for name, phase := range entries {
+		trimmed := strings.TrimSpace(name)
+		key := strings.ToLower(trimmed)
+		parsed, ok := workitems.ParsePhase(phase)
+		switch {
+		case trimmed == "" || len([]rune(trimmed)) > 80:
+			return fmt.Errorf("%w: durum adı boş olamaz ve en çok 80 karakter olabilir", domain.ErrWorkItemPhaseMap)
+		case seen[key]:
+			return fmt.Errorf("%w: %q iki kez yazılmış", domain.ErrWorkItemPhaseMap, trimmed)
+		case !ok || parsed == "":
+			return fmt.Errorf("%w: %q için faz todo, development, review, testing, uat ya da live olmalı", domain.ErrWorkItemPhaseMap, trimmed)
+		}
+		seen[key] = true
+		clean[trimmed] = string(parsed)
+	}
+	raw, err := json.Marshal(clean)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, workItemPhaseMapKey, string(raw))
 	return err
 }
 

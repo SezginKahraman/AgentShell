@@ -10,7 +10,7 @@ import {
 import { CircleAlert } from 'lucide-react'
 import { ChatPage, NewChatDialog } from './chat'
 import { activeAgentCount, AgentDetail, AgentHeading, AgentsPage, ClaudeCodeSettings, demoScreenshotHref } from './agents'
-import { CreateWorkItemDialog, createTrailingThrottle, LinkWorkItemDialog, workItemSuggestions, WorkBoardPage, WorkItemPage } from './workitems'
+import { CreateWorkItemDialog, createTrailingThrottle, LinkWorkItemDialog, PhaseMapSetting, requestJiraRead, workItemSuggestions, WorkBoardPage, WorkItemPage } from './workitems'
 import { BrandMark } from './BrandMark'
 import { resolveApi } from './api'
 import type { AgentShellApi } from './api/client'
@@ -28,7 +28,7 @@ import { ModalClose } from './modalClose'
 import { ComposeImportDialog, ConvertDockerButton, DockerBanner, DockerContainerRows, DockerHealthBadge, DockerContainersSection, DockerNote, dockerDisplayState, dockerOverviewRows } from './dockerLauncher'
 import { HTTPCollectionsPage, methodTone, StackHTTPPanel } from './httpCollections'
 import { collectTags, hasAllTags, TagFilter, toggleTag } from './tags'
-import type { AgentEvent, AgentSession, CheckAssertion, CheckDefinition, CheckInput, Collection, CollectionInput, CommandParameter, EnvironmentLibrary, ExpectedPort, HTTPCollection, HTTPRequest, Listener, NeededStack, PortVerification, Project, ProjectInput, PromoteRunInput, PromoteRunResult, DockerStatus, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, StackMember, StackPrerequisite, WorkAgent, WorkBoard } from './types'
+import type { AgentEvent, AgentSession, BoardItem, CheckAssertion, CheckDefinition, CheckInput, Collection, CollectionInput, CommandParameter, EnvironmentLibrary, ExpectedPort, HTTPCollection, HTTPRequest, Listener, NeededStack, PortVerification, Project, ProjectInput, PromoteRunInput, PromoteRunResult, DockerStatus, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, StackMember, StackPrerequisite, WorkAgent, WorkBoard } from './types'
 import { type AppPage, buildPath, parseLocation, projectForSlug, projectSlug, scopeSnapshot } from './workspace'
 import { WorkspaceCreateDialog, WorkspaceManageDialog, WorkspacePicker } from './workspacePicker'
 import { button, buttonCopied, buttonDanger, buttonDangerSubtle, buttonPrimary, buttonSmall, card, chip, cn, iconButton, iconButtonGhost, modalControl, modalCopy, modalFoot, modalIcon, modalIconDanger, modalIconSafe, modalLabel, modalScrim, modalShell, modalTitle } from './ui'
@@ -1612,7 +1612,7 @@ function AgentDrawer({ agent, api, close, untrack, onLink }: { agent: AgentSessi
 }
 
 // Settings sayfasının bölümleri: sol gezinme bağlantıları ve her bölümün kart kimliği buradan türer.
-const settingsSectionIDs = ['runtime', 'claude', 'mcp', 'env', 'http', 'shutdown'] as const
+const settingsSectionIDs = ['runtime', 'claude', 'mcp', 'env', 'http', 'statuses', 'shutdown'] as const
 type SettingsSectionID = typeof settingsSectionIDs[number]
 const settingsAnchor = (id: SettingsSectionID) => `settings-${id}`
 
@@ -1638,7 +1638,7 @@ function SettingsNavLink({ id, label, dot, active, count, danger, onSelect }: { 
   </a>
 }
 
-function SettingsPage({ runtime, mode, api, onShutdown }: { runtime?: RuntimeInfo; mode: AgentShellApi['mode']; api: AgentShellApi; onShutdown: () => void }) {
+function SettingsPage({ runtime, mode, api, onShutdown, onPhaseMapSaved }: { runtime?: RuntimeInfo; mode: AgentShellApi['mode']; api: AgentShellApi; onShutdown: () => void; onPhaseMapSaved?: () => void }) {
   const [active, setActive] = useState<SettingsSectionID>('runtime')
   // Kaydırırken vurgulanan bağlantı, ekranın üst kısmına gelen bölümü izler.
   useEffect(() => {
@@ -1662,6 +1662,7 @@ function SettingsPage({ runtime, mode, api, onShutdown }: { runtime?: RuntimeInf
       {nav('mcp', 'MCP clients', clients.length ? 'bg-accent' : 'bg-line-strong', { count: runtime?.mcp.count ?? 0 })}
       {nav('env', 'Environments', 'bg-transparent')}
       {nav('http', 'HTTP requests', 'bg-transparent')}
+      {nav('statuses', 'Durum eşlemesi', 'bg-transparent')}
       {nav('shutdown', 'Shutdown', 'bg-transparent', { danger: true })}
     </nav>
     <div className="flex min-w-0 flex-col gap-5">
@@ -1682,6 +1683,7 @@ function SettingsPage({ runtime, mode, api, onShutdown }: { runtime?: RuntimeInf
       </SettingsSection>
       <div id={settingsAnchor('env')} className={cn(card, 'scroll-mt-4 overflow-hidden')}><EnvironmentsPanel api={api} /></div>
       <SettingsSection id="http" title="HTTP requests"><HTTPHistorySetting api={api} /></SettingsSection>
+      <SettingsSection id="statuses" title="Jira durum eşlemesi" subtitle="Durum adı → faz (Work items tahtası)"><PhaseMapSetting api={api} onSaved={onPhaseMapSaved} /></SettingsSection>
       <SettingsSection id="shutdown" title="Shutdown" danger
         subtitle={<span className="text-secondary">Stops the AgentShell runtime. The {runtime?.managed_runs ?? 0} managed runs{runtime?.api_url && /^https?:\/\//.test(runtime.api_url) ? <> and the dashboard at {runtime.api_url.replace(/^https?:\/\//, '')}</> : ' and the dashboard'} go down with it.</span>}
         action={<button className={cn(button, 'border-red bg-red font-bold text-on-primary hover:border-red hover:bg-red hover:brightness-95')} data-testid="open-shutdown" onClick={onShutdown} disabled={!runtime || runtime.status !== 'running'}><Power /> Stop AgentShell</button>} />
@@ -1809,6 +1811,12 @@ export default function App() {
 		setWorkItemKey('')
 		setPageState('agents')
 	}, [workspaceSlug, workItemKey])
+	// Bilinmeyen statü çipi: Ayarlar'ın durum eşlemesi bölümüne gider ve kaydırır.
+	const openStatusMap = useCallback(() => {
+		setPage('settings')
+		window.setTimeout(() => document.getElementById('settings-statuses')?.scrollIntoView({ block: 'start' }), 120)
+	}, [setPage])
+	const readJira = useCallback((item: BoardItem) => requestJiraRead(item, (id, text) => api!.sendChat(id, text), text => navigator.clipboard.writeText(text)), [api])
 	const setWorkspace = useCallback((projectID: string | null, nextPage?: Page) => {
 		const project = projectID ? data.projects.find(item => item.id === projectID) : undefined
 		const slug = project ? projectSlug(project, data.projects) : null
@@ -2219,8 +2227,8 @@ export default function App() {
 		{!loaded && !error ? <PageLoading /> : <>
 		{page === 'dashboard' && <Dashboard data={view} select={select} runAction={runAction} runAgain={runAgain} busy={busy} navigate={setPage} promote={setPromoteRun} accepting={accepting} commandAction={commandAction} recreateCommand={recreateCommand} stackAction={stackAction} openCommand={command => openCommand(command.id)} openStack={stack => setSelectedStackID(stack.id)} workspaceName={workspace?.name} />}
         {page === 'work-items' && api && (workItemKey
-          ? <WorkItemPage api={api} itemKey={workItemKey} titleOf={key => workItemSuggestions(board).find(item => item.key === key)?.title} refreshToken={workTick} onBack={() => setPage('work-items')} onChanged={() => void reloadBoard()} onOpenItem={openWorkItem} onOpenChat={agent => openChat(agent.id, 'work-items')} onNewChat={() => setNewChat({ workItem: workItemKey, from: 'work-items' })} screenshotHref={api.mode === 'demo' ? demoScreenshotHref : undefined} />
-          : <WorkBoardPage board={board} onOpen={openWorkItem} onLink={agent => setLinkTarget({ agent, canRemove: false })} onCreate={() => setCreateWorkOpen(true)} onNewChat={() => setNewChat({ from: 'work-items' })} onOpenChat={agent => openChat(agent.id, 'work-items')} />)}
+          ? <WorkItemPage api={api} itemKey={workItemKey} titleOf={key => workItemSuggestions(board).find(item => item.key === key)?.title} refreshToken={workTick} onBack={() => setPage('work-items')} onChanged={() => void reloadBoard()} onOpenItem={openWorkItem} onMapStatus={openStatusMap} onOpenChat={agent => openChat(agent.id, 'work-items')} onNewChat={() => setNewChat({ workItem: workItemKey, from: 'work-items' })} screenshotHref={api.mode === 'demo' ? demoScreenshotHref : undefined} />
+          : <WorkBoardPage board={board} onOpen={openWorkItem} onMapStatus={openStatusMap} onReadJira={readJira} onLink={agent => setLinkTarget({ agent, canRemove: false })} onCreate={() => setCreateWorkOpen(true)} onNewChat={() => setNewChat({ from: 'work-items' })} onOpenChat={agent => openChat(agent.id, 'work-items')} />)}
         {page === 'agents' && (chatID
           ? chatAgent
             ? <ChatPage api={api!} agent={chatAgent} backLabel={chatFrom === 'work-items' ? (chatReturnItem || 'Work items') : 'Agents'} onBack={() => chatFrom === 'work-items' && chatReturnItem ? openWorkItem(chatReturnItem) : setPage(chatFrom)} onOpenItem={chatAgent.work_item ? () => openWorkItem(chatAgent.work_item as string) : undefined} onDetails={() => setSelectedAgentID(chatAgent.id)} />
@@ -2237,7 +2245,7 @@ export default function App() {
 		{page === 'stacks' && graphStack && <StackGraphPage stack={graphStack} stacks={data.stacks} members={graphMembers(graphStack)} busy={busy === graphStack.id} accepting={accepting} nameOf={id => graphNameOf(graphStack, id)} onBack={() => setPage('stacks')} onOpenGraph={openStackGraph} onOpenLauncher={id => openCommand(id)} onStackAction={action => stackAction(graphStack, action)} onMemberAction={commandAction} onOrchestration={() => { setEditStackID(graphStack.id); setSelectedStackID(graphStack.id) }} />}
 		{page === 'stacks' && graphStackID && !graphStack && <section className={cn(card, 'p-6 text-center text-[13px] text-muted')} data-testid="stack-graph-missing">Bu yığın bulunamadı.<div className="mt-3"><button type="button" className={button} onClick={() => setPage('stacks')}>Stacks</button></div></section>}
 		{page === 'stacks' && !graphStackID && <><PageActions><button className={cn(button, buttonPrimary)} data-testid="new-stack" onClick={() => setStackOpen(true)}><Plus /> New stack</button></PageActions><div className="grid grid-cols-[repeat(auto-fill,minmax(min(420px,100%),1fr))] gap-4">{filter(view.stacks).map(s => <StackCard key={s.id} stack={s} commands={data.commands} workspaceID={workspaceID} busy={busy === s.id} accepting={accepting} action={a => stackAction(s, a)} favorite={() => favoriteStack(s)} remove={() => setDeleteTarget({ type: 'stack', item: s })} open={() => { setEditStackID(''); setSelectedStackID(s.id) }} openGraph={() => openStackGraph(s.id)} />)}</div></>}
-        {page === 'settings' && api && <SettingsPage runtime={runtime} mode={api.mode} api={api} onShutdown={() => setShutdownOpen(true)} />}
+        {page === 'settings' && api && <SettingsPage runtime={runtime} mode={api.mode} api={api} onShutdown={() => setShutdownOpen(true)} onPhaseMapSaved={() => void reloadBoard()} />}
 		</>}
       </div>
     </main>

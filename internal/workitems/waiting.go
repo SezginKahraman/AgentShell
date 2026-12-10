@@ -177,6 +177,11 @@ type PhaseSpan struct {
 // bilinmeyen (boş) geçiş önceki fazı sürdürür. Sonuç faz sırasındadır ve yalnız geçilen fazları içerir. Maddenin güncel durumuyla aynı adı taşıyan
 // son hedef için kategori ipucu kullanılır.
 func PhaseDurations(status, category string, transitions []domain.WorkItemTransition, now time.Time) []PhaseSpan {
+	return PhaseDurationsWith(defaultPhaseMap, status, category, transitions, now)
+}
+
+// PhaseDurationsWith PhaseDurations ile aynıdır; durum adlarını verilen eşlemeyle fazlara çevirir.
+func PhaseDurationsWith(phases PhaseMap, status, category string, transitions []domain.WorkItemTransition, now time.Time) []PhaseSpan {
 	totals := map[Phase]int64{}
 	visited := map[Phase]bool{}
 	var current Phase
@@ -194,7 +199,7 @@ func PhaseDurations(status, category string, transitions []domain.WorkItemTransi
 		if strings.EqualFold(strings.TrimSpace(t.ToStatus), strings.TrimSpace(status)) {
 			hint = category
 		}
-		next := PhaseOf(t.ToStatus, hint)
+		next := phases.PhaseOf(t.ToStatus, hint)
 		if next == PhaseUnknown || next == current { // tanınmayan hedef yeni faz başlatmaz
 			continue
 		}

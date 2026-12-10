@@ -44,11 +44,13 @@ func shortID(id string) string {
 
 // boardConversation tahta satırındaki bir konuşma noktasıdır. ChildKey konuşma üst maddenin altına toplanmış bir çocuk maddeye bağlıysa o anahtardır.
 type boardConversation struct {
-	ID       string `json:"id"`
-	Title    string `json:"title"`
-	ShortID  string `json:"short_id"`
-	State    string `json:"state"`
-	Color    int    `json:"color"`
+	ID      string `json:"id"`
+	Title   string `json:"title"`
+	ShortID string `json:"short_id"`
+	State   string `json:"state"`
+	Color   int    `json:"color"`
+	// WebRun konuşmanın AgentShell sohbet çalıştırıcısıyla yürüdüğünü söyler (panelden mesaj gönderilebilir); "Jira'yı oku" bunu kullanır.
+	WebRun   bool   `json:"web_run,omitempty"`
 	ChildKey string `json:"child_key,omitempty"`
 }
 
@@ -65,15 +67,17 @@ type boardItem struct {
 	Status string `json:"status"`
 	// Phase etkin fazdır (tahta bununla gruplanır): AgentShell fazı doluysa o, değilse Jira durumundan türeyen. AgentShellPhase ve JiraPhase ikisini ayrı verir;
 	// kart farklıysa "AgentShell: Geliştirme · Jira: Backlog" yazar.
-	Phase           string   `json:"phase"`
-	AgentShellPhase string   `json:"agentshell_phase,omitempty"`
-	JiraPhase       string   `json:"jira_phase"`
-	IssueType       string   `json:"issue_type,omitempty"`
-	ParentKey       string   `json:"parent_key,omitempty"`
-	Children        []string `json:"children"`
-	Blocked         bool     `json:"blocked"`
-	BlockedReason   string   `json:"blocked_reason,omitempty"`
-	URL             string   `json:"url,omitempty"`
+	Phase           string `json:"phase"`
+	AgentShellPhase string `json:"agentshell_phase,omitempty"`
+	JiraPhase       string `json:"jira_phase"`
+	// StatusUnmapped Jira durum adı doluyken durum eşlemesinde yoksa true (kart "Bilinmeyen statü: X · eşle" der).
+	StatusUnmapped bool     `json:"status_unmapped,omitempty"`
+	IssueType      string   `json:"issue_type,omitempty"`
+	ParentKey      string   `json:"parent_key,omitempty"`
+	Children       []string `json:"children"`
+	Blocked        bool     `json:"blocked"`
+	BlockedReason  string   `json:"blocked_reason,omitempty"`
+	URL            string   `json:"url,omitempty"`
 	// StatusNote maddenin Durum alanının ilk satırıdır; BlockedBy Kim blokluyor alanıdır (Bloklu grubunda gösterilir).
 	StatusNote    string              `json:"status_note,omitempty"`
 	BlockedBy     string              `json:"blocked_by,omitempty"`
@@ -187,7 +191,8 @@ func (s *Server) workItemBoard(w http.ResponseWriter, r *http.Request) {
 		sessionsByKey[link.Key] = append(sessionsByKey[link.Key], session)
 	}
 
-	entries := workitems.Board(now, snap.Items, snap.Active)
+	phases := s.store.WorkItemPhaseMap(ctx)
+	entries := workitems.BoardWith(phases, now, snap.Items, snap.Active)
 	top, childKeys, _ := workitems.RollUp(entries)
 	groups := make([]boardGroup, len(workitems.Groups))
 	groupIndex := map[string]int{}
@@ -199,7 +204,7 @@ func (s *Server) workItemBoard(w http.ResponseWriter, r *http.Request) {
 	for _, entry := range top {
 		keys := append([]string{entry.Item.Key}, childKeys[entry.Item.Key]...)
 		item := boardItem{
-			Key: entry.Item.Key, Title: entry.Item.Title, Status: entry.Item.Status, Phase: string(entry.Phase), AgentShellPhase: entry.Item.Phase, JiraPhase: string(workitems.PhaseOf(entry.Item.Status, entry.Item.StatusCategory)), IssueType: entry.Item.IssueType,
+			Key: entry.Item.Key, Title: entry.Item.Title, Status: entry.Item.Status, Phase: string(entry.Phase), AgentShellPhase: entry.Item.Phase, JiraPhase: string(phases.PhaseOf(entry.Item.Status, entry.Item.StatusCategory)), StatusUnmapped: entry.Item.Status != "" && !phases.Known(entry.Item.Status), IssueType: entry.Item.IssueType,
 			ParentKey: entry.Item.ParentKey, Children: append([]string{}, childKeys[entry.Item.Key]...), Blocked: entry.Blocked,
 			BlockedReason: entry.Item.BlockedReason, URL: workItemURL(template, entry.Item.Key), Conversations: []boardConversation{},
 			StatusNote: firstLine(entry.Item.StatusNote), BlockedBy: entry.Item.BlockedBy,
@@ -218,7 +223,7 @@ func (s *Server) workItemBoard(w http.ResponseWriter, r *http.Request) {
 				if session.State == domain.AgentEnded {
 					continue
 				}
-				view := boardConversation{ID: session.ID, Title: session.Title, ShortID: shortID(session.ID), State: domain.EffectiveAgentState(session, now), Color: agentColor(session.ID)}
+				view := boardConversation{ID: session.ID, Title: session.Title, ShortID: shortID(session.ID), State: domain.EffectiveAgentState(session, now), Color: agentColor(session.ID), WebRun: session.WebRun}
 				if key != entry.Item.Key {
 					view.ChildKey = key
 				}
@@ -289,6 +294,7 @@ type workItemView struct {
 	// JiraPhase Jira durumundan türeyen fazdır (AgentShell fazından bağımsız); AgentShell fazı gömülü WorkItem'dan agentshell_phase olarak gelir.
 	JiraPhase      string `json:"jira_phase"`
 	JiraPhaseLabel string `json:"jira_phase_label"`
+	StatusUnmapped bool   `json:"status_unmapped,omitempty"`
 	URL            string `json:"url,omitempty"`
 }
 
@@ -378,10 +384,11 @@ func (s *Server) writeWorkItemDetail(w http.ResponseWriter, r *http.Request, key
 		return a.LastEventAt.After(b.LastEventAt)
 	})
 
-	phase := workitems.EffectivePhase(item)
-	jiraPhase := workitems.PhaseOf(item.Status, item.StatusCategory)
+	phases := s.store.WorkItemPhaseMap(ctx)
+	phase := phases.EffectivePhase(item)
+	jiraPhase := phases.PhaseOf(item.Status, item.StatusCategory)
 	durations := []phaseDurationView{}
-	for _, span := range workitems.PhaseDurations(item.Status, item.StatusCategory, transitions, now) {
+	for _, span := range workitems.PhaseDurationsWith(phases, item.Status, item.StatusCategory, transitions, now) {
 		durations = append(durations, phaseDurationView{Phase: string(span.Phase), Label: span.Phase.Label(), Seconds: span.Seconds, Current: span.Current})
 	}
 	var lastDeploy, lastTest *bool
@@ -415,7 +422,7 @@ func (s *Server) writeWorkItemDetail(w http.ResponseWriter, r *http.Request, key
 	}
 	response := map[string]any{
 		"journey":  journeyOf(journeyEvents),
-		"item":     workItemView{WorkItem: item, Phase: string(phase), PhaseLabel: phase.Label(), JiraPhase: string(jiraPhase), JiraPhaseLabel: jiraPhase.Label(), URL: workItemURL(s.store.WorkItemURLTemplate(ctx), key)},
+		"item":     workItemView{WorkItem: item, Phase: string(phase), PhaseLabel: phase.Label(), JiraPhase: string(jiraPhase), JiraPhaseLabel: jiraPhase.Label(), StatusUnmapped: item.Status != "" && !phases.Known(item.Status), URL: workItemURL(s.store.WorkItemURLTemplate(ctx), key)},
 		"children": children, "conversations": conversations, "phase_durations": durations, "waiting_reason": wait.Reason,
 		"record": recordOf(item), "refs": refs, "updates": updates,
 	}
@@ -681,10 +688,15 @@ func (s *Server) workItemAgentUpdate(w http.ResponseWriter, r *http.Request, key
 	if changed {
 		s.publishWorkItem(key)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"key": key, "title": item.Title, "phase": string(workitems.EffectivePhase(item)), "blocked": item.Blocked, "blocked_reason": item.BlockedReason, "record": recordOf(item), "refs": refs,
+	response := map[string]any{
+		"key": key, "title": item.Title, "phase": string(s.store.WorkItemPhaseMap(ctx).EffectivePhase(item)), "blocked": item.Blocked, "blocked_reason": item.BlockedReason, "record": recordOf(item), "refs": refs,
 		"update_id": update.ID, "summary": update.Summary,
-	})
+	}
+	// Jira durumu hiç okunmadıysa konuşma bunu hemen düzeltsin: madde "Durum bilinmiyor" grubunda kalır.
+	if strings.TrimSpace(item.Status) == "" {
+		response["warning"] = fmt.Sprintf("Jira durumu bilinmiyor, jira_get_issue(%s) çağır", key)
+	}
+	writeJSON(w, http.StatusOK, response)
 }
 
 // workItemCreate POST /api/work-items {key, title}: elle madde oluşturur (kaynak manual). Madde zaten varsa ve gizli değilse 409, gizliyse gizlemeyi kaldırır (200).

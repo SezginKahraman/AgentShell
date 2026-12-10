@@ -132,37 +132,73 @@ function Milestone({ item, now }: { item: BoardItem; now: Date }) {
   return <span className="flex items-start gap-1.5 text-[12px] leading-[18px] text-faint" data-testid="work-milestone"><Clock className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" /><span className="min-w-0 truncate">son: {item.last_milestone.summary} · {agoText(item.last_milestone.at, now)}</span></span>
 }
 
-const rowBase = 'flex w-full cursor-pointer flex-wrap items-center gap-x-6 gap-y-4 border-0 border-t border-line-soft bg-transparent px-5 py-4 text-left text-inherit first:border-t-0 hover:bg-hover'
+const rowBase = 'flex w-full cursor-pointer flex-wrap items-center gap-x-6 gap-y-4 border-0 border-t border-line-soft bg-transparent px-5 py-4 text-left text-inherit first:border-t-0 hover:bg-hover focus-within:bg-hover'
+const titleButton = 'min-w-0 cursor-pointer truncate border-0 bg-transparent p-0 text-left text-inherit focus-visible:outline-2 focus-visible:outline-blue'
+
+// RowActions kartın iç eylemleridir: eşlenmemiş durum çipi Ayarlar'ın eşleme bölümüne, "Jira'yı oku" Jira'sı hiç okunmamış maddenin okunmasını ister.
+export interface RowActions { onMapStatus?: () => void; onReadJira?: (item: BoardItem) => void }
+
+// UNREAD_REASON Jira durumu hiç öğrenilmemiş (faz bilinmiyor) kartın nedenidir.
+export const UNREAD_REASON = 'Bu madde için Jira hiç okunmadı'
+
+// requestJiraRead "Jira'yı oku" düğmesinin işidir: web'den çalışan ve boşta (sırada sende, bitti, uykuda) bir konuşma varsa isteği sohbet çalıştırıcısıyla gönderir
+// (send); yoksa ya da gönderilemezse metni panoya kopyalar (copy) ve kullanıcıya konuşmaya yapıştırmasını söyler. Dönen metin bildirimdir.
+export async function requestJiraRead(item: Pick<BoardItem, 'key' | 'conversations'>, send: (id: string, text: string) => Promise<unknown>, copy: (text: string) => Promise<unknown>): Promise<string> {
+  const text = `${item.key}'i jira_get_issue ile oku ve AgentShell'e statüsünü yaz`
+  const target = item.conversations.find(conversation => conversation.web_run && ['your_turn', 'ended', 'dormant'].includes(conversation.state))
+  if (target) {
+    try { await send(target.id, text); return `İstek "${target.title.trim() || target.short_id}" sohbetine gönderildi` } catch { /* meşgul ya da gönderilemedi: panoya düşer */ }
+  }
+  try { await copy(text) } catch { return 'Pano kullanılamadı: isteği elle yaz' }
+  return "İstek panoya kopyalandı; Jira'yı okuyacak konuşmaya yapıştır"
+}
+
+// CardNotes kart ve satırın faz çipi, eşlenmemiş durum çipi ve "Jira'yı oku" satırıdır; düğmeler kartın tıklamasını (maddeyi aç) tetiklemez.
+function CardNotes({ item, actions }: { item: BoardItem; actions?: RowActions }) {
+  const stop = (handler?: () => void) => (event: { stopPropagation: () => void }) => { event.stopPropagation(); handler?.() }
+  return <>
+    <PhaseMismatch item={item} />
+    {item.status_unmapped && (actions?.onMapStatus
+      ? <button type="button" className={cn(chipButton, 'bg-amber-soft text-amber-text')} data-testid="status-unmapped" title="Ayarlar'da bu durum adını bir faza eşle" onClick={stop(actions.onMapStatus)}>Bilinmeyen statü: {item.status} · eşle</button>
+      : <span className={cn(chipButton, 'bg-amber-soft text-amber-text')} data-testid="status-unmapped">Bilinmeyen statü: {item.status}</span>)}
+    {item.phase === 'unknown' && <span className="flex flex-wrap items-center gap-2 text-[12px] leading-[18px]" data-testid="work-unread">
+      <span className="font-semibold text-amber-text" data-testid="work-unread-reason">{UNREAD_REASON}</span>
+      {actions?.onReadJira && <button type="button" className={cn(button, buttonSmall)} data-testid={`work-read-jira-${item.key}`} onClick={stop(() => actions.onReadJira?.(item))}>Jira'yı oku</button>}
+    </span>}
+  </>
+}
+const chipButton = 'inline-flex w-fit max-w-full items-center truncate rounded-full border-0 px-2 py-0.5 text-[11px] leading-4 font-semibold'
 
 // BoardRow liste görünümünün satırıdır: anahtar, başlık, durum özeti, blokaj ya da son olay; sağda aşama çubuğu ve chat özeti.
-function BoardRow({ item, onOpen, now }: { item: BoardItem; onOpen: (key: string) => void; now: Date }) {
-  return <button type="button" data-testid={`work-row-${item.key}`} className={cn(rowBase, item.blocked && 'bg-red-soft/40 hover:bg-red-soft/70')} onClick={() => onOpen(item.key)}>
+// Satırın tamamı tıklanır (madde sayfasını açar); klavye için başlık gerçek bir düğmedir, içindeki eylem düğmeleri ayrıdır.
+function BoardRow({ item, onOpen, now, actions }: { item: BoardItem; onOpen: (key: string) => void; now: Date; actions?: RowActions }) {
+  return <div role="group" aria-label={`${item.key} ${item.title}`} data-testid={`work-row-${item.key}`} className={cn(rowBase, item.blocked && 'bg-red-soft/40 hover:bg-red-soft/70')} onClick={() => onOpen(item.key)}>
     <span className="flex min-w-[min(100%,300px)] flex-[999_1_480px] flex-col gap-1.5">
-      <span className="flex min-w-0 items-baseline gap-2.5"><span className={keyChip}>{item.key}</span><span className="min-w-0 truncate text-[15px] leading-[22px] font-semibold text-strong">{item.title}</span></span>
+      <span className="flex min-w-0 items-baseline gap-2.5"><span className={keyChip}>{item.key}</span><button type="button" className={cn(titleButton, 'text-[15px] leading-[22px] font-semibold text-strong')}>{item.title}</button></span>
       {item.status_note && <span className="line-clamp-2 text-[13px] leading-[19px] text-muted" data-testid="work-status-note" title={item.status_note}>{item.status_note}</span>}
       <BlockedNote item={item} />
       {!item.blocked && item.waiting_reason && <span className="text-[12px] leading-[18px] font-semibold text-amber-text" data-testid="work-waiting">{item.waiting_reason}</span>}
       {!item.blocked && <Milestone item={item} now={now} />}
     </span>
     <span className="ml-auto flex flex-wrap items-center justify-end gap-x-5 gap-y-3 max-[620px]:ml-0 max-[620px]:w-full max-[620px]:justify-start">
-      <span className="flex w-[190px] flex-col gap-1.5 max-[620px]:w-full"><PhaseBar phase={item.phase} /><StageLabel phase={item.phase} /><PhaseMismatch item={item} /></span>
+      <span className="flex w-[190px] flex-col gap-1.5 max-[620px]:w-full"><PhaseBar phase={item.phase} /><StageLabel phase={item.phase} /><CardNotes item={item} actions={actions} /></span>
       <ChatPill conversations={item.conversations} className="max-w-[260px]" />
       <ChevronRight className="size-[18px] shrink-0 text-faint max-[620px]:ml-auto" aria-hidden="true" />
     </span>
-  </button>
+  </div>
 }
 
 // BoardCard kart görünümündeki bir sütunun kartıdır; aynı veriyi dikey düzende gösterir.
-function BoardCard({ item, onOpen, now }: { item: BoardItem; onOpen: (key: string) => void; now: Date }) {
-  return <button type="button" data-testid={`work-row-${item.key}`} className={cn('flex w-full cursor-pointer flex-col gap-2.5 rounded-[10px] border bg-surface p-3.5 text-left text-inherit shadow-card hover:border-line-strong', item.blocked ? 'border-red-border' : 'border-line')} onClick={() => onOpen(item.key)}>
+function BoardCard({ item, onOpen, now, actions }: { item: BoardItem; onOpen: (key: string) => void; now: Date; actions?: RowActions }) {
+  return <div role="group" aria-label={`${item.key} ${item.title}`} data-testid={`work-row-${item.key}`} className={cn('flex w-full cursor-pointer flex-col gap-2.5 rounded-[10px] border bg-surface p-3.5 text-left text-inherit shadow-card hover:border-line-strong focus-within:border-line-strong', item.blocked ? 'border-red-border' : 'border-line')} onClick={() => onOpen(item.key)}>
     <span className="flex flex-wrap items-center justify-between gap-2"><span className={keyChip}>{item.key}</span><ChatPill conversations={item.conversations} compact className="min-h-6" /></span>
-    <span className="line-clamp-3 text-[14px] leading-5 font-bold text-strong">{item.title}</span>
+    <button type="button" className={cn(titleButton, 'line-clamp-3 w-full whitespace-normal text-[14px] leading-5 font-bold text-strong')}>{item.title}</button>
     {item.status_note && <span className="line-clamp-3 text-[13px] leading-[19px] text-muted" data-testid="work-status-note" title={item.status_note}>{item.status_note}</span>}
     <BlockedNote item={item} />
     {!item.blocked && item.waiting_reason && <span className="text-[12px] leading-[18px] font-semibold text-amber-text" data-testid="work-waiting">{item.waiting_reason}</span>}
-    <span className="flex flex-col gap-1.5 border-t border-line-soft pt-3"><PhaseBar phase={item.phase} /><StageLabel phase={item.phase} /><PhaseMismatch item={item} /></span>
+    <span className="flex flex-col gap-1.5 border-t border-line-soft pt-3"><PhaseBar phase={item.phase} /><StageLabel phase={item.phase} /><CardNotes item={item} actions={actions} /></span>
     {!item.blocked && <Milestone item={item} now={now} />}
-  </button>
+  </div>
 }
 
 function UnlinkedRow({ agent, onLink, onOpenChat, now }: { agent: WorkAgent; onLink: (agent: WorkAgent) => void; onOpenChat?: (agent: WorkAgent) => void; now: Date }) {
@@ -203,7 +239,10 @@ function writeWorkView(view: WorkView) {
 }
 
 // WorkBoardPage maddeleri gruplara bölerek listeler ya da sütunlu kartlar olarak gösterir; Tamamlananlar varsayılan kapalıdır. Boş gruplar gösterilmez.
-export function WorkBoardPage({ board, onOpen, onLink, onCreate, onNewChat, onOpenChat, now = new Date() }: { board: WorkBoard | null; onOpen: (key: string) => void; onLink: (agent: WorkAgent) => void; onCreate?: () => void; onNewChat?: () => void; onOpenChat?: (agent: WorkAgent) => void; now?: Date }) {
+export function WorkBoardPage({ board, onOpen, onLink, onCreate, onNewChat, onOpenChat, onMapStatus, onReadJira, now = new Date() }: { board: WorkBoard | null; onOpen: (key: string) => void; onLink: (agent: WorkAgent) => void; onCreate?: () => void; onNewChat?: () => void; onOpenChat?: (agent: WorkAgent) => void; onMapStatus?: () => void; onReadJira?: (item: BoardItem) => Promise<string>; now?: Date }) {
+  const [notice, setNotice] = useState('')
+  const readJira = onReadJira ? (item: BoardItem) => { void onReadJira(item).then(setNotice).catch((reason: unknown) => setNotice(reason instanceof Error ? reason.message : "Jira'yı oku isteği gönderilemedi")); window.setTimeout(() => setNotice(''), 4500) } : undefined
+  const actions: RowActions = { onMapStatus, onReadJira: readJira }
   const [doneOpen, setDoneOpen] = useState(false)
   const [view, setViewState] = useState<WorkView>(readWorkView)
   const setView = (next: WorkView) => { setViewState(next); writeWorkView(next) }
@@ -228,6 +267,7 @@ export function WorkBoardPage({ board, onOpen, onLink, onCreate, onNewChat, onOp
   const kanbanColumns = columnIDs.map(id => { const group = groups.find(item => item.id === id); return { id, label: KANBAN_LABELS[id] ?? group?.label ?? id, items: group?.items ?? [] } })
   const sideGroups = groups.filter(group => !columnIDs.includes(group.id))
   return <div className="flex flex-col gap-6" data-testid="work-board">
+    {notice && <div className="rounded-lg border border-green-border bg-green-soft px-3 py-2 text-[13px] text-green-strong" role="status" data-testid="work-notice">{notice}</div>}
     <PageActions>
       <div role="group" aria-label="Görünüm" className={cn(segmented, 'max-[620px]:hidden')}>
         <button type="button" data-testid="work-view-list" aria-pressed={view === 'list'} className={cn(segmentItem, view === 'list' && segmentItemActive)} onClick={() => setView('list')}><List className="size-4" aria-hidden="true" />Liste</button>
@@ -256,12 +296,12 @@ export function WorkBoardPage({ board, onOpen, onLink, onCreate, onNewChat, onOp
     {view === 'list' && <>
       {active.map(group => <section key={group.id} data-testid={`work-group-${group.id}`} className="flex flex-col gap-2">
         <div className="flex items-center gap-2.5 px-1"><span className={cn('size-2.5 rounded-full', groupDot[group.id])} /><h2 className={groupTitle}>{group.label}</h2><span className={countPill} data-testid={`work-count-${group.id}`}>{group.items.length}</span>{group.id === 'unknown' && <InfoTip text={UNKNOWN_HINT} label="Durum bilinmiyor açıklaması" testId="work-unknown-hint" />}</div>
-        <div className={cn(card, 'overflow-hidden')}>{group.items.map(item => <BoardRow key={item.key} item={item} onOpen={onOpen} now={now} />)}</div>
+        <div className={cn(card, 'overflow-hidden')}>{group.items.map(item => <BoardRow key={item.key} item={item} onOpen={onOpen} now={now} actions={actions} />)}</div>
       </section>)}
       {showUnlinked && <UnlinkedSection agents={board.unlinked} onLink={onLink} onOpenChat={onOpenChat} now={now} />}
       {done && <section data-testid="work-group-done" className="flex flex-col gap-2">
         <div className="px-1">{doneToggle(done)}</div>
-        {doneShown && <div className={cn(card, 'overflow-hidden')}>{done.items.map(item => <BoardRow key={item.key} item={item} onOpen={onOpen} now={now} />)}</div>}
+        {doneShown && <div className={cn(card, 'overflow-hidden')}>{done.items.map(item => <BoardRow key={item.key} item={item} onOpen={onOpen} now={now} actions={actions} />)}</div>}
       </section>}
     </>}
     {view === 'cards' && <>
@@ -269,12 +309,12 @@ export function WorkBoardPage({ board, onOpen, onLink, onCreate, onNewChat, onOp
         {kanbanColumns.map(column => <section key={column.id} data-testid={`work-group-${column.id}`} className={cn('flex min-w-0 flex-col gap-2.5 rounded-xl p-3', column.id === 'blocked' ? 'bg-red-soft/50' : 'bg-inset/70')}>
           <div className="flex items-center gap-2.5 px-1 pt-1 pb-0.5"><span className={cn('size-2.5 shrink-0 rounded-full', groupDot[column.id])} /><h2 className={cn(groupTitle, 'min-w-0 flex-1')}>{column.label}</h2><span className={cn(countPill, 'border border-line bg-surface')} data-testid={`work-count-${column.id}`}>{column.items.length}</span></div>
           {column.items.length === 0 && <p className="m-0 px-1 py-2 text-[12px] text-faint">Madde yok</p>}
-          <CollapsibleList items={column.items} limit={column.id === 'done' ? 3 : 8} testId={`work-${column.id}-more`} render={item => <BoardCard key={item.key} item={item} onOpen={onOpen} now={now} />} />
+          <CollapsibleList items={column.items} limit={column.id === 'done' ? 3 : 8} testId={`work-${column.id}-more`} render={item => <BoardCard key={item.key} item={item} onOpen={onOpen} now={now} actions={actions} />} />
         </section>)}
       </div>}
       {sideGroups.map(group => <section key={group.id} data-testid={`work-group-${group.id}`} className="flex flex-col gap-2">
         <div className="flex items-center gap-2.5 px-1"><span className={cn('size-2.5 rounded-full', groupDot[group.id])} /><h2 className={groupTitle}>{group.label}</h2><span className={countPill} data-testid={`work-count-${group.id}`}>{group.items.length}</span>{group.id === 'unknown' && <InfoTip text={UNKNOWN_HINT} label="Durum bilinmiyor açıklaması" testId="work-unknown-hint" />}</div>
-        <div className={cn(card, 'overflow-hidden')}>{group.items.map(item => <BoardRow key={item.key} item={item} onOpen={onOpen} now={now} />)}</div>
+        <div className={cn(card, 'overflow-hidden')}>{group.items.map(item => <BoardRow key={item.key} item={item} onOpen={onOpen} now={now} actions={actions} />)}</div>
       </section>)}
       {showUnlinked && <UnlinkedSection agents={board.unlinked} onLink={onLink} onOpenChat={onOpenChat} now={now} />}
     </>}
@@ -363,12 +403,14 @@ function Who({ title, color }: { title: string; color: string }) {
   return <><strong className="text-[13px] font-bold" data-testid="timeline-who" style={{ color }}>{title}</strong><br /></>
 }
 
-// TimelineRow Aktivite'nin tek satırıdır: saat, tür simgesi (grafikteki palet) ve içerik; sol kenardaki kalın çubuk konuşmanın rengini taşır (nokta çizgili çubuk Jira geçişidir).
+// TimelineRow Aktivite'nin tek satırıdır: saat, tür simgesi ve içerik. İki renk birlikte yaşar: sol kenardaki 3 px çubuk KİM'i (konuşmanın rengi; nokta çizgili çubuk
+// Jira geçişidir), simge kutusu NE'yi (türün paleti: okuma gri, kayıt güncellemesi turuncu, Jira mavi, git yeşil, test turkuaz, deploy/build indigo) gösterir;
+// başarısız olay kırmızı simge kutusu ve kırmızı zemin alır.
 function TimelineRow({ at, kind, color, dotted, barTestId, tint, children, className }: { at: string; kind: string; color?: string; dotted?: boolean; barTestId?: string; tint?: boolean; children: ReactNode; className?: string }) {
   const type = typeOfEvent(kind)
   return <div data-testid={barTestId} className={cn('grid grid-cols-[44px_28px_minmax(0,1fr)] gap-3 rounded-r-lg border-l-[3px] py-2 pr-2 pl-3 hover:bg-hover/60', dotted && 'border-dotted', tint && 'bg-red-soft/40', className)} style={color ? { borderLeftColor: color } : undefined}>
     <span className={rowTime}>{clock(at)}</span>
-    <span className={cn('flex size-7 items-center justify-center rounded-lg [&_svg]:size-4', NODE_STYLES[type].soft)} data-testid={`timeline-icon-${type}`} aria-hidden="true">{eventIcon(kind)}</span>
+    <span className={cn('flex size-7 items-center justify-center rounded-lg ring-1 ring-inset [&_svg]:size-4', tint ? 'bg-red-soft text-red-text ring-red-border' : cn(NODE_STYLES[type].soft, NODE_STYLES[type].ring))} data-testid={`timeline-icon-${type}`} data-failed={tint ? 'true' : undefined} aria-hidden="true">{eventIcon(kind)}</span>
     <div className="min-w-0 text-[13px] leading-[19px] [overflow-wrap:anywhere]">{children}</div>
   </div>
 }
@@ -430,7 +472,7 @@ export function ItemTimeline({ entries, itemKey, agents, now = new Date(), compl
   const days = buildTimeline(entries, itemKey, titleOf, now, complete)
   if (!days.length) return <div className="py-6 text-center text-[13px] text-faint" data-testid="work-timeline-empty">Bu görünümde olay yok.</div>
   return <div className="flex flex-col gap-5" data-testid="work-timeline">{days.map(day => <div key={day.key} data-testid="timeline-day">
-    <div className="mb-1.5 flex items-center gap-3"><span className="text-[11px] leading-4 font-bold tracking-[.04em] text-muted uppercase">{day.label}</span><span className="h-px flex-1 bg-line-soft" /><span className="text-[11px] font-semibold text-faint">{day.rows.length} olay</span></div>
+    <div className="sticky top-0 z-[1] mb-1.5 flex items-center gap-3 bg-surface py-1" data-testid="timeline-day-header"><span className="text-[11px] leading-4 font-bold tracking-[.04em] text-muted uppercase">{day.label}</span><span className="h-px flex-1 bg-line-soft" /><span className="text-[11px] font-semibold text-faint">{day.rows.length} olay</span></div>
     {day.rows.map(row => {
       if (row.type === 'transition') {
         return <div key={row.key} data-testid="timeline-transition">
@@ -663,21 +705,25 @@ function PhaseSelector({ item, onChange }: { item: { agentshell_phase?: WorkPhas
 
 // ActivitySection Bağlantılar ağının hemen altındaki tam genişlikli Aktivite bölümüdür: konuşma süzgeci çipleri ve gün gün çizelge, daha eski olaylar sayfalanır.
 function ActivitySection({ entries, itemKey, agents, session, onFilter, now, complete, hasMore, onMore, screenshotHref }: { entries: TimelineEntry[]; itemKey: string; agents: AgentSession[]; session: string; onFilter: (id: string) => void; now: Date; complete: boolean; hasMore: boolean; onMore: () => void; screenshotHref?: (event: AgentEvent) => string }) {
-  return <section className={cn(card, 'flex flex-col gap-3 px-6 py-5')} data-testid="work-activity">
+  // Geniş ekranda kart Yolculuk'la aynı yüksekliktedir (h-0 + min-h-full: kendi içeriği satır yüksekliğini belirlemez) ve satırlar kartın içinde kayar;
+  // dar ekranda doğal yükseklikte, en çok 560 px'lik kayan bir alandır. "Daha eski olaylar" kayan alanın altında, her an görünür durur.
+  return <section className={cn(card, 'flex min-h-[320px] flex-col gap-3 px-6 py-5 min-[1200px]:h-0 min-[1200px]:min-h-full')} data-testid="work-activity">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="min-w-0"><h3 className="m-0 text-[16px] leading-6 font-bold">Aktivite</h3><p className="m-0 text-[13px] leading-[19px] text-muted">Maddede olan her şey: sohbetlerin işleri, kayıt güncellemeleri ve Jira geçişleri; en yeni üstte.</p></div>
       {agents.length > 0 && <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Konuşmaya göre süz" data-testid="work-activity-filter">
         {agents.map(agent => <button key={agent.id} type="button" aria-pressed={session === agent.id} data-testid={`activity-filter-${agent.id}`} className={cn('inline-flex h-7 max-w-[200px] cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[12px] font-semibold', session === agent.id ? 'border-strong bg-hover text-strong' : 'border-line bg-surface text-secondary hover:bg-hover')} onClick={() => onFilter(agent.id)}><span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: agentColor(agent) }} /><span className="truncate">{agent.title.trim() || shortId(agent.id)}</span></button>)}
       </div>}
     </div>
-    <ItemTimeline entries={entries} itemKey={itemKey} agents={agents} now={now} complete={complete} screenshotHref={screenshotHref} />
+    <div className="min-h-0 flex-1 overflow-y-auto pr-1 max-[1199px]:max-h-[560px]" data-testid="work-activity-scroll">
+      <ItemTimeline entries={entries} itemKey={itemKey} agents={agents} now={now} complete={complete} screenshotHref={screenshotHref} />
+    </div>
     {hasMore && <button type="button" className={cn(button, 'self-start')} data-testid="work-events-more" onClick={onMore}>Daha eski olaylar</button>}
   </section>
 }
 
 // WorkItemPage madde sayfasıdır: başlık, faz çubuğu, kayıt bölümleri, konuşma satırları (tıklayınca çizelgeyi o konuşmaya daraltır, yeniden tıklayınca kaldırır) ve gün gün çizelge.
 // refreshToken değişince (agent olayları) madde ve çizelgenin ilk sayfası yeniden okunur.
-export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged, onOpenChat, onNewChat, onOpenItem, titleOf, now = new Date(), screenshotHref }: { api: Pick<AgentShellApi, 'getWorkItem' | 'workItemTimeline' | 'updateWorkItem'>; itemKey: string; refreshToken?: number; onBack: () => void; onChanged?: () => void; onOpenChat?: (agent: WorkAgent) => void; onNewChat?: () => void; onOpenItem?: (key: string) => void; titleOf?: (key: string) => string | undefined; now?: Date; screenshotHref?: (event: AgentEvent) => string }) {
+export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged, onOpenChat, onNewChat, onOpenItem, onMapStatus, titleOf, now = new Date(), screenshotHref }: { api: Pick<AgentShellApi, 'getWorkItem' | 'workItemTimeline' | 'updateWorkItem'>; itemKey: string; refreshToken?: number; onBack: () => void; onChanged?: () => void; onOpenChat?: (agent: WorkAgent) => void; onNewChat?: () => void; onOpenItem?: (key: string) => void; onMapStatus?: () => void; titleOf?: (key: string) => string | undefined; now?: Date; screenshotHref?: (event: AgentEvent) => string }) {
   const [detail, setDetail] = useState<WorkItemDetail | null>(null)
   const [entries, setEntries] = useState<TimelineEntry[]>([])
   const [next, setNext] = useState('')
@@ -730,6 +776,9 @@ export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged
       <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-2.5">
         <div className="flex flex-wrap items-center gap-2 text-[13px] text-muted">
           <span className={cn('rounded-full px-2.5 py-0.5 text-[12px] leading-5 font-semibold', item.status ? 'bg-amber-soft text-amber-text' : 'bg-chip text-muted')} data-testid="work-item-status" title={phaseMismatchText(item)}>{phaseMismatchText(item) || item.status || 'Durum bilinmiyor'}</span>
+          {item.status_unmapped && (onMapStatus
+            ? <button type="button" className={cn(chipButton, 'cursor-pointer bg-amber-soft px-2.5 text-[12px] text-amber-text hover:underline')} data-testid="status-unmapped" title="Ayarlar'da bu durum adını bir faza eşle" onClick={onMapStatus}>Bilinmeyen statü: {item.status} · eşle</button>
+            : <span className={cn(chipButton, 'bg-amber-soft px-2.5 text-[12px] text-amber-text')} data-testid="status-unmapped">Bilinmeyen statü: {item.status}</span>)}
           {item.blocked && <span className="inline-flex items-center gap-1.5 rounded-full bg-red-soft px-2.5 py-0.5 text-[12px] leading-5 font-bold text-red-text"><span className="size-[7px] rounded-full bg-red" />Bloklu</span>}
           {!item.blocked && detail.waiting_reason && <span className="rounded-full bg-amber-soft px-2.5 py-0.5 text-[12px] leading-5 font-semibold text-amber-text" data-testid="work-item-waiting">{detail.waiting_reason}</span>}
           {meta.map(part => <span key={String(part)}>{part}</span>)}
@@ -746,8 +795,8 @@ export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged
     <div className="flex flex-col gap-5" data-testid="work-record">
       <RecordBlocked blockedBy={detail.record.blocked_by} reason={item.blocked_reason ?? ''} blocked={item.blocked} blockerRef={detail.refs.find(ref => refRelation(ref) === 'blocked_by')} itemKey={item.key} itemTitle={item.title} save={save} />
       <NetworkSection network={network} notice={notice} />
-      <div className="grid items-start gap-5 min-[1200px]:grid-cols-2" data-testid="work-journey-activity">
-        <JourneyPanel lanes={lanes} summary={journeySummary(detail.journey)} />
+      <div className="grid items-start gap-5 min-[1200px]:grid-cols-2 min-[1200px]:items-stretch" data-testid="work-journey-activity">
+        <JourneyPanel lanes={lanes} summary={journeySummary(detail.journey, detail.refs)} />
         <ActivitySection entries={entries} itemKey={itemKey} agents={agents} session={session} onFilter={toggle} now={now} complete={!next} hasMore={!!next} onMore={() => void more()} screenshotHref={screenshotHref} />
       </div>
       <div className="grid items-start gap-5 @[960px]:grid-cols-[minmax(0,1fr)_minmax(320px,380px)]">
@@ -769,6 +818,74 @@ export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged
           </section>
         </aside>
       </div>
+    </div>
+  </div>
+}
+
+// ---- Durum eşlemesi (Ayarlar) ----
+
+interface PhaseMapRow { id: number; name: string; phase: WorkPhase }
+
+const phaseMapRows = (map: Record<string, string>): PhaseMapRow[] =>
+  Object.entries(map)
+    .map(([name, phase], index) => ({ id: index, name, phase: phase as WorkPhase }))
+    .sort((a, b) => SELECTABLE_PHASES.indexOf(a.phase) - SELECTABLE_PHASES.indexOf(b.phase) || a.name.localeCompare(b.name, 'tr'))
+
+// phaseMapProblem tabloyu kaydetmeden önce kontrol eder: boş ad ya da aynı adın (büyük küçük harf önemsiz) iki kez yazılması hatadır.
+export function phaseMapProblem(rows: { name: string }[]): string {
+  const seen = new Set<string>()
+  for (const row of rows) {
+    const key = row.name.trim().toLowerCase()
+    if (!key) return 'Durum adı boş olamaz'
+    if (seen.has(key)) return `"${row.name.trim()}" iki kez yazılmış`
+    seen.add(key)
+  }
+  return ''
+}
+
+// PhaseMapSetting Jira durum adı -> faz eşlemesini düzenletir (work_item_phase_map). İlk değer yerleşik adlardır; tablodan çıkarılan ad "bilinmeyen statü" olur
+// ve kategoriye düşer. Yalnız panelden yazılır (konuşmalar bu ayarı değiştiremez).
+export function PhaseMapSetting({ api, onSaved }: { api: Partial<Pick<AgentShellApi, 'getSettings' | 'updateSettings'>>; onSaved?: () => void }) {
+  const [rows, setRows] = useState<PhaseMapRow[]>([])
+  const [saved, setSaved] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null)
+  const signature = (list: { name: string; phase: string }[]) => JSON.stringify(list.map(row => [row.name.trim(), row.phase]).sort())
+  useEffect(() => {
+    let cancelled = false
+    void api.getSettings?.().then(settings => { if (cancelled) return; const next = phaseMapRows(settings.work_item_phase_map ?? {}); setRows(next); setSaved(signature(next)) }).catch(() => undefined)
+    return () => { cancelled = true }
+  }, [api])
+  const problem = phaseMapProblem(rows)
+  const dirty = signature(rows) !== saved
+  const nextID = () => rows.reduce((max, row) => Math.max(max, row.id), 0) + 1
+  const save = async () => {
+    if (!api.updateSettings || problem) return
+    setBusy(true); setMessage(null)
+    try {
+      const settings = await api.updateSettings({ work_item_phase_map: Object.fromEntries(rows.map(row => [row.name.trim(), row.phase])) })
+      const next = phaseMapRows(settings.work_item_phase_map ?? {})
+      setRows(next); setSaved(signature(next))
+      setMessage({ tone: 'ok', text: 'Eşleme kaydedildi' })
+      onSaved?.()
+    } catch (reason) { setMessage({ tone: 'error', text: reason instanceof Error ? reason.message : 'Kaydedilemedi' }) } finally { setBusy(false) }
+  }
+  return <div className="flex flex-col gap-3 px-6 py-5 max-[620px]:px-4" data-testid="phase-map">
+    <p className="m-0 text-[13px] leading-[19px] text-muted">Jira durum adı hangi faza denk geliyor? Tahta ve faz çubuğu bunu kullanır. Tabloda olmayan bir ad kartta "Bilinmeyen statü" olarak işaretlenir ve Jira kategorisine göre yerleşir.</p>
+    <ul className="m-0 flex list-none flex-col gap-2 p-0">
+      {rows.map(row => <li key={row.id} className="flex flex-wrap items-center gap-2" data-testid="phase-map-row">
+        <input className={cn(fieldControl, fieldSmall, 'min-w-48 flex-1')} aria-label="Durum adı" value={row.name} placeholder="Jira durum adı" data-testid="phase-map-name" onChange={event => { setMessage(null); setRows(list => list.map(item => item.id === row.id ? { ...item, name: event.target.value } : item)) }} />
+        <select className={cn(fieldControl, fieldSmall, 'w-40')} aria-label={`${row.name || 'Durum'} fazı`} value={row.phase} data-testid="phase-map-phase" onChange={event => { setMessage(null); setRows(list => list.map(item => item.id === row.id ? { ...item, phase: event.target.value as WorkPhase } : item)) }}>
+          {SELECTABLE_PHASES.map(phase => <option key={phase} value={phase}>{PHASE_LABELS[phase]}</option>)}
+        </select>
+        <button type="button" className={cn(button, buttonSmall, buttonDangerSubtle)} aria-label={`${row.name || 'Satırı'} kaldır`} data-testid="phase-map-remove" onClick={() => { setMessage(null); setRows(list => list.filter(item => item.id !== row.id)) }}>Kaldır</button>
+      </li>)}
+    </ul>
+    <div className="flex flex-wrap items-center gap-2">
+      <button type="button" className={button} data-testid="phase-map-add" onClick={() => { setMessage(null); setRows(list => [...list, { id: nextID(), name: '', phase: 'todo' }]) }}><Plus /> Durum ekle</button>
+      <button type="button" className={cn(button, buttonPrimary)} data-testid="phase-map-save" disabled={busy || !dirty || !!problem || !api.updateSettings} onClick={() => void save()}>Kaydet</button>
+      {problem && <span className="text-[13px] text-red-text" role="alert" data-testid="phase-map-problem">{problem}</span>}
+      {message && <span className={cn('text-[13px]', message.tone === 'ok' ? 'text-green-strong' : 'text-red-text')} role={message.tone === 'ok' ? 'status' : 'alert'} data-testid="phase-map-message">{message.text}</span>}
     </div>
   </div>
 }

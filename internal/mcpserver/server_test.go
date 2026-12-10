@@ -657,3 +657,37 @@ func TestMCPUpdateWorkItemReturnsUpdateID(t *testing.T) {
 		}
 	}
 }
+
+// Daemon yanıtında warning varsa model onu JSON'dan ayrı bir metin satırı olarak da görür; JSON bloğu ilk blok kalır (çalışma zamanı update_id'yi oradan okur).
+func TestMCPUpdateWorkItemAddsWarningLine(t *testing.T) {
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"key":"HOT-6","update_id":7,"summary":"Durum güncellendi","warning":"Jira durumu bilinmiyor, jira_get_issue(HOT-6) çağır"}`)
+	}))
+	t.Cleanup(daemon.Close)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	server, err := NewServer(Config{BaseURL: daemon.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	go func() { _ = server.Run(ctx, serverTransport) }()
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "test"}, nil).Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+	result := callTool(t, session, "update_work_item", map[string]any{"key": "HOT-6", "status_note": "x"})
+	if result.IsError || len(result.Content) != 2 {
+		t.Fatalf("iki blok beklenir: %#v", result.Content)
+	}
+	first, _ := result.Content[0].(*mcp.TextContent)
+	second, _ := result.Content[1].(*mcp.TextContent)
+	if first == nil || !strings.HasPrefix(first.Text, "{") || !strings.Contains(first.Text, `"update_id":7`) {
+		t.Fatalf("ilk blok JSON olmalı: %#v", result.Content[0])
+	}
+	if second == nil || second.Text != "Uyarı: Jira durumu bilinmiyor, jira_get_issue(HOT-6) çağır" {
+		t.Fatalf("uyarı satırı: %#v", result.Content[1])
+	}
+}

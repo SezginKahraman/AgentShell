@@ -47,7 +47,12 @@ type Settings struct {
 	WorkItemURLTemplate string `json:"work_item_url_template"`
 	// ClaudeCLIPath web sohbetlerinin kullandığı claude ikilisinin yoludur; boşsa VS Code eklentisinden ya da PATH'ten çözülür.
 	ClaudeCLIPath string `json:"claude_cli_path"`
+	// WorkItemPhaseMap Jira durum adı -> faz eşlemesidir (todo, development, review, testing, uat, live); yazılmamışsa yerleşik adlarla tohumlanmış hâli gelir.
+	WorkItemPhaseMap map[string]string `json:"work_item_phase_map"`
 }
+
+// ErrWorkItemPhaseMap work_item_phase_map ayarı geçersizse döner (boş ya da çok uzun ad, geçersiz faz, aynı ad iki kez).
+var ErrWorkItemPhaseMap = errors.New("geçersiz durum eşlemesi")
 
 // ErrClaudeCLIPath claude_cli_path ayarı mutlak bir yol değilse döner.
 var ErrClaudeCLIPath = errors.New("claude_cli_path must be an absolute path to an executable file")

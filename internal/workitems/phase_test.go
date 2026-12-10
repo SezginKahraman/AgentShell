@@ -92,3 +92,20 @@ func TestParsePhaseAndEffectivePhase(t *testing.T) {
 		t.Errorf("hiçbiri yoksa unknown: %q", got)
 	}
 }
+
+func TestPhaseMapMapsDoğrulamayaHazırToUATAndFollowsEdits(t *testing.T) {
+	if got := PhaseOf("Doğrulamaya Hazır", ""); got != PhaseUAT {
+		t.Errorf("Doğrulamaya Hazır = %q", got)
+	}
+	custom := NewPhaseMap([]PhaseEntry{{"Kontrol Bekliyor", PhaseTesting}, {" ", PhaseLive}})
+	if got := custom.PhaseOf("kontrol bekliyor ", ""); got != PhaseTesting {
+		t.Errorf("özel ad büyük küçük harf önemsiz: %q", got)
+	}
+	if custom.Known("Backlog") || !custom.Known("KONTROL BEKLIYOR") && !custom.Known("kontrol bekliyor") {
+		t.Errorf("Known: Backlog=%v", custom.Known("Backlog"))
+	}
+	// Eşlemede olmayan ad kategoriye düşer.
+	if got := custom.PhaseOf("Backlog", "in_progress"); got != PhaseDevelopment {
+		t.Errorf("kategoriye düşmeli: %q", got)
+	}
+}
