@@ -212,7 +212,8 @@ type UpdateWorkItemInput struct {
 	JiraStatus         *string              `json:"jira_status,omitempty" jsonschema:"The Jira status name you just read with jira_get_issue (at most 60 characters); never a guess. Written like an observed jira_get_issue: status, status_changed_at and a transition row when it changes; never touches phase"`
 	JiraStatusCategory *string              `json:"jira_status_category,omitempty" jsonschema:"todo, in_progress or done, when you know the status category from the same read"`
 	StartedAt          *string              `json:"started_at,omitempty" jsonschema:"Explicit start day (2026-12-03 or RFC3339) when the item's history is incomplete; wins over the date derived from Jira transitions; empty clears it"`
-	DoneAt             *string              `json:"done_at,omitempty" jsonschema:"Explicit done day (2026-12-03 or RFC3339) when the item's history is incomplete; wins over the derived date; empty clears it"`
+	LiveAt             *string              `json:"live_at,omitempty" jsonschema:"Explicit day the item reached production (2026-12-03 or RFC3339): the prod deploy or tag date; wins over the date derived from the phase history; empty clears it. Not the Jira Done date"`
+	DoneAt             *string              `json:"done_at,omitempty" jsonschema:"Explicit Jira Done day (2026-12-03 or RFC3339): the issue's resolutiondate or its transition into Done; wins over the derived date; empty clears it"`
 	Steps              *[]WorkItemStepInput `json:"steps,omitempty" jsonschema:"The item's own ordered plan, separate from the Jira phase (e.g. SQL Request 1, Deployment, SQL Request 2); the whole list replaces the old one, an empty list clears it; at most 20 steps"`
 	Step               *WorkItemStepMove    `json:"step,omitempty" jsonschema:"Move one step (id or title) to a status; done_at is written the first time it becomes done"`
 	AddRefs            []WorkItemRefInput   `json:"add_refs,omitempty" jsonschema:"Links to add; the same url (or label for external) updates the existing link; empty owner, since, status, title and relation keep the stored value"`
@@ -228,7 +229,7 @@ func (in UpdateWorkItemInput) validate() error {
 			return fmt.Errorf("%s is too long (at most %d bytes)", name, maxRecordText)
 		}
 	}
-	for name, value := range map[string]*string{"started_at": in.StartedAt, "done_at": in.DoneAt} {
+	for name, value := range map[string]*string{"started_at": in.StartedAt, "live_at": in.LiveAt, "done_at": in.DoneAt} {
 		if value != nil && *value != "" {
 			if _, err := time.Parse(time.RFC3339, *value); err != nil && !dayPattern.MatchString(*value) {
 				return fmt.Errorf("%s must be a day such as 2026-12-03 or an RFC3339 time", name)
@@ -308,6 +309,9 @@ func (in UpdateWorkItemInput) payload() map[string]any {
 	}
 	if in.StartedAt != nil {
 		out["started_at"] = *in.StartedAt
+	}
+	if in.LiveAt != nil {
+		out["live_at"] = *in.LiveAt
 	}
 	if in.DoneAt != nil {
 		out["done_at"] = *in.DoneAt
@@ -2137,8 +2141,10 @@ type ListWorkItemsInput struct {
 	Phase       string `json:"phase,omitempty" jsonschema:"Effective phase: todo, development, review, testing, uat, live or unknown"`
 	StartedFrom string `json:"started_from,omitempty" jsonschema:"Started on or after this day (2026-12-03)"`
 	StartedTo   string `json:"started_to,omitempty" jsonschema:"Started on or before this day (2026-12-03)"`
-	DoneFrom    string `json:"done_from,omitempty" jsonschema:"Done on or after this day (2026-12-03)"`
-	DoneTo      string `json:"done_to,omitempty" jsonschema:"Done on or before this day (2026-12-03)"`
+	DoneFrom    string `json:"done_from,omitempty" jsonschema:"Jira Done on or after this day (2026-12-03)"`
+	DoneTo      string `json:"done_to,omitempty" jsonschema:"Jira Done on or before this day (2026-12-03)"`
+	LiveFrom    string `json:"live_from,omitempty" jsonschema:"Reached production on or after this day (2026-12-03)"`
+	LiveTo      string `json:"live_to,omitempty" jsonschema:"Reached production on or before this day (2026-12-03)"`
 	BlockedIn   string `json:"blocked_in,omitempty" jsonschema:"Month (2026-12): items that had a blocked period in it"`
 }
 
@@ -2156,7 +2162,7 @@ func (in ListWorkItemsInput) validate() error {
 			return err
 		}
 	}
-	for name, value := range map[string]string{"started_from": in.StartedFrom, "started_to": in.StartedTo, "done_from": in.DoneFrom, "done_to": in.DoneTo} {
+	for name, value := range map[string]string{"started_from": in.StartedFrom, "started_to": in.StartedTo, "done_from": in.DoneFrom, "done_to": in.DoneTo, "live_from": in.LiveFrom, "live_to": in.LiveTo} {
 		if value != "" && !dayPattern.MatchString(value) {
 			return fmt.Errorf("%s must be a day such as 2026-12-03", name)
 		}
@@ -2170,7 +2176,7 @@ func (in ListWorkItemsInput) validate() error {
 // query süzgeçleri GET /api/work-items sorgu parametrelerine çevirir (boş değerler gönderilmez).
 func (in ListWorkItemsInput) query() url.Values {
 	query := make(url.Values)
-	for name, value := range map[string]string{"sprint": in.Sprint, "phase": in.Phase, "started_from": in.StartedFrom, "started_to": in.StartedTo, "done_from": in.DoneFrom, "done_to": in.DoneTo, "blocked_in": in.BlockedIn} {
+	for name, value := range map[string]string{"sprint": in.Sprint, "phase": in.Phase, "started_from": in.StartedFrom, "started_to": in.StartedTo, "done_from": in.DoneFrom, "done_to": in.DoneTo, "live_from": in.LiveFrom, "live_to": in.LiveTo, "blocked_in": in.BlockedIn} {
 		setQuery(query, name, value)
 	}
 	return query

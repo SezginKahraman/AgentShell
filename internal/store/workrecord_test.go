@@ -746,3 +746,71 @@ func TestApplyRecordRefParentsResolveNestDetachAndValidate(t *testing.T) {
 		}
 	}
 }
+
+// Açık canlıya çıkış (live_at) ayrı bir sütundur: Jira Done'dan (done_at) bağımsız yazılır, güncelleme satırı "Canlıya çıkış" der, boş metin kaldırır, geçersiz tarih reddedilir.
+func TestApplyRecordLiveAtIsSeparateFromDoneAt(t *testing.T) {
+	s := agentStore(t)
+	ctx := context.Background()
+	at := workNow
+	update, changed, err := s.ApplyWorkItemRecord(ctx, "HOT-60", domain.WorkItemRecordPatch{LiveAt: sp("2026-12-08")}, domain.UpdateSourceUser, "", at)
+	if err != nil || !changed || update.Summary != "Canlıya çıkış güncellendi" || update.Changes[0].Field != "live_at" || update.Changes[0].Before != "" || update.Changes[0].After != "2026-12-08" {
+		t.Fatalf("yazım: %+v %v %v", update, changed, err)
+	}
+	item, _ := s.WorkItem(ctx, "HOT-60")
+	if item.LiveAtExplicit == "" || item.DoneAtExplicit != "" || item.StartedAtExplicit != "" {
+		t.Fatalf("yalnız live_at yazılmalı: %+v", item)
+	}
+	// Aynı değer satır eklemez; Jira Done ayrı satırdır ve live_at'i değiştirmez.
+	if _, changed, err = s.ApplyWorkItemRecord(ctx, "HOT-60", domain.WorkItemRecordPatch{LiveAt: sp("2026-12-08")}, domain.UpdateSourceUser, "", at); err != nil || changed {
+		t.Fatalf("aynı değer: %v %v", changed, err)
+	}
+	update, _, err = s.ApplyWorkItemRecord(ctx, "HOT-60", domain.WorkItemRecordPatch{DoneAt: sp("2026-12-09")}, domain.UpdateSourceAgent, "s1", at)
+	if err != nil || update.Summary != "Jira Done güncellendi" {
+		t.Fatalf("done_at: %+v %v", update, err)
+	}
+	both, _ := s.WorkItem(ctx, "HOT-60")
+	if both.LiveAtExplicit != item.LiveAtExplicit || both.DoneAtExplicit == "" {
+		t.Fatalf("ikisi ayrı kalmalı: %+v", both)
+	}
+	// Boş metin yalnız live_at'i kaldırır; geçersiz tarih ErrWorkItemDate.
+	if _, _, err = s.ApplyWorkItemRecord(ctx, "HOT-60", domain.WorkItemRecordPatch{LiveAt: sp("")}, domain.UpdateSourceUser, "", at); err != nil {
+		t.Fatal(err)
+	}
+	cleared, _ := s.WorkItem(ctx, "HOT-60")
+	if cleared.LiveAtExplicit != "" || cleared.DoneAtExplicit == "" {
+		t.Fatalf("temizleme: %+v", cleared)
+	}
+	if _, _, err = s.ApplyWorkItemRecord(ctx, "HOT-60", domain.WorkItemRecordPatch{LiveAt: sp("dün")}, domain.UpdateSourceUser, "", at); !errors.Is(err, domain.ErrWorkItemDate) {
+		t.Errorf("geçersiz tarih: %v", err)
+	}
+}
+
+// Sütun eklemelidir: eski bir veritabanı (live_at sütunu yok) açılınca sütun eklenir, mevcut satırlar bozulmaz ve done_at'ten live_at türetilmez (boş kalır).
+func TestLiveAtColumnIsAdditiveAndNotBackfilled(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "old.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err = s.UpsertWorkItem(ctx, &domain.WorkItem{Key: "HOT-61", Status: "Done", Source: domain.WorkItemSourceManual}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = s.ApplyWorkItemRecord(ctx, "HOT-61", domain.WorkItemRecordPatch{DoneAt: sp("2026-12-03")}, domain.UpdateSourceUser, "", workNow); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec(`ALTER TABLE work_items DROP COLUMN live_at`); err != nil {
+		t.Skipf("sqlite bu sürümde DROP COLUMN desteklemiyor: %v", err)
+	}
+	s.Close()
+	reopened, err := Open(path)
+	if err != nil {
+		t.Fatalf("eski veritabanı açılmalı: %v", err)
+	}
+	defer reopened.Close()
+	item, err := reopened.WorkItem(ctx, "HOT-61")
+	if err != nil || item.DoneAtExplicit == "" || item.LiveAtExplicit != "" {
+		t.Fatalf("done_at korunmalı, live_at boş kalmalı: %+v %v", item, err)
+	}
+}

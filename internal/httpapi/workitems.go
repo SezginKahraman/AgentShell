@@ -88,6 +88,7 @@ type boardItem struct {
 	QuietSince    *time.Time          `json:"quiet_since,omitempty"`
 	// StartedAt, DoneAt ve SprintEvents yalnız süzgeç verildiğinde dolar: kartın tarihleri ve "bu sprintte başladı / bitti / bloklandı" çipleri (started, done, blocked).
 	StartedAt    *time.Time `json:"started_at,omitempty"`
+	LiveAt       *time.Time `json:"live_at,omitempty"`
 	DoneAt       *time.Time `json:"done_at,omitempty"`
 	SprintEvents []string   `json:"sprint_events,omitempty"`
 	// StepsTotal, StepIndex ve StepTitle maddenin planındaki şu anki adımdır ("Adım 2/3 · Deployment"): yalnız planı ve current bir adımı varsa dolar.
@@ -331,6 +332,9 @@ func (s *Server) workItemBoard(w http.ResponseWriter, r *http.Request) {
 			if d.StartedAt != nil {
 				item.StartedAt = d.StartedAt
 			}
+			if d.LiveAt != nil {
+				item.LiveAt = d.LiveAt
+			}
 			if d.DoneAt != nil {
 				item.DoneAt = d.DoneAt
 			}
@@ -525,8 +529,9 @@ func (s *Server) writeWorkItemDetail(w http.ResponseWriter, r *http.Request, key
 	for _, period := range dates.Blocked {
 		periods = append(periods, blockedPeriodView{Start: period.Start, End: period.End, Days: math.Round(period.Days(now)*10) / 10})
 	}
-	response["started_at"], response["done_at"] = dates.StartedAt, dates.DoneAt
-	response["started_explicit"], response["done_explicit"] = dates.StartedExplicit, dates.DoneExplicit
+	// done_at Jira Done tarihidir, live_at canlıya çıkıştır; ikisi ayrı tutulur.
+	response["started_at"], response["live_at"], response["done_at"] = dates.StartedAt, dates.LiveAt, dates.DoneAt
+	response["started_explicit"], response["live_explicit"], response["done_explicit"] = dates.StartedExplicit, dates.LiveExplicit, dates.DoneExplicit
 	response["blocked_periods"], response["blocked_total_days"] = periods, math.Round(dates.BlockedTotalDays(now)*10)/10
 	response["phase_history"] = dates.History
 	steps, err := s.store.WorkItemSteps(ctx, key)
@@ -703,9 +708,10 @@ type recordFields struct {
 	Details       *string `json:"details"`
 	// Phase AgentShell fazıdır (todo, development, review, testing, uat, live); boş metin Jira'dan türetmeye döner.
 	Phase *string `json:"phase"`
-	// StartedAt ve DoneAt açık başlangıç ve bitiştir (2026-12-03 ya da RFC3339); boş metin kaldırır ve türetilene döner. Açık değer türetilenin yerine geçer.
+	// StartedAt, LiveAt (canlıya çıkış) ve DoneAt (Jira Done) açık tarihlerdir (2026-12-03 ya da RFC3339); boş metin kaldırır ve türetilene döner. Açık değer türetilenin yerine geçer.
 	StartedAt *string `json:"started_at"`
 	DoneAt    *string `json:"done_at"`
+	LiveAt    *string `json:"live_at"`
 	// Steps maddenin sıralı planının tamamını değiştirir (boş liste planı siler); Step tek adımın durumunu değiştirir (adım id ya da başlıkla seçilir).
 	Steps      *[]recordStep   `json:"steps"`
 	Step       *recordStepMove `json:"step"`
@@ -716,7 +722,7 @@ type recordFields struct {
 func (f recordFields) patch() (domain.WorkItemRecordPatch, error) {
 	patch := domain.WorkItemRecordPatch{
 		Title: f.Title, StatusNote: f.StatusNote, NextStep: f.NextStep, Blocked: f.Blocked, BlockedReason: f.BlockedReason,
-		BlockedBy: f.BlockedBy, OpenPoints: f.OpenPoints, Details: f.Details, Phase: f.Phase, StartedAt: f.StartedAt, DoneAt: f.DoneAt, RemoveRefs: f.RemoveRefs,
+		BlockedBy: f.BlockedBy, OpenPoints: f.OpenPoints, Details: f.Details, Phase: f.Phase, StartedAt: f.StartedAt, LiveAt: f.LiveAt, DoneAt: f.DoneAt, RemoveRefs: f.RemoveRefs,
 	}
 	if f.Steps != nil {
 		patch.SetSteps = true

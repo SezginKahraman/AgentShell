@@ -14,7 +14,7 @@ import (
 )
 
 // workItemReadCols okumalarda kullanılır: yazılan sütunlara madde kaydı alanları eklenir (onları yalnız ApplyWorkItemRecord yazar).
-const workItemReadCols = workItemCols + `,status_note,next_step,blocked_by,open_points,details,phase,started_at,done_at`
+const workItemReadCols = workItemCols + `,status_note,next_step,blocked_by,open_points,details,phase,started_at,done_at,live_at`
 
 const workItemCols = `key,title,title_source,status,status_category,issue_type,parent_key,priority,blocked,blocked_reason,hidden,source,status_changed_at,updated_at`
 
@@ -23,7 +23,7 @@ func scanWorkItem(row scanner) (domain.WorkItem, error) {
 	var blocked, hidden int
 	var changed, updated string
 	err := row.Scan(&v.Key, &v.Title, &v.TitleSource, &v.Status, &v.StatusCategory, &v.IssueType, &v.ParentKey, &v.Priority, &blocked, &v.BlockedReason,
-		&hidden, &v.Source, &changed, &updated, &v.StatusNote, &v.NextStep, &v.BlockedBy, &v.OpenPoints, &v.Details, &v.Phase, &v.StartedAtExplicit, &v.DoneAtExplicit)
+		&hidden, &v.Source, &changed, &updated, &v.StatusNote, &v.NextStep, &v.BlockedBy, &v.OpenPoints, &v.Details, &v.Phase, &v.StartedAtExplicit, &v.DoneAtExplicit, &v.LiveAtExplicit)
 	if errors.Is(err, sql.ErrNoRows) {
 		return v, ErrNotFound
 	}

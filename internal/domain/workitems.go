@@ -103,6 +103,8 @@ type WorkItem struct {
 	// geçişlerden türeyen değerin yerine geçer. API'de started_at_explicit ve done_at_explicit olarak görünür.
 	StartedAtExplicit string `json:"started_at_explicit,omitempty"`
 	DoneAtExplicit    string `json:"done_at_explicit,omitempty"`
+	// LiveAtExplicit canlıya (prod) çıkışın açıkça yazılmış anıdır (RFC3339); doluysa faz geçmişinden türeyen canlıya çıkış tarihinin yerine geçer. Jira Done'dan (done_at) ayrıdır.
+	LiveAtExplicit string `json:"live_at_explicit,omitempty"`
 	// Madde kaydı alanları (Markdown olabilir): Durum, Sıradaki, Kim blokluyor, Açık konular, Ayrıntılar.
 	StatusNote string `json:"status_note,omitempty"`
 	NextStep   string `json:"next_step,omitempty"`
@@ -242,6 +244,7 @@ type WorkItemRecordPatch struct {
 	// StartedAt ve DoneAt açık başlangıç ve bitiş anıdır (2026-12-03 ya da RFC3339); boş metin açık değeri kaldırır ve türetilene döner.
 	StartedAt *string
 	DoneAt    *string
+	LiveAt    *string
 	// Steps maddenin sıralı planıdır; SetSteps açıksa listenin tamamını değiştirir (kimliksiz adım başlığa göre eşlenir, boş liste planı siler). Step tek adımın durumunu değiştirir.
 	Steps      []WorkItemStepInput
 	SetSteps   bool

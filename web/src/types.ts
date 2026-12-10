@@ -418,10 +418,11 @@ export interface BoardItem {
   jira_phase?: WorkPhase
   // status_unmapped Jira durum adı doluyken Ayarlar'daki durum eşlemesinde yoksa true (kart "Bilinmeyen statü: X · eşle" der).
   status_unmapped?: boolean
-  // started_at, done_at ve sprint_events yalnız sprint süzgeci varken gelir: "bu sprintte başladı / bitti / bloklandı" çipleri.
+  // started_at, live_at (canlıya çıkış), done_at (Jira Done) ve sprint_events yalnız sprint süzgeci varken gelir: "bu sprintte başladı / canlıya çıktı / Jira Done oldu / bloklandı" çipleri.
   started_at?: string
+  live_at?: string
   done_at?: string
-  sprint_events?: ('started' | 'done' | 'blocked')[]
+  sprint_events?: ('started' | 'live' | 'done' | 'blocked')[]
   // Planı olan maddenin şu anki adımı: "Adım 2/3 · Deployment".
   steps_total?: number
   step_index?: number
@@ -512,10 +513,12 @@ export interface WorkItemDetail {
   refs: WorkRef[]
   updates: WorkUpdate[]
   journey?: WorkJourney
-  // Tarihler: geçişlerden ve güncellemelerden türer; started_explicit/done_explicit açıkça yazılmış olduğunu söyler.
+  // Tarihler: geçişlerden ve güncellemelerden türer; *_explicit açıkça yazılmış olduğunu söyler. live_at canlıya çıkış, done_at Jira Done'dır; ayrı tutulur.
   started_at?: string
+  live_at?: string
   done_at?: string
   started_explicit?: boolean
+  live_explicit?: boolean
   done_explicit?: boolean
   blocked_periods?: BlockedPeriod[]
   blocked_total_days?: number
@@ -548,8 +551,9 @@ export interface WorkItemPatch {
   details?: string
   // phase AgentShell fazıdır; boş metin Jira'dan türetmeye döner.
   phase?: WorkPhase | ''
-  // started_at ve done_at açık başlangıç ve bitiştir (2026-12-03); boş metin kaldırır ve türetilene döner.
+  // started_at, live_at (canlıya çıkış) ve done_at (Jira Done) açık tarihlerdir (2026-12-03); boş metin kaldırır ve türetilene döner.
   started_at?: string
+  live_at?: string
   done_at?: string
   // steps planın tamamını değiştirir (boş liste siler); step tek adımın durumunu değiştirir (id ya da başlıkla).
   steps?: { id?: string; title: string; status?: WorkStepStatus; url?: string; note?: string }[]

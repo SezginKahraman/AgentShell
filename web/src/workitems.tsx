@@ -142,12 +142,47 @@ export interface RowActions { onMapStatus?: () => void; onReadJira?: (item: Boar
 // UNREAD_REASON Jira durumu hiç öğrenilmemiş (faz bilinmiyor) kartın nedenidir.
 export const UNREAD_REASON = 'Bu madde için Jira hiç okunmadı'
 
-// itemDatesText madde başlığındaki sıkı tarih satırıdır: "Başladı 03.12 · Bitti — · 2 kez bloklandı (toplam 3 g)". Bloklanmadıysa son parça yoktur.
-export function itemDatesText(detail: Pick<WorkItemDetail, 'started_at' | 'done_at' | 'blocked_periods' | 'blocked_total_days'>, now: Date = new Date()): string {
-  const parts = [`Başladı ${detail.started_at ? formatDay(detail.started_at, now) : '—'}`, `Bitti ${detail.done_at ? formatDay(detail.done_at, now) : '—'}`]
+// itemDatesText madde başlığındaki sıkı tarih satırıdır: "Başladı 03.12 · Canlıya çıktı 08.12 · Jira Done — · Bloklu toplam 3 g (2 kez)". Eksik olan "—" yazar.
+// Canlıya çıkış (prod) ile Jira Done ayrı tarihlerdir; hiçbiri diğerinin yerine yazılmaz.
+export function itemDatesText(detail: Pick<WorkItemDetail, 'started_at' | 'live_at' | 'done_at' | 'blocked_periods' | 'blocked_total_days'>, now: Date = new Date()): string {
+  const day = (value?: string) => (value ? formatDay(value, now) : '—')
   const count = detail.blocked_periods?.length ?? 0
-  if (count > 0) parts.push(`${count} kez bloklandı (toplam ${daysText(detail.blocked_total_days ?? 0)})`)
-  return parts.join(' · ')
+  return [`Başladı ${day(detail.started_at)}`, `Canlıya çıktı ${day(detail.live_at)}`, `Jira Done ${day(detail.done_at)}`, `Bloklu toplam ${count > 0 ? `${daysText(detail.blocked_total_days ?? 0)} (${count} kez)` : '—'}`].join(' · ')
+}
+
+// localDay bir ISO anını yerel YYYY-MM-DD gününe çevirir (tarih girdisinin değeri).
+const localDay = (iso?: string) => {
+  if (!iso) return ''
+  const date = new Date(iso)
+  return Number.isNaN(date.getTime()) ? '' : `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+}
+
+const DATE_FIELDS = [
+  { id: 'started_at', label: 'Başladı', explicit: 'started_explicit' },
+  { id: 'live_at', label: 'Canlıya çıktı', explicit: 'live_explicit' },
+  { id: 'done_at', label: 'Jira Done', explicit: 'done_explicit' },
+] as const
+
+// ItemDatesBlock madde başlığındaki tarih bloğudur: sıkı satır ve küçük bir satır içi düzenleyici (Başladı, Canlıya çıktı, Jira Done için birer tarih girdisi ve "Temizle").
+// Girdiyi değiştirmek açık değer yazar (kayıt işlemiyle, çizelgeye satır düşer); Temizle açık değeri kaldırır ve türetilene döner.
+function ItemDatesBlock({ detail, save, now }: { detail: WorkItemDetail; save: SaveFn; now: Date }) {
+  const [editing, setEditing] = useState(false)
+  const [error, setError] = useState('')
+  const write = (patch: WorkItemPatch) => { setError(''); void save(patch).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : 'Kaydedilemedi')) }
+  const explicitNote = DATE_FIELDS.filter(field => detail[field.explicit]).map(field => `${field.label} elle yazıldı`).join(' · ')
+  return <span className="inline-flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1" data-testid="work-item-dates-block">
+    <span data-testid="work-item-dates" title={explicitNote || 'Geçişlerden ve güncellemelerden türetildi'}>{itemDatesText(detail, now)}</span>
+    <button type="button" className="h-6 cursor-pointer border-0 bg-transparent px-1.5 text-[12px] font-semibold text-blue-text hover:underline" aria-expanded={editing} data-testid="work-item-dates-edit" onClick={() => setEditing(open => !open)}>{editing ? 'Kapat' : 'Tarihleri düzenle'}</button>
+    {editing && <span className="flex w-full flex-wrap items-end gap-3 rounded-lg border border-line bg-surface p-2.5" data-testid="work-item-dates-editor">
+      {DATE_FIELDS.map(field => <label key={field.id} className="flex flex-col gap-1 text-[12px] font-semibold text-secondary">{field.label}{detail[field.explicit] && <em className="font-normal text-muted not-italic">elle yazıldı</em>}
+        <span className="flex items-center gap-1">
+          <input type="date" className={cn(fieldControl, fieldSmall, 'w-40 font-normal')} value={localDay(detail[field.id])} data-testid={`date-input-${field.id}`} onChange={event => { if (event.target.value) write({ [field.id]: event.target.value }) }} />
+          <button type="button" className={cn(button, buttonSmall)} disabled={!detail[field.explicit]} title="Elle yazılan değeri kaldır; tarih geçişlerden türetilene döner" data-testid={`date-clear-${field.id}`} onClick={() => write({ [field.id]: '' })}>Temizle</button>
+        </span>
+      </label>)}
+      {error && <span className="text-[12px] text-red-text" role="alert" data-testid="work-item-dates-error">{error}</span>}
+    </span>}
+  </span>
 }
 
 // requestJiraRead "Jira'yı oku" düğmesinin işidir: web'den çalışan ve boşta (sırada sende, bitti, uykuda) bir konuşma varsa isteği sohbet çalıştırıcısıyla gönderir
@@ -168,6 +203,8 @@ function CardNotes({ item, actions }: { item: BoardItem; actions?: RowActions })
   return <>
     <PhaseMismatch item={item} />
     {!!item.steps_total && !!item.step_index && <span className={cn(chipButton, 'bg-orange-soft text-orange-text')} data-testid="step-chip" title={item.step_title}>Adım {item.step_index}/{item.steps_total} · {item.step_title}</span>}
+    {item.live_at && <span className={cn(chipButton, 'bg-indigo-soft text-indigo-text')} data-testid="card-live">Canlıya çıktı {formatDay(item.live_at)}</span>}
+    {item.done_at && <span className={cn(chipButton, 'bg-green-soft text-green-strong')} data-testid="card-done">Jira Done {formatDay(item.done_at)}</span>}
     {(item.sprint_events ?? []).map(event => <span key={event} className={cn(chipButton, SPRINT_CHIPS[event].tone)} data-testid={`sprint-chip-${event}`}>{SPRINT_CHIPS[event].text}</span>)}
     {item.status_unmapped && (actions?.onMapStatus
       ? <button type="button" className={cn(chipButton, 'bg-amber-soft text-amber-text')} data-testid="status-unmapped" title="Ayarlar'da bu durum adını bir faza eşle" onClick={stop(actions.onMapStatus)}>Bilinmeyen statü: {item.status} · eşle</button>
@@ -258,9 +295,10 @@ function writeWorkView(view: WorkView) {
   try { window.localStorage.setItem(WORK_VIEW_KEY, view) } catch { /* depolama kapalı olabilir */ }
 }
 
-const SPRINT_CHIPS: Record<'started' | 'done' | 'blocked', { text: string; tone: string }> = {
+const SPRINT_CHIPS: Record<'started' | 'live' | 'done' | 'blocked', { text: string; tone: string }> = {
   started: { text: 'bu sprintte başladı', tone: 'bg-blue-soft text-blue-text' },
-  done: { text: 'bu sprintte bitti', tone: 'bg-green-soft text-green-strong' },
+  live: { text: 'bu sprintte canlıya çıktı', tone: 'bg-indigo-soft text-indigo-text' },
+  done: { text: 'bu sprintte Jira Done oldu', tone: 'bg-green-soft text-green-strong' },
   blocked: { text: 'bu sprintte bloklandı', tone: 'bg-red-soft text-red-text' },
 }
 
@@ -378,10 +416,10 @@ export interface TimelineDayModel { key: string; label: string; rows: TimelineRo
 export const updateActor = (update: { source: WorkUpdateSource; session: { title: string } | null }) =>
   update.session ? (update.session.title.trim() || 'Bir sohbet') : update.source === 'user' ? 'Sen' : 'Bir sohbet'
 
-const fieldNames: Record<string, string> = { title: 'Başlık', phase: 'Faz', steps: 'Adımlar', started_at: 'Başlangıç', done_at: 'Bitiş', status_note: 'Durum', next_step: 'Sıradaki', blocked: 'Blokaj', blocked_reason: 'Blokaj nedeni', blocked_by: 'Kim blokluyor', open_points: 'Açık konular', details: 'Ayrıntılar', refs: 'Linkler' }
+const fieldNames: Record<string, string> = { title: 'Başlık', phase: 'Faz', steps: 'Adımlar', started_at: 'Başlangıç', live_at: 'Canlıya çıkış', done_at: 'Jira Done', status_note: 'Durum', next_step: 'Sıradaki', blocked: 'Blokaj', blocked_reason: 'Blokaj nedeni', blocked_by: 'Kim blokluyor', open_points: 'Açık konular', details: 'Ayrıntılar', refs: 'Linkler' }
 
 // changeText bir değişikliğin önceki/sonraki değerini gösterir: faz kimliği Türkçe ad olur, boş faz "Jira'dan" (AgentShell fazı yok) demektir.
-const changeText = (field: string, value: string) => field === 'phase' ? (PHASE_LABELS[value as WorkPhase] ?? "Jira'dan") : value || '(boş)'
+const changeText = (field: string, value: string) => field === 'phase' ? (PHASE_LABELS[value as WorkPhase] ?? "Jira'dan") : /^(started_at|live_at|done_at)$/.test(field) ? value || 'türetilen' : value || '(boş)'
 
 export const transitionText = (transition: { from_status?: string; to_status: string }) =>
   !transition.to_status ? 'Jira geçişi yapıldı' : transition.from_status ? `Jira: ${transition.from_status} → ${transition.to_status}` : `Jira: ${transition.to_status}`
@@ -876,7 +914,7 @@ export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged
           {item.blocked && <span className="inline-flex items-center gap-1.5 rounded-full bg-red-soft px-2.5 py-0.5 text-[12px] leading-5 font-bold text-red-text"><span className="size-[7px] rounded-full bg-red" />Bloklu</span>}
           {!item.blocked && detail.waiting_reason && <span className="rounded-full bg-amber-soft px-2.5 py-0.5 text-[12px] leading-5 font-semibold text-amber-text" data-testid="work-item-waiting">{detail.waiting_reason}</span>}
           {meta.map(part => <span key={String(part)}>{part}</span>)}
-          <span data-testid="work-item-dates" title={[detail.started_explicit && 'Başlangıç açıkça yazıldı', detail.done_explicit && 'Bitiş açıkça yazıldı'].filter(Boolean).join(' · ') || 'Geçişlerden ve güncellemelerden türetildi'}>{itemDatesText(detail, now)}</span>
+          <ItemDatesBlock detail={detail} save={save} now={now} />
         </div>
         <h2 className="m-0 text-[28px] leading-9 font-bold tracking-[-0.01em] [overflow-wrap:anywhere] max-[620px]:text-[22px] max-[620px]:leading-7" data-testid="work-item-title">{item.key} · {item.title || 'Başlıksız madde'}</h2>
       </div>

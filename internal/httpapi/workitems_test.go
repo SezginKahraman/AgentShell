@@ -1381,7 +1381,7 @@ func TestBoardSprintFilterMembershipChipsAndDateFilters(t *testing.T) {
 			chips[item.Key] = item.SprintEvents
 		}
 	}
-	if got := chips["B-1"]; len(got) != 2 || got[0] != "started" || got[1] != "done" {
+	if got := chips["B-1"]; len(got) != 3 || got[0] != "started" || got[1] != "live" || got[2] != "done" {
 		t.Errorf("B çipleri: %v", got)
 	}
 	if got := chips["C-1"]; len(got) != 1 || got[0] != "started" {
@@ -1457,7 +1457,7 @@ func TestItemDetailDatesBlockedPeriodsAndExplicitOverride(t *testing.T) {
 	}
 	// Açık başlangıç/bitiş (PUT: kullanıcı) kazanır; geçersiz tarih 400; boş metin türetilene döndürür.
 	var explicit view
-	if status := request(t, srv.Client(), "PUT", srv.URL+"/api/work-items/HOT-5", map[string]any{"started_at": "2026-11-20", "done_at": "2026-12-09T08:00:00Z"}, &explicit); status != http.StatusOK {
+	if status := request(t, srv.Client(), "PUT", srv.URL+"/api/work-items/HOT-5", map[string]any{"started_at": "2026-11-20", "live_at": "2026-12-08", "done_at": "2026-12-09T08:00:00Z"}, &explicit); status != http.StatusOK {
 		t.Fatalf("PUT: %d", status)
 	}
 	if explicit.StartedAt == nil || explicit.StartedAt.In(time.Local).Format("2006-01-02") != "2026-11-20" || !explicit.StartedExplicit || explicit.DoneAt == nil {
@@ -1472,7 +1472,7 @@ func TestItemDetailDatesBlockedPeriodsAndExplicitOverride(t *testing.T) {
 		} `json:"updates"`
 	}
 	request(t, srv.Client(), "GET", srv.URL+"/api/work-items/HOT-5", nil, &updates)
-	if updates.Updates[0].Summary != "Başlangıç, Bitiş güncellendi" {
+	if updates.Updates[0].Summary != "Başlangıç, Canlıya çıkış, Jira Done güncellendi" {
 		t.Errorf("satır: %q", updates.Updates[0].Summary)
 	}
 	var cleared view
@@ -1681,5 +1681,124 @@ func TestAgentUpdateWritesObservedJiraStatus(t *testing.T) {
 	// PUT (kullanıcı) bu alanı kabul etmez.
 	if status := request(t, srv.Client(), "PUT", srv.URL+"/api/work-items/HOT-77", map[string]any{"jira_status": "Done"}, nil); status != http.StatusBadRequest {
 		t.Errorf("PUT jira_status: %d", status)
+	}
+}
+
+// "Canlıya çıkış" (live_at) ve "Jira Done" (done_at) ayrı tutulur: biri faz geçmişinden (AgentShell fazı dahil), öteki Jira geçişinden türer; açık değerler birbirini etkilemez;
+// kartlar ve sprint çipleri ikisini ayrı taşır ve live_from/live_to süzgeci yalnız canlıya çıkışa bakar.
+func TestLiveAtAndJiraDoneStaySeparate(t *testing.T) {
+	srv, m := testServer(t)
+	ctx := context.Background()
+	now := time.Now()
+	thisMonth := func(day int) time.Time { return time.Date(now.Year(), now.Month(), day, 10, 0, 0, 0, time.Local) }
+	seedItem(t, m, domain.WorkItem{Key: "HOT-70", Status: "Done", StatusChangedAt: thisMonth(12), Source: domain.WorkItemSourceManual, UpdatedAt: thisMonth(12)})
+	tr := domain.WorkItemTransition{Key: "HOT-70", At: thisMonth(5), ToStatus: "In Development"}
+	if err := m.Store().InsertWorkItemTransition(ctx, &tr); err != nil {
+		t.Fatal(err)
+	}
+	done := domain.WorkItemTransition{Key: "HOT-70", At: thisMonth(12), FromStatus: "In Development", ToStatus: "Done"}
+	if err := m.Store().InsertWorkItemTransition(ctx, &done); err != nil {
+		t.Fatal(err)
+	}
+	// Prod'a Jira Done'dan önce çıkıldı: AgentShell fazı 9'unda live oldu.
+	if _, _, err := m.Store().ApplyWorkItemRecord(ctx, "HOT-70", domain.WorkItemRecordPatch{Phase: strPtr("live")}, domain.UpdateSourceUser, "", thisMonth(9)); err != nil {
+		t.Fatal(err)
+	}
+	type view struct {
+		LiveAt       *time.Time `json:"live_at"`
+		DoneAt       *time.Time `json:"done_at"`
+		LiveExplicit bool       `json:"live_explicit"`
+		DoneExplicit bool       `json:"done_explicit"`
+		Item         struct {
+			LiveAtExplicit string `json:"live_at_explicit"`
+		} `json:"item"`
+	}
+	var got view
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-items/HOT-70", nil, &got)
+	if got.LiveAt == nil || !got.LiveAt.Equal(thisMonth(9)) || got.DoneAt == nil || !got.DoneAt.Equal(thisMonth(12)) || got.LiveExplicit || got.DoneExplicit {
+		t.Fatalf("türetilmiş ayrı tarihler: live=%v done=%v %+v", got.LiveAt, got.DoneAt, got)
+	}
+	// Açık canlıya çıkış yalnız live_at'i değiştirir; Jira Done yerinde kalır, açık Jira Done da live_at'e dokunmaz.
+	var explicit view
+	if status := request(t, srv.Client(), "PUT", srv.URL+"/api/work-items/HOT-70", map[string]any{"live_at": thisMonth(7).Format("2006-01-02")}, &explicit); status != http.StatusOK {
+		t.Fatalf("PUT live_at: %d", status)
+	}
+	if explicit.LiveAt == nil || explicit.LiveAt.In(time.Local).Format("2006-01-02") != thisMonth(7).Format("2006-01-02") || !explicit.LiveExplicit || explicit.DoneAt == nil || !explicit.DoneAt.Equal(thisMonth(12)) || explicit.DoneExplicit {
+		t.Fatalf("açık canlıya çıkış: %+v", explicit)
+	}
+	var doneOnly view
+	request(t, srv.Client(), "PUT", srv.URL+"/api/work-items/HOT-70", map[string]any{"done_at": thisMonth(14).Format("2006-01-02")}, &doneOnly)
+	if !doneOnly.DoneExplicit || !doneOnly.LiveExplicit || doneOnly.LiveAt.In(time.Local).Format("2006-01-02") != thisMonth(7).Format("2006-01-02") {
+		t.Fatalf("açık Jira Done live_at'e dokunmamalı: %+v", doneOnly)
+	}
+	// Güncelleme satırı "Canlıya çıkış" yazar; boş metin türetilene döndürür.
+	var rows struct {
+		Updates []struct {
+			Summary string `json:"summary"`
+		} `json:"updates"`
+	}
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-items/HOT-70", nil, &rows)
+	if len(rows.Updates) < 2 || rows.Updates[1].Summary != "Canlıya çıkış güncellendi" || rows.Updates[0].Summary != "Jira Done güncellendi" {
+		t.Errorf("satırlar: %+v", rows.Updates)
+	}
+	var cleared view
+	request(t, srv.Client(), "PUT", srv.URL+"/api/work-items/HOT-70", map[string]any{"live_at": "", "done_at": ""}, &cleared)
+	if cleared.LiveExplicit || cleared.DoneExplicit || !cleared.LiveAt.Equal(thisMonth(9)) || !cleared.DoneAt.Equal(thisMonth(12)) {
+		t.Fatalf("temizleme: %+v", cleared)
+	}
+	if status := request(t, srv.Client(), "PUT", srv.URL+"/api/work-items/HOT-70", map[string]any{"live_at": "dün"}, nil); status != http.StatusBadRequest {
+		t.Errorf("geçersiz canlıya çıkış: %d", status)
+	}
+	// Tahta: süzgeçle kart ikisini ayrı taşır, sprint çipleri "live" ve "done" ayrı; live_from/live_to yalnız canlıya çıkışa bakar.
+	var board struct {
+		Groups []struct {
+			Items []struct {
+				Key          string     `json:"key"`
+				LiveAt       *time.Time `json:"live_at"`
+				DoneAt       *time.Time `json:"done_at"`
+				SprintEvents []string   `json:"sprint_events"`
+			} `json:"items"`
+		} `json:"groups"`
+	}
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-items?sprint=current", nil, &board)
+	found := false
+	for _, group := range board.Groups {
+		for _, item := range group.Items {
+			if item.Key == "HOT-70" {
+				found = true
+				if item.LiveAt == nil || item.DoneAt == nil || item.LiveAt.Equal(*item.DoneAt) {
+					t.Errorf("kart ayrı tarih taşımalı: %+v", item)
+				}
+				if len(item.SprintEvents) != 3 || item.SprintEvents[1] != "live" || item.SprintEvents[2] != "done" {
+					t.Errorf("çipler: %v", item.SprintEvents)
+				}
+			}
+		}
+	}
+	if !found {
+		t.Fatal("kart yok")
+	}
+	keys := func(query string) map[string]bool {
+		var b boardView
+		request(t, srv.Client(), "GET", srv.URL+"/api/work-items"+query, nil, &b)
+		out := map[string]bool{}
+		for _, group := range b.Groups {
+			for _, item := range group.Items {
+				out[item.Key] = true
+			}
+		}
+		return out
+	}
+	if got := keys("?live_from=" + thisMonth(8).Format("2006-01-02") + "&live_to=" + thisMonth(10).Format("2006-01-02")); !got["HOT-70"] {
+		t.Errorf("live aralığı canlıya çıkışı (9'u) bulmalı: %v", got)
+	}
+	if got := keys("?live_from=" + thisMonth(11).Format("2006-01-02") + "&live_to=" + thisMonth(20).Format("2006-01-02")); got["HOT-70"] {
+		t.Errorf("Jira Done (12'si) canlıya çıkış aralığında sayılmamalı: %v", got)
+	}
+	if got := keys("?done_from=" + thisMonth(11).Format("2006-01-02") + "&done_to=" + thisMonth(20).Format("2006-01-02")); !got["HOT-70"] {
+		t.Errorf("done aralığı Jira Done'ı (12'si) bulmalı: %v", got)
+	}
+	if status := request(t, srv.Client(), "GET", srv.URL+"/api/work-items?live_from=bozuk", nil, nil); status != http.StatusBadRequest {
+		t.Errorf("geçersiz live_from: %d", status)
 	}
 }

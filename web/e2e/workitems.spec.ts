@@ -490,8 +490,10 @@ test('Kart view board filters by sprint: Bu sprint by default, Tümü shows olde
 test('item dates show in the header and the Blokaj lane lists the blocked periods', async ({ page }) => {
   await page.goto('/work-items/HOT-39734')
   await expect(page.getByTestId('work-item-dates')).toContainText('Başladı')
-  await expect(page.getByTestId('work-item-dates')).toContainText('Bitti —')
-  await expect(page.getByTestId('work-item-dates')).toContainText('2 kez bloklandı')
+  await expect(page.getByTestId('work-item-dates')).toContainText('Canlıya çıktı —')
+  await expect(page.getByTestId('work-item-dates')).toContainText('Jira Done —')
+  await expect(page.getByTestId('work-item-dates')).toContainText('Bloklu toplam')
+  await expect(page.getByTestId('work-item-dates')).toContainText('(2 kez)')
   await expect(page.getByTestId('journey-blocker').getByTestId('journey-blocked-period')).toHaveCount(2)
   await expect(page.getByTestId('journey-blocker').getByTestId('journey-blocked-period').last()).toContainText('devam')
   // Merkez düğümde MR bağlantısı olan madde "kod yok" demez.
@@ -668,4 +670,42 @@ test('a large network starts fitted and Sığdır returns to the fitted view', a
   expect(await level()).toBeGreaterThan(fitted)
   await network.getByTestId('work-network-graph-fit').click()
   expect(await level()).toBe(fitted)
+})
+
+test('canlıya çıkış and Jira Done are separate dates: shown apart, edited inline with a timeline row, and carried apart on cards', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await page.goto('/work-items/HOT-39200')
+  const dates = page.getByTestId('work-item-dates')
+  await expect(dates).toContainText('Canlıya çıktı')
+  const text = (await dates.textContent()) ?? ''
+  const live = /Canlıya çıktı (\d{2}\.\d{2})/.exec(text)?.[1]
+  const done = /Jira Done (\d{2}\.\d{2})/.exec(text)?.[1]
+  expect(live).toBeTruthy()
+  expect(done).toBeTruthy()
+  expect(live).not.toBe(done)
+  expect(text).toContain('Bloklu toplam —')
+  // Satır içi düzenleyici: canlıya çıkışı elle yaz; Jira Done yerinde kalır, çizelgeye satır düşer.
+  await page.getByTestId('work-item-dates-edit').click()
+  const editor = page.getByTestId('work-item-dates-editor')
+  await expect(editor.getByTestId('date-clear-live_at')).toBeDisabled()
+  await editor.getByTestId('date-input-live_at').fill('2020-03-04')
+  await expect(dates).toContainText('Canlıya çıktı 04.03.20')
+  await expect(dates).toContainText(`Jira Done ${done}`)
+  await expect(dates).toHaveAttribute('title', 'Canlıya çıktı elle yazıldı')
+  await expect(page.getByTestId('work-activity').getByTestId('timeline-update').first()).toContainText('Canlıya çıkış güncellendi')
+  // Temizle türetilene döner.
+  await expect(editor.getByTestId('date-clear-live_at')).toBeEnabled()
+  await editor.getByTestId('date-clear-live_at').click()
+  await expect(dates).toContainText(`Canlıya çıktı ${live}`)
+  await expect(editor.getByTestId('date-clear-live_at')).toBeDisabled()
+  await page.getByTestId('work-item-dates-edit').click()
+  await expect(editor).toHaveCount(0)
+  // Tahta: kart canlıya çıkışı önce, Jira Done'ı sonra gösterir.
+  await page.goto('/work-items')
+  await page.getByTestId('work-view-list').click()
+  await page.getByTestId('work-done-toggle').click()
+  const chips = page.getByTestId('work-row-HOT-39200').locator('[data-testid="card-live"], [data-testid="card-done"]')
+  await expect(chips).toHaveCount(2)
+  await expect(chips.first()).toHaveAttribute('data-testid', 'card-live')
+  await expect(chips.last()).toHaveAttribute('data-testid', 'card-done')
 })

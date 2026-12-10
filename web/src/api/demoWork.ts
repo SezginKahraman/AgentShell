@@ -24,7 +24,10 @@ export interface DemoWorkItem {
   // last_milestone `minutes` dakika önce `summary` ile gerçekleşmiştir.
   // Tarihler (kaç gün önce): başlangıç, bitiş ve bloklu dönemler (endDaysAgo yoksa dönem sürüyor). Sprint süzgeci ve madde sayfasındaki tarihler bunlardan gelir.
   startedDaysAgo?: number
+  liveDaysAgo?: number
   doneDaysAgo?: number
+  // explicit hangi tarihlerin elle yazıldığını söyler (madde sayfası "elle yazıldı" der).
+  explicit?: { started?: boolean; live?: boolean; done?: boolean }
   blockedPeriods?: { startDaysAgo: number; endDaysAgo?: number }[]
   milestone?: { minutes: number; kind: AgentEventKind; summary: string; ok?: boolean }
 }
@@ -39,7 +42,7 @@ export const demoWorkItems: DemoWorkItem[] = [
   { key: 'HOT-41171', title: 'B2B OTS acente bildirimleri', status: 'Doğrulamaya Hazır', phase: 'uat', milestone: { minutes: 150, kind: 'commit', summary: 'mcp-hub: acente bildirim şablonu eklendi' } },
   { key: 'HOT-39100', title: 'Eski ekran düzeltmesi', status: 'Done', phase: 'live', startedDaysAgo: 60, doneDaysAgo: 45 },
   { key: 'HOT-39880', title: 'Kampanya e-posta şablonu', status: '', phase: 'unknown' },
-  { key: 'HOT-39200', title: 'Dil seçici düzeltmesi', status: 'Done', phase: 'live', startedDaysAgo: 40, doneDaysAgo: 3, milestone: { minutes: 3 * 24 * 60, kind: 'deploy', summary: 'canlıda · v14.109.2' } },
+  { key: 'HOT-39200', title: 'Dil seçici düzeltmesi', status: 'Done', phase: 'live', startedDaysAgo: 40, liveDaysAgo: 4, doneDaysAgo: 3, milestone: { minutes: 3 * 24 * 60, kind: 'deploy', summary: 'canlıda · v14.109.2' } },
 ]
 
 const session = (id: string, title: string, state: AgentSession['state'], minutes: number, color: number, repo: string, branch: string): DemoSession => ({
@@ -106,12 +109,14 @@ const DAY_MS = 24 * 3600_000
 const daysAgo = (now: Date, days: number) => new Date(now.getTime() - days * DAY_MS)
 
 // demoSprintMembership sunucudaki kuralı izler: aralıkta bir şey olduysa (kilometre taşı, başlangıç, bitiş, bloklanma) ya da madde o sırada açıksa üyedir.
-function demoSprintCard(item: DemoWorkItem, range: { from: Date; to: Date }, now: Date): { member: boolean; events: ('started' | 'done' | 'blocked')[] } {
+function demoSprintCard(item: DemoWorkItem, range: { from: Date; to: Date }, now: Date): { member: boolean; events: ('started' | 'live' | 'done' | 'blocked')[] } {
   const inRange = (date?: Date) => !!date && date >= range.from && date < range.to
   const started = item.startedDaysAgo !== undefined ? daysAgo(now, item.startedDaysAgo) : undefined
   const done = item.doneDaysAgo !== undefined ? daysAgo(now, item.doneDaysAgo) : undefined
-  const events: ('started' | 'done' | 'blocked')[] = []
+  const live = item.liveDaysAgo !== undefined ? daysAgo(now, item.liveDaysAgo) : undefined
+  const events: ('started' | 'live' | 'done' | 'blocked')[] = []
   if (inRange(started)) events.push('started')
+  if (inRange(live)) events.push('live')
   if (inRange(done)) events.push('done')
   if ((item.blockedPeriods ?? []).some(period => inRange(daysAgo(now, period.startDaysAgo)))) events.push('blocked')
   const milestone = item.milestone ? new Date(now.getTime() - item.milestone.minutes * 60_000) : undefined
@@ -135,7 +140,7 @@ export function demoBoard(items: DemoWorkItem[], sessions: DemoSession[], links:
       url: `https://jira.example.com/browse/${item.key}`,
       ...(item.status && !mapped(item.status) ? { status_unmapped: true } : {}),
       ...stepCardOf(stepsByKey[item.key]),
-      ...(sprintCard ? { ...(item.startedDaysAgo !== undefined ? { started_at: daysAgo(now, item.startedDaysAgo).toISOString() } : {}), ...(item.doneDaysAgo !== undefined ? { done_at: daysAgo(now, item.doneDaysAgo).toISOString() } : {}), ...(sprintCard.events.length ? { sprint_events: sprintCard.events } : {}) } : {}),
+      ...(sprintCard ? { ...(item.startedDaysAgo !== undefined ? { started_at: daysAgo(now, item.startedDaysAgo).toISOString() } : {}), ...(item.liveDaysAgo !== undefined ? { live_at: daysAgo(now, item.liveDaysAgo).toISOString() } : {}), ...(item.doneDaysAgo !== undefined ? { done_at: daysAgo(now, item.doneDaysAgo).toISOString() } : {}), ...(sprintCard.events.length ? { sprint_events: sprintCard.events } : {}) } : {}),
       ...(item.statusNote ? { status_note: item.statusNote.split('\n').find(line => line.trim())?.trim() ?? '' } : {}),
       ...(item.blockedBy ? { blocked_by: item.blockedBy } : {}),
       last_milestone: item.milestone ? { at: new Date(now.getTime() - item.milestone.minutes * 60_000).toISOString(), kind: item.milestone.kind, summary: item.milestone.summary, ok: item.milestone.ok ?? true } : null,
@@ -189,7 +194,8 @@ export function demoDetail(item: DemoWorkItem, sessions: DemoSession[], links: M
   return {
     item: work, children: [], conversations: mine, phase_durations: demoDurations(item), ...(card?.waiting_reason ? { waiting_reason: card.waiting_reason } : {}),
     record: state.record, refs: state.refs, updates: state.updates.slice(0, 20), ...(item.journey ? { journey: item.journey } : {}),
-    ...(item.startedDaysAgo !== undefined ? { started_at: daysAgo(now, item.startedDaysAgo).toISOString() } : {}), ...(item.doneDaysAgo !== undefined ? { done_at: daysAgo(now, item.doneDaysAgo).toISOString() } : {}),
+    ...(item.startedDaysAgo !== undefined ? { started_at: daysAgo(now, item.startedDaysAgo).toISOString() } : {}), ...(item.liveDaysAgo !== undefined ? { live_at: daysAgo(now, item.liveDaysAgo).toISOString() } : {}), ...(item.doneDaysAgo !== undefined ? { done_at: daysAgo(now, item.doneDaysAgo).toISOString() } : {}),
+    ...(item.explicit?.started ? { started_explicit: true } : {}), ...(item.explicit?.live ? { live_explicit: true } : {}), ...(item.explicit?.done ? { done_explicit: true } : {}),
     blocked_periods: (item.blockedPeriods ?? []).map(period => ({ start: daysAgo(now, period.startDaysAgo).toISOString(), ...(period.endDaysAgo !== undefined ? { end: daysAgo(now, period.endDaysAgo).toISOString() } : {}), days: Math.round(((period.endDaysAgo !== undefined ? daysAgo(now, period.endDaysAgo) : now).getTime() - daysAgo(now, period.startDaysAgo).getTime()) / DAY_MS * 10) / 10 })),
     steps: state.steps ?? [],
     blocked_total_days: (item.blockedPeriods ?? []).reduce((total, period) => total + (period.startDaysAgo - (period.endDaysAgo ?? 0)), 0),
@@ -342,11 +348,22 @@ export function demoRecords(now: Date): Map<string, DemoRecordState> {
   return states
 }
 
-const fieldLabels: [string, string][] = [['Başlık', 'title'], ['Faz', 'phase'], ['Adımlar', 'steps'], ['Durum', 'status_note'], ['Sıradaki', 'next_step'], ['Blokaj', 'blocked'], ['Kim blokluyor', 'blocked_by'], ['Açık konular', 'open_points'], ['Ayrıntılar', 'details'], ['Linkler', 'refs']]
+const fieldLabels: [string, string][] = [['Başlık', 'title'], ['Faz', 'phase'], ['Adımlar', 'steps'], ['Başlangıç', 'started_at'], ['Canlıya çıkış', 'live_at'], ['Jira Done', 'done_at'], ['Durum', 'status_note'], ['Sıradaki', 'next_step'], ['Blokaj', 'blocked'], ['Kim blokluyor', 'blocked_by'], ['Açık konular', 'open_points'], ['Ayrıntılar', 'details'], ['Linkler', 'refs']]
 
 // applyDemoPatch sunucudaki ApplyWorkItemRecord gibi çalışır: yalnız değişen alanları yazar, değişiklik listesini ve "<Alanlar> güncellendi" özetini döner.
-export function applyDemoPatch(state: DemoRecordState, patch: WorkItemPatch, title: { value: string }, at: string, key = '', agentPhase: { value: string } = { value: '' }): WorkUpdate | null {
+export function applyDemoPatch(state: DemoRecordState, patch: WorkItemPatch, title: { value: string }, at: string, key = '', agentPhase: { value: string } = { value: '' }, explicitDates: { value: Record<string, string> } = { value: {} }): WorkUpdate | null {
   const changes: WorkFieldChange[] = []
+  // Açık tarihler (started_at, live_at, done_at): boş metin kaldırır ve türetilene döndürür.
+  for (const field of ['started_at', 'live_at', 'done_at'] as const) {
+    const value = patch[field]
+    if (value === undefined) continue
+    if (value !== '' && Number.isNaN(new Date(`${value}T12:00:00`).getTime())) throw new Error('geçersiz tarih: 2026-12-03 ya da RFC3339 olmalı')
+    const before = explicitDates.value[field] ?? ''
+    if (value === before) continue
+    changes.push({ field, before, after: value })
+    if (value) explicitDates.value[field] = value
+    else delete explicitDates.value[field]
+  }
   const text = (field: keyof WorkRecord, value: string | undefined) => {
     if (value === undefined) return
     const next = value.trim()

@@ -68,7 +68,7 @@ describe('sprint selector and chips', () => {
     const first = screen.getByTestId('work-row-HOT-1')
     expect(within(first).getByTestId('sprint-chip-started')).toHaveTextContent('bu sprintte başladı')
     expect(within(first).getByTestId('sprint-chip-blocked')).toHaveTextContent('bu sprintte bloklandı')
-    expect(within(screen.getByTestId('work-row-HOT-2')).getByTestId('sprint-chip-done')).toHaveTextContent('bu sprintte bitti')
+    expect(within(screen.getByTestId('work-row-HOT-2')).getByTestId('sprint-chip-done')).toHaveTextContent('bu sprintte Jira Done oldu')
     expect(within(screen.getByTestId('work-row-HOT-3')).queryByTestId(/sprint-chip/)).not.toBeInTheDocument()
     expect(screen.getByTestId('work-stat-total')).toHaveTextContent('3')
   })
@@ -106,9 +106,9 @@ describe('sprint selector and chips', () => {
 
 describe('item dates', () => {
   it('writes the compact header line', () => {
-    expect(itemDatesText({ started_at: new Date(2026, 11, 3).toISOString(), blocked_periods: [{ start: minutesAgo(5000), end: minutesAgo(3000), days: 1.4 }, { start: minutesAgo(1000), days: 0.7 }], blocked_total_days: 2.1 }, now)).toBe('Başladı 03.12 · Bitti — · 2 kez bloklandı (toplam 2 g)')
-    expect(itemDatesText({}, now)).toBe('Başladı — · Bitti —')
-    expect(itemDatesText({ done_at: new Date(2026, 11, 9).toISOString(), blocked_periods: [{ start: minutesAgo(900), days: 0.5 }], blocked_total_days: 0.5 }, now)).toBe('Başladı — · Bitti 09.12 · 1 kez bloklandı (toplam <1 g)')
+    expect(itemDatesText({ started_at: new Date(2026, 11, 3).toISOString(), blocked_periods: [{ start: minutesAgo(5000), end: minutesAgo(3000), days: 1.4 }, { start: minutesAgo(1000), days: 0.7 }], blocked_total_days: 2.1 }, now)).toBe('Başladı 03.12 · Canlıya çıktı — · Jira Done — · Bloklu toplam 2 g (2 kez)')
+    expect(itemDatesText({}, now)).toBe('Başladı — · Canlıya çıktı — · Jira Done — · Bloklu toplam —')
+    expect(itemDatesText({ done_at: new Date(2026, 11, 9).toISOString(), blocked_periods: [{ start: minutesAgo(900), days: 0.5 }], blocked_total_days: 0.5 }, now)).toBe('Başladı — · Canlıya çıktı — · Jira Done 09.12 · Bloklu toplam <1 g (1 kez)')
   })
 
   const detail = (patch: Partial<WorkItemDetail> = {}): WorkItemDetail => ({
@@ -120,8 +120,8 @@ describe('item dates', () => {
     const value = detail({ started_at: new Date(2026, 11, 3).toISOString(), started_explicit: true, blocked_periods: [{ start: new Date(2026, 11, 3).toISOString(), end: new Date(2026, 11, 5).toISOString(), days: 2 }, { start: new Date(2026, 11, 8).toISOString(), days: 2.1 }], blocked_total_days: 4.1 })
     render(<WorkItemPage api={{ getWorkItem: async () => value, updateWorkItem: async () => value, workItemTimeline: async () => ({ entries: [], next_cursor: '' }) }} itemKey="HOT-1" onBack={() => undefined} now={now} />)
     const dates = await screen.findByTestId('work-item-dates')
-    expect(dates).toHaveTextContent('Başladı 03.12 · Bitti — · 2 kez bloklandı (toplam 4 g)')
-    expect(dates).toHaveAttribute('title', 'Başlangıç açıkça yazıldı')
+    expect(dates).toHaveTextContent('Başladı 03.12 · Canlıya çıktı — · Jira Done — · Bloklu toplam 4 g (2 kez)')
+    expect(dates).toHaveAttribute('title', 'Başladı elle yazıldı')
     expect(within(screen.getByTestId('journey-blocker')).getAllByTestId('journey-blocked-period').map(node => node.textContent)).toEqual(['03.12 – 05.12 (2 g)', '08.12 – devam (2 g)'])
   })
 

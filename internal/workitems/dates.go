@@ -59,9 +59,12 @@ type PhaseStep struct {
 
 // ItemDates bir maddenin türetilmiş (ya da açık) tarihleridir.
 type ItemDates struct {
-	StartedAt       *time.Time      `json:"started_at,omitempty"`
+	StartedAt *time.Time `json:"started_at,omitempty"`
+	// LiveAt canlıya (prod) çıkış tarihidir; DoneAt ise Jira Done tarihidir. İkisi ayrı tutulur, birbirinin yerine geçmez.
+	LiveAt          *time.Time      `json:"live_at,omitempty"`
 	DoneAt          *time.Time      `json:"done_at,omitempty"`
 	StartedExplicit bool            `json:"started_explicit,omitempty"`
+	LiveExplicit    bool            `json:"live_explicit,omitempty"`
 	DoneExplicit    bool            `json:"done_explicit,omitempty"`
 	Blocked         []BlockedPeriod `json:"blocked_periods"`
 	History         []PhaseStep     `json:"phase_history"`
@@ -110,8 +113,11 @@ func ParseExplicitDate(value string, loc *time.Location) (time.Time, bool) {
 
 // Dates maddenin tarihlerini türetir.
 //   - Faz geçmişi: Jira geçişleri (hedef durumun fazı, eşlemede olmayan durum atlanır) ve AgentShell faz güncellemeleri; arka arkaya aynı faz tek satır olur.
-//   - started_at: geçmişte development ve sonrası bir faza ilk giriş. done_at: live fazına ilk giriş; geçmiş yoksa ve madde şu an live ise durumun değiştiği an.
-//   - Açık değerler (StartedAtExplicit, DoneAtExplicit) türetilenin yerine geçer.
+//   - started_at: geçmişte development ve sonrası bir faza ilk giriş.
+//   - live_at (Canlıya çıkış): etkin fazın live olduğu ilk an (Jira Done geçişi ya da AgentShell faz güncellemesi, hangisi önceyse).
+//   - done_at (Jira Done): Jira'nın live fazına eşlenen bir duruma (Done, Closed...) ilk geçişi; geçmiş yoksa ve Jira durumu şu an live ise durumun değiştiği an.
+//     AgentShell faz güncellemesi Jira Done sayılmaz.
+//   - Açık değerler (StartedAtExplicit, LiveAtExplicit, DoneAtExplicit) türetilenin yerine geçer.
 //   - Bloklu dönemler: güncelleme satırlarındaki "blocked" değişikliği (evet açar, hayır kapatır); açık dönem, hâlâ etkin blocked_by linklerinin en eski "since"
 //     tarihine çekilir; madde bloklu ama güncelleme satırı yoksa dönem o tarihten (yoksa linkin eklendiği ya da maddenin güncellendiği andan) başlar.
 func (m PhaseMap) Dates(item domain.WorkItem, f Facts, now time.Time) ItemDates {
@@ -150,11 +156,18 @@ func (m PhaseMap) Dates(item domain.WorkItem, f Facts, now time.Time) ItemDates 
 		if d.StartedAt == nil && phaseRank(step.Phase) >= phaseRank(PhaseDevelopment) {
 			d.StartedAt = &at
 		}
-		if d.DoneAt == nil && step.Phase == PhaseLive {
-			d.DoneAt = &at
+		if d.LiveAt == nil && step.Phase == PhaseLive {
+			d.LiveAt = &at
 		}
 	}
-	if d.DoneAt == nil && m.EffectivePhase(item) == PhaseLive {
+	for _, step := range steps {
+		if step.Source == "jira" && step.Phase == PhaseLive {
+			at := step.At
+			d.DoneAt = &at
+			break
+		}
+	}
+	if d.DoneAt == nil && m.PhaseOf(item.Status, item.StatusCategory) == PhaseLive {
 		fallback := item.StatusChangedAt
 		if fallback.IsZero() {
 			fallback = item.UpdatedAt
@@ -165,6 +178,9 @@ func (m PhaseMap) Dates(item domain.WorkItem, f Facts, now time.Time) ItemDates 
 	}
 	if explicit := parseStored(item.StartedAtExplicit); explicit != nil {
 		d.StartedAt, d.StartedExplicit = explicit, true
+	}
+	if explicit := parseStored(item.LiveAtExplicit); explicit != nil {
+		d.LiveAt, d.LiveExplicit = explicit, true
 	}
 	if explicit := parseStored(item.DoneAtExplicit); explicit != nil {
 		d.DoneAt, d.DoneExplicit = explicit, true
@@ -230,7 +246,7 @@ func (m PhaseMap) Dates(item domain.WorkItem, f Facts, now time.Time) ItemDates 
 // açıktaysa (aralığın bitiminden önce görülmüş ve bitişi aralığın başından önce olmamış).
 func InSprint(from, to time.Time, item domain.WorkItem, d ItemDates, f Facts) bool {
 	in := func(t time.Time) bool { return !t.IsZero() && !t.Before(from) && t.Before(to) }
-	if f.EventInRange {
+	if f.EventInRange || (d.LiveAt != nil && in(*d.LiveAt)) {
 		return true
 	}
 	first := f.FirstEventAt
@@ -257,15 +273,23 @@ func InSprint(from, to time.Time, item domain.WorkItem, d ItemDates, f Facts) bo
 	if first.IsZero() || !first.Before(to) {
 		return false
 	}
-	return d.DoneAt == nil || !d.DoneAt.Before(from)
+	// Kapanış Jira Done'dır; Jira kapanmadan canlıya çıkmış madde canlı gününde kapanmış sayılır, yoksa sonraki her sprintte açık görünür.
+	closed := d.DoneAt
+	if closed == nil {
+		closed = d.LiveAt
+	}
+	return closed == nil || !closed.Before(from)
 }
 
-// SprintEvents kartın "bu sprintte başladı / bitti / bloklandı" çiplerinin anahtarlarıdır (started, done, blocked).
+// SprintEvents kartın "bu sprintte başladı / canlıya çıktı / bitti / bloklandı" çiplerinin anahtarlarıdır (started, live, done, blocked); done Jira Done'dır.
 func SprintEvents(from, to time.Time, d ItemDates) []string {
 	in := func(t *time.Time) bool { return t != nil && !t.Before(from) && t.Before(to) }
 	var out []string
 	if in(d.StartedAt) {
 		out = append(out, "started")
+	}
+	if in(d.LiveAt) {
+		out = append(out, "live")
 	}
 	if in(d.DoneAt) {
 		out = append(out, "done")

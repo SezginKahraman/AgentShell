@@ -145,6 +145,9 @@ func TestInSprintMembershipRule(t *testing.T) {
 	check("taze", domain.WorkItem{Key: "E", UpdatedAt: day(9, 9)}, Facts{}, true)
 	// Aralık'ta bitmiş ve o sırada açıktaydı: bitiş aralığın başından önce değil.
 	check("aralıkta bitti", domain.WorkItem{Key: "F", Status: "Done", UpdatedAt: day(6, 9)}, Facts{FirstEventAt: nov, Transitions: []domain.WorkItemTransition{{At: nov, ToStatus: "In Progress"}}, Updates: nil}, true)
+	// Kasım'da canlıya çıktı, Jira hâlâ Backlog, Aralık'ta hiçbir şey olmadı: canlı gününde kapanmış sayılır, üye değil.
+	liveNov := domain.WorkItem{Key: "G", Status: "Backlog", UpdatedAt: nov, LiveAtExplicit: nov.Format(time.RFC3339)}
+	check("Jira kapanmadan canlıya çıktı", liveNov, Facts{FirstEventAt: nov}, false)
 }
 
 func TestSprintEventsChips(t *testing.T) {
@@ -157,5 +160,91 @@ func TestSprintEventsChips(t *testing.T) {
 	}
 	if got := SprintEvents(from, to, ItemDates{StartedAt: &before, Blocked: []BlockedPeriod{{Start: before, End: &blocked}}}); len(got) != 0 {
 		t.Errorf("önceki sprintte başlayan çip almaz: %v", got)
+	}
+}
+
+// Canlıya çıkış (live_at) etkin fazın live olduğu ilk andır (AgentShell fazı dahil); Jira Done (done_at) yalnız Jira'nın live fazına eşlenen duruma geçişidir. İkisi birbirine karışmaz.
+func TestLiveAtAndDoneAtAreDerivedSeparately(t *testing.T) {
+	m := DefaultPhaseMap()
+	item := domain.WorkItem{Key: "HOT-1", Status: "Done", UpdatedAt: day(11, 9)}
+	// Prod'a 6'sında (AgentShell fazı) çıkıldı, Jira Done 9'unda.
+	facts := Facts{
+		Transitions: []domain.WorkItemTransition{tr(2, "In Development"), tr(9, "Done")},
+		Updates:     []domain.WorkItemUpdate{upd(6, change("phase", "", "live"))},
+	}
+	d := m.Dates(item, facts, dNow)
+	if d.LiveAt == nil || !d.LiveAt.Equal(day(6, 10)) || d.DoneAt == nil || !d.DoneAt.Equal(day(9, 9)) || d.LiveExplicit || d.DoneExplicit {
+		t.Fatalf("ayrı tarihler: live=%v done=%v", d.LiveAt, d.DoneAt)
+	}
+	// Yalnız AgentShell fazı live ise Jira Done yoktur (Jira hâlâ Testing): canlıya çıkış var, Jira Done boş.
+	item = domain.WorkItem{Key: "HOT-2", Status: "Testing", UpdatedAt: day(11, 9)}
+	d = m.Dates(item, Facts{Transitions: []domain.WorkItemTransition{tr(2, "Testing")}, Updates: []domain.WorkItemUpdate{upd(6, change("phase", "", "live"))}}, dNow)
+	if d.LiveAt == nil || !d.LiveAt.Equal(day(6, 10)) || d.DoneAt != nil {
+		t.Fatalf("yalnız AgentShell live: live=%v done=%v", d.LiveAt, d.DoneAt)
+	}
+	// Yalnız Jira Done varsa canlıya çıkış faz geçmişindeki ilk live girişidir (Jira Done geçişi) ve türetme budur; açık değer yoksa tahmin edilmez.
+	d = m.Dates(domain.WorkItem{Key: "HOT-3", Status: "Done"}, Facts{Transitions: []domain.WorkItemTransition{tr(8, "Done")}}, dNow)
+	if d.LiveAt == nil || !d.LiveAt.Equal(day(8, 9)) || d.DoneAt == nil || !d.DoneAt.Equal(day(8, 9)) {
+		t.Fatalf("Jira Done geçişi: live=%v done=%v", d.LiveAt, d.DoneAt)
+	}
+	// Geçmişi olmayan, Jira'da Done olan madde: Jira Done durumun değiştiği an; canlıya çıkış bilinmez (kimse yazmadıkça boş).
+	d = m.Dates(domain.WorkItem{Key: "HOT-4", Status: "Done", StatusChangedAt: day(4, 15), UpdatedAt: day(9, 9)}, Facts{}, dNow)
+	if d.DoneAt == nil || !d.DoneAt.Equal(day(4, 15)) || d.LiveAt != nil {
+		t.Fatalf("geçmişsiz: live=%v done=%v", d.LiveAt, d.DoneAt)
+	}
+	// Açık değerler ayrı ayrı kazanır ve birbirine dokunmaz.
+	item = domain.WorkItem{Key: "HOT-5", Status: "Done", LiveAtExplicit: day(3, 8).Format(time.RFC3339), UpdatedAt: day(11, 9)}
+	d = m.Dates(item, facts, dNow)
+	if d.LiveAt == nil || !d.LiveAt.Equal(day(3, 8)) || !d.LiveExplicit || d.DoneExplicit || !d.DoneAt.Equal(day(9, 9)) {
+		t.Fatalf("açık live: %+v", d)
+	}
+	item = domain.WorkItem{Key: "HOT-6", Status: "Done", DoneAtExplicit: day(10, 8).Format(time.RFC3339), UpdatedAt: day(11, 9)}
+	d = m.Dates(item, facts, dNow)
+	if !d.DoneAt.Equal(day(10, 8)) || !d.DoneExplicit || d.LiveExplicit || !d.LiveAt.Equal(day(6, 10)) {
+		t.Fatalf("açık Jira Done: %+v", d)
+	}
+}
+
+// Aralıkta canlıya çıkış başlı başına bir olaydır: üyelik verir, kartta "live" çipi ve live_from/live_to süzgeci vardır.
+func TestLiveAtCountsAsSprintEventAndFiltersByRange(t *testing.T) {
+	from := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	to := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	nov := time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC)
+	live := day(8, 9)
+	// Kasım'da bitmiş (Jira Done) ama canlıya Aralık'ta çıkmış: aralıkta başka olay yok, yine de Aralık üyesidir.
+	doneNov := nov
+	item := domain.WorkItem{Key: "HOT-9", UpdatedAt: nov}
+	d := ItemDates{LiveAt: &live, DoneAt: &doneNov}
+	if !InSprint(from, to, item, d, Facts{FirstEventAt: nov}) {
+		t.Error("aralıktaki canlıya çıkış üyelik vermeli")
+	}
+	if InSprint(from, to, item, ItemDates{DoneAt: &doneNov}, Facts{FirstEventAt: nov}) {
+		t.Error("canlıya çıkışı olmayan, Kasım'da biten madde üye olmamalı")
+	}
+	started := day(2, 9)
+	got := SprintEvents(from, to, ItemDates{StartedAt: &started, LiveAt: &live, DoneAt: &doneNov})
+	if len(got) != 2 || got[0] != "started" || got[1] != "live" {
+		t.Errorf("çipler (done Kasım'da): %v", got)
+	}
+	f, err := ParseFilter(map[string][]string{"live_from": {"2026-12-05"}, "live_to": {"2026-12-09"}}, dNow, nil, time.UTC)
+	if err != nil || !f.Active() {
+		t.Fatalf("süzgeç: %v %v", f, err)
+	}
+	match := func(l *time.Time, doneAt *time.Time) bool {
+		return f.Match(PhaseLive, domain.WorkItem{}, ItemDates{LiveAt: l, DoneAt: doneAt}, Facts{}, dNow)
+	}
+	other := day(7, 9)
+	if !match(&live, nil) || !match(&live, &other) {
+		t.Error("8 Aralık canlıya çıkış 5-9 aralığında")
+	}
+	if match(nil, &live) {
+		t.Error("yalnız Jira Done canlıya çıkış süzgecini geçmemeli")
+	}
+	outside := day(20, 9)
+	if match(&outside, &live) {
+		t.Error("aralık dışı canlıya çıkış")
+	}
+	if _, err := ParseFilter(map[string][]string{"live_to": {"bozuk"}}, dNow, nil, time.UTC); err == nil {
+		t.Error("geçersiz live_to reddedilmeli")
 	}
 }

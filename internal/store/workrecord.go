@@ -23,7 +23,8 @@ var recordFieldLabels = []struct {
 	{"Başlık", []string{"title"}},
 	{"Faz", []string{"phase"}},
 	{"Başlangıç", []string{"started_at"}},
-	{"Bitiş", []string{"done_at"}},
+	{"Canlıya çıkış", []string{"live_at"}},
+	{"Jira Done", []string{"done_at"}},
 	{"Durum", []string{"status_note"}},
 	{"Sıradaki", []string{"next_step"}},
 	{"Blokaj", []string{"blocked", "blocked_reason"}},
@@ -82,7 +83,7 @@ type recordState struct {
 	statusNote, nextStep, blockedBy    string
 	openPoints, details, blockedReason string
 	phase                              string
-	startedAt, doneAt                  string
+	startedAt, doneAt, liveAt          string
 	blocked                            bool
 }
 
@@ -102,8 +103,8 @@ func (s *Store) ApplyWorkItemRecord(ctx context.Context, key string, patch domai
 	var cur recordState
 	var blocked int
 	var itemSource string
-	err = tx.QueryRowContext(ctx, `SELECT title,title_source,status_note,next_step,blocked,blocked_reason,blocked_by,open_points,details,source,phase,started_at,done_at FROM work_items WHERE key=?`, key).
-		Scan(&cur.title, &cur.titleSource, &cur.statusNote, &cur.nextStep, &blocked, &cur.blockedReason, &cur.blockedBy, &cur.openPoints, &cur.details, &itemSource, &cur.phase, &cur.startedAt, &cur.doneAt)
+	err = tx.QueryRowContext(ctx, `SELECT title,title_source,status_note,next_step,blocked,blocked_reason,blocked_by,open_points,details,source,phase,started_at,done_at,live_at FROM work_items WHERE key=?`, key).
+		Scan(&cur.title, &cur.titleSource, &cur.statusNote, &cur.nextStep, &blocked, &cur.blockedReason, &cur.blockedBy, &cur.openPoints, &cur.details, &itemSource, &cur.phase, &cur.startedAt, &cur.doneAt, &cur.liveAt)
 	switch {
 	case err == sql.ErrNoRows:
 		itemSource = domain.WorkItemSourceManual
@@ -150,6 +151,9 @@ func (s *Store) ApplyWorkItemRecord(ctx context.Context, key string, patch domai
 		return nil
 	}
 	if err = explicit("started_at", cur.startedAt, patch.StartedAt, func(v string) { next.startedAt = v }); err != nil {
+		return domain.WorkItemUpdate{}, false, err
+	}
+	if err = explicit("live_at", cur.liveAt, patch.LiveAt, func(v string) { next.liveAt = v }); err != nil {
 		return domain.WorkItemUpdate{}, false, err
 	}
 	if err = explicit("done_at", cur.doneAt, patch.DoneAt, func(v string) { next.doneAt = v }); err != nil {
@@ -390,8 +394,8 @@ func (s *Store) ApplyWorkItemRecord(ctx context.Context, key string, patch domai
 	if itemSource == domain.WorkItemSourceObserved {
 		itemSource = domain.WorkItemSourceManual
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE work_items SET phase=?,started_at=?,done_at=?,title=?,title_source=?,status_note=?,next_step=?,blocked=?,blocked_reason=?,blocked_by=?,open_points=?,details=?,source=?,updated_at=? WHERE key=?`,
-		next.phase, next.startedAt, next.doneAt, next.title, titleSource, next.statusNote, next.nextStep, boolInt(next.blocked), next.blockedReason, next.blockedBy, next.openPoints, next.details, itemSource, agentTS(at), key); err != nil {
+	if _, err = tx.ExecContext(ctx, `UPDATE work_items SET phase=?,started_at=?,done_at=?,live_at=?,title=?,title_source=?,status_note=?,next_step=?,blocked=?,blocked_reason=?,blocked_by=?,open_points=?,details=?,source=?,updated_at=? WHERE key=?`,
+		next.phase, next.startedAt, next.doneAt, next.liveAt, next.title, titleSource, next.statusNote, next.nextStep, boolInt(next.blocked), next.blockedReason, next.blockedBy, next.openPoints, next.details, itemSource, agentTS(at), key); err != nil {
 		return domain.WorkItemUpdate{}, false, err
 	}
 	raw, err := json.Marshal(changes)

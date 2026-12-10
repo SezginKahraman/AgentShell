@@ -10,21 +10,22 @@ import (
 )
 
 // Filter tahtanın ve list_work_items'ın süzgeçleridir. Sorgu parametreleri: sprint ("2026-12", "current" ya da "all"), phase (todo, development, review, testing,
-// uat, live, unknown; etkin faz), started_from / started_to, done_from / done_to (2026-12-03; uçlar dahil, yerel gün), blocked_in ("2026-12": o ay içinde bloklu
+// uat, live, unknown; etkin faz), started_from / started_to, done_from / done_to (Jira Done), live_from / live_to (canlıya çıkış) (2026-12-03; uçlar dahil, yerel gün), blocked_in ("2026-12": o ay içinde bloklu
 // dönemi olan). Süzgeçler birlikte uygulanır (ve).
 type Filter struct {
-	Sprint                          *Sprint
-	Phase                           Phase
-	StartedFrom, StartedTo          time.Time
-	DoneFrom, DoneTo                time.Time
-	BlockedFrom, BlockedTo          time.Time
-	from, to                        time.Time // sprint aralığı
-	hasStarted, hasDone, hasBlocked bool
+	Sprint                                   *Sprint
+	Phase                                    Phase
+	StartedFrom, StartedTo                   time.Time
+	DoneFrom, DoneTo                         time.Time
+	LiveFrom, LiveTo                         time.Time
+	BlockedFrom, BlockedTo                   time.Time
+	from, to                                 time.Time // sprint aralığı
+	hasStarted, hasDone, hasLive, hasBlocked bool
 }
 
 // Active herhangi bir süzgeç verilip verilmediğidir ("all" süzgeç sayılmaz).
 func (f Filter) Active() bool {
-	return f.Sprint != nil || f.Phase != "" || f.hasStarted || f.hasDone || f.hasBlocked
+	return f.Sprint != nil || f.Phase != "" || f.hasStarted || f.hasDone || f.hasLive || f.hasBlocked
 }
 
 // SprintRange sprint süzgecinin yarı açık aralığıdır; sprint yoksa sıfır değerler.
@@ -82,6 +83,9 @@ func ParseFilter(values url.Values, now time.Time, overrides map[string]domain.S
 	if f.DoneFrom, f.DoneTo, f.hasDone, err = bounds("done"); err != nil {
 		return f, err
 	}
+	if f.LiveFrom, f.LiveTo, f.hasLive, err = bounds("live"); err != nil {
+		return f, err
+	}
 	if month := strings.TrimSpace(values.Get("blocked_in")); month != "" {
 		base, err := DefaultSprint(month, loc)
 		if err != nil {
@@ -113,6 +117,9 @@ func (f Filter) Match(phase Phase, item domain.WorkItem, d ItemDates, facts Fact
 		return false
 	}
 	if f.hasDone && !within(d.DoneAt, f.DoneFrom, f.DoneTo) {
+		return false
+	}
+	if f.hasLive && !within(d.LiveAt, f.LiveFrom, f.LiveTo) {
 		return false
 	}
 	if f.hasBlocked {

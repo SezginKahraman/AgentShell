@@ -793,3 +793,80 @@ func TestMCPUpdateWorkItemJiraStatusFields(t *testing.T) {
 		t.Errorf("açıklama: %q", desc)
 	}
 }
+
+// update_work_item live_at'i (canlıya çıkış) done_at'ten (Jira Done) ayrı taşır ve doğrular; list_work_items live_from/live_to süzgecini sorguya çevirir; açıklamalar iki alanı ayırır.
+func TestMCPLiveAtIsSeparateFromDoneAt(t *testing.T) {
+	var bodies []map[string]any
+	var queries []string
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		var body map[string]any
+		_ = json.Unmarshal(raw, &body)
+		if r.Method == http.MethodPost {
+			bodies = append(bodies, body)
+		} else {
+			queries = append(queries, r.URL.RawQuery)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"key":"HOT-6","update_id":0,"summary":"","groups":[],"unlinked":[],"waiting_count":0,"sprints":[]}`)
+	}))
+	t.Cleanup(daemon.Close)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	server, err := NewServer(Config{BaseURL: daemon.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	go func() { _ = server.Run(ctx, serverTransport) }()
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "test"}, nil).Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+	if result := callTool(t, session, "update_work_item", map[string]any{"key": "HOT-6", "live_at": "2026-12-08", "done_at": "2026-12-09T08:00:00Z"}); result.IsError {
+		t.Fatalf("geçerli: %#v", result.Content)
+	}
+	if len(bodies) != 1 || bodies[0]["live_at"] != "2026-12-08" || bodies[0]["done_at"] != "2026-12-09T08:00:00Z" {
+		t.Fatalf("gövde: %v", bodies)
+	}
+	// Yalnız live_at gönderilirse done_at gitmez; boş metin (temizleme) gider.
+	callTool(t, session, "update_work_item", map[string]any{"key": "HOT-6", "live_at": ""})
+	if _, hasDone := bodies[1]["done_at"]; hasDone || bodies[1]["live_at"] != "" {
+		t.Errorf("yalnız live_at: %v", bodies[1])
+	}
+	for name, args := range map[string]map[string]any{"bozuk": {"key": "HOT-6", "live_at": "dün"}, "uzun": {"key": "HOT-6", "live_at": "2026-12-08T25:00:00"}} {
+		if result := callTool(t, session, "update_work_item", args); !result.IsError {
+			t.Errorf("%s reddedilmeli", name)
+		}
+	}
+	if len(bodies) != 2 {
+		t.Errorf("geçersiz çağrı daemon'a gitmemeli: %d", len(bodies))
+	}
+	if result := callTool(t, session, "list_work_items", map[string]any{"live_from": "2026-12-01", "live_to": "2026-12-31"}); result.IsError {
+		t.Fatalf("list: %#v", result.Content)
+	}
+	if len(queries) != 1 || !strings.Contains(queries[0], "live_from=2026-12-01") || !strings.Contains(queries[0], "live_to=2026-12-31") {
+		t.Errorf("sorgu: %v", queries)
+	}
+	if result := callTool(t, session, "list_work_items", map[string]any{"live_from": "dün"}); !result.IsError {
+		t.Error("geçersiz live_from reddedilmeli")
+	}
+	tools := map[string]string{}
+	list, _ := session.ListTools(ctx, nil)
+	for _, tool := range list.Tools {
+		tools[tool.Name] = tool.Description
+	}
+	update := tools["update_work_item"]
+	for _, want := range []string{"live_at", "canlıya (prod) çıktığı gün", "done_at Jira Done günü", "resolutiondate", "ayrı alanlardır"} {
+		if !strings.Contains(update, want) {
+			t.Errorf("update_work_item açıklamasında %q yok", want)
+		}
+	}
+	if get := tools["get_work_item"]; !strings.Contains(get, "live_at") || !strings.Contains(get, "live_explicit") || !strings.Contains(get, "never merged") {
+		t.Errorf("get_work_item açıklaması: %q", get)
+	}
+	if listDesc := tools["list_work_items"]; !strings.Contains(listDesc, "live_from / live_to") || !strings.Contains(listDesc, "live_at") {
+		t.Errorf("list_work_items açıklaması: %q", listDesc)
+	}
+}

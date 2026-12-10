@@ -634,10 +634,16 @@ export class DemoApi implements AgentShellApi {
       const record = this.records.get(item.key)?.record
       const blockedBy = record?.blocked_by ?? ''
       const merged = patch ? { ...item, agentshellPhase: patch.phase ?? item.agentshellPhase, title: patch.title ?? item.title, blocked: patch.blocked ?? item.blocked, blocked_reason: patch.blocked ? (patch.blocked_reason ?? item.blocked_reason) : patch.blocked === false ? undefined : item.blocked_reason } : item
-      return { ...merged, statusNote: record?.status_note || undefined, blockedBy: blockedBy || undefined, blocked: merged.blocked || blockedBy !== '' }
+      // Elle yazılan tarihler türetilenin yerine geçer (gün sayısına çevrilir) ve "elle yazıldı" diye işaretlenir.
+      const dates = this.explicitDates.get(item.key) ?? {}
+      const daysSince = (value: string) => (Date.now() - new Date(`${value}T12:00:00`).getTime()) / 86_400_000
+      const withDates = { ...merged, ...(dates.started_at ? { startedDaysAgo: daysSince(dates.started_at) } : {}), ...(dates.live_at ? { liveDaysAgo: daysSince(dates.live_at) } : {}), ...(dates.done_at ? { doneDaysAgo: daysSince(dates.done_at) } : {}), explicit: { started: !!dates.started_at, live: !!dates.live_at, done: !!dates.done_at } }
+      return { ...withDates, statusNote: record?.status_note || undefined, blockedBy: blockedBy || undefined, blocked: merged.blocked || blockedBy !== '' }
     })
   }
   private stepsByKey(): Record<string, WorkStep[]> { return Object.fromEntries([...this.records].map(([key, state]) => [key, state.steps ?? []])) }
+  // Elle yazılan tarihler (anahtar -> alan -> 2026-12-03); workItems() bunları gün sayısına çevirip türetilen tarihin yerine koyar.
+  private explicitDates = new Map<string, Record<string, string>>()
   private phaseMap: Record<string, string> = demoDefaultPhaseMap()
   private statusMapped = (status: string) => Object.keys(this.phaseMap).some(name => name.trim().toLowerCase() === status.trim().toLowerCase())
   private workSessions() { return [...demoAgentSessions.filter(agent => !this.untrackedAgents.has(agent.id)), ...this.chats.sessions, ...demoWorkSessions] }
@@ -681,7 +687,9 @@ export class DemoApi implements AgentShellApi {
     const state = this.recordOf(key)
     const title = { value: item.title }
     const agentPhase = { value: item.agentshellPhase ?? '' }
-    const update = applyDemoPatch(state, patch, title, new Date().toISOString(), key, agentPhase)
+    const explicitDates = { value: { ...(this.explicitDates.get(key) ?? {}) } }
+    const update = applyDemoPatch(state, patch, title, new Date().toISOString(), key, agentPhase, explicitDates)
+    this.explicitDates.set(key, explicitDates.value)
     const blockedPatch = this.itemPatches.get(key) ?? {}
     // Kim blokluyor doluysa madde bloklu olur; açık blocked=false hepsini temizler (sunucudaki kural).
     if (patch.blocked === false) { state.record.blocked_by = ''; this.itemPatches.set(key, { ...blockedPatch, blocked: false }) }
