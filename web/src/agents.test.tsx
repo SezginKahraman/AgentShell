@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { activeAgentCount, AgentDetail, AgentsPage, agentTitle, ClaudeCodeSettings, effectiveAgentState, shortDuration, stateText, timelineDays } from './agents'
+import { activeAgentCount, AgentDetail, agentTitle, ClaudeCodeSettings, effectiveAgentState, shortDuration, stateText, timelineDays } from './agents'
 import type { AgentEvent, AgentSession, ClaudeCodeIntegration } from './types'
 
 afterEach(cleanup)
@@ -83,76 +83,6 @@ describe('timelineDays', () => {
   it('groups by day with Bugün, Dün and a date label', () => {
     const days = timelineDays([event(1, 10), event(2, 24 * 60), event(3, 3 * 24 * 60)], now)
     expect(days.map(day => day.label)).toEqual(['Bugün', 'Dün', '6 Aralık'])
-  })
-})
-
-describe('AgentsPage', () => {
-  const agents = [
-    agent({ id: 'aaaaaaaa-1', title: 'Çalışan', color: 0 }),
-    agent({ id: 'bbbbbbbb-2', title: 'Onay bekleyen', effective_state: 'needs_approval', state: 'needs_approval', color: 1 }),
-    agent({ id: 'cccccccc-3', title: 'Biten', effective_state: 'ended', state: 'ended', color: 2, repos: [] }),
-  ]
-
-  it('offers "Yeni sohbet" in the header and opens a row on click', () => {
-    const onNewChat = vi.fn()
-    const onOpen = vi.fn()
-    render(<AgentsPage agents={agents} onOpen={onOpen} onNewChat={onNewChat} now={now} />)
-    fireEvent.click(screen.getByTestId('agents-new-chat'))
-    expect(onNewChat).toHaveBeenCalledTimes(1)
-    fireEvent.click(screen.getByTestId('agent-row-aaaaaaaa-1'))
-    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ id: 'aaaaaaaa-1' }))
-  })
-
-  it('lists a row per conversation and filters it', () => {
-    const onOpen = vi.fn()
-    render(<AgentsPage agents={agents} onOpen={onOpen} now={now} />)
-    expect(screen.getByTestId('agents-filter-active')).toHaveTextContent('Aktif 2')
-    expect(screen.queryByTestId('agent-row-cccccccc-3')).not.toBeInTheDocument()
-    fireEvent.click(screen.getByTestId('agents-filter-approval'))
-    expect(screen.getAllByTestId(/^agent-row-/)).toHaveLength(1)
-    expect(screen.getByTestId('agent-row-bbbbbbbb-2')).toHaveTextContent('onay bekliyor')
-    fireEvent.click(screen.getByTestId('agents-filter-ended'))
-    expect(screen.getByTestId('agent-row-cccccccc-3')).toHaveTextContent('bitti')
-    fireEvent.click(screen.getByTestId('agent-row-cccccccc-3'))
-    expect(onOpen).toHaveBeenCalledWith(agents[2])
-  })
-
-  it('shows client, short id, branch, work item, last activity and active subagents', () => {
-    const withSub = agent({ subagents: [{ agent_id: 'a1', agent_type: 'Explore', started_at: minutesAgo(20), tool_count: 4 }, { agent_id: 'a2', agent_type: 'Plan', started_at: minutesAgo(50), stopped_at: minutesAgo(40), tool_count: 9 }] })
-    render(<AgentsPage agents={[withSub]} onOpen={() => undefined} now={now} />)
-    const row = screen.getByTestId(`agent-row-${withSub.id}`)
-    expect(row).toHaveTextContent('Claude Code')
-    expect(row).toHaveTextContent('3f9c21ab')
-    expect(row).toHaveTextContent('feature/HOT-38017')
-    expect(row).toHaveTextContent('HOT-38017')
-    expect(row).toHaveTextContent('2 dk önce')
-    expect(within(row.parentElement as HTMLElement).getByText(/Explore/)).toBeInTheDocument()
-    expect(within(row.parentElement as HTMLElement).getByText(/4 araç çağrısı/)).toBeInTheDocument()
-    expect(within(row.parentElement as HTMLElement).queryByText(/Plan/)).not.toBeInTheDocument()
-  })
-
-  it('puts the other repos in a tooltip and explains an empty list', () => {
-    const many = agent({ repos: [
-      { repo_root: '/work/hotel', branch: 'feature/a', worktree: false, last_seen_at: minutesAgo(1) },
-      { repo_root: '/work/hotel-admin', branch: 'master', worktree: false, last_seen_at: minutesAgo(9) },
-    ] })
-    const { rerender } = render(<AgentsPage agents={[many]} onOpen={() => undefined} now={now} />)
-    expect(screen.getByTestId(`agent-row-${many.id}`).querySelector('[title*="hotel-admin"]')).not.toBeNull()
-    rerender(<AgentsPage agents={[]} onOpen={() => undefined} now={now} />)
-    expect(screen.getByTestId('agents-empty')).toBeInTheDocument()
-  })
-
-  it('tells the user how to start tracking a conversation when nothing is tracked yet', () => {
-    render(<AgentsPage agents={[]} onOpen={() => undefined} now={now} />)
-    const hint = screen.getByTestId('agents-empty-hint')
-    expect(hint.textContent).toBe('Takip etmek istediğin sohbete /agentshell:track yaz.')
-    expect(hint.querySelector('code')?.textContent).toBe('/agentshell:track')
-  })
-
-  it('does not show the tracking hint when conversations exist but the filter is empty', () => {
-    render(<AgentsPage agents={[agent({ effective_state: 'ended', state: 'ended' })]} onOpen={() => undefined} now={now} />)
-    expect(screen.getByTestId('agents-empty')).toBeInTheDocument()
-    expect(screen.queryByTestId('agents-empty-hint')).not.toBeInTheDocument()
   })
 })
 

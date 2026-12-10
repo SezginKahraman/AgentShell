@@ -68,6 +68,8 @@ export interface AgentShellApi {
   removeOldClaudeCodeHooks(dryRun: boolean, expectedSHA256?: string): Promise<ClaudeCodeChange>
   untrackAgent(id: string): Promise<AgentSession>
   agentMessages(id: string, before?: string, limit?: number): Promise<ChatMessagePage>
+  // agentLastMessage konuşmanın son asistan metninin düz metin özetidir (en çok ~220 karakter); yoksa boş metin.
+  agentLastMessage(id: string): Promise<string>
   chatFolders(): Promise<ChatFolders>
   startChat(input: ChatStartInput): Promise<{ id: string; session: AgentSession }>
   chatState(id: string): Promise<ChatState>
@@ -222,6 +224,7 @@ export class HttpApi implements AgentShellApi {
     const page = await request<Partial<ChatMessagePage> | null>(`/api/agents/${encodeURIComponent(id)}/messages${query ? `?${query}` : ''}`)
     return { messages: page?.messages ?? [], next_cursor: page?.next_cursor ?? '' }
   }
+  async agentLastMessage(id: string) { return (await request<{ text?: string } | null>(`/api/agents/${encodeURIComponent(id)}/last-message`))?.text ?? '' }
   async chatFolders() {
     const folders = await request<Partial<ChatFolders> | null>('/api/chats/folders')
     return { recent: folders?.recent ?? [], projects: folders?.projects ?? [] }

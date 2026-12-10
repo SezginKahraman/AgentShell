@@ -8,13 +8,18 @@ test('the sidebar counts active conversations and the filter narrows the list', 
   await expect(agentsButton.getByTestId('agents-count')).toHaveText('3')
   await agentsButton.click()
   await expect(page.getByTestId('agents-page')).toBeVisible()
+  // Aktif: kullanıcıyı bekleyen agent hero'da, diğerleri kartlarda (hepsi agent-row).
   await expect(page.locator('[data-testid^="agent-row-"]')).toHaveCount(3)
+  await expect(page.getByTestId('agents-hero')).toBeVisible()
+  await expect(page.getByTestId('agents-card')).toHaveCount(2)
+  await expect(page.getByTestId('agents-subline')).toContainText("agent açık · 1'i seni bekliyor")
   await page.getByTestId('agents-filter-approval').click()
   await expect(page.locator('[data-testid^="agent-row-"]')).toHaveCount(1)
-  await expect(page.locator('[data-testid^="agent-row-"]').first()).toContainText('onay bekliyor')
+  await expect(page.getByTestId('agents-hero-state')).toContainText(/onay bekliyor/i)
   await page.getByTestId('agents-filter-ended').click()
+  await expect(page.getByTestId('agents-hero')).toHaveCount(0)
   await expect(page.locator('[data-testid^="agent-row-"]')).toHaveCount(1)
-  await expect(page.locator('[data-testid^="agent-row-"]').first()).toContainText('bitti')
+  await expect(page.locator('[data-testid^="agent-row-"]').first()).toContainText(/bitti/i)
 })
 
 test('opening a conversation shows its milestones, collapsed activity and screenshots', async ({ page }) => {
@@ -101,4 +106,62 @@ test('Settings shows the old hooks diff and removes them only after the confirma
   await page.getByTestId('claude-code-diff-confirm').click()
   await expect(panel.getByTestId('claude-code-backup')).toContainText('Yedek alındı')
   await expect(panel.getByTestId('claude-code-old-hooks')).toBeHidden()
+})
+
+test('the Agents page shows the hero for the agent that needs you, character cards, and a card opens its chat', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await page.goto('/agents')
+  await expect(page.getByRole('heading', { name: 'Agents', level: 1 })).toHaveCount(1)
+  const hero = page.getByTestId('agents-hero')
+  await expect(hero).toBeVisible()
+  await expect(hero.getByTestId('agent-bot')).toHaveAttribute('data-state', 'approval')
+  await expect(hero.getByTestId('agents-hero-badge')).toHaveText('!')
+  await expect(hero.getByTestId('agents-hero-title')).toContainText('OTS booking_room migration')
+  await expect(hero.getByTestId('agents-hero-bubble')).not.toBeEmpty()
+  await expect(hero.getByRole('link', { name: /Yanıtla/ })).toBeVisible()
+  await expect(page.getByTestId('agents-grid-title')).toContainText("Diğer agent'lar · 2")
+  const cards = page.getByTestId('agents-card')
+  await expect(cards).toHaveCount(2)
+  await expect(cards.first().getByTestId('agent-bot')).toBeVisible()
+  // 3 sütun (≥1100 px): iki kart aynı satırda yan yana.
+  const first = (await cards.nth(0).boundingBox())!
+  const second = (await cards.nth(1).boundingBox())!
+  expect(Math.abs(first.y - second.y)).toBeLessThan(2)
+  expect(second.x).toBeGreaterThan(first.x + first.width - 1)
+  // Kart sohbet sayfasını açar (sayfa yenilenmez).
+  await page.evaluate(() => { (window as unknown as { __m: string }).__m = 'same' })
+  await cards.first().getByRole('link').click()
+  await expect(page).toHaveURL(/\/agents\/[0-9a-f]{8}-/)
+  await expect(page.getByTestId('chat-page')).toBeVisible()
+  expect(await page.evaluate(() => (window as unknown as { __m: string }).__m)).toBe('same')
+  // Yanıtla da hero agent'ın sohbetini açar.
+  await page.getByTestId('chat-back').click()
+  await page.getByTestId('agents-hero-reply').click()
+  await expect(page.getByTestId('chat-page')).toHaveAttribute('data-session', /^b71e04d2/)
+})
+
+test('the card menu keeps the old actions: details drawer and untrack', async ({ page }) => {
+  await page.goto('/agents')
+  const card = page.getByTestId('agents-card').first()
+  const id = (await card.getByRole('link').getAttribute('data-testid'))!.replace('agent-row-', '')
+  await page.getByTestId(`agent-menu-${id}`).click()
+  await page.getByTestId('agent-menu-details').click()
+  await expect(page.getByTestId('agent-detail-drawer')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.getByTestId(`agent-menu-${id}`).click()
+  await page.getByTestId('agent-menu-untrack').click()
+  await expect(page.locator(`[data-testid="agent-row-${id}"]`)).toHaveCount(0)
+})
+
+test('a narrow viewport shows one column and stacks the hero', async ({ page }) => {
+  await page.setViewportSize({ width: 600, height: 900 })
+  await page.goto('/agents')
+  const cards = page.getByTestId('agents-card')
+  const first = (await cards.nth(0).boundingBox())!
+  const second = (await cards.nth(1).boundingBox())!
+  expect(second.y).toBeGreaterThan(first.y + first.height - 1)
+  const hero = page.getByTestId('agents-hero')
+  const bot = (await hero.getByTestId('agent-bot').boundingBox())!
+  const title = (await hero.getByTestId('agents-hero-title').boundingBox())!
+  expect(title.y).toBeGreaterThan(bot.y + bot.height - 1)
 })

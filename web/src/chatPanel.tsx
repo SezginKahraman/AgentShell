@@ -2,6 +2,7 @@ import { Bot, Check, Code, Copy, Cpu, Diamond, ExternalLink, Fingerprint, Folder
 import type { ReactNode } from 'react'
 import { useState } from 'react'
 import { baseName, latestRepo, shortId } from './agents'
+import { AgentBot, botStateOf } from './agentBot'
 import { railBadge } from './chatRail'
 import { CHAT_MODE_LABEL } from './chatMode'
 import type { AgentSession, ChatCapabilities, ChatMode } from './types'
@@ -60,7 +61,7 @@ export function SessionPanel({ agent, stateLabel, itemStatus, onOpenItem, resume
   const subagents = agent.effective_state === 'ended' ? [] : (agent.subagents ?? []).filter(sub => !sub.stopped_at)
   return <aside className={cn('flex w-[300px] shrink-0 flex-col gap-4 overflow-y-auto border-l border-line-soft bg-raised px-5 py-6', overlay && 'absolute top-0 right-0 bottom-0 z-20 max-w-[92vw] shadow-[-12px_0_32px_rgba(0,0,0,.14)]')} aria-label="Oturum" data-testid="chat-panel">
     <div className="flex items-center justify-between gap-2">
-      <h2 className="m-0 text-[15px] leading-[22px] font-bold">Oturum</h2>
+      <h2 className="m-0 flex items-center gap-2.5 text-[15px] leading-[22px] font-bold"><AgentBot color={agent.color} state={botStateOf(agent, new Date())} size={32} animate={agent.effective_state === 'working'} />Oturum</h2>
       <span className={cn('inline-flex items-center gap-1.5 text-[12px] font-semibold', badge.pill.split(' ').filter(token => token.startsWith('text-')).join(' '))}><span className={cn('size-[7px] rounded-full', badge.dot)} aria-hidden="true" />{stateLabel}</span>
       {overlay && onClose && <button type="button" className={miniButton} aria-label="Paneli kapat" data-testid="chat-panel-close" onClick={onClose}><X /></button>}
     </div>

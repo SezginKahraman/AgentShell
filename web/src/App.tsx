@@ -9,7 +9,8 @@ import {
 } from 'lucide-react'
 import { CircleAlert } from 'lucide-react'
 import { ChatPage, NewChatDialog } from './chat'
-import { activeAgentCount, AgentDetail, AgentHeading, AgentsPage, ClaudeCodeSettings, demoScreenshotHref } from './agents'
+import { activeAgentCount, AgentDetail, AgentHeading, ClaudeCodeSettings, demoScreenshotHref } from './agents'
+import { AgentsPage } from './agentsPage'
 import { CreateWorkItemDialog, createTrailingThrottle, LinkWorkItemDialog, PhaseMapSetting, readWorkSprint, requestJiraRead, savedBoardQuery, SprintSettings, writeWorkSprint, workItemSuggestions, WorkBoardPage, WorkItemPage } from './workitems'
 import { BrandMark } from './BrandMark'
 import { resolveApi } from './api'
@@ -2237,6 +2238,7 @@ export default function App() {
     <Sidebar agentCount={activeAgentCount(agents)} workCount={board?.waiting_count ?? 0} page={page} setPage={setPage} open={sidebar} close={() => setSidebar(false)} runtime={runtime} mode={api?.mode ?? 'live'} pinned={sidebarOpen} onTogglePin={toggleSidebarPin} data={data} workspaceID={workspaceID} onWorkspace={id => setWorkspace(id)} onNewWorkspace={() => setWorkspaceCreateOpen(true)} onManageWorkspaces={() => setWorkspaceManageOpen(true)} />
     <main className={cn('main ml-0 min-h-screen min-[881px]:group-[.sidebar-pinned]/shell:ml-60 min-[881px]:group-[.sidebar-collapsed]/shell:ml-16', chatFull && 'flex h-screen flex-col')}>
       {!chatFull && <PageHeader
+        hideTitle={page === 'agents'}
         title={titles[page][0]}
         subtitle={titles[page][1]}
         leading={<IconButton className="!hidden !size-11 max-[880px]:!inline-flex" label="Open navigation" onClick={() => setSidebar(true)}><Menu /></IconButton>}
@@ -2264,7 +2266,7 @@ export default function App() {
           ? chatAgent
             ? <ChatPage api={api!} agent={chatAgent} agents={agents} theme={theme} onToggleTheme={() => setTheme(current => current === 'light' ? 'dark' : 'light')} onSwitch={switchChat} onNewChat={() => setNewChat({ from: 'agents' })} itemStatus={chatAgent.work_item ? (board?.groups.flatMap(group => group.items).find(item => item.key === chatAgent.work_item)?.status || undefined) : undefined} leading={<IconButton className="!hidden !size-9 max-[880px]:!inline-flex" label="Open navigation" onClick={() => setSidebar(true)}><Menu /></IconButton>} backLabel={chatFrom === 'work-items' ? (chatReturnItem || 'Work items') : 'Agents'} onBack={() => chatFrom === 'work-items' && chatReturnItem ? openWorkItem(chatReturnItem) : setPage(chatFrom)} onOpenItem={chatAgent.work_item ? () => openWorkItem(chatAgent.work_item as string) : undefined} onDetails={() => setSelectedAgentID(chatAgent.id)} />
             : <section className="rounded-[7px] border border-line bg-glass p-6 text-center text-[12px] text-muted shadow-card" data-testid="chat-missing">{agentsLoaded ? 'Sohbet bulunamadı ya da takipte değil.' : 'Yükleniyor…'}<div className="mt-3"><button type="button" className={button} onClick={() => setPage('agents')}>Agents</button></div></section>
-          : <AgentsPage agents={agents} onOpen={agent => openChat(agent.id)} onNewChat={() => setNewChat({ from: 'agents' })} />)}
+          : <AgentsPage agents={agents} onOpen={agent => openChat(agent.id)} onNewChat={() => setNewChat({ from: 'agents' })} onDetails={agent => setSelectedAgentID(agent.id)} onLink={agent => setLinkTarget({ agent })} onUntrack={async agent => { await api!.untrackAgent(agent.id); await reloadAgents() }} loadLastMessage={id => api!.agentLastMessage(id)} />)}
         {page === 'runs' && <Panel title={`${filter(view.runs).filter(r => running(r.status)).length} active runs`}><div>{filter(view.runs).filter(r => running(r.status)).map(r => <RunCard key={r.id} run={r} select={tab => select(r, tab)} act={a => runAction(r, a)} busy={busy === r.id} accepting={accepting} />)}</div></Panel>}
         {page === 'ports' && <Panel title={`${view.ports.length} listening ports`}><PortsTable ports={view.ports} full /></Panel>}
         {page === 'logs' && api && <LogsPage data={view} api={api} workspaceLocked={!!workspaceID} />}

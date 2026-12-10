@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/agentshell/agentshell/internal/domain"
 )
@@ -235,5 +236,54 @@ func TestMessagesEndpointPagesAndReportsMissingTranscripts(t *testing.T) {
 	}
 	if status, _ = getWith(t, srv.URL+"/api/agents/webrun/messages", same); status != http.StatusOK {
 		t.Errorf("web_run oturum okunur: %d", status)
+	}
+}
+
+// last-message: son asistan metninin düz metin özeti; sidechain ve araç satırları atlanır, uzun metin kesilir, dosya yoksa text boş; yetki /messages ile aynı.
+func TestLastMessageEndpointReturnsAPlainTextExcerpt(t *testing.T) {
+	srv, m := testServer(t)
+	ctx := context.Background()
+	long := strings.Repeat("uzun cümle ", 60)
+	lines := []string{
+		`{"type":"user","uuid":"u1","isSidechain":false,"timestamp":"2026-12-09T10:00:00Z","message":{"role":"user","content":"soru"}}`,
+		`{"type":"assistant","uuid":"a1","isSidechain":false,"timestamp":"2026-12-09T10:00:01Z","message":{"role":"assistant","content":[{"type":"text","text":"eski cevap"}]}}`,
+		fmt.Sprintf(`{"type":"assistant","uuid":"a2","isSidechain":false,"timestamp":"2026-12-09T10:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"## Özet\n\n**Tamam**, [HOT-1](https://jira/HOT-1) hazır. %s"}]}}`, long),
+		`{"type":"assistant","uuid":"a3","isSidechain":true,"timestamp":"2026-12-09T10:00:03Z","message":{"role":"assistant","content":[{"type":"text","text":"alt ajan metni"}]}}`,
+		`{"type":"assistant","uuid":"t1","isSidechain":false,"timestamp":"2026-12-09T10:00:04Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"ls"}}]}}`,
+	}
+	path := writeTranscript(t, strings.Join(lines, "\n")+"\n")
+	seedAgent(t, m, domain.AgentSession{ID: "tracked", Client: "claude-code", Title: "Takipte", TranscriptPath: path})
+	seedAgent(t, m, domain.AgentSession{ID: "empty", Client: "claude-code", Title: "Dosyasız"})
+	seedAgent(t, m, domain.AgentSession{ID: "untracked", Client: "claude-code", Title: "Takipsiz", TranscriptPath: path})
+	if err := m.Store().SetAgentTracking(ctx, "untracked", false, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	same := map[string]string{"Origin": srv.URL}
+	status, body := getWith(t, srv.URL+"/api/agents/tracked/last-message", same)
+	var out struct {
+		Text string `json:"text"`
+	}
+	_ = json.Unmarshal([]byte(body), &out)
+	if status != http.StatusOK || !strings.HasPrefix(out.Text, "Özet Tamam, HOT-1 hazır. uzun cümle") || strings.ContainsAny(out.Text, "#*[]") || utf8.RuneCountInString(out.Text) > 221 || !strings.HasSuffix(out.Text, "…") {
+		t.Fatalf("özet: %d %q", status, body)
+	}
+	if strings.Contains(out.Text, "alt ajan") {
+		t.Fatalf("sidechain atlanmalı: %q", out.Text)
+	}
+	// Dosyası olmayan oturum: 200 ve boş metin (balon gizlenir).
+	if status, body = getWith(t, srv.URL+"/api/agents/empty/last-message", same); status != http.StatusOK || !strings.Contains(body, `"text":""`) {
+		t.Errorf("dosyasız: %d %s", status, body)
+	}
+	// Panel dışı 403, takipsiz 404, bilinmeyen 404.
+	if status, _ = getWith(t, srv.URL+"/api/agents/tracked/last-message", map[string]string{"Origin": "https://evil.example.com"}); status != http.StatusForbidden {
+		t.Errorf("cross origin: %d", status)
+	}
+	if status, _ = getWith(t, srv.URL+"/api/agents/tracked/last-message", map[string]string{"Origin": srv.URL, "X-AgentShell-MCP-Client": "Claude Code"}); status != http.StatusForbidden {
+		t.Errorf("mcp: %d", status)
+	}
+	for _, id := range []string{"untracked", "ghost"} {
+		if status, _ = getWith(t, srv.URL+"/api/agents/"+id+"/last-message", same); status != http.StatusNotFound {
+			t.Errorf("%s: %d", id, status)
+		}
 	}
 }

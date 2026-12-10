@@ -77,13 +77,14 @@ export function agentTitle(agent: AgentSession): string {
   return folder ? `${shortId(agent.id)} · ${folder}` : shortId(agent.id)
 }
 
-type Filter = 'active' | 'approval' | 'ended'
-const filterMatch: Record<Filter, (agent: AgentSession) => boolean> = {
+// AgentFilter Agents sayfasının sekmeleridir: Aktif, Onay bekleyen, Biten.
+export type AgentFilter = 'active' | 'approval' | 'ended'
+export const filterMatch: Record<AgentFilter, (agent: AgentSession) => boolean> = {
   active: agent => agent.effective_state !== 'ended' && agent.effective_state !== 'dormant',
   approval: agent => agent.effective_state === 'needs_approval',
   ended: agent => agent.effective_state === 'ended' || agent.effective_state === 'dormant',
 }
-const filterLabels: [Filter, string][] = [['active', 'Aktif'], ['approval', 'Onay bekleyen'], ['ended', 'Biten']]
+export const filterLabels: [AgentFilter, string][] = [['active', 'Aktif'], ['approval', 'Onay bekleyen'], ['ended', 'Biten']]
 
 const mono = 'font-mono'
 
@@ -97,74 +98,6 @@ const statePill = (state: AgentState) =>
 export const StatePill = ({ state, children }: { state: AgentState; children: ReactNode }) => {
   const tone = statePill(state)
   return <span className={cn('inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-[3px] text-[12px] leading-[18px] font-bold', tone.pill)}><span className={cn('size-[7px] rounded-full', tone.dot)} aria-hidden="true" />{children}</span>
-}
-
-function AgentRow({ agent, onOpen, now }: { agent: AgentSession; onOpen: (agent: AgentSession) => void; now: Date }) {
-  const repo = latestRepo(agent)
-  const others = (agent.repos ?? []).slice(1)
-  const folder = folderOf(agent)
-  const color = agentColor(agent)
-  const activeSubagents = agent.effective_state === 'ended' ? [] : (agent.subagents ?? []).filter(sub => !sub.stopped_at)
-  return <article className={cn(card, 'flex min-w-0 flex-col transition-colors hover:border-line-strong')}>
-    <button type="button" data-testid={`agent-row-${agent.id}`} className="flex w-full min-w-0 cursor-pointer flex-col gap-3.5 rounded-xl border-0 bg-transparent p-4 text-left text-inherit" onClick={() => onOpen(agent)}>
-      <span className="flex items-start gap-3">
-        <span className="flex size-9 shrink-0 items-center justify-center rounded-[10px] [&_svg]:size-[18px]" style={{ backgroundColor: `color-mix(in srgb, ${color} 16%, transparent)`, color }} aria-hidden="true"><Bot /></span>
-        <span className="flex min-w-0 flex-1 flex-col gap-1">
-          <strong className="line-clamp-2 text-[15px] leading-[21px] font-bold text-strong">{agentTitle(agent)}</strong>
-          <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px] leading-[18px] text-muted">
-            <span className="rounded bg-chip px-1.5 font-bold text-secondary">{clientLabel(agent.client)}</span>
-            <span className={mono}>{shortId(agent.id)}</span>
-            {folder && <span className="inline-flex items-center gap-1 [&_svg]:size-[13px]"><Folder aria-hidden="true" />{folder}</span>}
-            {repo?.branch && <span title={others.length ? `Diğer repolar: ${others.map(item => `${baseName(item.repo_root)}${item.branch ? ` (${item.branch})` : ''}`).join(', ')}` : undefined} className={cn('inline-flex items-center gap-1 font-mono [&_svg]:size-[13px]', others.length > 0 && 'underline decoration-dotted')}><GitBranch aria-hidden="true" />{repo.branch}</span>}
-          </span>
-        </span>
-        <StatePill state={agent.effective_state}>{stateText(agent, now)}</StatePill>
-      </span>
-      {agent.work_item && <span className="flex items-center gap-2 rounded-[10px] border border-line-soft bg-raised px-3 py-2.5">
-        <span className="text-[11px] leading-[18px] font-bold tracking-[.04em] text-muted uppercase">Madde</span>
-        <span className="rounded bg-blue-soft px-1.5 font-mono text-[12px] leading-[18px] font-bold text-blue-text">{agent.work_item}</span>
-      </span>}
-      <span className="flex items-center justify-between gap-2">
-        <span className="inline-flex items-center gap-1.5 text-[12px] leading-[18px] text-muted [&_svg]:size-[13px]"><Clock aria-hidden="true" />Son hareket {agoText(agent.last_event_at, now)}</span>
-        <span className={cn(button, buttonSmall, 'pointer-events-none')}><MessageSquare aria-hidden="true" />Chat'i aç</span>
-      </span>
-    </button>
-    {activeSubagents.map(sub => <div key={sub.agent_id} className={cn('border-t px-4 py-2 text-[12px] text-muted', rowDivider)}>└ alt ajan <strong className="font-semibold text-strong">{sub.agent_type || sub.agent_id}</strong> · {sub.tool_count} araç çağrısı</div>)}
-  </article>
-}
-
-// AgentsPage her konuşmayı bir kartta listeler; Aktif, Onay bekleyen ve Biten süzgeçleri vardır.
-export function AgentsPage({ agents, onOpen, onNewChat, now = new Date() }: { agents: AgentSession[]; onOpen: (agent: AgentSession) => void; onNewChat?: () => void; now?: Date }) {
-  const [filter, setFilter] = useState<Filter>('active')
-  const shown = agents.filter(filterMatch[filter])
-  const approvals = agents.filter(filterMatch.approval).length
-  return <section className="flex flex-col gap-6" data-testid="agents-page">
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <div className={segmented} role="group" aria-label="Konuşmalar">
-        {filterLabels.map(([id, label]) => {
-          const active = filter === id
-          return <button key={id} type="button" data-testid={`agents-filter-${id}`} aria-pressed={active} className={cn(segmentItem, active && segmentItemActive)} onClick={() => setFilter(id)}>
-            {active && <span className="size-2 rounded-full bg-accent" aria-hidden="true" />}{label}{' '}
-            <span className={cn('rounded-full px-[7px] text-[12px] font-semibold', active ? 'bg-green-soft text-green-strong' : 'bg-line text-secondary')}>{agents.filter(filterMatch[id]).length}</span>
-          </button>
-        })}
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        {approvals === 0
-          ? <span className="inline-flex items-center gap-2 rounded-full bg-green-soft px-3.5 py-1.5 text-[13px] leading-5 text-green-strong [&_svg]:size-[15px]" data-testid="agents-approval-note"><Check aria-hidden="true" />Senden onay bekleyen agent yok</span>
-          : <span className="inline-flex items-center gap-2 rounded-full bg-amber-soft px-3.5 py-1.5 text-[13px] leading-5 font-semibold text-amber-text [&_svg]:size-[15px]" data-testid="agents-approval-note"><ShieldQuestion aria-hidden="true" />{approvals} agent senden onay bekliyor</span>}
-        {onNewChat && <button type="button" className={cn(button, buttonPrimary)} data-testid="agents-new-chat" onClick={onNewChat}><MessageSquarePlus /> Yeni sohbet</button>}
-      </div>
-    </div>
-    {shown.length
-      ? <div className="grid grid-cols-[repeat(auto-fill,minmax(min(400px,100%),1fr))] gap-4">{shown.map(agent => <AgentRow key={agent.id} agent={agent} onOpen={onOpen} now={now} />)}</div>
-      : <div className={cn(card, 'flex min-h-40 flex-col items-center justify-center gap-1.5 text-faint [&_svg]:size-5')} data-testid="agents-empty"><Bot />
-          <strong className="text-[13px] text-ink">{agents.length ? 'Bu süzgeçte sohbet yok' : 'Henüz takip edilen sohbet yok'}</strong>
-          {agents.length
-            ? <span className="text-[13px]">Başka bir süzgeç seç.</span>
-            : <span className="text-[13px]" data-testid="agents-empty-hint">Takip etmek istediğin sohbete <code className="rounded bg-inset px-1 py-0.5 font-mono text-ink">/agentshell:track</code> yaz.</span>}
-        </div>}
-  </section>
 }
 
 // ---- Zaman çizelgesi ----

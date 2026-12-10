@@ -140,6 +140,8 @@ func (s *Server) agentsAPI(w http.ResponseWriter, r *http.Request, rest []string
 		s.agentEventList(w, r, rest[0])
 	case len(rest) == 2 && rest[1] == "messages":
 		s.agentMessages(w, r, rest[0])
+	case len(rest) == 2 && rest[1] == "last-message":
+		s.agentLastMessage(w, r, rest[0])
 	case len(rest) == 4 && rest[1] == "events" && rest[3] == "screenshot":
 		s.agentScreenshot(w, r, rest[0], rest[2])
 	default:

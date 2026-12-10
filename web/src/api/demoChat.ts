@@ -100,6 +100,14 @@ export class DemoChats {
     return structuredClone({ messages: all.slice(start, end), next_cursor: start > 0 ? String(start) : '' })
   }
 
+  // lastMessage demoda son asistan metninin düz özetidir (sunucudaki PlainExcerpt'in sade karşılığı).
+  async lastMessage(id: string): Promise<string> {
+    const all = this.chat(id).history
+    const last = [...all].reverse().find(message => message.role === 'assistant' && !message.sidechain && (message.text ?? '').trim())
+    const plain = (last?.text ?? '').replace(/```[\s\S]*?```/g, ' ').replace(/[`*_#>]/g, '').replace(/^\s*[-+]\s+/gm, '').replace(/\s+/g, ' ').trim()
+    return plain.length > 220 ? `${plain.slice(0, 219).trimEnd()}…` : plain
+  }
+
   async folders(known: AgentSession[]): Promise<ChatFolders> {
     const recent = [...new Set(known.map(agent => agent.repo_root || agent.cwd).filter((path): path is string => !!path))].slice(0, 6).map(path => ({ name: path.split('/').pop() ?? path, path }))
     const projects = ['agentshell', 'hotel', 'hotel-next-js', 'hotel-search-core'].map(name => ({ name, path: `/Users/dev/projects/${name}` }))

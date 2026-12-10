@@ -8,14 +8,15 @@ import { card, cn } from './ui'
 export const PAGE_ACTIONS_ID = 'page-actions'
 
 // Sayfa başlığı: h1 30/38 700, altında 14/20 ikincil satır. Sağdaki alan (actions) eylem düğmeleri içindir.
-export function PageHeader({ title, subtitle, leading, actions }: { title: string; subtitle?: ReactNode; leading?: ReactNode; actions?: ReactNode }) {
-  return <header className="flex flex-wrap items-end justify-between gap-4 px-6 pt-8 pb-5 max-[620px]:px-3.5 max-[620px]:pt-4 max-[620px]:pb-3">
-    <div className="flex min-w-0 flex-[1_1_360px] items-center gap-2.5">
+// hideTitle sayfanın kendi başlığı olduğunda (Agents) kabuk başlığının yalnız gezinme düğmesini ve eylemlerini bırakır.
+export function PageHeader({ title, subtitle, leading, actions, hideTitle }: { title: string; subtitle?: ReactNode; leading?: ReactNode; actions?: ReactNode; hideTitle?: boolean }) {
+  return <header className={cn('flex flex-wrap items-end justify-between gap-4 px-6 pt-8 pb-5 max-[620px]:px-3.5 max-[620px]:pt-4 max-[620px]:pb-3', hideTitle && 'items-center pt-5 pb-0 max-[620px]:pt-3')}>
+    <div className={cn('flex min-w-0 items-center gap-2.5', hideTitle ? 'flex-none' : 'flex-[1_1_360px]')}>
       {leading}
-      <div className="flex min-w-0 flex-col gap-1">
+      {!hideTitle && <div className="flex min-w-0 flex-col gap-1">
         <h1 className="m-0 text-[30px] leading-[38px] font-bold tracking-[-0.01em] max-[620px]:text-[22px] max-[620px]:leading-7">{title}</h1>
         {subtitle && <p className="m-0 text-[14px] leading-5 text-muted max-[620px]:hidden">{subtitle}</p>}
-      </div>
+      </div>}
     </div>
     {actions}
   </header>

@@ -733,6 +733,7 @@ export class DemoApi implements AgentShellApi {
     return structuredClone({ ...session, tracked: false, effective_state: effectiveAgentState(session, new Date()) })
   }
   agentMessages(id: string, before?: string, limit?: number) { return this.chats.messages(id, before, limit) }
+  async agentLastMessage(id: string) { return this.chats.lastMessage(id) }
   async chatFolders() { return this.chats.folders(await this.listAgents(true)) }
   async startChat(input: ChatStartInput) {
     const started = await this.chats.start(input)

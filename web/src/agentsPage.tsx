@@ -1,0 +1,207 @@
+import { ArrowRight, Bot, Ellipsis, MessageSquarePlus, X } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { MouseEvent as ReactMouseEvent } from 'react'
+import { agentTitle, baseName, clientLabel, filterLabels, filterMatch, folderOf, latestRepo, shortId } from './agents'
+import type { AgentFilter } from './agents'
+import { AgentBot, botColors, botLabel, botStateOf } from './agentBot'
+import type { BotState } from './agentBot'
+import { resumeCommand } from './chat'
+import type { AgentSession } from './types'
+import { card, cn } from './ui'
+
+// Agents sayfası "karakterli" tasarımdır: başlık ve sekmeler, kullanıcıyı en çok bekleyen agent için koyu "hero" kartı ve diğerleri için 3 sütunlu karakter kartları.
+
+const DISPLAY = "font-['DM_Sans','Open_Sans',sans-serif]"
+
+// waitingRank kullanıcıyı bekleyen agent'ları sıralar: önce onay bekleyenler, sonra sırada sende olanlar; her grupta en uzun bekleyen önce (state_since en eski).
+export function waitingRank(agents: AgentSession[]): AgentSession[] {
+  const waiting = agents.filter(agent => agent.effective_state === 'needs_approval' || agent.effective_state === 'your_turn')
+  const group = (agent: AgentSession) => (agent.effective_state === 'needs_approval' ? 0 : 1)
+  return waiting.sort((a, b) => group(a) - group(b) || a.state_since.localeCompare(b.state_since))
+}
+
+// pickHero kullanıcıyı en çok bekleyen agent'ı (yoksa null) ve bekleyenlerin tam listesini döner.
+export function pickHero(agents: AgentSession[]): { hero: AgentSession | null; waiting: AgentSession[] } {
+  const waiting = waitingRank([...agents])
+  return { hero: waiting[0] ?? null, waiting }
+}
+
+// accusative bir sayıya belirtme hâli ekini (kesme işaretiyle) getirir: 1'i, 2'yi, 3'ü, 4'ü, 5'i, 6'yı, 7'yi, 8'i, 9'u, 10'u.
+export function accusative(count: number): string {
+  const ones = ['ı', 'i', 'yi', 'ü', 'ü', 'i', 'yı', 'yi', 'i', 'u']
+  const tens: Record<number, string> = { 1: 'u', 2: 'yi', 3: 'u', 4: 'ı', 5: 'yi', 6: 'ı', 7: 'i', 8: 'i', 9: 'ı' }
+  const n = Math.abs(Math.trunc(count))
+  const suffix = n % 10 === 0 && n >= 10 ? tens[Math.floor(n / 10) % 10] ?? 'u' : ones[n % 10]
+  return `${count}'${suffix}`
+}
+
+// agentKey kartın "KEY" satırıdır: bağlı madde, yoksa kısa kimlik; agentRepo repo adı (yoksa klasör).
+const agentKey = (agent: AgentSession) => agent.work_item || shortId(agent.id)
+const agentRepo = (agent: AgentSession) => baseName(latestRepo(agent)?.repo_root) || folderOf(agent)
+
+const DOT: Record<BotState, string> = { working: 'bg-accent', approval: 'bg-orange', waiting: 'bg-blue', idle: 'bg-amber', sleeping: 'bg-faint', done: 'bg-faint' }
+
+// useDismiss açık bir açılır menüyü dışarı tıklama ve Escape ile kapatır.
+function useDismiss(open: boolean, close: () => void) {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const onDown = (event: MouseEvent) => { if (ref.current && !ref.current.contains(event.target as Node)) close() }
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') close() }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey) }
+  }, [open, close])
+  return ref
+}
+
+export interface AgentActions {
+  onOpen: (agent: AgentSession) => void
+  onResume?: (agent: AgentSession) => void
+  onDetails?: (agent: AgentSession) => void
+  onLink?: (agent: AgentSession) => void
+  onUntrack?: (agent: AgentSession) => void
+}
+
+// AgentMenu kartın küçük "⋯" menüsüdür: önceki Agents sayfasındaki eylemler (chat'i aç, VS Code'da aç, maddeye bağla, ayrıntılar, takibi bırak) burada kalır.
+function AgentMenu({ agent, actions, className, dark }: { agent: AgentSession; actions: AgentActions; className?: string; dark?: boolean }) {
+  const [open, setOpen] = useState(false)
+  const ref = useDismiss(open, () => setOpen(false))
+  const item = 'flex h-9 w-full cursor-pointer items-center gap-2 rounded-lg border-0 bg-transparent px-3 text-left text-[13px] font-semibold text-strong hover:bg-hover'
+  const run = (fn?: (agent: AgentSession) => void) => () => { setOpen(false); fn?.(agent) }
+  return <div ref={ref} className={cn('absolute z-10', className)}>
+    <button type="button" aria-haspopup="menu" aria-expanded={open} aria-label={`${agentTitle(agent)} eylemleri`} data-testid={`agent-menu-${agent.id}`}
+      className={cn('inline-flex size-8 cursor-pointer items-center justify-center rounded-full border-0 [&_svg]:size-4', dark ? 'bg-white/10 text-white hover:bg-white/20' : 'bg-surface/85 text-secondary hover:bg-surface hover:text-strong')} onClick={() => setOpen(value => !value)}><Ellipsis /></button>
+    {open && <div role="menu" className="absolute top-9 right-0 w-52 rounded-xl border border-line bg-surface p-1 shadow-card" data-testid={`agent-menu-list-${agent.id}`}>
+      <button type="button" role="menuitem" className={item} onClick={run(actions.onOpen)}>Chat'i aç</button>
+      {actions.onResume && <button type="button" role="menuitem" className={item} onClick={run(actions.onResume)}>VS Code'da aç</button>}
+      {actions.onLink && <button type="button" role="menuitem" className={item} data-testid="agent-menu-link" onClick={run(actions.onLink)}>Maddeye bağla</button>}
+      {actions.onDetails && <button type="button" role="menuitem" className={item} data-testid="agent-menu-details" onClick={run(actions.onDetails)}>Ayrıntılar ve etkinlik</button>}
+      {actions.onUntrack && <button type="button" role="menuitem" className={cn(item, 'text-red-text')} data-testid="agent-menu-untrack" onClick={run(actions.onUntrack)}>Takibi bırak</button>}
+    </div>}
+  </div>
+}
+
+// plainClick bir kartın bağlantısını uygulama içinde açar; değiştirici tuşlu tık yeni sekme için bağlantıya bırakılır.
+const plainClick = (event: ReactMouseEvent, open: () => void) => {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return
+  event.preventDefault()
+  open()
+}
+
+function HeroCard({ agent, text, extra, onMore, actions, now }: { agent: AgentSession; text: string; extra: number; onMore: () => void; actions: AgentActions; now: Date }) {
+  const state = botStateOf(agent, now)
+  const [c1] = botColors(agent.color)
+  const approval = state === 'approval'
+  const repo = agentRepo(agent)
+  const branch = latestRepo(agent)?.branch
+  const label = botLabel(agent, now)
+  return <section className="relative flex flex-wrap items-center gap-x-9 gap-y-6 rounded-3xl bg-hero px-9 py-8 text-white shadow-[0_28px_56px_-28px_rgba(20,60,140,.55)] max-[700px]:flex-col max-[700px]:items-start max-[700px]:px-5 max-[700px]:py-6" data-testid="agents-hero" data-agent-id={agent.id} data-state={state}>
+    <div className="relative flex h-[170px] w-[150px] shrink-0 items-end justify-center">
+      <span className="agbot-halo absolute top-5 left-[15px] size-[120px] rounded-full" style={{ background: `radial-gradient(circle, color-mix(in srgb, ${c1} 55%, transparent) 0%, transparent 70%)` }} aria-hidden="true" />
+      <AgentBot color={agent.color} state={state} size={130} label={`${agentTitle(agent)} agent, ${approval ? 'onay bekliyor' : 'seni bekliyor'}`} className="relative" />
+      <span className={cn('absolute top-1.5 -right-1.5 inline-flex size-[30px] items-center justify-center rounded-full text-[15px] font-extrabold text-white shadow-[0_0_0_4px_var(--hero)]', approval ? 'bg-orange' : 'bg-[#0087ff]')} aria-hidden="true" data-testid="agents-hero-badge">!</span>
+    </div>
+    <div className="flex min-w-[min(480px,100%)] flex-[1_1_480px] flex-col gap-4">
+      <div className="flex flex-col gap-1">
+        <span className={cn('inline-flex items-center gap-2 text-[12px] font-bold tracking-[.06em] uppercase', approval ? 'text-[#ffc27a]' : 'text-[#8cc8ff]')} data-testid="agents-hero-state"><span className={cn('size-[7px] rounded-full', approval ? 'bg-orange' : 'bg-[#0087ff]')} aria-hidden="true" />{label}</span>
+        <h2 className={cn(DISPLAY, 'm-0 text-[30px] leading-9 font-bold tracking-[-0.02em] [overflow-wrap:anywhere]')} data-testid="agents-hero-title"><a href={`/agents/${agent.id}`} data-testid={`agent-row-${agent.id}`} className="text-inherit no-underline hover:underline" onClick={event => plainClick(event, () => actions.onOpen(agent))}>{agentTitle(agent)}</a></h2>
+        <span className="text-[13px] text-[#939d9a]" data-testid="agents-hero-meta">{[clientLabel(agent.client), repo, branch].filter(Boolean).join(' · ')}{agent.work_item && <> · <span className="font-mono text-[#8cc8ff]">{agent.work_item}</span></>}</span>
+      </div>
+      {text && <div className="relative max-w-[560px] self-start rounded-[4px_18px_18px_18px] bg-white px-[18px] py-3.5 text-[16px] leading-[25px] text-[#131717] [overflow-wrap:anywhere]" data-testid="agents-hero-bubble">{text}</div>}
+      <div className="flex flex-wrap items-center gap-2.5">
+        <a href={`/agents/${agent.id}`} className="inline-flex h-[42px] items-center gap-2 rounded-xl bg-[#0087ff] px-[18px] text-[14px] font-bold text-white no-underline hover:bg-[#0070d3] [&_svg]:size-3.5" data-testid="agents-hero-reply" onClick={event => plainClick(event, () => actions.onOpen(agent))}>Yanıtla<ArrowRight /></a>
+        {actions.onResume && <button type="button" className="inline-flex h-[42px] cursor-pointer items-center rounded-xl border border-[#424846] bg-transparent px-4 text-[14px] font-semibold text-[#dee1e0] hover:bg-white/10" data-testid="agents-hero-vscode" onClick={() => actions.onResume?.(agent)}>VS Code'da aç</button>}
+        {extra > 0 && <button type="button" className="cursor-pointer border-0 bg-transparent px-1 text-[13px] font-semibold text-[#8cc8ff] underline-offset-2 hover:underline" data-testid="agents-more-waiting" onClick={onMore}>+{extra} daha seni bekliyor</button>}
+      </div>
+    </div>
+    <AgentMenu agent={agent} actions={actions} className="top-4 right-4" dark />
+  </section>
+}
+
+function AgentCard({ agent, actions, now }: { agent: AgentSession; actions: AgentActions; now: Date }) {
+  const state = botStateOf(agent, now)
+  const [c1] = botColors(agent.color)
+  const quiet = state === 'sleeping' || state === 'done'
+  return <div className={cn('agcard relative flex flex-col overflow-hidden rounded-[20px] bg-surface shadow-[0_1px_2px_rgba(19,23,23,.04),0_12px_28px_-18px_rgba(19,23,23,.28)]', quiet && 'opacity-95')} data-testid="agents-card" data-state={state}>
+    <a href={`/agents/${agent.id}`} data-testid={`agent-row-${agent.id}`} className="flex flex-col text-inherit no-underline focus-visible:outline-2 focus-visible:outline-blue" onClick={event => plainClick(event, () => actions.onOpen(agent))}>
+      <span className="relative flex h-32 items-center justify-center" style={{ background: `linear-gradient(180deg, color-mix(in srgb, ${c1} 33%, transparent) 0%, color-mix(in srgb, ${c1} 13%, transparent) 100%)` }}>
+        <AgentBot color={agent.color} state={state} size={64} label={`${agentTitle(agent)} agent, ${botLabel(agent, now)}`} />
+        <span className={cn('absolute top-3 left-3 inline-flex h-6 items-center gap-1.5 rounded-full bg-surface/85 px-[9px] text-[11px] font-bold', quiet ? 'text-muted' : 'text-secondary')} data-testid="agents-card-badge"><span className={cn('size-1.5 rounded-full', DOT[state])} aria-hidden="true" />{botLabel(agent, now)}</span>
+      </span>
+      <span className="flex flex-col gap-2 px-[18px] pt-4 pb-[18px]">
+        <span className={cn(DISPLAY, 'line-clamp-2 text-[17px] leading-[23px] font-bold tracking-[-0.01em] text-strong')}>{agentTitle(agent)}</span>
+        <span className="flex min-w-0 items-center gap-2 text-[12px] text-faint"><span className="shrink-0 font-mono font-bold text-secondary">{agentKey(agent)}</span><span className="truncate">{agentRepo(agent)}</span></span>
+      </span>
+    </a>
+    <AgentMenu agent={agent} actions={actions} className="top-3 right-3" />
+  </div>
+}
+
+// AgentsPage: başlık ("N agent açık · M'i seni bekliyor"), sekmeler, "Yeni sohbet", hero ve karakter kartları. Hero kullanıcıyı en çok bekleyen agent'tır (yoksa hero yok ve
+// liste "Agent'lar" başlığını taşır); birden çok bekleyen varsa "+N daha seni bekliyor" listeyi bekleyenlere süzer. loadLastMessage hero için son asistan mesajının özetini getirir.
+export function AgentsPage({ agents, onOpen, onNewChat, onResume, onDetails, onLink, onUntrack, loadLastMessage, now = new Date() }: AgentActions & { agents: AgentSession[]; onNewChat?: () => void; loadLastMessage?: (id: string) => Promise<string>; now?: Date }) {
+  const [filter, setFilter] = useState<AgentFilter>('active')
+  const [onlyWaiting, setOnlyWaiting] = useState(false)
+  const [notice, setNotice] = useState('')
+  const shown = useMemo(() => agents.filter(filterMatch[filter]), [agents, filter])
+  const { hero, waiting } = useMemo(() => pickHero(shown), [shown])
+  const activeCount = agents.filter(filterMatch.active).length
+  const waitingAll = agents.filter(filterMatch.active).filter(agent => agent.effective_state === 'needs_approval' || agent.effective_state === 'your_turn').length
+  const waitingSet = new Set(waiting.map(agent => agent.id))
+  const grid = (onlyWaiting && hero ? shown.filter(agent => waitingSet.has(agent.id)) : shown).filter(agent => agent.id !== hero?.id)
+
+  // Hero'nun son mesajı: yalnız hero için ve bu istekte okunur (sunucuda saklanmaz); okunamazsa balon gizlenir.
+  const [messages, setMessages] = useState<Record<string, string>>({})
+  const heroID = hero?.id
+  useEffect(() => {
+    if (!heroID || !loadLastMessage || messages[heroID] !== undefined) return
+    let cancelled = false
+    void loadLastMessage(heroID).then(text => { if (!cancelled) setMessages(current => ({ ...current, [heroID]: text })) }).catch(() => { if (!cancelled) setMessages(current => ({ ...current, [heroID]: '' })) })
+    return () => { cancelled = true }
+  }, [heroID, loadLastMessage, messages])
+
+  const resume = onResume ?? (async (agent: AgentSession) => {
+    try { await navigator.clipboard.writeText(resumeCommand(agent)) } catch { /* pano yoksa komut yine de bildirilir */ }
+    setNotice(`Panoya kopyalandı: ${resumeCommand(agent)}`)
+    window.setTimeout(() => setNotice(''), 4000)
+  })
+  const actions: AgentActions = { onOpen, onResume: resume, onDetails, onLink, onUntrack }
+  const tabs = filterLabels.map(([id, label]) => ({ id, label, count: agents.filter(filterMatch[id]).length }))
+  const switchTab = (id: AgentFilter) => { setFilter(id); setOnlyWaiting(false) }
+
+  return <section className="mx-auto flex w-full max-w-[1120px] flex-col gap-7 pt-2 pb-6" data-testid="agents-page">
+    <header className="flex flex-wrap items-center justify-between gap-4">
+      <div className="flex flex-col gap-0.5">
+        <h1 className={cn(DISPLAY, 'm-0 text-[32px] leading-10 font-bold tracking-[-0.02em]')}>Agents</h1>
+        <span className="text-[14px] text-muted" data-testid="agents-subline">{activeCount} agent açık · {waitingAll > 0 ? `${accusative(waitingAll)} seni bekliyor` : 'hiçbiri seni beklemiyor'}</span>
+      </div>
+      <div className="flex flex-wrap items-center gap-2.5">
+        <div role="tablist" aria-label="Sohbetler" className="flex gap-0.5 rounded-xl bg-inset p-1">
+          {tabs.map(tab => {
+            const active = filter === tab.id
+            return <button key={tab.id} type="button" role="tab" aria-selected={active} data-testid={`agents-filter-${tab.id}`} className={cn('h-8 cursor-pointer rounded-[9px] border-0 px-3.5 text-[13px] text-strong', active ? 'bg-surface font-bold shadow-[0_1px_2px_rgba(0,0,0,.08)]' : 'bg-transparent font-semibold text-secondary hover:text-strong')} onClick={() => switchTab(tab.id)}>{tab.label} · {tab.count}</button>
+          })}
+        </div>
+        {onNewChat && <button type="button" className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl border-0 bg-strong px-4 text-[14px] font-bold text-surface hover:opacity-90 [&_svg]:size-3.5" data-testid="agents-new-chat" onClick={onNewChat}><MessageSquarePlus />Yeni sohbet</button>}
+      </div>
+    </header>
+    {notice && <div className="rounded-lg border border-green-border bg-green-soft px-3 py-2 text-[13px] text-green-strong" role="status" data-testid="agents-notice">{notice}</div>}
+    {hero && <HeroCard agent={hero} text={messages[hero.id] ?? ''} extra={waiting.length - 1} onMore={() => setOnlyWaiting(true)} actions={actions} now={now} />}
+    {shown.length > 0
+      ? <section className="flex flex-col gap-3.5" aria-label="Agent'lar">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="m-0 text-[13px] leading-[18px] font-bold text-muted" data-testid="agents-grid-title">{hero ? "Diğer agent'lar" : "Agent'lar"} · {grid.length}</h2>
+          {onlyWaiting && <button type="button" className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-full border-0 bg-blue-soft px-2.5 text-[11px] font-bold text-blue-text [&_svg]:size-3" data-testid="agents-waiting-filter" onClick={() => setOnlyWaiting(false)}>Yalnız seni bekleyenler<X aria-hidden="true" /></button>}
+        </div>
+        <div className="grid grid-cols-1 gap-4 min-[700px]:grid-cols-2 min-[1100px]:grid-cols-3" data-testid="agents-grid">{grid.map(agent => <AgentCard key={agent.id} agent={agent} actions={actions} now={now} />)}</div>
+      </section>
+      : <div className={cn(card, 'flex min-h-40 flex-col items-center justify-center gap-1.5 text-faint [&_svg]:size-5')} data-testid="agents-empty"><Bot />
+        <strong className="text-[13px] text-ink">{agents.length ? 'Bu sekmede sohbet yok' : 'Henüz takip edilen sohbet yok'}</strong>
+        {agents.length
+          ? <span className="text-[13px]">Başka bir sekme seç.</span>
+          : <span className="text-[13px]" data-testid="agents-empty-hint">Takip etmek istediğin sohbete <code className="rounded bg-inset px-1 py-0.5 font-mono text-ink">/agentshell:track</code> yaz.</span>}
+      </div>}
+  </section>
+}
+

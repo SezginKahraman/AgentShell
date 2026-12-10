@@ -89,3 +89,40 @@ func (s *Server) agentMessages(w http.ResponseWriter, r *http.Request, id string
 	}
 	writeJSON(w, http.StatusOK, page)
 }
+
+// lastMessageRunes Agents sayfasındaki konuşma balonunun özet uzunluğudur.
+const lastMessageRunes = 220
+
+// agentLastMessage GET /api/agents/{id}/last-message: konuşmanın son asistan metninin düz metin özeti (en çok ~220 karakter, Markdown işaretsiz). Konuşma dosyası bu istekte
+// okunur ve metin hiçbir yere yazılmaz, günlüğe düşmez. Mesaj ya da dosya yoksa text boştur (200). Yetki kuralları /messages ile aynıdır: yalnız panel, yalnız takipli
+// ya da panelden çalıştırılan konuşma.
+func (s *Server) agentLastMessage(w http.ResponseWriter, r *http.Request, id string) {
+	if !s.dashboardOnly(w, r) {
+		return
+	}
+	session, err := s.store.AgentSession(r.Context(), id)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	if !session.Tracked && !session.WebRun {
+		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	text := ""
+	if session.TranscriptPath != "" && transcriptAllowed(session.TranscriptPath) {
+		if page, readErr := agents.ReadTranscriptPage(session.TranscriptPath, "", 40); readErr == nil {
+			for i := len(page.Messages) - 1; i >= 0; i-- {
+				message := page.Messages[i]
+				if message.Role != "assistant" || message.Sidechain {
+					continue
+				}
+				if excerpt := agents.PlainExcerpt(message.Text, lastMessageRunes); excerpt != "" {
+					text = excerpt
+					break
+				}
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"text": text})
+}

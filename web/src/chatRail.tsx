@@ -1,6 +1,7 @@
-import { Bot, ChevronsLeft, ChevronsRight, MessageSquarePlus, Search } from 'lucide-react'
+import { ChevronsLeft, ChevronsRight, MessageSquarePlus, Search } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { agentColor, agentTitle, agoText } from './agents'
+import { agentTitle, agoText } from './agents'
+import { AgentBot, botStateOf } from './agentBot'
 import type { AgentSession, AgentState } from './types'
 import { cn } from './ui'
 
@@ -119,17 +120,17 @@ export function AgentRail({ agents, currentID, collapsed, onCollapsed, onSwitch,
       {list.map(agent => {
         const current = agent.id === currentID
         const badge = railBadge(agent.effective_state)
-        const color = agentColor(agent)
+        const bot = botStateOf(agent, now)
         const title = agentTitle(agent)
         return <li key={agent.id}>
           <button type="button" aria-current={current ? 'true' : undefined} title={icons ? `${title} · ${badge.label}` : undefined} data-testid={`rail-agent-${agent.id}`} data-state={agent.effective_state}
             className={cn('flex w-full cursor-pointer rounded-lg border-0 text-left text-inherit', icons ? 'items-center justify-center p-1.5' : 'flex-col gap-1 px-2.5 py-2', current ? 'bg-surface shadow-[inset_0_0_0_1px_var(--line)]' : 'bg-transparent hover:bg-hover')}
             onClick={() => onSwitch(agent.id)}>
             {icons
-              ? <span className="relative flex size-8 items-center justify-center rounded-[10px] [&_svg]:size-4" style={{ backgroundColor: `color-mix(in srgb, ${color} 16%, transparent)`, color }} aria-hidden="true"><Bot /><span className={cn('absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-raised', badge.dot, badge.pulse && 'animate-pulse')} /></span>
+              ? <span className="relative flex size-8 items-center justify-center" aria-hidden="true"><AgentBot color={agent.color} state={bot} size={24} animate={bot === 'working'} /><span className={cn('absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-raised', badge.dot, badge.pulse && 'animate-pulse')} /></span>
               : <>
                 <span className="flex min-w-0 items-center gap-2">
-                  <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: color }} aria-hidden="true" data-testid="rail-color" />
+                  <span className="shrink-0" aria-hidden="true" data-testid="rail-color"><AgentBot color={agent.color} state={bot} size={24} animate={bot === 'working'} /></span>
                   <strong className={cn('min-w-0 flex-1 truncate text-[13px] leading-5', current ? 'font-bold text-strong' : 'font-semibold text-strong')}>{title}</strong>
                   {agent.work_item && <span className="shrink-0 rounded bg-chip px-1.5 font-mono text-[10.5px] leading-4 font-bold text-secondary" data-testid="rail-item">{agent.work_item}</span>}
                 </span>
