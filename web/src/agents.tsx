@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Bot, FileDiff, MessageSquarePlus, Power, Puzzle, RefreshCw, Trash2 } from 'lucide-react'
+import type { ReactNode } from 'react'
+import { Bot, Check, Clock, FileDiff, Folder, GitBranch, MessageSquare, MessageSquarePlus, Power, Puzzle, RefreshCw, ShieldQuestion, Trash2 } from 'lucide-react'
 import type { AgentShellApi } from './api/client'
 import { diffLines } from './lineDiff'
 import { ModalClose } from './modalClose'
 import type { AgentEvent, AgentSession, AgentState, ClaudeCLIInfo, ClaudeCodeIntegration } from './types'
-import { button, buttonPrimary, buttonDanger, buttonSmall, cn, modalScrim, modalShell as baseModalShell } from './ui'
+import { button, buttonPrimary, buttonDanger, buttonSmall, card, cn, field, modalCopy, modalFoot, modalIcon, modalIconSafe, modalScrim, modalShell as baseModalShell, modalTitle, rowDivider, segmentItem, segmentItemActive, segmented } from './ui'
 
 // Konuşma renkleri: açık ve koyu temada ayırt edilen sekiz ton. API'nin `color` dizini bu paleti seçer.
 export const AGENT_COLORS = ['#7c6bd6', '#0f9d9d', '#d6498a', '#e08a2e', '#3b82c4', '#5fa84a', '#a1745a', '#c4564a']
@@ -58,12 +59,6 @@ export const stateTone = (state: AgentState) =>
   : state === 'stale' ? 'text-amber-text'
   : 'text-muted'
 
-const stateEdge = (state: AgentState) =>
-  state === 'working' ? 'border-l-green'
-  : state === 'needs_approval' || state === 'stale' ? 'border-l-amber'
-  : state === 'your_turn' ? 'border-l-blue'
-  : 'border-l-transparent'
-
 // activeAgentCount bitmemiş ve uykuya dalmamış konuşmaları sayar (kenar çubuğundaki rozet).
 export const activeAgentCount = (agents: AgentSession[]) => agents.filter(agent => agent.effective_state !== 'ended' && agent.effective_state !== 'dormant').length
 
@@ -90,50 +85,84 @@ const filterMatch: Record<Filter, (agent: AgentSession) => boolean> = {
 }
 const filterLabels: [Filter, string][] = [['active', 'Aktif'], ['approval', 'Onay bekleyen'], ['ended', 'Biten']]
 
-const dashRow = 'flex min-h-14 items-stretch border-t border-line border-l-[3px] hover:bg-hover'
 const mono = 'font-mono'
+
+// Durum hapı: çalışıyor yeşil (halkalı nokta), onay/sessiz amber, sırada sende mavi, kalanı nötr.
+const statePill = (state: AgentState) =>
+  state === 'working' ? { pill: 'bg-green-soft text-green-strong', dot: 'bg-accent shadow-[0_0_0_3px_var(--green-glow)]' }
+  : state === 'needs_approval' || state === 'stale' ? { pill: 'bg-amber-soft text-amber-text', dot: 'bg-amber' }
+  : state === 'your_turn' ? { pill: 'bg-blue-soft text-blue-text', dot: 'bg-blue' }
+  : { pill: 'bg-chip text-muted', dot: 'bg-faint' }
+
+export const StatePill = ({ state, children }: { state: AgentState; children: ReactNode }) => {
+  const tone = statePill(state)
+  return <span className={cn('inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-[3px] text-[12px] leading-[18px] font-bold', tone.pill)}><span className={cn('size-[7px] rounded-full', tone.dot)} aria-hidden="true" />{children}</span>
+}
 
 function AgentRow({ agent, onOpen, now }: { agent: AgentSession; onOpen: (agent: AgentSession) => void; now: Date }) {
   const repo = latestRepo(agent)
   const others = (agent.repos ?? []).slice(1)
+  const folder = folderOf(agent)
+  const color = agentColor(agent)
   const activeSubagents = agent.effective_state === 'ended' ? [] : (agent.subagents ?? []).filter(sub => !sub.stopped_at)
-  return <div>
-    <button type="button" data-testid={`agent-row-${agent.id}`} className={cn(dashRow, stateEdge(agent.effective_state), 'w-full cursor-pointer gap-3 border-y-0 border-r-0 bg-transparent px-3 py-2 text-left text-inherit')} onClick={() => onOpen(agent)}>
-      <span className="mt-1.5 size-2.5 shrink-0 rounded-full" style={{ backgroundColor: agentColor(agent) }} aria-hidden="true" />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-[13px]"><strong className="font-semibold text-strong">{agentTitle(agent)}</strong></span>
-        <span className="block truncate text-[12px] text-muted">
-          {clientLabel(agent.client)} · <span className={mono}>{shortId(agent.id)}</span>
-          {folderOf(agent) && <> · {folderOf(agent)}</>}
-          {repo?.branch && <> · <span title={others.length ? `Diğer repolar: ${others.map(item => `${baseName(item.repo_root)}${item.branch ? ` (${item.branch})` : ''}`).join(', ')}` : undefined} className={others.length ? 'underline decoration-dotted' : undefined}>{repo.branch}</span></>}
+  return <article className={cn(card, 'flex min-w-0 flex-col transition-colors hover:border-line-strong')}>
+    <button type="button" data-testid={`agent-row-${agent.id}`} className="flex w-full min-w-0 cursor-pointer flex-col gap-3.5 rounded-xl border-0 bg-transparent p-4 text-left text-inherit" onClick={() => onOpen(agent)}>
+      <span className="flex items-start gap-3">
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-[10px] [&_svg]:size-[18px]" style={{ backgroundColor: `color-mix(in srgb, ${color} 16%, transparent)`, color }} aria-hidden="true"><Bot /></span>
+        <span className="flex min-w-0 flex-1 flex-col gap-1">
+          <strong className="line-clamp-2 text-[15px] leading-[21px] font-bold text-strong">{agentTitle(agent)}</strong>
+          <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px] leading-[18px] text-muted">
+            <span className="rounded bg-chip px-1.5 font-bold text-secondary">{clientLabel(agent.client)}</span>
+            <span className={mono}>{shortId(agent.id)}</span>
+            {folder && <span className="inline-flex items-center gap-1 [&_svg]:size-[13px]"><Folder aria-hidden="true" />{folder}</span>}
+            {repo?.branch && <span title={others.length ? `Diğer repolar: ${others.map(item => `${baseName(item.repo_root)}${item.branch ? ` (${item.branch})` : ''}`).join(', ')}` : undefined} className={cn('inline-flex items-center gap-1 font-mono [&_svg]:size-[13px]', others.length > 0 && 'underline decoration-dotted')}><GitBranch aria-hidden="true" />{repo.branch}</span>}
+          </span>
         </span>
+        <StatePill state={agent.effective_state}>{stateText(agent, now)}</StatePill>
       </span>
-      <span className="flex shrink-0 flex-col items-end justify-center gap-0.5 text-right">
-        <span className={cn('text-[12px] font-medium', stateTone(agent.effective_state))}>{stateText(agent, now)}</span>
-        <span className="text-[11px] text-muted">{agoText(agent.last_event_at, now)}{agent.work_item && <> · <span className={cn(mono, 'text-ink')}>{agent.work_item}</span></>}</span>
+      {agent.work_item && <span className="flex items-center gap-2 rounded-[10px] border border-line-soft bg-raised px-3 py-2.5">
+        <span className="text-[11px] leading-[18px] font-bold tracking-[.04em] text-muted uppercase">Madde</span>
+        <span className="rounded bg-blue-soft px-1.5 font-mono text-[12px] leading-[18px] font-bold text-blue-text">{agent.work_item}</span>
+      </span>}
+      <span className="flex items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1.5 text-[12px] leading-[18px] text-muted [&_svg]:size-[13px]"><Clock aria-hidden="true" />Son hareket {agoText(agent.last_event_at, now)}</span>
+        <span className={cn(button, buttonSmall, 'pointer-events-none')}><MessageSquare aria-hidden="true" />Chat'i aç</span>
       </span>
     </button>
-    {activeSubagents.map(sub => <div key={sub.agent_id} className="border-l-[3px] border-l-transparent py-1 pr-3 pl-[38px] text-[11px] text-muted">└ alt ajan <strong className="font-semibold text-ink">{sub.agent_type || sub.agent_id}</strong> · {sub.tool_count} araç çağrısı</div>)}
-  </div>
+    {activeSubagents.map(sub => <div key={sub.agent_id} className={cn('border-t px-4 py-2 text-[12px] text-muted', rowDivider)}>└ alt ajan <strong className="font-semibold text-strong">{sub.agent_type || sub.agent_id}</strong> · {sub.tool_count} araç çağrısı</div>)}
+  </article>
 }
 
-// AgentsPage her konuşmayı bir satırda listeler; Aktif, Onay bekleyen ve Biten süzgeçleri vardır.
+// AgentsPage her konuşmayı bir kartta listeler; Aktif, Onay bekleyen ve Biten süzgeçleri vardır.
 export function AgentsPage({ agents, onOpen, onNewChat, now = new Date() }: { agents: AgentSession[]; onOpen: (agent: AgentSession) => void; onNewChat?: () => void; now?: Date }) {
   const [filter, setFilter] = useState<Filter>('active')
   const shown = agents.filter(filterMatch[filter])
-  return <section className="mb-4 overflow-hidden rounded-[7px] border border-line bg-glass shadow-card" data-testid="agents-page">
-    <header className="flex min-h-11 flex-wrap items-center gap-2 px-[15px] py-2">
-      <h2 className="m-0 mr-2 text-[13px]">Conversations</h2>
-      {filterLabels.map(([id, label]) => <button key={id} type="button" data-testid={`agents-filter-${id}`} aria-pressed={filter === id} className={cn('cursor-pointer rounded-full border border-line bg-chip px-2.5 py-1 text-[12px] text-muted hover:text-strong', filter === id && 'border-green-border bg-green-soft text-green-strong')} onClick={() => setFilter(id)}>{label} {agents.filter(filterMatch[id]).length}</button>)}
-      {onNewChat && <button type="button" className={cn(button, buttonSmall, buttonPrimary, 'ml-auto')} data-testid="agents-new-chat" onClick={onNewChat}><MessageSquarePlus /> Yeni sohbet</button>}
-    </header>
+  const approvals = agents.filter(filterMatch.approval).length
+  return <section className="flex flex-col gap-6" data-testid="agents-page">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className={segmented} role="group" aria-label="Konuşmalar">
+        {filterLabels.map(([id, label]) => {
+          const active = filter === id
+          return <button key={id} type="button" data-testid={`agents-filter-${id}`} aria-pressed={active} className={cn(segmentItem, active && segmentItemActive)} onClick={() => setFilter(id)}>
+            {active && <span className="size-2 rounded-full bg-accent" aria-hidden="true" />}{label}{' '}
+            <span className={cn('rounded-full px-[7px] text-[12px] font-semibold', active ? 'bg-green-soft text-green-strong' : 'bg-line text-secondary')}>{agents.filter(filterMatch[id]).length}</span>
+          </button>
+        })}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        {approvals === 0
+          ? <span className="inline-flex items-center gap-2 rounded-full bg-green-soft px-3.5 py-1.5 text-[13px] leading-5 text-green-strong [&_svg]:size-[15px]" data-testid="agents-approval-note"><Check aria-hidden="true" />Senden onay bekleyen agent yok</span>
+          : <span className="inline-flex items-center gap-2 rounded-full bg-amber-soft px-3.5 py-1.5 text-[13px] leading-5 font-semibold text-amber-text [&_svg]:size-[15px]" data-testid="agents-approval-note"><ShieldQuestion aria-hidden="true" />{approvals} agent senden onay bekliyor</span>}
+        {onNewChat && <button type="button" className={cn(button, buttonPrimary)} data-testid="agents-new-chat" onClick={onNewChat}><MessageSquarePlus /> Yeni sohbet</button>}
+      </div>
+    </div>
     {shown.length
-      ? shown.map(agent => <AgentRow key={agent.id} agent={agent} onOpen={onOpen} now={now} />)
-      : <div className="flex min-h-40 flex-col items-center justify-center gap-1.5 text-faint [&_svg]:size-5" data-testid="agents-empty"><Bot />
-          <strong className="text-[12px] text-ink">{agents.length ? 'Bu süzgeçte sohbet yok' : 'Henüz takip edilen sohbet yok'}</strong>
+      ? <div className="grid grid-cols-[repeat(auto-fill,minmax(min(400px,100%),1fr))] gap-4">{shown.map(agent => <AgentRow key={agent.id} agent={agent} onOpen={onOpen} now={now} />)}</div>
+      : <div className={cn(card, 'flex min-h-40 flex-col items-center justify-center gap-1.5 text-faint [&_svg]:size-5')} data-testid="agents-empty"><Bot />
+          <strong className="text-[13px] text-ink">{agents.length ? 'Bu süzgeçte sohbet yok' : 'Henüz takip edilen sohbet yok'}</strong>
           {agents.length
-            ? <span className="text-[12px]">Başka bir süzgeç seç.</span>
-            : <span className="text-[12px]" data-testid="agents-empty-hint">Takip etmek istediğin sohbete <code className="rounded bg-inset px-1 py-0.5 font-mono text-ink">/agentshell:track</code> yaz.</span>}
+            ? <span className="text-[13px]">Başka bir süzgeç seç.</span>
+            : <span className="text-[13px]" data-testid="agents-empty-hint">Takip etmek istediğin sohbete <code className="rounded bg-inset px-1 py-0.5 font-mono text-ink">/agentshell:track</code> yaz.</span>}
         </div>}
   </section>
 }
@@ -216,7 +245,7 @@ function ActivityRun({ agent, row, screenshotHref }: { agent: AgentSession; row:
 export function AgentHeading({ agent, now = new Date() }: { agent: AgentSession; now?: Date }) {
   return <div className="min-w-0 [&_h2]:m-0 [&_h2]:mb-2 [&_h2]:text-[15px]">
     <h2 className="flex items-center gap-2"><span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: agentColor(agent) }} aria-hidden="true" /><span className="min-w-0 truncate">{agentTitle(agent)}</span></h2>
-    <span className={cn('text-[12px] font-medium', stateTone(agent.effective_state))}>{stateText(agent, now)}</span>
+    <StatePill state={agent.effective_state}>{stateText(agent, now)}</StatePill>
   </div>
 }
 
@@ -250,6 +279,11 @@ export function AgentDetail({ agent, events, now = new Date(), screenshotHref = 
 
 const modalShell = cn(baseModalShell, 'w-[min(760px,calc(100vw-28px))]')
 
+// Ayar satırları: 150px etiket + mono değer, satırlar line-soft ile ayrılır (tasarımdaki bilgi listesi).
+const infoList = 'm-0 [&>div]:grid [&>div]:grid-cols-[150px_1fr] [&>div]:gap-x-3 [&>div]:border-t [&>div]:border-line-soft [&>div]:py-2.5 [&_dd]:m-0 [&_dd]:font-mono [&_dd]:text-[13px] [&_dd]:text-strong [&_dd]:[overflow-wrap:anywhere] [&_dt]:text-[13px] [&_dt]:font-semibold [&_dt]:text-muted max-[520px]:[&>div]:grid-cols-1'
+// Anahtar (switch): gerçek onay kutusu, 44x26 hap olarak çizilir; açıkken yeşil.
+const switchInput = "relative mt-0.5 h-[26px] w-11 shrink-0 cursor-pointer appearance-none rounded-full border-0 bg-line-strong transition-colors before:absolute before:top-[3px] before:left-[3px] before:size-5 before:rounded-full before:bg-white before:shadow-[0_1px_3px_rgba(0,0,0,.2)] before:transition-transform before:content-[''] checked:bg-accent checked:before:translate-x-[18px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue disabled:cursor-not-allowed disabled:opacity-50"
+
 // diffView değişen satırların etrafında iki satır bağlam bırakır, uzun aynı bölümleri "…" ile keser.
 function diffView(before: string, after: string) {
   const ops = diffLines(before === '' ? [] : before.split('\n'), after === '' ? [] : after.split('\n'))
@@ -267,11 +301,11 @@ export function HookDiffDialog({ before, after, busy, onCancel, onConfirm }: { b
   const unchanged = before === after
   const lines = diffView(before, after)
   return <><button className={modalScrim} aria-label="Vazgeç" onClick={onCancel} /><section className={modalShell} role="dialog" aria-modal="true" aria-labelledby="claude-code-diff-title" data-testid="claude-code-diff"><ModalClose />
-    <span className="flex size-[42px] items-center justify-center rounded-lg border border-amber-border bg-amber-soft text-amber-text [&_svg]:h-5 [&_svg]:w-auto"><FileDiff /></span>
-    <h2 className="mt-[18px] mb-2 text-[18px]" id="claude-code-diff-title">Eski kancalar kaldırılsın mı?</h2>
-    <p className="m-0 text-[11px] leading-[1.6] text-muted">{unchanged ? 'Değişecek bir şey yok.' : 'AgentShell Claude Code ayar dosyanıza yalnızca bu değişikliği yazacak: önceki kurulumdan kalan AgentShell kancaları silinir, diğer ayarlar olduğu gibi kalır. Yazmadan önce dosyanın zaman damgalı bir yedeği alınır. Gizli değerler maskelenmiştir.'}</p>
-    <pre className="mt-4 max-h-[46vh] overflow-auto rounded-md border border-line bg-inset p-3 font-mono text-[12px] leading-[1.6]" data-testid="claude-code-diff-lines">{lines.map((line, index) => <span key={index} className={cn('block whitespace-pre-wrap', line.kind === 'added' && 'bg-green-soft text-green-strong', line.kind === 'removed' && 'bg-red-soft text-red-text', line.kind === 'gap' && 'text-faint')}>{line.kind === 'added' ? '+ ' : line.kind === 'removed' ? '- ' : '  '}{line.text || ' '}</span>)}</pre>
-    <footer className="mt-[22px] flex justify-end gap-2"><button className={button} data-testid="claude-code-diff-cancel" onClick={onCancel} disabled={busy}>Vazgeç</button><button className={cn(button, buttonDanger)} data-testid="claude-code-diff-confirm" onClick={onConfirm} disabled={busy || unchanged}>Kaldır</button></footer>
+    <span className={cn(modalIcon, 'border-amber-border bg-amber-soft text-amber-text')}><FileDiff /></span>
+    <h2 className={modalTitle} id="claude-code-diff-title">Eski kancalar kaldırılsın mı?</h2>
+    <p className={modalCopy}>{unchanged ? 'Değişecek bir şey yok.' : 'AgentShell Claude Code ayar dosyanıza yalnızca bu değişikliği yazacak: önceki kurulumdan kalan AgentShell kancaları silinir, diğer ayarlar olduğu gibi kalır. Yazmadan önce dosyanın zaman damgalı bir yedeği alınır. Gizli değerler maskelenmiştir.'}</p>
+    <pre className="mt-4 max-h-[46vh] overflow-auto rounded-lg border border-line bg-inset p-3 font-mono text-[12px] leading-[1.6]" data-testid="claude-code-diff-lines">{lines.map((line, index) => <span key={index} className={cn('block whitespace-pre-wrap', line.kind === 'added' && 'bg-green-soft text-green-strong', line.kind === 'removed' && 'bg-red-soft text-red-text', line.kind === 'gap' && 'text-faint')}>{line.kind === 'added' ? '+ ' : line.kind === 'removed' ? '- ' : '  '}{line.text || ' '}</span>)}</pre>
+    <footer className={modalFoot}><button className={button} data-testid="claude-code-diff-cancel" onClick={onCancel} disabled={busy}>Vazgeç</button><button className={cn(button, buttonDanger)} data-testid="claude-code-diff-confirm" onClick={onConfirm} disabled={busy || unchanged}>Kaldır</button></footer>
   </section></>
 }
 
@@ -280,12 +314,12 @@ export function ActionsDialog({ mode, actions, busy, repair, onRepairChange, onC
   const title = mode === 'uninstall' ? 'Eklenti kaldırılsın mı?' : mode === 'enable' ? 'Eklenti etkinleştirilsin mi?' : mode === 'update' ? 'Eklenti güncellensin mi?' : 'Eklenti kurulsun mu?'
   const confirm = mode === 'uninstall' ? 'Kaldır' : mode === 'enable' ? 'Etkinleştir' : mode === 'update' ? 'Güncelle' : 'Kur'
   return <><button className={modalScrim} aria-label="Vazgeç" onClick={onCancel} /><section className={modalShell} role="dialog" aria-modal="true" aria-labelledby="claude-code-actions-title" data-testid="claude-code-actions"><ModalClose />
-    <span className="flex size-[42px] items-center justify-center rounded-lg border border-green-border bg-green-soft text-green [&_svg]:h-5 [&_svg]:w-auto"><Puzzle /></span>
-    <h2 className="mt-[18px] mb-2 text-[18px]" id="claude-code-actions-title">{title}</h2>
-    <p className="m-0 text-[11px] leading-[1.6] text-muted">AgentShell şu işleri sırayla yapacak. Komutlar görünür birer AgentShell görevi olarak çalışır. Ayar dosyana (settings.json) AgentShell kendisi yazmaz, eklentiyi Claude Code'un kendi komutları kurar.</p>
-    <ol className="mt-4 mb-0 list-none rounded-md border border-line bg-inset p-3 font-mono text-[12px] leading-[1.7]" data-testid="claude-code-actions-list">{actions.map(action => <li key={action} className="[overflow-wrap:anywhere]">{action}</li>)}</ol>
-    {(mode === 'install' || mode === 'update') && onRepairChange && <label className="mt-4 flex cursor-pointer items-start gap-2 text-[12px]"><input type="checkbox" data-testid="claude-code-actions-repair" className="mt-0.5" checked={!!repair} onChange={event => onRepairChange(event.target.checked)} disabled={busy} /><span><strong className="font-medium text-strong">Eklenti girdisi silinirse yeniden etkinleştir</strong><span className="block text-[11px] text-muted">Claude Code ayar dosyası başka bir süreç tarafından yeniden yazılıp eklenti girdisi kaybolursa AgentShell eklentiyi `claude plugin enable` ile açar (dakikada en çok bir, saatte en çok beş kez). Varsayılan kapalıdır; istediğin zaman Ayarlar'dan değiştirebilirsin.</span></span></label>}
-    <footer className="mt-[22px] flex justify-end gap-2"><button className={button} data-testid="claude-code-actions-cancel" onClick={onCancel} disabled={busy}>Vazgeç</button><button className={cn(button, mode === 'uninstall' ? buttonDanger : buttonPrimary)} data-testid="claude-code-actions-confirm" onClick={onConfirm} disabled={busy}>{confirm}</button></footer>
+    <span className={cn(modalIcon, modalIconSafe)}><Puzzle /></span>
+    <h2 className={modalTitle} id="claude-code-actions-title">{title}</h2>
+    <p className={modalCopy}>AgentShell şu işleri sırayla yapacak. Komutlar görünür birer AgentShell görevi olarak çalışır. Ayar dosyana (settings.json) AgentShell kendisi yazmaz, eklentiyi Claude Code'un kendi komutları kurar.</p>
+    <ol className="mt-4 mb-0 list-none rounded-lg border border-line bg-inset p-3 font-mono text-[12px] leading-[1.7]" data-testid="claude-code-actions-list">{actions.map(action => <li key={action} className="[overflow-wrap:anywhere]">{action}</li>)}</ol>
+    {(mode === 'install' || mode === 'update') && onRepairChange && <label className="mt-4 flex cursor-pointer items-start gap-2 text-[13px]"><input type="checkbox" data-testid="claude-code-actions-repair" className="mt-0.5 size-4 accent-accent" checked={!!repair} onChange={event => onRepairChange(event.target.checked)} disabled={busy} /><span><strong className="font-medium text-strong">Eklenti girdisi silinirse yeniden etkinleştir</strong><span className="block text-[12px] text-muted">Claude Code ayar dosyası başka bir süreç tarafından yeniden yazılıp eklenti girdisi kaybolursa AgentShell eklentiyi `claude plugin enable` ile açar (dakikada en çok bir, saatte en çok beş kez). Varsayılan kapalıdır; istediğin zaman Ayarlar'dan değiştirebilirsin.</span></span></label>}
+    <footer className={modalFoot}><button className={button} data-testid="claude-code-actions-cancel" onClick={onCancel} disabled={busy}>Vazgeç</button><button className={cn(button, mode === 'uninstall' ? buttonDanger : buttonPrimary)} data-testid="claude-code-actions-confirm" onClick={onConfirm} disabled={busy}>{confirm}</button></footer>
   </section></>
 }
 
@@ -322,19 +356,19 @@ export function ClaudeCLISetting({ cli, api, onChanged }: { cli: ClaudeCLIInfo; 
       onChanged()
     } catch (e) { setError(e instanceof Error ? e.message : 'Kaydedilemedi') } finally { setBusy(false) }
   }
-  return <div className="mt-4 border-t border-line pt-4" data-testid="claude-cli">
-    <strong className="text-[12px] text-strong">Sohbet çalıştırıcısı (claude ikilisi)</strong>
-    <dl className="m-0 mt-2 [&>div]:mb-2 [&>div]:grid [&>div]:grid-cols-[150px_1fr] [&_dd]:m-0 [&_dd]:font-mono [&_dd]:text-[12px] [&_dd]:[overflow-wrap:anywhere] [&_dt]:text-[12px] [&_dt]:text-muted">
-      <div><dt>Çözülen yol</dt><dd data-testid="claude-cli-path">{cli.path || '—'}{cli.path && <span className="ml-1.5 font-sans text-[11px] text-muted">· {cliSourceLabel(cli.source)}</span>}</dd></div>
+  return <div className="mt-5 border-t border-line-soft pt-5" data-testid="claude-cli">
+    <strong className="text-[14px] text-strong">Sohbet çalıştırıcısı (claude ikilisi)</strong>
+    <dl className={cn(infoList, 'mt-2 [&>div:first-child]:border-t-0')}>
+      <div><dt>Çözülen yol</dt><dd data-testid="claude-cli-path">{cli.path || '—'}{cli.path && <span className="ml-1.5 font-sans text-[12px] text-muted">· {cliSourceLabel(cli.source)}</span>}</dd></div>
       <div><dt>Sürüm</dt><dd data-testid="claude-cli-version">{cli.version || '—'}</dd></div>
     </dl>
-    {cli.error && <div className="mb-2 rounded-md border border-amber-border bg-amber-soft p-2 text-[12px] text-amber-text" role="status" data-testid="claude-cli-error">{cli.error}</div>}
-    {api.updateSettings && <form className="flex flex-wrap items-center gap-2" onSubmit={event => { event.preventDefault(); void save(value.trim()) }}>
-      <input className="h-8 min-w-60 flex-1 rounded-md border border-line-strong bg-subtle px-2.5 font-mono text-[12px] text-strong outline-none focus:border-blue" aria-label="claude_cli_path" data-testid="claude-cli-input" placeholder="Boş: VS Code eklentisi ya da PATH" value={value} onChange={event => setValue(event.target.value)} />
-      <button type="submit" className={cn(button, buttonSmall, buttonPrimary)} data-testid="claude-cli-save" disabled={busy || value.trim() === saved}>Kaydet</button>
-      <button type="button" className={cn(button, buttonSmall)} data-testid="claude-cli-clear" disabled={busy || !saved} onClick={() => void save('')}>Temizle</button>
+    {cli.error && <div className="mb-3 rounded-lg border border-amber-border bg-amber-soft p-2.5 text-[13px] text-amber-text" role="status" data-testid="claude-cli-error">{cli.error}</div>}
+    {api.updateSettings && <form className="mt-1 flex flex-wrap items-center gap-2" onSubmit={event => { event.preventDefault(); void save(value.trim()) }}>
+      <input className={cn(field, 'min-w-60 flex-1 font-mono text-[13px]')} aria-label="claude_cli_path" data-testid="claude-cli-input" placeholder="Boş: VS Code eklentisi ya da PATH" value={value} onChange={event => setValue(event.target.value)} />
+      <button type="submit" className={cn(button, buttonPrimary)} data-testid="claude-cli-save" disabled={busy || value.trim() === saved}>Kaydet</button>
+      <button type="button" className={button} data-testid="claude-cli-clear" disabled={busy || !saved} onClick={() => void save('')}>Temizle</button>
     </form>}
-    {error && <div className="mt-2 text-[12px] text-red-text" role="alert" data-testid="claude-cli-save-error">{error}</div>}
+    {error && <div className="mt-2 text-[13px] text-red-text" role="alert" data-testid="claude-cli-save-error">{error}</div>}
   </div>
 }
 
@@ -394,19 +428,20 @@ export function ClaudeCodeSettings({ api }: { api: SettingsApi }) {
   const plugin = info?.plugin
   const status = info ? pluginStatusLabel(info) : undefined
   const last = info?.stats.last_event_at
-  return <div className="p-4" data-testid="claude-code-settings">
-    {error && <div className="mb-3 rounded-md border border-red-border bg-red-soft p-2 text-[12px] text-red-text" role="alert">{error}</div>}
-    {!info && !error && <div className="text-[12px] text-muted">Yükleniyor…</div>}
+  const band = status?.tone === 'text-green' ? 'border-green-border bg-green-soft' : status?.tone === 'text-amber-text' ? 'border-amber-border bg-amber-soft' : 'border-line-soft bg-raised'
+  return <div className="px-6 pb-6 max-[620px]:px-4" data-testid="claude-code-settings">
+    {error && <div className="mb-3 rounded-lg border border-red-border bg-red-soft p-2.5 text-[13px] text-red-text" role="alert">{error}</div>}
+    {!info && !error && <div className="text-[13px] text-muted">Yükleniyor…</div>}
     {info && plugin && status && <>
-      <div className="mb-4 flex items-center justify-between gap-3 border-b border-line pb-4">
-        <span className="inline-flex items-center gap-1.5 text-[13px] font-medium" data-testid="claude-code-status"><i className={cn('size-1.5 rounded-full bg-current', status.tone)} /><span className={status.tone}>{status.label}</span></span>
-        {plugin.cli_found && <div className="flex gap-2">
+      <div className={cn('mb-4 flex flex-wrap items-center justify-between gap-3 rounded-[10px] border px-4 py-3', band)}>
+        <span className="inline-flex items-center gap-2 text-[14px] font-bold" data-testid="claude-code-status"><i className={cn('size-2 rounded-full bg-current', status.tone)} /><span className={status.tone}>{status.label}</span></span>
+        {plugin.cli_found && <div className="flex flex-wrap gap-2">
           {plugin.installed && (plugin.enabled === 'missing' || plugin.enabled === 'false') && <button className={cn(button, buttonPrimary)} data-testid="claude-code-enable" onClick={() => void previewPlugin('enable')} disabled={busy}><Power /> Etkinleştir</button>}
           <button className={cn(button, buttonPrimary)} data-testid="claude-code-install" onClick={() => void previewPlugin(plugin.installed ? 'update' : 'install')} disabled={busy || (plugin.installed && !plugin.outdated)}><RefreshCw /> {plugin.installed ? 'Güncelle' : 'Kur'}</button>
-          <button className={button} data-testid="claude-code-uninstall" onClick={() => void previewPlugin('uninstall')} disabled={busy || !plugin.installed}><Trash2 /> Kaldır</button>
+          <button className={cn(button, buttonDanger)} data-testid="claude-code-uninstall" onClick={() => void previewPlugin('uninstall')} disabled={busy || !plugin.installed}><Trash2 /> Kaldır</button>
         </div>}
       </div>
-      <dl className="m-0 [&>div]:mb-3 [&>div]:grid [&>div]:grid-cols-[150px_1fr] [&_dd]:m-0 [&_dd]:font-mono [&_dd]:text-[12px] [&_dd]:[overflow-wrap:anywhere] [&_dt]:text-[12px] [&_dt]:text-muted">
+      <dl className={cn(infoList, '[&>div:first-child]:border-t-0')}>
         <div><dt>claude komutu</dt><dd>{plugin.cli_found ? `bulundu · ${plugin.cli_version ?? ''}` : 'bulunamadı'}</dd></div>
         <div><dt>Eklenti</dt><dd>{plugin.installed ? `kurulu · ${plugin.installed_version ?? ''}${plugin.outdated ? ' · güncelleme var' : ''}` : 'kurulu değil'}</dd></div>
         <div><dt>Etkin</dt><dd>{plugin.enabled === 'true' ? 'evet' : plugin.enabled === 'false' ? 'hayır (kapatılmış)' : plugin.enabled === 'unreadable' ? 'okunamıyor' : 'girdi yok'}</dd></div>
@@ -414,22 +449,22 @@ export function ClaudeCodeSettings({ api }: { api: SettingsApi }) {
         <div><dt>Alınan olaylar</dt><dd>{info.stats.received}{info.stats.dropped ? ` (${info.stats.dropped} düştü)` : ''}{info.stats.ignored ? ` · ${info.stats.ignored} yok sayıldı` : ''}{last ? ` · son ${agoText(last, new Date())}` : ' · henüz olay yok'}</dd></div>
         <div><dt>Kanca adresi</dt><dd>{info.hook_url}</dd></div>
       </dl>
-      {!plugin.cli_found && <div className="mt-2 rounded-md border border-amber-border bg-amber-soft p-2 text-[12px] text-amber-text" data-testid="claude-code-no-cli">claude komutu bulunamadı. Claude Code kurulu ve oturum açılan kabukta `claude` çalışıyor olmalı; o zamana kadar bu panel başka bir işlem sunmaz.</div>}
-      {plugin.cli_found && <>
-        <label className="mt-3 flex cursor-pointer items-start gap-2 text-[12px]"><input type="checkbox" data-testid="claude-code-repair" className="mt-0.5" checked={info.repair.enabled} onChange={() => void toggleRepair()} disabled={busy} /><span><strong className="font-medium text-strong">Eklenti girdisi silinirse yeniden etkinleştir</strong><span className="block text-[11px] text-muted">Claude Code ayar dosyası başka bir süreç tarafından yeniden yazılıp eklenti girdisi kaybolursa AgentShell eklentiyi `claude plugin enable` ile açar (dakikada en çok bir kez). Bilerek kapattığın eklentiye dokunulmaz.</span></span></label>
+      {!plugin.cli_found && <div className="mt-3 rounded-lg border border-amber-border bg-amber-soft p-2.5 text-[13px] text-amber-text" data-testid="claude-code-no-cli">claude komutu bulunamadı. Claude Code kurulu ve oturum açılan kabukta `claude` çalışıyor olmalı; o zamana kadar bu panel başka bir işlem sunmaz.</div>}
+      {plugin.cli_found && <div className="mt-1 border-t border-line-soft pt-4">
+        <label className="flex cursor-pointer items-start justify-between gap-4"><span className="flex flex-col gap-1"><strong className="text-[14px] leading-5 font-bold text-strong">Eklenti girdisi silinirse yeniden etkinleştir</strong><span className="text-[13px] leading-[19px] text-muted">Claude Code ayar dosyası başka bir süreç tarafından yeniden yazılıp eklenti girdisi kaybolursa AgentShell eklentiyi <code className="rounded bg-inset px-1 font-mono text-[12px]">claude plugin enable</code> ile açar (dakikada en çok bir kez). Bilerek kapattığın eklentiye dokunulmaz.</span></span><input type="checkbox" data-testid="claude-code-repair" className={switchInput} checked={info.repair.enabled} onChange={() => void toggleRepair()} disabled={busy} /></label>
         <div className="mt-2 text-[12px]" data-testid="claude-code-repair-recent">
           {info.repair.recent.length
             ? <ul className="m-0 list-none p-0">{info.repair.recent.map((item, index) => <li key={`${item.at}-${index}`} className={cn('py-0.5', item.ok ? 'text-muted' : 'text-red-text')}><span className="font-mono">{clock(item.at)}</span> · {item.ok ? '✓' : '✗'} {item.message}</li>)}</ul>
             : <span className="text-muted">Henüz onarım yapılmadı</span>}
         </div>
-      </>}
-      {plugin.old_hooks && <div className="mt-4 rounded-md border border-amber-border bg-amber-soft p-3" data-testid="claude-code-old-hooks">
-        <strong className="text-[12px] text-amber-text">Eski kancalar</strong>
-        <p className="mt-1 mb-2 text-[11px] leading-[1.5] text-muted">Ayar dosyanda önceki kurulumdan kalan AgentShell kancaları var; eklentiyle birlikte olaylar ikilenir. Önce farkı göster, onaylarsan kaldırılır.</p>
+      </div>}
+      {plugin.old_hooks && <div className="mt-4 rounded-[10px] border border-amber-border bg-amber-soft p-4" data-testid="claude-code-old-hooks">
+        <strong className="text-[14px] text-amber-text">Eski kancalar</strong>
+        <p className="mt-1 mb-3 text-[13px] leading-5 text-secondary">Ayar dosyanda önceki kurulumdan kalan AgentShell kancaları var; eklentiyle birlikte olaylar ikilenir. Önce farkı göster, onaylarsan kaldırılır.</p>
         <button className={button} data-testid="claude-code-remove-old" onClick={() => void previewOldHooks()} disabled={busy}><FileDiff /> Eski kancaları kaldır</button>
       </div>}
       {info.cli && <ClaudeCLISetting cli={info.cli} api={api} onChanged={() => void load()} />}
-      {result && <div className="mt-3 rounded-md border border-green-border bg-green-soft p-2 text-[12px] text-green-strong" data-testid="claude-code-result"><span data-testid="claude-code-backup">{result}</span></div>}
+      {result && <div className="mt-3 rounded-lg border border-green-border bg-green-soft p-2.5 text-[13px] text-green-strong" data-testid="claude-code-result"><span data-testid="claude-code-backup">{result}</span></div>}
     </>}
     {dialog && dialog.kind !== 'old-hooks' && <ActionsDialog mode={dialog.kind} actions={dialog.actions} busy={busy} repair={installRepair} onRepairChange={setInstallRepair} onCancel={() => setDialog(null)} onConfirm={() => void confirm()} />}
     {dialog && dialog.kind === 'old-hooks' && <HookDiffDialog before={dialog.before} after={dialog.after} busy={busy} onCancel={() => setDialog(null)} onConfirm={() => void confirm()} />}
