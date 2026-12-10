@@ -1,0 +1,43 @@
+apiVersion: agentshell.dev/v1
+kind: Package
+name: agentshell/postgres
+version: 1.0.0
+title: PostgreSQL
+description: Yerel geliştirme için PostgreSQL 16. Veriler adlandırılmış bir birimde (volume) durur; paketi kaldırınca silinmez.
+publisher: AgentShell
+tags: [database, sql, postgres]
+icon: database
+
+parameters:
+  - name: DB_PASSWORD
+    type: secret
+    description: Veritabanı parolası (yalnız panelde girilir, komut satırına girmez).
+  - name: DB_USER
+    type: string
+    default: app
+    description: Veritabanı kullanıcısı.
+  - name: DB_NAME
+    type: string
+    default: app
+    description: Oluşturulacak veritabanı.
+
+requires:
+  docker: true
+
+permissions:
+  network: [127.0.0.1]
+
+provides:
+  - type: app
+    id: postgres
+    compose: compose.yaml
+    services: [db]
+    ready:
+      - service: db
+        kind: docker_health
+        timeout_seconds: 90
+    connection:
+      DATABASE_URL: "postgres://${DB_USER}:${DB_PASSWORD}@127.0.0.1:${port:db:5432}/${DB_NAME}"
+      PGHOST: "127.0.0.1"
+      PGPORT: "${port:db:5432}"
+    stop_policy: stop

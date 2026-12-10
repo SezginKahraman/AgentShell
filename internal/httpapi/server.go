@@ -19,6 +19,7 @@ import (
 	"github.com/agentshell/agentshell/internal/domain"
 	"github.com/agentshell/agentshell/internal/events"
 	"github.com/agentshell/agentshell/internal/lifecycle"
+	"github.com/agentshell/agentshell/internal/marketplace"
 	runtimepkg "github.com/agentshell/agentshell/internal/runtime"
 	"github.com/agentshell/agentshell/internal/store"
 )
@@ -38,6 +39,8 @@ type Server struct {
 	repair *claudeplugin.Repair
 	// chats web'den başlatılan Claude sohbetlerinin çalıştırıcısıdır (nil ise /api/chats 503 döner).
 	chats *chat.Runner
+	// market pazar yeri kaynaklarıdır (nil ise /api/marketplace/packages 503 döner).
+	market *marketplace.Registry
 	// folders klasör açma komutunun çalıştırıcısıdır (boşsa gerçek komut kullanılır).
 	folders folderExec
 }
@@ -187,6 +190,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		return
 	case "chats":
 		s.chatsAPI(w, r, parts[2:])
+		return
+	case "marketplace":
+		s.marketplaceAPI(w, r, parts[2:])
 		return
 	case "work-items":
 		s.workItemsAPI(w, r, parts[2:])

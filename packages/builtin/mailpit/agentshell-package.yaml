@@ -1,0 +1,30 @@
+apiVersion: agentshell.dev/v1
+kind: Package
+name: agentshell/mailpit
+version: 1.0.0
+title: Mailpit
+description: Yerel e-posta sunucusu ve web arayüzü. Uygulamanın gönderdiği postalar dışarı çıkmaz, arayüzde görünür.
+publisher: AgentShell
+tags: [mail, smtp, testing]
+icon: mail
+
+requires:
+  docker: true
+
+permissions:
+  network: [127.0.0.1]
+
+provides:
+  - type: app
+    id: mailpit
+    compose: compose.yaml
+    services: [mail]
+    ready:
+      - service: mail
+        kind: docker_health
+        timeout_seconds: 60
+    connection:
+      SMTP_HOST: "127.0.0.1"
+      SMTP_PORT: "${port:mail:1025}"
+      MAILPIT_URL: "http://127.0.0.1:${port:mail:8025}"
+    stop_policy: stop

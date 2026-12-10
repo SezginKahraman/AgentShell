@@ -1,0 +1,36 @@
+apiVersion: agentshell.dev/v1
+kind: Package
+name: agentshell/redis
+version: 1.0.0
+title: Redis
+description: Yerel geliştirme için Redis 7. Yalnız yerel makineden erişilir; veriler kalıcı değildir.
+publisher: AgentShell
+tags: [cache, redis, queue]
+icon: cache
+
+parameters:
+  - name: REDIS_MAXMEMORY
+    type: string
+    default: 256mb
+    description: Bellek sınırı (ör. 256mb).
+
+requires:
+  docker: true
+
+permissions:
+  network: [127.0.0.1]
+
+provides:
+  - type: app
+    id: redis
+    compose: compose.yaml
+    services: [cache]
+    ready:
+      - service: cache
+        kind: docker_health
+        timeout_seconds: 60
+    connection:
+      REDIS_URL: "redis://127.0.0.1:${port:cache:6379}/0"
+      REDIS_HOST: "127.0.0.1"
+      REDIS_PORT: "${port:cache:6379}"
+    stop_policy: stop

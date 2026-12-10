@@ -94,15 +94,16 @@ requires:
 permissions:                  # shown to the user before install; enforced where AgentShell can
   network: [jira.enuygun.tech]
   filesystem: []              # paths the package may mount or read
-  exec: [npx]                 # executables the package starts
+  exec: []                    # executables the package starts (stdio connectors)
 
 provides:
   - type: mcp
     id: jira
-    transport: stdio          # stdio | http
-    command: npx
-    args: ["-y", "mcp-remote", "https://mcp-hub.enuygun.tech/jira/mcp", "--header", "JIRA_TOKEN: ${JIRA_TOKEN}"]
-    env: {}
+    transport: http           # stdio (command, args, env) | http (url, headers)
+    url: https://mcp-hub.enuygun.tech/jira/mcp
+    headers:                  # secrets go in headers or env, never in command, args or url
+      JIRA_URL: ${JIRA_URL}
+      JIRA_TOKEN: ${JIRA_TOKEN}
     expose: on_demand         # direct | on_demand (see Gateway)
     tools:
       allow: ["jira_*"]       # glob; default all
@@ -130,7 +131,9 @@ provides:
 
 Rules:
 - Parameter references use `${NAME}`. `${port:<service>:<container port>}` resolves the published host port, and `${NAME:-default}` is allowed.
-- Secrets only flow into env, stdin or headers of the process AgentShell starts. They never appear in argv, logs or MCP results. This reuses the existing secret parameter binding.
+- Secrets only flow into env, stdin or headers of the process AgentShell starts. They never appear in argv, logs or MCP results; the validator rejects a secret reference in `command`, `args` or `url`. This reuses the existing secret parameter binding.
+- `${port:...}` is valid only in an app's `connection` values. App compose files publish ports as `127.0.0.1::<port>` and AgentShell reads the allocated port back.
+- `ready` entries take `port`, `path`, `contains` and `timeout_seconds` as their kind needs. An `app` capability requires `requires.docker: true`.
 - A package directory is the manifest plus the files it references. Its content digest (sha256 over a canonical file list) identifies the installed version.
 - Unknown fields are errors. Each capability type has its own schema block. New types are additive: a v1 AgentShell rejects a package that requires a capability type it does not know, with a clear message.
 

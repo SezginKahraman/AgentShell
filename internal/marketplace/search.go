@@ -1,0 +1,241 @@
+package marketplace
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strings"
+)
+
+// CapabilitySummary bir paketin bir yeteneğinin özetidir. mcp M1'de ayrıştırılır ve doğrulanır ama kurulamaz.
+type CapabilitySummary struct {
+	Type        string `json:"type"`
+	ID          string `json:"id"`
+	Installable bool   `json:"installable"`
+	// Note kurulamayan yetenekte nedenini söyler.
+	Note string `json:"note,omitempty"`
+}
+
+// mcpNotInstallable mcp yeteneğinin gösterdiği not.
+const mcpNotInstallable = "M2'de kurulabilir"
+
+// Result arama sonucunun bir satırıdır: bir kaynaktaki bir paket sürümü.
+type Result struct {
+	Source       string              `json:"source"`
+	SourceLabel  string              `json:"source_label"`
+	Verified     bool                `json:"verified"`
+	Name         string              `json:"name"`
+	Version      string              `json:"version"`
+	Title        string              `json:"title"`
+	Description  string              `json:"description,omitempty"`
+	Publisher    string              `json:"publisher,omitempty"`
+	Tags         []string            `json:"tags,omitempty"`
+	Icon         string              `json:"icon,omitempty"`
+	Types        []string            `json:"types,omitempty"`
+	Digest       string              `json:"digest,omitempty"`
+	Valid        bool                `json:"valid"`
+	Problems     []Problem           `json:"problems,omitempty"`
+	Capabilities []CapabilitySummary `json:"capabilities,omitempty"`
+	// Installable bildirim geçerliyse ve tüm yetenekleri kurulabiliyorsa doğrudur.
+	Installable bool `json:"installable"`
+	// Dir paket klasörüdür; API'ye yazılmaz (kurulum içindir).
+	Dir string `json:"-"`
+}
+
+// Detail bir paketin ayrıntısıdır: sonuç satırı, bildirimin kendisi ve doğrulama sorunları.
+type Detail struct {
+	Result
+	Manifest *Package `json:"manifest,omitempty"`
+}
+
+// Filters arama süzgeçleridir: Type yetenek türü (app, mcp, catalog), Source kaynak kimliği (builtin, local).
+type Filters struct {
+	Type   string
+	Source string
+}
+
+// resolve bir paket klasörünü okur, doğrular ve özetler. Okunamayan ya da geçersiz paket de listelenir: Valid false, Problems dolu, ad klasör adıdır.
+func resolve(e entry) Detail {
+	result := Result{Source: e.source.ID, SourceLabel: e.source.Label, Verified: e.source.Verified, Name: e.name, Title: e.name, Dir: e.dir}
+	pkg, problems := LoadManifest(e.dir)
+	if pkg != nil {
+		result.Name, result.Version, result.Title, result.Description, result.Publisher = pkg.Name, pkg.Version, pkg.Title, pkg.Description, pkg.Publisher
+		result.Tags, result.Icon = pkg.Tags, pkg.Icon
+		problems = ValidatePackage(e.dir, pkg)
+		installable := true
+		seen := map[string]bool{}
+		for _, capability := range pkg.Provides {
+			summary := CapabilitySummary{Type: capability.Type, ID: capability.ID, Installable: capability.Type != CapMCP}
+			if !summary.Installable {
+				summary.Note, installable = mcpNotInstallable, false
+			}
+			result.Capabilities = append(result.Capabilities, summary)
+			if !seen[capability.Type] {
+				seen[capability.Type] = true
+				result.Types = append(result.Types, capability.Type)
+			}
+		}
+		result.Installable = installable
+	}
+	if digest, err := Digest(e.dir); err == nil {
+		result.Digest = digest
+	} else if len(problems) == 0 {
+		problems = append(problems, Problem{Message: err.Error()})
+	}
+	result.Problems = problems
+	result.Valid = pkg != nil && len(problems) == 0
+	if !result.Valid {
+		result.Installable = false
+	}
+	return Detail{Result: result, Manifest: pkg}
+}
+
+// match arama sorgusunun bir sonuca uyumunu ölçer: 0 ad ya da başlık tam eşleşme, 1 ad ya da başlıkta geçer, 2 etiket, 3 açıklama ya da yayıncı; uymuyorsa -1.
+// Çok sözcüklü sorguda her sözcük bir yerde geçmelidir.
+func match(r Result, query string) int {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return 3
+	}
+	name, title := strings.ToLower(r.Name), strings.ToLower(r.Title)
+	slug := name[strings.LastIndex(name, "/")+1:]
+	if q == name || q == slug || q == title {
+		return 0
+	}
+	if strings.Contains(name, q) || strings.Contains(title, q) {
+		return 1
+	}
+	words := strings.Fields(q)
+	tags := strings.ToLower(strings.Join(r.Tags, " "))
+	haystack := strings.Join([]string{name, title, tags, strings.ToLower(r.Description), strings.ToLower(r.Publisher)}, " ")
+	for _, word := range words {
+		if !strings.Contains(haystack, word) {
+			return -1
+		}
+	}
+	for _, tag := range r.Tags {
+		tag = strings.ToLower(tag)
+		if tag == q || strings.Contains(tag, q) {
+			return 2
+		}
+	}
+	for _, word := range words {
+		for _, tag := range r.Tags {
+			if strings.ToLower(tag) == word {
+				return 2
+			}
+		}
+	}
+	return 3
+}
+
+func hasType(r Result, kind string) bool {
+	for _, t := range r.Types {
+		if t == kind {
+			return true
+		}
+	}
+	return false
+}
+
+// Search kaynakları birleştirir ve sıralar: önce doğrulanmış kaynaklar, sonra ad ya da başlık tam eşleşmesi, sonra ad/başlıkta geçenler, sonra etiket, sonra açıklama;
+// eşitlikte kaynak sırası (yerleşik, yerel) ve ad. Sorgu boşsa hepsi doğrulanmış-önce, kaynak ve ada göre listelenir. Geçersiz yerel paketler sorunlarıyla birlikte listelenir
+// (yalnız sorgu boşsa ya da adlarıyla eşleşiyorsa). Her sonuç kaynağını ve içerik özetini taşır.
+func (r *Registry) Search(ctx context.Context, query string, filters Filters) ([]Result, error) {
+	entries, err := r.entries(ctx)
+	if err != nil {
+		return nil, err
+	}
+	type ranked struct {
+		result Result
+		tier   int
+		rank   int
+	}
+	var found []ranked
+	for _, e := range entries {
+		if filters.Source != "" && filters.Source != e.source.ID {
+			continue
+		}
+		detail := resolve(e)
+		if filters.Type != "" && !hasType(detail.Result, filters.Type) {
+			continue
+		}
+		tier := match(detail.Result, query)
+		if tier < 0 {
+			continue
+		}
+		found = append(found, ranked{detail.Result, tier, e.source.Rank})
+	}
+	sort.SliceStable(found, func(i, j int) bool {
+		a, b := found[i], found[j]
+		if a.result.Verified != b.result.Verified {
+			return a.result.Verified
+		}
+		if a.tier != b.tier {
+			return a.tier < b.tier
+		}
+		if a.rank != b.rank {
+			return a.rank < b.rank
+		}
+		return a.result.Name < b.result.Name
+	})
+	out := make([]Result, len(found))
+	for i, item := range found {
+		out[i] = item.result
+	}
+	return out, nil
+}
+
+// ErrNotFound istenen paket ya da sürüm bulunamadığında döner.
+type ErrNotFound struct{ Name, Source, Version string }
+
+func (e ErrNotFound) Error() string {
+	text := fmt.Sprintf("paket bulunamadı: %s", e.Name)
+	if e.Source != "" {
+		text += " (kaynak: " + e.Source + ")"
+	}
+	if e.Version != "" {
+		text += " (sürüm: " + e.Version + ")"
+	}
+	return text
+}
+
+// Describe bir paketin ayrıntısını döner. source boşsa kaynak sırasına göre ilk eşleşen kullanılır; version boşsa o kaynaktaki en yüksek sürüm. Geçersiz paket de
+// sorunlarıyla döner (hata değildir).
+func (r *Registry) Describe(ctx context.Context, name, source, version string) (Detail, error) {
+	entries, err := r.entries(ctx)
+	if err != nil {
+		return Detail{}, err
+	}
+	var candidates []Detail
+	for _, e := range entries {
+		if source != "" && source != e.source.ID {
+			continue
+		}
+		detail := resolve(e)
+		if detail.Name != name && e.name != name {
+			continue
+		}
+		if version != "" && detail.Version != version {
+			continue
+		}
+		candidates = append(candidates, detail)
+	}
+	if len(candidates) == 0 {
+		return Detail{}, ErrNotFound{Name: name, Source: source, Version: version}
+	}
+	rank := map[string]int{SourceBuiltin: 0, SourceLocal: 1}
+	sort.SliceStable(candidates, func(i, j int) bool {
+		a, b := candidates[i], candidates[j]
+		if rank[a.Source] != rank[b.Source] {
+			return rank[a.Source] < rank[b.Source]
+		}
+		va, ea := ParseVersion(a.Version)
+		vb, eb := ParseVersion(b.Version)
+		if ea != nil || eb != nil {
+			return a.Version > b.Version
+		}
+		return va.Compare(vb) > 0
+	})
+	return candidates[0], nil
+}

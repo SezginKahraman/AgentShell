@@ -26,6 +26,7 @@ import (
 	"github.com/agentshell/agentshell/internal/events"
 	"github.com/agentshell/agentshell/internal/httpapi"
 	"github.com/agentshell/agentshell/internal/lifecycle"
+	"github.com/agentshell/agentshell/internal/marketplace"
 	"github.com/agentshell/agentshell/internal/mcpserver"
 	runtimepkg "github.com/agentshell/agentshell/internal/runtime"
 	"github.com/agentshell/agentshell/internal/runtimeinstance"
@@ -185,6 +186,9 @@ func serverCommand(args []string) error {
 	defer chatRunner.Close()
 	chatRunner.Recover(context.Background())
 	apiOptions = append(apiOptions, httpapi.WithChats(chatRunner))
+	// Pazar yeri: yerleşik tarifler veri klasörüne açılır; yerel kaynaklar ~/.agentshell/packages ve marketplace_local_dirs ayarındaki klasörlerdir.
+	marketCache, _ := filepath.Abs(filepath.Join(*dataDir, "marketplace"))
+	apiOptions = append(apiOptions, httpapi.WithMarketplace(marketplace.NewRegistry(marketplace.Config{CacheDir: marketCache, LocalDirs: st.MarketplaceLocalDirs})))
 	srv := &http.Server{Addr: listenAddress, Handler: httpapi.New(manager, webFS, apiOptions...), ReadHeaderTimeout: 5 * time.Second}
 	errCh := make(chan error, 1)
 	go func() { errCh <- srv.Serve(listener) }()
