@@ -90,7 +90,7 @@ func TestChatModeEndpoint(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	if len(rows) != 3 || rows[0].Summary != "İzin modu: Düzenlemeleri kabul et" || rows[1].Summary != "İzin modu: Sormadan reddet" || rows[2].Summary != "İzin modu: Otomatik" || len(rows[0].Refs) != 0 {
+	if len(rows) != 3 || rows[0].Summary != "İzin modu: Düzenlemeleri kabul et" || rows[1].Summary != "İzin modu: Yalnız izinliler" || rows[2].Summary != "İzin modu: Otomatik" || len(rows[0].Refs) != 0 {
 		t.Fatalf("çizelge satırı: %+v", rows)
 	}
 }

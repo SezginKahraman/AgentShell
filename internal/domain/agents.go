@@ -131,7 +131,7 @@ func PermissionModeLabel(mode string) string {
 	case "auto":
 		return "Otomatik"
 	case "dontAsk":
-		return "Sormadan reddet"
+		return "Yalnız izinliler"
 	default:
 		return "Varsayılan"
 	}

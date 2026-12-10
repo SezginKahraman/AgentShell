@@ -395,7 +395,7 @@ describe('izin modu, klasör açma ve tema (Task 45)', () => {
     expect(options.map(option => option.getAttribute('data-testid'))).toEqual(['chat-mode-option-default', 'chat-mode-option-acceptEdits', 'chat-mode-option-plan', 'chat-mode-option-auto', 'chat-mode-option-dontAsk'])
     expect(options.map(option => option.textContent)).toEqual([
       'VarsayılanHer işlem için sorar', 'Düzenlemeleri kabul etDosya düzenlemelerini sormadan kabul eder', 'PlanYalnız plan çıkarır, değişiklik yapmaz',
-      'OtomatikGüvenli görülen adımları kendisi onaylar', 'Sormadan reddetHiç sormaz; önceden izinli olmayanı reddeder',
+      'OtomatikGüvenli görülen adımları kendisi onaylar', 'Yalnız izinlilerSormaz; izin listendeki araçları çalıştırır, gerisini reddeder',
     ])
     expect(options[2]).toHaveAttribute('aria-selected', 'true')
     expect(screen.queryByTestId('chat-mode-option-bypassPermissions')).toBeNull()
@@ -405,7 +405,7 @@ describe('izin modu, klasör açma ve tema (Task 45)', () => {
     expect(screen.getByTestId('chat-mode')).toHaveTextContent('Otomatik')
     expect(screen.getByTestId('panel-mode')).toHaveTextContent('Otomatik')
     await state({ mode: 'dontAsk' })
-    expect(screen.getByTestId('panel-mode')).toHaveTextContent('Sormadan reddet')
+    expect(screen.getByTestId('panel-mode')).toHaveTextContent('Yalnız izinliler')
   })
 
   it('closes the list on Escape and outside click without changing anything', () => {
@@ -425,7 +425,7 @@ describe('izin modu, klasör açma ve tema (Task 45)', () => {
   it('sends the chosen mode (including auto and dontAsk), shows the answer and keeps the old mode when the server refuses', async () => {
     const { api, raw } = withApi()
     render(<ChatPage api={api} agent={agent('a1')} onBack={() => undefined} now={now} />)
-    for (const [mode, label] of [['acceptEdits', 'Düzenlemeleri kabul et'], ['auto', 'Otomatik'], ['dontAsk', 'Sormadan reddet']] as const) {
+    for (const [mode, label] of [['acceptEdits', 'Düzenlemeleri kabul et'], ['auto', 'Otomatik'], ['dontAsk', 'Yalnız izinliler']] as const) {
       fireEvent.click(screen.getByTestId('chat-mode'))
       fireEvent.click(screen.getByTestId(`chat-mode-option-${mode}`))
       await waitFor(() => expect(raw.setChatMode).toHaveBeenLastCalledWith('a1', mode))
@@ -436,7 +436,7 @@ describe('izin modu, klasör açma ve tema (Task 45)', () => {
     fireEvent.click(screen.getByTestId('chat-mode'))
     fireEvent.click(screen.getByTestId('chat-mode-option-plan'))
     expect(await screen.findByTestId('chat-mode-error')).toHaveTextContent('auto_mode_unavailable')
-    expect(screen.getByTestId('chat-mode')).toHaveTextContent('Sormadan reddet')
+    expect(screen.getByTestId('chat-mode')).toHaveTextContent('Yalnız izinliler')
   })
 
   it('hides the mode control when the API cannot change it', () => {

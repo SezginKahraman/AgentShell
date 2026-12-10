@@ -210,7 +210,7 @@ test('the composer switches the permission mode (never bypass), the panel opens 
   await expect(page.getByTestId('panel-mode')).toContainText('Otomatik')
   await mode.click()
   await page.getByTestId('chat-mode-option-dontAsk').click()
-  await expect(page.getByTestId('panel-mode')).toContainText('Sormadan reddet')
+  await expect(page.getByTestId('panel-mode')).toContainText('Yalnız izinliler')
   await mode.click()
   await page.getByTestId('chat-mode-option-plan').click()
   await expect(page.getByTestId('panel-mode')).toContainText('Plan')

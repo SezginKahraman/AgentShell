@@ -6,14 +6,14 @@ import { cn } from './ui'
 // Sohbet izin kipleri. Claude Code 2.1.340 bu beşini hem --permission-mode ile hem set_permission_mode ile kabul eder (gerçek ikiliyle doğrulandı).
 // bypassPermissions hiçbir yerde sunulmaz ve sunucu 400 verir: bu bir boşluk değil, ilke kararıdır.
 export const PERMISSION_MODES: ChatMode[] = ['default', 'acceptEdits', 'plan', 'auto', 'dontAsk']
-export const CHAT_MODE_LABEL: Record<ChatMode, string> = { default: 'Varsayılan', acceptEdits: 'Düzenlemeleri kabul et', plan: 'Plan', auto: 'Otomatik', dontAsk: 'Sormadan reddet' }
+export const CHAT_MODE_LABEL: Record<ChatMode, string> = { default: 'Varsayılan', acceptEdits: 'Düzenlemeleri kabul et', plan: 'Plan', auto: 'Otomatik', dontAsk: 'Yalnız izinliler' }
 // CHAT_MODE_HINT her kipin tek satırlık Türkçe açıklamasıdır.
 export const CHAT_MODE_HINT: Record<ChatMode, string> = {
   default: 'Her işlem için sorar',
   acceptEdits: 'Dosya düzenlemelerini sormadan kabul eder',
   plan: 'Yalnız plan çıkarır, değişiklik yapmaz',
   auto: 'Güvenli görülen adımları kendisi onaylar',
-  dontAsk: 'Hiç sormaz; önceden izinli olmayanı reddeder',
+  dontAsk: 'Sormaz; izin listendeki araçları çalıştırır, gerisini reddeder',
 }
 export const isChatMode = (value: unknown): value is ChatMode => typeof value === 'string' && (PERMISSION_MODES as string[]).includes(value)
 

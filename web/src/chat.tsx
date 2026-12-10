@@ -525,7 +525,7 @@ export function ChatPage({ agents, onSwitch, onNewChat, ...view }: ChatPageProps
 // ---- Yeni sohbet ----
 
 export const CHAT_MODELS: [string, string][] = [['', 'Varsayılan'], ['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']]
-export const CHAT_MODES: [string, string][] = [['', 'Varsayılan (her işlem için sorar)'], ['acceptEdits', 'Düzenlemeleri kabul et'], ['plan', 'Plan'], ['auto', 'Otomatik (güvenli görülen adımları kendisi onaylar)'], ['dontAsk', 'Sormadan reddet (hiç sormaz, izinli olmayanı reddeder)']]
+export const CHAT_MODES: [string, string][] = [['', 'Varsayılan (her işlem için sorar)'], ['acceptEdits', 'Düzenlemeleri kabul et'], ['plan', 'Plan'], ['auto', 'Otomatik (güvenli görülen adımları kendisi onaylar)'], ['dontAsk', 'Yalnız izinliler (sormaz; izin listendekini çalıştırır, gerisini reddeder)']]
 const CUSTOM_FOLDER = '__custom'
 
 // NewChatDialog "Yeni sohbet" penceresidir: klasör, model, izin kipi ve ilk mesaj. workItemKey doluysa anahtar mesaja yazılır ve work_item olarak gönderilir.
