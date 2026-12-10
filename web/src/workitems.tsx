@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ArrowLeft, ClipboardList, ExternalLink, Link2, MessageSquarePlus, Plus } from 'lucide-react'
+import { ArrowLeft, ArrowRight, ChevronRight, ClipboardList, Clock, Columns3, Diamond, ExternalLink, FileCode, FileText, GitMerge, Hammer, Hourglass, Link2, List, MessageSquare, MessageSquarePlus, OctagonAlert, Plus, Server } from 'lucide-react'
+import type { ReactNode } from 'react'
 import type { AgentShellApi } from './api/client'
 import { agentColor, agoText, clientLabel, clock, dayKey, dayLabel, folderOf, latestRepo, shortDuration, shortId, stateText, stateTone } from './agents'
 import { Markdown, safeHref } from './markdown'
 import { ModalClose } from './modalClose'
-import type { AgentEvent, AgentSession, AgentState, BoardConversation, BoardItem, PhaseDuration, TimelineEntry, WorkAgent, WorkBoard, WorkFieldChange, WorkItemConversation, WorkItemDetail, WorkItemPatch, WorkPhase, WorkRef, WorkRefInput, WorkRefKind, WorkUpdateSource } from './types'
-import { button, buttonPrimary, buttonDangerSubtle, buttonSmall, cn, modalScrim, modalShell as baseModalShell } from './ui'
-
-const mono = 'font-mono'
+import { PageActions, StatCard } from './pageKit'
+import type { AgentEvent, AgentSession, AgentState, BoardConversation, BoardGroup, BoardItem, PhaseDuration, TimelineEntry, WorkAgent, WorkBoard, WorkFieldChange, WorkGroupID, WorkItemConversation, WorkItemDetail, WorkItemPatch, WorkPhase, WorkRef, WorkRefInput, WorkRefKind, WorkUpdateSource } from './types'
+import { button, buttonPrimary, buttonDangerSubtle, buttonSmall, card, cn, field as fieldControl, fieldSmall, modalControl, modalCopy, modalFoot, modalIcon, modalIconSafe, modalLabel, modalScrim, modalShell as baseModalShell, modalTitle, segmentItem, segmentItemActive, segmented } from './ui'
 
 // Pano boşken gösterilen metin: madde bir sohbetten ya da "Madde ekle" ile eklenir (notlar okunmaz).
 const EMPTY_BOARD = "Henüz madde yok. Bir sohbette 'HOT-123'ü AgentShell'e al' de ya da Madde ekle bağlantısını kullan."
@@ -43,17 +43,26 @@ export function phaseBar(phase: WorkPhase, durations: PhaseDuration[] = []): Pha
   })
 }
 
-const segmentTone = { done: 'bg-green', current: 'bg-amber', todo: 'bg-inset' }
+const segmentTone = { done: 'bg-accent', current: 'bg-amber', todo: 'bg-line' }
 
+// PhaseBar beş aşamalı çubuktur. labels açıkken (madde sayfası) her aşamanın altında adı ve geçirilen süre yazılır.
 function PhaseBar({ phase, durations, labels = false }: { phase: WorkPhase; durations?: PhaseDuration[]; labels?: boolean }) {
   const segments = phaseBar(phase, durations)
-  return <div data-testid="phase-bar">
-    <div className={cn('flex', labels ? 'gap-[3px]' : 'gap-0.5')}>{segments.map(segment => <i key={segment.phase} data-testid={`phase-${segment.phase}`} data-state={segment.state} className={cn('h-1 flex-1 rounded-sm', segmentTone[segment.state])} />)}</div>
-    {labels && <div className="mt-1 flex text-[11px] text-muted">{segments.map(segment => <span key={segment.phase} data-testid={`phase-label-${segment.phase}`} className={cn('flex-1', segment.state === 'current' && 'font-semibold text-amber-text')}>{segment.label}{segment.seconds ? ` · ${shortDuration(segment.seconds * 1000, true)}` : ''}</span>)}</div>}
-  </div>
+  if (!labels) return <div data-testid="phase-bar" className="flex gap-[3px]">{segments.map(segment => <i key={segment.phase} data-testid={`phase-${segment.phase}`} data-state={segment.state} title={segment.label} className={cn('h-1.5 flex-1 rounded-[3px]', segmentTone[segment.state])} />)}</div>
+  return <ol data-testid="phase-bar" aria-label="Aşamalar" className="m-0 grid list-none grid-cols-5 gap-1.5 p-0">{segments.map((segment, index) => <li key={segment.phase} className="flex min-w-0 flex-col gap-2">
+    <i data-testid={`phase-${segment.phase}`} data-state={segment.state} className={cn('block h-1.5 rounded-[3px]', segmentTone[segment.state])} />
+    <span className={cn('text-[13px] leading-[18px] [overflow-wrap:anywhere] text-muted max-[620px]:text-[12px]', segment.state === 'current' && 'font-bold text-strong')}><span aria-hidden="true" className="max-[620px]:hidden">{index + 1} · </span><span data-testid={`phase-label-${segment.phase}`}>{segment.label}{segment.seconds ? ` · ${shortDuration(segment.seconds * 1000, true)}` : ''}</span>{segment.state === 'current' && <span className="font-semibold text-amber-text max-[620px]:hidden"> — şu an</span>}</span>
+  </li>)}</ol>
 }
 
-const dotTone = (state: AgentState) => state === 'working' ? 'bg-green' : state === 'needs_approval' || state === 'your_turn' || state === 'stale' ? 'bg-amber' : 'border border-line bg-inset'
+// StageLabel satırdaki çubuğun altındaki "Testing 3/5" yazısıdır; Yapılacak ve Durum bilinmiyor aşamasında sıra numarası yoktur.
+function StageLabel({ phase }: { phase: WorkPhase }) {
+  const index = WORK_PHASES.findIndex(([id]) => id === phase)
+  const label = index >= 0 ? WORK_PHASES[index][1] : phase === 'todo' ? 'Yapılacak' : 'Durum bilinmiyor'
+  return <span className="flex justify-between gap-2 text-[12px] leading-4"><span className="font-bold text-strong">{label}</span>{index >= 0 && <span className="text-faint">{index + 1}/5</span>}</span>
+}
+
+const dotTone = (state: AgentState) => state === 'working' ? 'bg-accent' : state === 'needs_approval' || state === 'your_turn' || state === 'stale' ? 'bg-amber' : 'border border-line bg-inset'
 
 const stateWord: Record<AgentState, string> = { working: 'çalışıyor', needs_approval: 'onay bekliyor', your_turn: 'sırada sende', stale: 'sessiz', dormant: 'uykuda', ended: 'bitti' }
 
@@ -66,68 +75,175 @@ export function conversationSummary(conversations: BoardConversation[]): string 
   return `${conversations.length} chat · ${[...counts].map(([state, count]) => `${count} ${stateWord[state]}`).join(' · ')}`
 }
 
-const secHead = 'mt-[18px] mb-1.5 flex items-center gap-2 text-[11px] font-semibold tracking-[.05em] text-muted uppercase'
-const itemRow = 'grid w-full cursor-pointer grid-cols-[minmax(0,1fr)_150px_250px] items-center gap-3.5 border-0 border-t border-line bg-transparent px-1 py-[9px] text-left text-inherit hover:bg-hover max-[760px]:grid-cols-1 max-[760px]:gap-1.5'
-
 // ---- Tahta ----
 
+const keyChip = 'shrink-0 rounded bg-blue-soft px-2 py-0.5 text-[12px] leading-[18px] font-bold text-[color-mix(in_srgb,var(--blue-text)_65%,var(--text-strong))]'
+const countPill = 'rounded-full bg-chip px-2 text-[12px] leading-[18px] font-bold text-secondary'
+const groupTitle = 'm-0 text-[13px] leading-[18px] font-bold tracking-[.04em] text-secondary uppercase'
+const groupDot: Record<WorkGroupID, string> = { blocked: 'bg-red', development: 'bg-blue', testing: 'bg-amber', uat: 'bg-purple', unknown: 'bg-faint', todo: 'bg-faint', done: 'bg-accent' }
+
+function ChatPill({ conversations, compact = false, className }: { conversations: BoardConversation[]; compact?: boolean; className?: string }) {
+  const tone = conversations.some(item => item.state === 'working') ? 'bg-green-soft text-green-strong'
+    : conversations.some(item => item.state === 'needs_approval' || item.state === 'your_turn' || item.state === 'stale') ? 'bg-amber-soft text-amber-text'
+    : 'bg-chip text-secondary'
+  // Kart görünümünde dar sütuna "chat" sözcüğü sığmaz: tek durumda yalnız durum, karışıkta yalnız sayı yazılır; tam özet title'da kalır.
+  const summary = conversationSummary(conversations)
+  const states = new Set(conversations.map(item => item.state))
+  const text = !compact || !conversations.length ? summary : states.size > 1 ? `${conversations.length} chat` : conversations.length > 1 ? `${conversations.length} ${stateWord[conversations[0].state]}` : stateWord[conversations[0].state]
+  return <span title={compact ? summary : undefined} className={cn('inline-flex min-h-7 items-center gap-1.5 rounded-full px-2.5 text-[12px] leading-4 font-semibold', tone, className)}>
+    {conversations.length
+      ? <span className="flex items-center gap-1">{conversations.map(conversation => <span key={conversation.id} data-testid={`work-dot-${conversation.id}`} title={`${conversation.title} · ${stateWord[conversation.state]}`} className={cn('inline-block size-[7px] rounded-full', dotTone(conversation.state))} />)}</span>
+      : <span className="inline-block size-[7px] rounded-full bg-faint" />}
+    <span className="inline-block first-letter:uppercase">{text}</span>
+  </span>
+}
+
+// BlockedNote kırmızı blokaj kutusudur: neden kalın, kim blokluyor altında.
+function BlockedNote({ item }: { item: BoardItem }) {
+  if (!item.blocked) return null
+  return <span className="mt-0.5 flex items-start gap-2 rounded-lg bg-red-soft px-3 py-2 text-[13px] leading-[19px]"><OctagonAlert className="mt-0.5 size-4 shrink-0 text-red-text" aria-hidden="true" />
+    <span className="min-w-0 [overflow-wrap:anywhere]" data-testid="work-blocked"><strong className="font-bold text-red-text">{item.blocked_reason || 'Bloklu'}</strong>{item.blocked_by && <span className="block text-[12px] leading-[18px] text-muted" data-testid="work-blocked-by">Kim blokluyor: {item.blocked_by}</span>}</span>
+  </span>
+}
+
+function Milestone({ item, now }: { item: BoardItem; now: Date }) {
+  if (!item.last_milestone) return null
+  return <span className="flex items-start gap-1.5 text-[12px] leading-[18px] text-faint" data-testid="work-milestone"><Clock className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" /><span className="min-w-0 truncate">son: {item.last_milestone.summary} · {agoText(item.last_milestone.at, now)}</span></span>
+}
+
+const rowBase = 'flex w-full cursor-pointer flex-wrap items-center gap-x-6 gap-y-4 border-0 border-t border-line-soft bg-transparent px-5 py-4 text-left text-inherit first:border-t-0 hover:bg-hover'
+
+// BoardRow liste görünümünün satırıdır: anahtar, başlık, durum özeti, blokaj ya da son olay; sağda aşama çubuğu ve chat özeti.
 function BoardRow({ item, onOpen, now }: { item: BoardItem; onOpen: (key: string) => void; now: Date }) {
-  const blockedReason = item.blocked ? (item.blocked_reason || 'Bloklu') : ''
-  return <button type="button" data-testid={`work-row-${item.key}`} className={itemRow} onClick={() => onOpen(item.key)}>
-    <span className="min-w-0">
-      <span className="block truncate text-[13px]"><strong className="font-semibold text-strong">{item.key}</strong> {item.title}</span>
-      {item.status_note && <span className="block truncate text-[12px] text-secondary" data-testid="work-status-note" title={item.status_note}>{item.status_note}</span>}
-      {blockedReason
-        ? <span className="block text-[11px] font-semibold text-red-text" data-testid="work-blocked">{blockedReason}{item.blocked_by && <span className="font-normal text-muted" data-testid="work-blocked-by"> · Kim blokluyor: {item.blocked_by}</span>}</span>
-        : item.last_milestone && <span className="block truncate text-[11px] text-muted" data-testid="work-milestone">son: {item.last_milestone.summary} · {agoText(item.last_milestone.at, now)}</span>}
+  return <button type="button" data-testid={`work-row-${item.key}`} className={cn(rowBase, item.blocked && 'bg-red-soft/40 hover:bg-red-soft/70')} onClick={() => onOpen(item.key)}>
+    <span className="flex min-w-[min(100%,300px)] flex-[999_1_480px] flex-col gap-1.5">
+      <span className="flex min-w-0 items-baseline gap-2.5"><span className={keyChip}>{item.key}</span><span className="min-w-0 truncate text-[15px] leading-[22px] font-semibold text-strong">{item.title}</span></span>
+      {item.status_note && <span className="line-clamp-2 text-[13px] leading-[19px] text-muted" data-testid="work-status-note" title={item.status_note}>{item.status_note}</span>}
+      <BlockedNote item={item} />
+      {!item.blocked && item.waiting_reason && <span className="text-[12px] leading-[18px] font-semibold text-amber-text" data-testid="work-waiting">{item.waiting_reason}</span>}
+      {!item.blocked && <Milestone item={item} now={now} />}
     </span>
-    <PhaseBar phase={item.phase} />
-    <span className="flex min-w-0 flex-wrap items-center gap-1 text-[11px] text-muted">
-      {item.conversations.map(conversation => <span key={conversation.id} data-testid={`work-dot-${conversation.id}`} title={`${conversation.title} · ${stateWord[conversation.state]}`} className={cn('inline-block size-[9px] rounded-full', dotTone(conversation.state))} />)}
-      <span>{conversationSummary(item.conversations)}</span>
-      {item.waiting_reason && !item.blocked && <span className="text-amber-text" data-testid="work-waiting">· {item.waiting_reason}</span>}
+    <span className="ml-auto flex flex-wrap items-center justify-end gap-x-5 gap-y-3 max-[620px]:ml-0 max-[620px]:w-full max-[620px]:justify-start">
+      <span className="flex w-[190px] flex-col gap-1.5 max-[620px]:w-full"><PhaseBar phase={item.phase} /><StageLabel phase={item.phase} /></span>
+      <ChatPill conversations={item.conversations} className="max-w-[260px]" />
+      <ChevronRight className="size-[18px] shrink-0 text-faint max-[620px]:ml-auto" aria-hidden="true" />
     </span>
+  </button>
+}
+
+// BoardCard kart görünümündeki bir sütunun kartıdır; aynı veriyi dikey düzende gösterir.
+function BoardCard({ item, onOpen, now }: { item: BoardItem; onOpen: (key: string) => void; now: Date }) {
+  return <button type="button" data-testid={`work-row-${item.key}`} className={cn('flex w-full cursor-pointer flex-col gap-2.5 rounded-[10px] border bg-surface p-3.5 text-left text-inherit shadow-card hover:border-line-strong', item.blocked ? 'border-red-border' : 'border-line')} onClick={() => onOpen(item.key)}>
+    <span className="flex flex-wrap items-center justify-between gap-2"><span className={keyChip}>{item.key}</span><ChatPill conversations={item.conversations} compact className="min-h-6" /></span>
+    <span className="line-clamp-3 text-[14px] leading-5 font-bold text-strong">{item.title}</span>
+    {item.status_note && <span className="line-clamp-3 text-[13px] leading-[19px] text-muted" data-testid="work-status-note" title={item.status_note}>{item.status_note}</span>}
+    <BlockedNote item={item} />
+    {!item.blocked && item.waiting_reason && <span className="text-[12px] leading-[18px] font-semibold text-amber-text" data-testid="work-waiting">{item.waiting_reason}</span>}
+    <span className="flex flex-col gap-1.5 border-t border-line-soft pt-3"><PhaseBar phase={item.phase} /><StageLabel phase={item.phase} /></span>
+    {!item.blocked && <Milestone item={item} now={now} />}
   </button>
 }
 
 function UnlinkedRow({ agent, onLink, onOpenChat, now }: { agent: WorkAgent; onLink: (agent: WorkAgent) => void; onOpenChat?: (agent: WorkAgent) => void; now: Date }) {
   const repo = latestRepo(agent)
   const title = agent.title.trim() || `${agent.short_id}`
-  return <div data-testid={`work-unlinked-${agent.id}`} className={cn(itemRow, 'cursor-default hover:bg-transparent')}>
-    <span className="min-w-0 truncate text-[13px]">{onOpenChat ? <button type="button" data-testid={`chat-open-${agent.id}`} className="cursor-pointer border-0 bg-transparent p-0 text-left text-[13px] font-semibold text-strong hover:underline" onClick={() => onOpenChat(agent)}>{title}</button> : <strong className="font-semibold text-strong">{title}</strong>} <span className="text-muted">· {clientLabel(agent.client)} · <span className={mono}>{agent.short_id}</span>{folderOf(agent) && <> · {folderOf(agent)}</>}{repo?.branch && <> / {repo.branch}</>}</span></span>
-    <span />
-    <span className="flex items-center gap-1.5 text-[11px] text-muted"><span className={cn('inline-block size-[9px] rounded-full', dotTone(agent.effective_state))} /> <span className={stateTone(agent.effective_state)}>{stateText(agent, now)}</span> · <button type="button" data-testid={`link-work-item-${agent.id}`} className="cursor-pointer border-0 bg-transparent p-0 text-[11px] text-blue-text underline" onClick={() => onLink(agent)}>maddeye bağla</button></span>
+  return <div data-testid={`work-unlinked-${agent.id}`} className="flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-line-soft px-5 py-3 first:border-t-0">
+    <span className="min-w-[min(100%,260px)] flex-[999_1_360px] truncate text-[14px]">{onOpenChat ? <button type="button" data-testid={`chat-open-${agent.id}`} className="cursor-pointer border-0 bg-transparent p-0 text-left text-[14px] font-semibold text-strong hover:underline" onClick={() => onOpenChat(agent)}>{title}</button> : <strong className="font-semibold text-strong">{title}</strong>} <span className="text-[13px] text-muted">· {clientLabel(agent.client)} · <span className="font-mono">{agent.short_id}</span>{folderOf(agent) && <> · {folderOf(agent)}</>}{repo?.branch && <> / {repo.branch}</>}</span></span>
+    <span className="ml-auto flex flex-wrap items-center justify-end gap-3">
+      <span className="flex items-center gap-1.5 text-[12px]"><span className={cn('inline-block size-[9px] rounded-full', dotTone(agent.effective_state))} /><span className={stateTone(agent.effective_state)}>{stateText(agent, now)}</span></span>
+      <button type="button" data-testid={`link-work-item-${agent.id}`} className={cn(button, buttonSmall)} onClick={() => onLink(agent)}><Link2 />maddeye bağla</button>
+    </span>
   </div>
 }
 
-// WorkBoardPage maddeleri gruplara bölerek listeler; Tamamlananlar varsayılan kapalıdır. Boş gruplar gösterilmez.
+function UnlinkedSection({ agents, onLink, onOpenChat, now }: { agents: WorkAgent[]; onLink: (agent: WorkAgent) => void; onOpenChat?: (agent: WorkAgent) => void; now: Date }) {
+  return <section data-testid="work-group-unlinked" className="flex flex-col gap-2">
+    <div className="flex items-center gap-2.5 px-1"><span className="size-2.5 rounded-full bg-faint" /><h2 className={groupTitle}>Maddesiz chat'ler</h2><span className={countPill} data-testid="work-count-unlinked">{agents.length}</span></div>
+    <div className={cn(card, 'overflow-hidden')}>{agents.map(agent => <UnlinkedRow key={agent.id} agent={agent} onLink={onLink} onOpenChat={onOpenChat} now={now} />)}</div>
+  </section>
+}
+
+// boardStats özet satırının ve kartlarının sayılarını tahtadan çıkarır.
+function boardStats(board: WorkBoard) {
+  const items = board.groups.flatMap(group => group.items)
+  const states = [...items.flatMap(item => item.conversations.map(conversation => conversation.state)), ...board.unlinked.map(agent => agent.effective_state)]
+  return { total: items.length, blocked: items.filter(item => item.blocked).length, working: states.filter(state => state === 'working').length, quiet: states.filter(state => state === 'stale').length, waiting: board.waiting_count }
+}
+
+type WorkView = 'list' | 'cards'
+
+// WorkBoardPage maddeleri gruplara bölerek listeler ya da sütunlu kartlar olarak gösterir; Tamamlananlar varsayılan kapalıdır. Boş gruplar gösterilmez.
 export function WorkBoardPage({ board, onOpen, onLink, onCreate, onNewChat, onOpenChat, now = new Date() }: { board: WorkBoard | null; onOpen: (key: string) => void; onLink: (agent: WorkAgent) => void; onCreate?: () => void; onNewChat?: () => void; onOpenChat?: (agent: WorkAgent) => void; now?: Date }) {
   const [doneOpen, setDoneOpen] = useState(false)
-  if (!board) return <section className="rounded-[7px] border border-line bg-glass p-6 text-center text-[12px] text-muted shadow-card" data-testid="work-board">Yükleniyor…</section>
+  const [view, setView] = useState<WorkView>('list')
+  const [tab, setTab] = useState('all')
+  if (!board) return <section className={cn(card, 'p-6 text-center text-[13px] text-muted')} data-testid="work-board">Yükleniyor…</section>
   const groups = board.groups.filter(group => group.items.length)
-  const active = groups.filter(group => group.id !== 'done')
-  const done = groups.find(group => group.id === 'done')
   const empty = !groups.length && !board.unlinked.length
-  return <section className="mb-4 rounded-[7px] border border-line bg-glass px-[15px] pb-3 shadow-card" data-testid="work-board">
-    {(onCreate || onNewChat) && <div className="flex flex-wrap items-center justify-end gap-3 pt-3">
-      {onCreate && <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-[12px] text-muted underline hover:text-strong" data-testid="work-create-open" onClick={onCreate}>Madde ekle</button>}
-      {onNewChat && <button type="button" className={cn(button, buttonSmall, buttonPrimary)} data-testid="work-new-chat" onClick={onNewChat}><MessageSquarePlus /> Yeni sohbet</button>}
-    </div>}
-    {empty && <div className="flex min-h-40 flex-col items-center justify-center gap-1.5 text-faint [&_svg]:size-5" data-testid="work-empty"><ClipboardList /><strong className="text-[12px] text-ink">{EMPTY_BOARD}</strong></div>}
-    {active.map(group => <div key={group.id} data-testid={`work-group-${group.id}`}>
-      <div className={secHead}>{group.label} <span className="font-normal" data-testid={`work-count-${group.id}`}>{group.items.length}</span></div>
-      {group.id === 'unknown' && <p className="m-0 mb-1 text-[11px] normal-case text-faint" data-testid="work-unknown-hint">Bir chat bu maddeyi Jira'da okuyunca durumu dolar.</p>}
-      {group.items.map(item => <BoardRow key={item.key} item={item} onOpen={onOpen} now={now} />)}
-    </div>)}
-    {board.unlinked.length > 0 && <div data-testid="work-group-unlinked">
-      <div className={secHead}>Maddesiz chat'ler <span className="font-normal" data-testid="work-count-unlinked">{board.unlinked.length}</span></div>
-      {board.unlinked.map(agent => <UnlinkedRow key={agent.id} agent={agent} onLink={onLink} onOpenChat={onOpenChat} now={now} />)}
-    </div>}
-    {done && <div data-testid="work-group-done">
-      <button type="button" data-testid="work-done-toggle" aria-expanded={doneOpen} className={cn(secHead, 'cursor-pointer border-0 bg-transparent p-0')} onClick={() => setDoneOpen(open => !open)}>{doneOpen ? '▾' : '▸'} {done.label} <span className="font-normal" data-testid="work-count-done">{done.items.length}</span></button>
-      {doneOpen && done.items.map(item => <BoardRow key={item.key} item={item} onOpen={onOpen} now={now} />)}
-    </div>}
-  </section>
+  const stats = boardStats(board)
+  const tabs: { id: string; label: string; count: number }[] = [{ id: 'all', label: 'Tümü', count: stats.total }, ...groups.map(group => ({ id: group.id, label: group.label, count: group.items.length })), ...(board.unlinked.length ? [{ id: 'unlinked', label: "Maddesiz chat'ler", count: board.unlinked.length }] : [])]
+  const activeTab = tabs.some(item => item.id === tab) ? tab : 'all'
+  const shown = view === 'list' && activeTab !== 'all' ? groups.filter(group => group.id === activeTab) : groups
+  const showUnlinked = board.unlinked.length > 0 && (view === 'cards' || activeTab === 'all' || activeTab === 'unlinked')
+  const active = shown.filter(group => group.id !== 'done')
+  const done = shown.find(group => group.id === 'done')
+  const doneShown = doneOpen || (view === 'list' && activeTab === 'done')
+  const doneToggle = (done: BoardGroup) => <button type="button" data-testid="work-done-toggle" aria-expanded={doneShown} className="flex cursor-pointer items-center gap-2.5 border-0 bg-transparent p-0 text-left" onClick={() => setDoneOpen(open => !open)}>
+    <ChevronRight className={cn('size-4 text-muted transition-transform', doneShown && 'rotate-90')} aria-hidden="true" /><span className={groupTitle}>{done.label}</span><span className={countPill} data-testid="work-count-done">{done.items.length}</span>
+  </button>
+  return <div className="flex flex-col gap-6" data-testid="work-board">
+    <PageActions>
+      <div role="group" aria-label="Görünüm" className={cn(segmented, 'max-[620px]:hidden')}>
+        <button type="button" data-testid="work-view-list" aria-pressed={view === 'list'} className={cn(segmentItem, view === 'list' && segmentItemActive)} onClick={() => setView('list')}><List className="size-4" aria-hidden="true" />Liste</button>
+        <button type="button" data-testid="work-view-cards" aria-pressed={view === 'cards'} className={cn(segmentItem, view === 'cards' && segmentItemActive)} onClick={() => setView('cards')}><Columns3 className="size-4" aria-hidden="true" />Kart</button>
+      </div>
+      {onNewChat && <button type="button" className={button} data-testid="work-new-chat" onClick={onNewChat}><MessageSquarePlus /> Yeni sohbet</button>}
+      {onCreate && <button type="button" className={cn(button, buttonPrimary)} data-testid="work-create-open" onClick={onCreate}><Plus /> Madde ekle</button>}
+    </PageActions>
+    {empty && <div className={cn(card, 'flex min-h-40 flex-col items-center justify-center gap-2 p-6 text-center text-faint [&_svg]:size-5')} data-testid="work-empty"><ClipboardList /><strong className="text-[13px] text-ink">{EMPTY_BOARD}</strong></div>}
+    {!empty && view === 'list' && <section aria-label="Özet" className="flex flex-wrap gap-3">
+      <StatCard testId="work-stat-total" icon={<ClipboardList />} value={stats.total} label="Toplam madde" />
+      <StatCard testId="work-stat-blocked" icon={<OctagonAlert />} value={stats.blocked} label="Bloklu" tone={stats.blocked ? 'red' : 'neutral'} />
+      <StatCard testId="work-stat-working" icon={<MessageSquare />} value={stats.working} label="Çalışan chat" tone="green" trailing={stats.quiet ? `${stats.quiet} sessiz` : undefined} />
+      <StatCard testId="work-stat-waiting" icon={<Hourglass />} value={stats.waiting} label="Senden bekleyen" tone="amber" />
+    </section>}
+    {!empty && view === 'cards' && <p className="m-0 flex flex-wrap items-center gap-x-5 gap-y-1 text-[13px] leading-5 text-secondary" data-testid="work-summary">
+      <span><strong className="text-strong">{stats.total}</strong> madde</span>
+      <span><strong className={stats.blocked ? 'text-red-text' : 'text-strong'}>{stats.blocked}</strong> bloklu</span>
+      <span><strong className="text-green-strong">{stats.working}</strong> chat çalışıyor{stats.quiet > 0 && <> · <strong className="text-amber-text">{stats.quiet}</strong> sessiz</>}</span>
+      <span><strong className="text-amber-text">{stats.waiting}</strong> senden bekleyen</span>
+    </p>}
+    {!empty && view === 'list' && <nav aria-label="Filtre" className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap gap-2">{tabs.map(item => <button key={item.id} type="button" data-testid={`work-tab-${item.id}`} aria-pressed={activeTab === item.id} className={cn('inline-flex h-10 cursor-pointer items-center gap-2 rounded-full border px-3.5 text-[13px] font-semibold', activeTab === item.id ? 'border-strong bg-strong text-surface' : 'border-line bg-surface text-secondary hover:border-line-strong')} onClick={() => setTab(item.id)}>{item.label}<span className={cn('rounded-full px-[7px] text-[12px] font-bold', activeTab === item.id ? 'bg-surface/20 text-surface' : 'bg-chip text-secondary')}>{item.count}</span></button>)}</div>
+      <div className="flex items-center gap-4 text-[12px] leading-[18px] text-muted" aria-hidden="true">{([['bg-accent', 'Tamamlandı'], ['bg-amber', 'Şu an'], ['bg-line', 'Sırada']] as const).map(([tone, text]) => <span key={text} className="flex items-center gap-1.5"><i className={cn('h-1.5 w-4 rounded-[3px]', tone)} />{text}</span>)}</div>
+    </nav>}
+    {view === 'list' && <>
+      {active.map(group => <section key={group.id} data-testid={`work-group-${group.id}`} className="flex flex-col gap-2">
+        <div className="flex items-center gap-2.5 px-1"><span className={cn('size-2.5 rounded-full', groupDot[group.id])} /><h2 className={groupTitle}>{group.label}</h2><span className={countPill} data-testid={`work-count-${group.id}`}>{group.items.length}</span></div>
+        {group.id === 'unknown' && <p className="m-0 px-1 text-[12px] text-faint" data-testid="work-unknown-hint">Bir chat bu maddeyi Jira'da okuyunca durumu dolar.</p>}
+        <div className={cn(card, 'overflow-hidden')}>{group.items.map(item => <BoardRow key={item.key} item={item} onOpen={onOpen} now={now} />)}</div>
+      </section>)}
+      {showUnlinked && <UnlinkedSection agents={board.unlinked} onLink={onLink} onOpenChat={onOpenChat} now={now} />}
+      {done && <section data-testid="work-group-done" className="flex flex-col gap-2">
+        <div className="px-1">{doneToggle(done)}</div>
+        {doneShown && <div className={cn(card, 'overflow-hidden')}>{done.items.map(item => <BoardRow key={item.key} item={item} onOpen={onOpen} now={now} />)}</div>}
+      </section>}
+    </>}
+    {view === 'cards' && <>
+      {groups.length > 0 && <div className="-mx-1 overflow-x-auto px-1 pb-2"><div className="grid items-start gap-4" style={{ gridTemplateColumns: `repeat(${groups.length}, minmax(240px, 1fr))` }}>
+        {groups.map(group => <section key={group.id} data-testid={`work-group-${group.id}`} className={cn('flex min-w-0 flex-col gap-2.5 rounded-xl p-3', group.id === 'blocked' ? 'bg-red-soft/50' : 'bg-inset/70')}>
+          <div className="flex items-center gap-2.5 px-1 pt-1 pb-0.5">
+            {group.id === 'done'
+              ? doneToggle(group)
+              : <><span className={cn('size-2.5 shrink-0 rounded-full', groupDot[group.id])} /><h2 className={cn(groupTitle, 'min-w-0 flex-1')}>{group.label}</h2><span className={cn(countPill, 'border border-line bg-surface')} data-testid={`work-count-${group.id}`}>{group.items.length}</span></>}
+          </div>
+          {group.id === 'unknown' && <p className="m-0 px-1 text-[12px] text-faint" data-testid="work-unknown-hint">Bir chat bu maddeyi Jira'da okuyunca durumu dolar.</p>}
+          {(group.id !== 'done' || doneOpen) && group.items.map(item => <BoardCard key={item.key} item={item} onOpen={onOpen} now={now} />)}
+        </section>)}
+      </div></div>}
+      {showUnlinked && <UnlinkedSection agents={board.unlinked} onLink={onLink} onOpenChat={onOpenChat} now={now} />}
+    </>}
+  </div>
 }
 
 // ---- Zaman çizelgesi ----
@@ -202,23 +318,26 @@ export function buildTimeline(entries: TimelineEntry[], itemKey: string, titleOf
   return days
 }
 
-const rowGrid = 'grid grid-cols-[44px_3px_minmax(0,1fr)] gap-3 py-1'
+const rowGrid = 'grid grid-cols-[40px_10px_minmax(0,1fr)] gap-3 py-1.5'
+const rowTime = 'pt-px text-[12px] leading-5 font-semibold text-muted'
+const rowDot = 'mt-[5px] size-2.5 rounded-full'
+const linkButton = 'cursor-pointer border-0 bg-transparent p-0 text-[13px] font-semibold text-blue-text hover:underline'
 
 function Who({ title, color }: { title: string; color: string }) {
-  return <><span className="text-[11px]" data-testid="timeline-who" style={{ color }}>{title}</span><br /></>
+  return <><strong className="text-[13px] font-bold" data-testid="timeline-who" style={{ color }}>{title}</strong><br /></>
 }
 
 function TimelineEvent({ event, who, childKey, color, screenshotHref }: { event: AgentEvent; who?: string; childKey?: string; color: string; screenshotHref: (event: AgentEvent) => string }) {
   const screenshot = typeof event.refs?.screenshot === 'string' ? event.refs.screenshot : ''
   return <div data-testid={`timeline-event-${event.id}`} className={cn(rowGrid, !event.ok && '[&_.ev-text]:text-red-text')}>
-    <span className={cn(mono, 'pt-px text-right text-[11px] text-muted')}>{clock(event.at)}</span>
-    <span className="rounded-sm" style={{ backgroundColor: color }} />
-    <span className="ev-text min-w-0 text-[12px] leading-[1.5] [overflow-wrap:anywhere]">
+    <span className={rowTime}>{clock(event.at)}</span>
+    <span className={rowDot} style={{ backgroundColor: color }} />
+    <span className="ev-text min-w-0 text-[13px] leading-[19px] [overflow-wrap:anywhere]">
       {who && <Who title={who} color={color} />}
-      {childKey && <span className={cn(mono, 'mr-1 text-[11px] text-muted')} data-testid="timeline-child-key">{childKey} ·</span>}
+      {childKey && <span className="mr-1 font-mono text-[12px] text-muted" data-testid="timeline-child-key">{childKey} ·</span>}
       {event.summary || event.tool_name}
-      {event.mcp_server && <span className="ml-1 text-[11px] text-muted">· {event.mcp_server}</span>}
-      {screenshot && <a className="ml-1 text-[11px] text-blue-text underline" href={screenshotHref(event)} target="_blank" rel="noreferrer">ekran görüntüsü</a>}
+      {event.mcp_server && <span className="ml-1 text-[12px] text-muted">· {event.mcp_server}</span>}
+      {screenshot && <a className="ml-1 text-[12px] text-blue-text underline" href={screenshotHref(event)} target="_blank" rel="noreferrer">ekran görüntüsü</a>}
     </span>
   </div>
 }
@@ -227,9 +346,9 @@ function TimelineActivity({ row, color, screenshotHref }: { row: Extract<Timelin
   const [open, setOpen] = useState(false)
   return <div data-testid="timeline-activity">
     <div className={rowGrid}>
-      <span className={cn(mono, 'pt-px text-right text-[11px] text-muted')}>{clock(row.events[row.events.length - 1].at)}</span>
-      <span className="rounded-sm opacity-40" style={{ backgroundColor: color }} />
-      <span className="text-[12px] text-muted">{row.who && <Who title={row.who} color={color} />}{row.label} <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-[12px] text-blue-text underline" onClick={() => setOpen(value => !value)}>{open ? 'gizle' : 'göster'}</button></span>
+      <span className={rowTime}>{clock(row.events[row.events.length - 1].at)}</span>
+      <span className={cn(rowDot, 'opacity-40')} style={{ backgroundColor: color }} />
+      <span className="text-[13px] leading-[19px] text-muted">{row.who && <Who title={row.who} color={color} />}{row.label} <button type="button" className={linkButton} onClick={() => setOpen(value => !value)}>{open ? 'gizle' : 'göster'}</button></span>
     </div>
     {open && row.events.map(event => <TimelineEvent key={event.id} event={event} color={color} screenshotHref={screenshotHref} />)}
   </div>
@@ -244,17 +363,17 @@ function TimelineUpdate({ row }: { row: Extract<TimelineRowModel, { type: 'updat
   const color = updateBarColor(row)
   return <div data-testid="timeline-update" data-source={row.source}>
     <div className={rowGrid}>
-      <span className={cn(mono, 'pt-px text-right text-[11px] text-muted')}>{clock(row.at)}</span>
-      <span className="rounded-sm" style={{ backgroundColor: color }} />
-      <span className="min-w-0 text-[12px] leading-[1.5] [overflow-wrap:anywhere]">
+      <span className={rowTime}>{clock(row.at)}</span>
+      <span className={rowDot} style={{ backgroundColor: color }} />
+      <span className="min-w-0 text-[13px] leading-[19px] [overflow-wrap:anywhere]">
         {row.who && <Who title={row.who} color={color} />}
         <span data-testid="timeline-update-summary">{row.summary}</span>{' '}
-        {row.changes.length > 0 && <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-[12px] text-blue-text underline" data-testid="timeline-update-toggle" aria-expanded={open} onClick={() => setOpen(value => !value)}>{open ? 'gizle' : 'göster'}</button>}
-        {open && <div className="mt-1.5 grid gap-2" data-testid="timeline-update-changes">{row.changes.map(change => <div key={change.field} className="rounded-md border border-line p-2">
-          <div className="mb-1 text-[11px] font-semibold text-muted">{fieldNames[change.field] ?? change.field}</div>
-          <div className="grid gap-1 text-[12px]">
-            <div><span className="mr-1 text-[11px] text-muted">Önce</span><span className="whitespace-pre-wrap text-red-text" data-testid="update-before">{change.before || '(boş)'}</span></div>
-            <div><span className="mr-1 text-[11px] text-muted">Sonra</span><span className="whitespace-pre-wrap text-green-strong" data-testid="update-after">{change.after || '(boş)'}</span></div>
+        {row.changes.length > 0 && <button type="button" className={linkButton} data-testid="timeline-update-toggle" aria-expanded={open} onClick={() => setOpen(value => !value)}>{open ? 'gizle' : 'göster'}</button>}
+        {open && <div className="mt-2 grid gap-2" data-testid="timeline-update-changes">{row.changes.map(change => <div key={change.field} className="rounded-lg border border-line p-2.5">
+          <div className="mb-1 text-[12px] font-bold text-muted">{fieldNames[change.field] ?? change.field}</div>
+          <div className="grid gap-1 text-[13px]">
+            <div><span className="mr-1 text-[12px] text-muted">Önce</span><span className="whitespace-pre-wrap text-red-text" data-testid="update-before">{change.before || '(boş)'}</span></div>
+            <div><span className="mr-1 text-[12px] text-muted">Sonra</span><span className="whitespace-pre-wrap text-green-strong" data-testid="update-after">{change.after || '(boş)'}</span></div>
           </div>
         </div>)}</div>}
       </span>
@@ -269,15 +388,15 @@ export function ItemTimeline({ entries, itemKey, agents, now = new Date(), compl
   const titleOf = (id: string) => { const agent = bySession.get(id); return agent ? (agent.title.trim() || shortId(agent.id)) : shortId(id) }
   const colorOf = (id: string) => { const agent = bySession.get(id); return agent ? agentColor(agent) : agentColor({ color: 0 }) }
   const days = buildTimeline(entries, itemKey, titleOf, now, complete)
-  if (!days.length) return <div className="py-6 text-center text-[12px] text-faint" data-testid="work-timeline-empty">Bu görünümde olay yok.</div>
-  return <div data-testid="work-timeline">{days.map(day => <div key={day.key}>
-    <div className="mt-[18px] mb-1.5 text-[11px] font-semibold tracking-[.05em] text-muted uppercase">{day.label}</div>
+  if (!days.length) return <div className="py-6 text-center text-[13px] text-faint" data-testid="work-timeline-empty">Bu görünümde olay yok.</div>
+  return <div data-testid="work-timeline">{days.map(day => <div key={day.key} className="mt-3 first:mt-0">
+    <div className="mb-1.5 text-[11px] leading-4 font-bold tracking-[.04em] text-muted uppercase">{day.label}</div>
     {day.rows.map(row => {
       if (row.type === 'transition') {
         return <div key={row.key} data-testid="timeline-transition" className={rowGrid}>
-          <span className={cn(mono, 'pt-px text-right text-[11px] text-muted')}>{clock(row.at)}</span>
-          <span data-testid="timeline-transition-bar" className="border-l-[3px] border-dotted border-blue-text" />
-          <span className="text-[12px] leading-[1.5] text-blue-text">{row.childKey && <span className={cn(mono, 'mr-1 text-[11px]')}>{row.childKey} ·</span>}{row.text}</span>
+          <span className={rowTime}>{clock(row.at)}</span>
+          <span data-testid="timeline-transition-bar" className="mx-auto min-h-4 border-l-[3px] border-dotted border-blue-text" />
+          <span className="text-[13px] leading-[19px] text-blue-text">{row.childKey && <span className="mr-1 font-mono text-[12px]">{row.childKey} ·</span>}{row.text}</span>
         </div>
       }
       if (row.type === 'update') return <TimelineUpdate key={row.key} row={row} />
@@ -306,13 +425,15 @@ function ConversationRow({ conversation, selected, onToggle, onOpen, now }: { co
   const repo = latestRepo(agent)
   const status = conversationStatus(agent, now)
   const subagents = agent.effective_state === 'ended' ? [] : (agent.subagents ?? []).filter(sub => !sub.stopped_at)
-  return <div>
-    <div data-testid={`work-conversation-${agent.id}`} className={cn('grid w-full grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 border-0 border-b border-line bg-transparent px-1 py-[7px] text-left text-[12px] text-inherit hover:bg-hover', selected && 'bg-selected')}>
-      <button type="button" data-testid={`chat-open-${agent.id}`} className="min-w-0 cursor-pointer truncate border-0 bg-transparent p-0 text-left text-[12px] text-inherit" onClick={() => onOpen?.(agent)}><span className="mr-1.5 inline-block size-2 rounded-full align-[1px]" style={{ backgroundColor: agentColor(agent) }} aria-hidden="true" /><strong className="font-semibold text-strong">{agent.title.trim() || agent.short_id}</strong> <span className="text-muted">· {clientLabel(agent.client)} · <span className={mono}>{agent.short_id}</span>{folderOf(agent) && <> · {folderOf(agent)}</>}{repo?.branch && <> · {repo.branch}</>}</span>{agent.tracked === false && <span className="ml-2 rounded border border-line px-1.5 py-px text-[10px] text-muted" data-testid="work-untracked">takipte değil</span>}</button>
-      <span className={cn('whitespace-nowrap', status.tone)}>{status.text}</span>
-      <button type="button" data-testid={`filter-conversation-${agent.id}`} aria-pressed={selected} title="Çizelgeyi yalnız bu sohbete daralt" className={cn('cursor-pointer rounded border border-line bg-transparent px-1.5 py-px text-[10px] text-muted hover:text-strong', selected && 'border-green-border text-green-strong')} onClick={() => onToggle(agent.id)}>süz</button>
+  return <div className="border-t border-line-soft first:border-t-0">
+    <div data-testid={`work-conversation-${agent.id}`} className={cn('flex flex-col gap-1.5 px-5 py-3 text-[13px]', selected && 'bg-selected')}>
+      <button type="button" data-testid={`chat-open-${agent.id}`} className="min-w-0 cursor-pointer border-0 bg-transparent p-0 text-left text-[13px] leading-[19px] text-inherit" onClick={() => onOpen?.(agent)}><span className="mr-1.5 inline-block size-2.5 rounded-full align-[-1px]" style={{ backgroundColor: agentColor(agent) }} aria-hidden="true" /><strong className="font-bold text-strong">{agent.title.trim() || agent.short_id}</strong> <span className="text-muted">· {clientLabel(agent.client)} · <span className="font-mono">{agent.short_id}</span>{folderOf(agent) && <> · {folderOf(agent)}</>}{repo?.branch && <> · {repo.branch}</>}</span>{agent.tracked === false && <span className="ml-2 rounded border border-line px-1.5 py-px text-[11px] text-muted" data-testid="work-untracked">takipte değil</span>}</button>
+      <span className="flex items-center justify-between gap-2">
+        <span className={cn('text-[12px] font-semibold', status.tone)}>{status.text}</span>
+        <button type="button" data-testid={`filter-conversation-${agent.id}`} aria-pressed={selected} title="Çizelgeyi yalnız bu sohbete daralt" className={cn(button, buttonSmall, 'min-h-7 px-2.5 text-[12px]', selected && 'border-green-border bg-green-soft text-green-strong')} onClick={() => onToggle(agent.id)}>süz</button>
+      </span>
     </div>
-    {subagents.map(sub => <div key={sub.agent_id} className="border-b border-line py-1 pr-1 pl-[22px] text-[11px] text-muted">└ alt ajan <strong className="font-semibold text-ink">{sub.agent_type || sub.agent_id}</strong> · {sub.tool_count} araç çağrısı</div>)}
+    {subagents.map(sub => <div key={sub.agent_id} className="py-1 pr-5 pb-2 pl-10 text-[12px] text-muted">└ alt ajan <strong className="font-semibold text-ink">{sub.agent_type || sub.agent_id}</strong> · {sub.tool_count} araç çağrısı</div>)}
   </div>
 }
 
@@ -321,10 +442,9 @@ const TIMELINE_PAGE = 50
 // ---- Madde kaydı: Durum, Sıradaki, Kim blokluyor, Linkler, Açık konular, Ayrıntılar ----
 
 const EMPTY_HINT = "Sohbetten 'maddenin güncel halini AgentShell'e yaz' diyebilirsin."
-const sectionBox = 'rounded-md border border-line bg-subtle px-3 py-2'
-const sectionLabel = 'text-[11px] font-semibold tracking-[.05em] text-muted uppercase'
-const editLink = 'cursor-pointer border-0 bg-transparent p-0 text-[11px] text-blue-text underline'
-const textControl = 'w-full rounded-md border border-line-strong bg-raised px-2.5 py-1.5 text-[12px] text-strong outline-none focus:border-blue'
+const editLink = 'inline-flex h-8 cursor-pointer items-center border-0 bg-transparent px-2 text-[13px] font-semibold text-blue-text hover:underline'
+const asideCard = cn(card, 'flex flex-col gap-1 py-5')
+const asideTitle = 'm-0 text-[16px] leading-6 font-bold'
 
 type SaveFn = (patch: WorkItemPatch) => Promise<void>
 
@@ -341,71 +461,93 @@ function useSection(save: SaveFn) {
 }
 
 function SectionEditorButtons({ busy, onCancel, testid }: { busy: boolean; onCancel: () => void; testid: string }) {
-  return <div className="mt-1.5 flex gap-2"><button type="submit" className={cn(button, buttonSmall, buttonPrimary)} data-testid={`${testid}-save`} disabled={busy}>Kaydet</button><button type="button" className={cn(button, buttonSmall)} data-testid={`${testid}-cancel`} disabled={busy} onClick={onCancel}>Vazgeç</button></div>
+  return <div className="mt-2 flex gap-2"><button type="submit" className={cn(button, buttonSmall, buttonPrimary)} data-testid={`${testid}-save`} disabled={busy}>Kaydet</button><button type="button" className={cn(button, buttonSmall)} data-testid={`${testid}-cancel`} disabled={busy} onClick={onCancel}>Vazgeç</button></div>
 }
 
+const textArea = cn(fieldControl, 'h-auto w-full py-2.5 font-mono text-[13px] leading-5')
+const textInput = cn(fieldControl, fieldSmall, 'w-full')
+
 // RecordText tek metin alanlı bölümdür (Durum, Sıradaki, Açık konular, Ayrıntılar): görünümde Markdown, düzenlemede textarea.
-export function RecordText({ label, field, value, save, rows = 4, collapsible = false, testid }: { label: string; field: 'status_note' | 'next_step' | 'open_points' | 'details'; value: string; save: SaveFn; rows?: number; collapsible?: boolean; testid: string }) {
+// Durum ve Sıradaki küçük başlıklı, çerçevesiz hücrelerdir (üst kart çerçeveyi verir); diğerleri kendi kartıdır. className çerçeveyi ezer.
+export function RecordText({ label, field, value, save, rows = 4, collapsible = false, testid, className }: { label: string; field: 'status_note' | 'next_step' | 'open_points' | 'details'; value: string; save: SaveFn; rows?: number; collapsible?: boolean; testid: string; className?: string }) {
   const section = useSection(save)
   const [draft, setDraft] = useState(value)
   const [open, setOpen] = useState(!collapsible)
-  return <div className={sectionBox} data-testid={testid}>
+  const cell = field === 'status_note' || field === 'next_step'
+  const heading = cell
+    ? <h3 className={cn('m-0 flex items-center gap-1.5 text-[12px] leading-[18px] font-bold tracking-[.04em] uppercase', field === 'next_step' ? 'text-green-strong' : 'text-muted')}>{field === 'next_step' && <ArrowRight className="size-3.5" aria-hidden="true" />}{label}</h3>
+    : <h3 className="m-0 text-[16px] leading-6 font-bold">{label}</h3>
+  return <div className={cn('flex flex-col gap-2', cell ? 'px-6 py-5' : cn(card, 'px-6 py-5'), className)} data-testid={testid}>
     <div className="flex items-center justify-between gap-2">
-      <span className={sectionLabel}>{label}</span>
-      <span className="flex gap-2">
-        {collapsible && value && !section.editing && <button type="button" className={editLink} data-testid={`${testid}-toggle`} aria-expanded={open} onClick={() => setOpen(current => !current)}>{open ? 'Gizle' : 'Göster'}</button>}
+      {heading}
+      <span className="flex gap-1">
+        {collapsible && value && !section.editing && <button type="button" className={cn(button, buttonSmall, 'min-h-8')} data-testid={`${testid}-toggle`} aria-expanded={open} onClick={() => setOpen(current => !current)}>{open ? 'Gizle' : 'Göster'}</button>}
         {!section.editing && <button type="button" className={editLink} data-testid={`${testid}-edit`} onClick={() => { setDraft(value); setOpen(true); section.setEditing(true) }}>Düzenle</button>}
       </span>
     </div>
     {section.editing
       ? <form onSubmit={event => { event.preventDefault(); void section.run({ [field]: draft }) }}>
-          <textarea className={cn(textControl, 'mt-1.5 font-mono')} rows={rows} value={draft} data-testid={`${testid}-input`} onChange={event => setDraft(event.target.value)} autoFocus />
-          {section.error && <div className="mt-1.5 text-[12px] text-red-text" role="alert" data-testid={`${testid}-error`}>{section.error}</div>}
+          <textarea className={textArea} rows={rows} value={draft} data-testid={`${testid}-input`} onChange={event => setDraft(event.target.value)} autoFocus />
+          {section.error && <div className="mt-2 text-[13px] text-red-text" role="alert" data-testid={`${testid}-error`}>{section.error}</div>}
           <SectionEditorButtons busy={section.busy} onCancel={() => { section.setEditing(false); section.setError('') }} testid={testid} />
         </form>
       : value
-        ? (open ? <Markdown text={value} className="mt-1" /> : <div className="mt-1 text-[12px] text-faint">Gizli · {value.length} karakter</div>)
-        : <div className="mt-1 text-[12px] text-faint" data-testid={`${testid}-empty`}>{EMPTY_HINT}</div>}
+        ? (open ? <Markdown text={value} className="text-[14px] leading-[21px]" /> : <div className="text-[13px] leading-[19px] text-muted">Gizli · {value.length} karakter</div>)
+        : <div className="text-[13px] leading-[19px] text-faint" data-testid={`${testid}-empty`}>{EMPTY_HINT}</div>}
   </div>
 }
 
 // RecordBlocked "Kim blokluyor" bölümüdür: kim (anahtar, rol ya da ekip) ve neden. İkisi de boşaltılırsa blokaj kalkar.
+// Doluyken sayfanın üstünde kırmızı blokaj kutusu olur, boşken ince bir satırdır.
 export function RecordBlocked({ blockedBy, reason, save }: { blockedBy: string; reason: string; save: SaveFn }) {
   const section = useSection(save)
   const [by, setBy] = useState(blockedBy)
   const [why, setWhy] = useState(reason)
+  const filled = Boolean(blockedBy || reason)
   const submit = () => {
     const patch: WorkItemPatch = { blocked_by: by, blocked_reason: why }
     patch.blocked = by.trim() !== '' || why.trim() !== ''
     void section.run(patch)
   }
-  return <div className={sectionBox} data-testid="record-blocked">
-    <div className="flex items-center justify-between gap-2"><span className={sectionLabel}>Kim blokluyor</span>{!section.editing && <button type="button" className={editLink} data-testid="record-blocked-edit" onClick={() => { setBy(blockedBy); setWhy(reason); section.setEditing(true) }}>Düzenle</button>}</div>
+  return <div className={cn(filled ? 'rounded-xl border border-red-border bg-red-soft px-5 py-4' : cn(card, 'px-5 py-3'))} data-testid="record-blocked">
+    <div className="flex items-center justify-between gap-2">
+      <span className={cn('flex items-center gap-2 text-[12px] leading-[18px] font-bold tracking-[.04em] uppercase', filled ? 'text-red-text' : 'text-muted')}>{filled && <OctagonAlert className="size-4" aria-hidden="true" />}Kim blokluyor</span>
+      {!section.editing && <button type="button" className={editLink} data-testid="record-blocked-edit" onClick={() => { setBy(blockedBy); setWhy(reason); section.setEditing(true) }}>Düzenle</button>}
+    </div>
     {section.editing
-      ? <form onSubmit={event => { event.preventDefault(); submit() }} className="mt-1.5 grid gap-1.5">
-          <input className={textControl} value={by} placeholder="DEV-21407, DevOps ya da bir ekip" data-testid="record-blocked-by-input" onChange={event => setBy(event.target.value)} autoFocus />
-          <input className={textControl} value={why} placeholder="Neden bloklu" data-testid="record-blocked-reason-input" onChange={event => setWhy(event.target.value)} />
-          {section.error && <div className="text-[12px] text-red-text" role="alert">{section.error}</div>}
+      ? <form onSubmit={event => { event.preventDefault(); submit() }} className="mt-2 grid gap-2">
+          <input className={textInput} value={by} placeholder="DEV-21407, DevOps ya da bir ekip" data-testid="record-blocked-by-input" onChange={event => setBy(event.target.value)} autoFocus />
+          <input className={textInput} value={why} placeholder="Neden bloklu" data-testid="record-blocked-reason-input" onChange={event => setWhy(event.target.value)} />
+          {section.error && <div className="text-[13px] text-red-text" role="alert">{section.error}</div>}
           <SectionEditorButtons busy={section.busy} onCancel={() => { section.setEditing(false); section.setError('') }} testid="record-blocked" />
         </form>
-      : blockedBy || reason
-        ? <div className="mt-1 text-[12px]" data-testid="record-blocked-view">{blockedBy && <strong className="font-semibold text-red-text">{blockedBy}</strong>}{blockedBy && reason && ' · '}{reason}</div>
-        : <div className="mt-1 text-[12px] text-faint" data-testid="record-blocked-empty">{EMPTY_HINT}</div>}
+      : filled
+        ? <div className="mt-1 text-[15px] leading-[22px]" data-testid="record-blocked-view">{blockedBy && <strong className="font-bold text-red-text">{blockedBy}</strong>}{blockedBy && reason && ' · '}{reason}</div>
+        : <div className="text-[13px] text-faint" data-testid="record-blocked-empty">{EMPTY_HINT}</div>}
   </div>
 }
 
 const REF_KINDS: [WorkRefKind, string][] = [['jira', 'Jira'], ['mr', 'MR'], ['build', 'Build'], ['env', 'Ortam'], ['snippet', 'Snippet'], ['doc', 'Doküman'], ['other', 'Diğer']]
 const kindLabel = (kind: string) => REF_KINDS.find(([id]) => id === kind)?.[1] ?? 'Diğer'
+const refLook: Record<WorkRefKind, { icon: ReactNode; tone: string }> = {
+  jira: { icon: <Diamond />, tone: 'bg-blue-soft text-blue-text' },
+  mr: { icon: <GitMerge />, tone: 'bg-purple-soft text-purple-text' },
+  build: { icon: <Hammer />, tone: 'bg-amber-soft text-amber-text' },
+  env: { icon: <Server />, tone: 'bg-green-soft text-green-strong' },
+  snippet: { icon: <FileCode />, tone: 'bg-chip text-secondary' },
+  doc: { icon: <FileText />, tone: 'bg-chip text-secondary' },
+  other: { icon: <Link2 />, tone: 'bg-chip text-secondary' },
+}
 
 // RefLabel linkin adıdır: http(s) adresi yeni sekmede açılan bağlantı, yerel yol ya da başka şema düz kod metnidir.
 function RefLabel({ reference }: { reference: WorkRef }) {
   const href = safeHref(reference.url)
   const text = reference.label || reference.url
-  if (!href) return <code className="rounded bg-inset px-1 py-0.5 font-mono text-[11px] [overflow-wrap:anywhere]" data-testid="ref-path" title={reference.url}>{reference.label && reference.label !== reference.url ? `${reference.label} · ${reference.url}` : reference.url}</code>
-  return <a href={href} target="_blank" rel="noopener noreferrer" className="text-blue-text underline [overflow-wrap:anywhere]" data-testid="ref-link">{text}</a>
+  if (!href) return <code className="rounded bg-inset px-1 py-0.5 font-mono text-[12px] font-normal [overflow-wrap:anywhere]" data-testid="ref-path" title={reference.url}>{reference.label && reference.label !== reference.url ? `${reference.label} · ${reference.url}` : reference.url}</code>
+  return <a href={href} target="_blank" rel="noopener noreferrer" className="font-bold text-blue-text hover:underline [overflow-wrap:anywhere]" data-testid="ref-link">{text}</a>
 }
 
-// RecordRefs Linkler tablosudur: ad (bağlantı), tür, "ne işe yarıyor"; link eklenebilir ve kaldırılabilir.
+// RecordRefs Linkler listesidir: tür simgesi, ad (bağlantı), tür ve "ne işe yarıyor"; link eklenebilir ve kaldırılabilir.
 export function RecordRefs({ refs, save }: { refs: WorkRef[]; save: SaveFn }) {
   const section = useSection(save)
   const [url, setUrl] = useState('')
@@ -418,23 +560,29 @@ export function RecordRefs({ refs, save }: { refs: WorkRef[]; save: SaveFn }) {
     if (!input.url) { section.setError('Adres boş olamaz'); return }
     void section.run({ add_refs: [input] }).then(ok => { if (ok) reset() })
   }
-  return <div className={sectionBox} data-testid="record-refs">
-    <div className="flex items-center justify-between gap-2"><span className={sectionLabel}>Linkler</span>{!section.editing && <button type="button" className={editLink} data-testid="record-refs-add" onClick={() => section.setEditing(true)}>+ Link ekle</button>}</div>
+  return <div className={cn(asideCard, 'px-5')} data-testid="record-refs">
+    <div className="mb-1 flex items-center justify-between gap-2"><h3 className={asideTitle}>Linkler</h3>{!section.editing && <button type="button" className={editLink} data-testid="record-refs-add" onClick={() => section.setEditing(true)}>+ Link ekle</button>}</div>
     {refs.length > 0
-      ? <table className="mt-1.5 w-full border-collapse text-[12px]"><thead><tr className="text-left text-[11px] text-muted"><th className="pr-2 pb-1 font-medium">Link</th><th className="pr-2 pb-1 font-medium">Tür</th><th className="pr-2 pb-1 font-medium">Ne işe yarıyor</th><th /></tr></thead>
-          <tbody>{refs.map(reference => <tr key={reference.url} className="border-t border-line align-top" data-testid="record-ref-row"><td className="py-1 pr-2"><RefLabel reference={reference} /></td><td className="py-1 pr-2 whitespace-nowrap text-muted" data-testid="ref-kind">{kindLabel(reference.kind)}</td><td className="py-1 pr-2 text-secondary">{reference.note}</td><td className="py-1 text-right"><button type="button" className={editLink} aria-label={`${reference.label || reference.url} linkini kaldır`} data-testid="ref-remove" disabled={section.busy} onClick={() => void section.run({ remove_refs: [reference.url] })}>Kaldır</button></td></tr>)}</tbody></table>
-      : !section.editing && <div className="mt-1 text-[12px] text-faint" data-testid="record-refs-empty">{EMPTY_HINT}</div>}
-    {section.editing && <form className="mt-2 grid gap-1.5" onSubmit={event => { event.preventDefault(); add() }}>
-      <input className={textControl} value={url} placeholder="https://… ya da yerel yol" data-testid="ref-url-input" onChange={event => setUrl(event.target.value)} autoFocus />
-      <div className="grid grid-cols-[1fr_130px] gap-1.5 max-[620px]:grid-cols-1"><input className={textControl} value={label} placeholder="Ad" data-testid="ref-label-input" onChange={event => setLabel(event.target.value)} /><select className={textControl} value={kind} data-testid="ref-kind-select" onChange={event => setKind(event.target.value as WorkRefKind)}>{REF_KINDS.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></div>
-      <input className={textControl} value={note} placeholder="Ne işe yarıyor" data-testid="ref-note-input" onChange={event => setNote(event.target.value)} />
-      {section.error && <div className="text-[12px] text-red-text" role="alert" data-testid="ref-error">{section.error}</div>}
+      ? refs.map(reference => <div key={reference.url} className="flex items-start gap-3 border-t border-line-soft py-2.5 first:border-t-0" data-testid="record-ref-row">
+          <span className={cn('flex size-8 shrink-0 items-center justify-center rounded-lg [&_svg]:size-4', refLook[reference.kind]?.tone ?? refLook.other.tone)} aria-hidden="true">{(refLook[reference.kind] ?? refLook.other).icon}</span>
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="min-w-0 text-[14px] leading-5"><RefLabel reference={reference} /></span>
+            <span className="flex flex-wrap items-center gap-1.5 text-[12px] leading-[18px] text-muted"><span className="rounded bg-chip px-1.5 font-semibold text-secondary" data-testid="ref-kind">{kindLabel(reference.kind)}</span>{reference.note && <span>{reference.note}</span>}</span>
+          </div>
+          <button type="button" className={cn(editLink, 'h-7 shrink-0 px-1.5 text-[12px] text-muted')} aria-label={`${reference.label || reference.url} linkini kaldır`} data-testid="ref-remove" disabled={section.busy} onClick={() => void section.run({ remove_refs: [reference.url] })}>Kaldır</button>
+        </div>)
+      : !section.editing && <div className="text-[13px] leading-[19px] text-faint" data-testid="record-refs-empty">{EMPTY_HINT}</div>}
+    {section.editing && <form className="mt-2 grid gap-2" onSubmit={event => { event.preventDefault(); add() }}>
+      <input className={textInput} value={url} placeholder="https://… ya da yerel yol" data-testid="ref-url-input" onChange={event => setUrl(event.target.value)} autoFocus />
+      <div className="grid grid-cols-[1fr_130px] gap-2 max-[620px]:grid-cols-1"><input className={textInput} value={label} placeholder="Ad" data-testid="ref-label-input" onChange={event => setLabel(event.target.value)} /><select className={textInput} value={kind} data-testid="ref-kind-select" onChange={event => setKind(event.target.value as WorkRefKind)}>{REF_KINDS.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></div>
+      <input className={textInput} value={note} placeholder="Ne işe yarıyor" data-testid="ref-note-input" onChange={event => setNote(event.target.value)} />
+      {section.error && <div className="text-[13px] text-red-text" role="alert" data-testid="ref-error">{section.error}</div>}
       <SectionEditorButtons busy={section.busy} onCancel={() => { section.setEditing(false); reset() }} testid="ref" />
     </form>}
   </div>
 }
 
-// WorkItemPage madde sayfasıdır: başlık, faz çubuğu, konuşma satırları (tıklayınca çizelgeyi o konuşmaya daraltır, yeniden tıklayınca kaldırır) ve gün gün çizelge.
+// WorkItemPage madde sayfasıdır: başlık, faz çubuğu, kayıt bölümleri, konuşma satırları (tıklayınca çizelgeyi o konuşmaya daraltır, yeniden tıklayınca kaldırır) ve gün gün çizelge.
 // refreshToken değişince (agent olayları) madde ve çizelgenin ilk sayfası yeniden okunur.
 export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged, onOpenChat, onNewChat, now = new Date(), screenshotHref }: { api: Pick<AgentShellApi, 'getWorkItem' | 'workItemTimeline' | 'updateWorkItem'>; itemKey: string; refreshToken?: number; onBack: () => void; onChanged?: () => void; onOpenChat?: (agent: WorkAgent) => void; onNewChat?: () => void; now?: Date; screenshotHref?: (event: AgentEvent) => string }) {
   const [detail, setDetail] = useState<WorkItemDetail | null>(null)
@@ -463,41 +611,55 @@ export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged
   const more = useCallback(() => api.workItemTimeline(itemKey, { cursor: next, session: session || undefined, limit: TIMELINE_PAGE }).then(page => { setEntries(current => [...current, ...page.entries]); setNext(page.next_cursor) }).catch(() => undefined), [api, itemKey, next, session])
   const toggle = (id: string) => setSession(current => current === id ? '' : id)
   const agents = useMemo(() => (detail?.conversations ?? []).map(conversation => conversation.agent), [detail])
-  if (!detail) return <section className="rounded-[7px] border border-line bg-glass p-6 text-center text-[12px] text-muted shadow-card" data-testid="work-item-page">{error || 'Yükleniyor…'}<div className="mt-3"><button type="button" className={button} onClick={onBack}><ArrowLeft /> Work items</button></div></section>
+  if (!detail) return <section className={cn(card, 'p-6 text-center text-[13px] text-muted')} data-testid="work-item-page">{error || 'Yükleniyor…'}<div className="mt-3"><button type="button" className={button} onClick={onBack}><ArrowLeft /> Work items</button></div></section>
   const item = detail.item
   const meta = [item.parent_key && `üst madde ${item.parent_key}`, detail.children.length > 0 && `alt maddeler ${detail.children.join(', ')}`].filter(Boolean)
-  return <section className="mb-4 rounded-[7px] border border-line bg-glass px-[18px] py-4 shadow-card" data-testid="work-item-page">
-    <button type="button" className="mb-3 inline-flex cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-[12px] text-muted hover:text-strong [&_svg]:size-3.5" data-testid="work-item-back" onClick={onBack}><ArrowLeft /> Work items</button>
-    <div className="flex items-baseline justify-between gap-3">
-      <div className="min-w-0">
-        <div className="text-[16px] font-semibold text-strong" data-testid="work-item-title">{item.key} · {item.title || 'Başlıksız madde'}</div>
-        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[12px] text-muted">
+  return <div className="flex flex-col gap-5" data-testid="work-item-page">
+    <button type="button" className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 self-start border-0 bg-transparent p-0 text-[14px] font-semibold text-secondary hover:text-strong [&_svg]:size-4" data-testid="work-item-back" onClick={onBack}><ArrowLeft /> Work items</button>
+    <header className="flex flex-wrap items-start justify-between gap-4">
+      <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-2.5">
+        <div className="flex flex-wrap items-center gap-2 text-[13px] text-muted">
+          <span className={cn('rounded-full px-2.5 py-0.5 text-[12px] leading-5 font-semibold', item.status ? 'bg-amber-soft text-amber-text' : 'bg-chip text-muted')} data-testid="work-item-status">{item.status || 'Durum bilinmiyor'}</span>
+          {item.blocked && <span className="inline-flex items-center gap-1.5 rounded-full bg-red-soft px-2.5 py-0.5 text-[12px] leading-5 font-bold text-red-text"><span className="size-[7px] rounded-full bg-red" />Bloklu</span>}
+          {!item.blocked && detail.waiting_reason && <span className="rounded-full bg-amber-soft px-2.5 py-0.5 text-[12px] leading-5 font-semibold text-amber-text" data-testid="work-item-waiting">{detail.waiting_reason}</span>}
           {meta.map(part => <span key={String(part)}>{part}</span>)}
-          {item.blocked && <span className="font-semibold text-red-text">{item.blocked_reason || 'Bloklu'}</span>}
-          {!item.blocked && detail.waiting_reason && <span className="text-amber-text" data-testid="work-item-waiting">{detail.waiting_reason}</span>}
-          {item.url && <a className="inline-flex items-center gap-1 text-blue-text underline [&_svg]:size-3" href={item.url} target="_blank" rel="noreferrer" data-testid="work-item-jira">Jira'da aç <ExternalLink /></a>}
         </div>
+        <h2 className="m-0 text-[28px] leading-9 font-bold tracking-[-0.01em] [overflow-wrap:anywhere] max-[620px]:text-[22px] max-[620px]:leading-7" data-testid="work-item-title">{item.key} · {item.title || 'Başlıksız madde'}</h2>
       </div>
-      <span className={cn('shrink-0 rounded-[5px] px-2 py-0.5 text-[12px] font-semibold', item.status ? 'bg-amber-soft text-amber-text' : 'bg-inset text-muted')} data-testid="work-item-status">{item.status || 'Durum bilinmiyor'}</span>
-    </div>
-    <div className="mt-3.5"><PhaseBar phase={item.phase} durations={detail.phase_durations} labels /></div>
-    <div className="mt-4 grid gap-2" data-testid="work-record">
-      <RecordText label="Durum" field="status_note" value={detail.record.status_note} save={save} testid="record-status" />
-      <RecordText label="Sıradaki" field="next_step" value={detail.record.next_step} save={save} rows={3} testid="record-next" />
+      <div className="flex flex-wrap gap-2">
+        {item.url && <a className={button} href={item.url} target="_blank" rel="noreferrer" data-testid="work-item-jira">Jira'da aç <ExternalLink className="!size-4" /></a>}
+        {onNewChat && <button type="button" className={cn(button, buttonPrimary)} data-testid="work-item-new-chat" onClick={onNewChat}><MessageSquarePlus /> Yeni sohbet</button>}
+      </div>
+    </header>
+    <PhaseBar phase={item.phase} durations={detail.phase_durations} labels />
+    <div className="flex flex-col gap-5" data-testid="work-record">
       <RecordBlocked blockedBy={detail.record.blocked_by} reason={item.blocked_reason ?? ''} save={save} />
-      <RecordRefs refs={detail.refs} save={save} />
-      <RecordText label="Açık konular" field="open_points" value={detail.record.open_points} save={save} rows={5} testid="record-open" />
-      <RecordText label="Ayrıntılar" field="details" value={detail.record.details} save={save} rows={10} collapsible testid="record-details" />
+      <div className="grid items-start gap-5 @[960px]:grid-cols-[minmax(0,1fr)_minmax(320px,380px)]">
+        <div className="flex min-w-0 flex-col gap-5">
+          <section className={cn(card, 'grid grid-cols-1 overflow-hidden @[640px]:grid-cols-2')}>
+            <RecordText label="Durum" field="status_note" value={detail.record.status_note} save={save} testid="record-status" />
+            <RecordText label="Sıradaki" field="next_step" value={detail.record.next_step} save={save} rows={3} testid="record-next" className="border-t border-line-soft bg-green-soft/40 @[640px]:border-t-0 @[640px]:border-l" />
+          </section>
+          <RecordText label="Açık konular" field="open_points" value={detail.record.open_points} save={save} rows={5} testid="record-open" />
+          <RecordText label="Ayrıntılar" field="details" value={detail.record.details} save={save} rows={10} collapsible testid="record-details" />
+        </div>
+        <aside className="flex min-w-0 flex-col gap-5">
+          <RecordRefs refs={detail.refs} save={save} />
+          <section className={asideCard} data-testid="work-conversations">
+            <div className="mb-1 flex items-center gap-2 px-5"><h3 className={asideTitle}>Konuşmalar</h3><span className={countPill}>{detail.conversations.length}</span></div>
+            {detail.conversations.length
+              ? detail.conversations.map(conversation => <ConversationRow key={conversation.agent.id} conversation={conversation} selected={session === conversation.agent.id} onToggle={toggle} onOpen={onOpenChat} now={now} />)
+              : <div className="px-5 py-2 text-[13px] text-faint">Bu maddeye bağlı konuşma yok.</div>}
+          </section>
+          <section className={cn(asideCard, 'gap-3 px-5')}>
+            <h3 className={asideTitle}>Aktivite</h3>
+            <ItemTimeline entries={entries} itemKey={itemKey} agents={agents} now={now} complete={!next} screenshotHref={screenshotHref} />
+            {next && <button type="button" className={button} data-testid="work-events-more" onClick={() => void more()}>Daha eski olaylar</button>}
+          </section>
+        </aside>
+      </div>
     </div>
-    {onNewChat && <div className="mt-4 flex justify-end"><button type="button" className={cn(button, buttonSmall, buttonPrimary)} data-testid="work-item-new-chat" onClick={onNewChat}><MessageSquarePlus /> Yeni sohbet</button></div>}
-    <div className="mt-2 mb-1.5 border-t border-line" data-testid="work-conversations">
-      {detail.conversations.length
-        ? detail.conversations.map(conversation => <ConversationRow key={conversation.agent.id} conversation={conversation} selected={session === conversation.agent.id} onToggle={toggle} onOpen={onOpenChat} now={now} />)
-        : <div className="py-3 text-[12px] text-faint">Bu maddeye bağlı konuşma yok.</div>}
-    </div>
-    <ItemTimeline entries={entries} itemKey={itemKey} agents={agents} now={now} complete={!next} screenshotHref={screenshotHref} />
-    {next && <button type="button" className={cn(button, 'mt-4')} data-testid="work-events-more" onClick={() => void more()}>Daha eski olaylar</button>}
-  </section>
+  </div>
 }
 
 // ---- Maddeye bağla ----
@@ -525,13 +687,13 @@ export function LinkWorkItemDialog({ agent, suggestions, canRemove, onClose, onL
     try { await onLink(next); onClose() } catch (reason) { setError(linkErrorText(reason)); setBusy(false) }
   }
   return <><button className={modalScrim} aria-label="Vazgeç" onClick={onClose} /><form className={modalShell} role="dialog" aria-modal="true" aria-labelledby="link-work-title" data-testid="link-dialog" onSubmit={event => { event.preventDefault(); void submit(key) }}><ModalClose />
-    <span className="flex size-[42px] items-center justify-center rounded-lg border border-green-border bg-green-soft text-green [&_svg]:h-5 [&_svg]:w-auto"><Link2 /></span>
-    <h2 className="mt-[18px] mb-2 text-[18px]" id="link-work-title">Maddeye bağla</h2>
-    <p className="m-0 text-[11px] leading-[1.6] text-muted"><strong className="text-ink">{agent.title.trim() || shortId(agent.id)}</strong> konuşmasının hangi maddeyle ilgili olduğunu yaz. Bağ, sen değiştirene kadar kalır.</p>
-    <label className="mt-3 flex flex-col gap-1.5 text-[12px] text-muted">Madde anahtarı<input data-testid="link-key-input" className="h-9 rounded-md border border-line-strong bg-subtle px-2.5 font-mono text-[13px] text-strong outline-none focus:border-blue" value={value} placeholder="HOT-38017" autoFocus autoComplete="off" onChange={event => { setValue(event.target.value); setError('') }} /></label>
-    {shown.length > 0 && <ul className="mt-2 mb-0 list-none rounded-md border border-line p-0" data-testid="link-suggestions">{shown.map(item => <li key={item.key}><button type="button" className="flex w-full cursor-pointer gap-2 border-0 border-b border-line bg-transparent px-2.5 py-1.5 text-left text-[12px] text-inherit last:border-b-0 hover:bg-hover" onClick={() => { setValue(item.key); setError('') }}><span className={cn(mono, 'font-semibold text-strong')}>{item.key}</span><span className="min-w-0 truncate text-muted">{item.title}</span></button></li>)}</ul>}
-    {error && <div className="mt-2.5 rounded-[5px] border border-red-border bg-red-soft p-2 text-[12px] text-red-text" role="alert" data-testid="link-error">{error}</div>}
-    <footer className="mt-[22px] flex items-center justify-end gap-2">
+    <span className={cn(modalIcon, modalIconSafe)}><Link2 /></span>
+    <h2 className={modalTitle} id="link-work-title">Maddeye bağla</h2>
+    <p className={modalCopy}><strong className="text-ink">{agent.title.trim() || shortId(agent.id)}</strong> konuşmasının hangi maddeyle ilgili olduğunu yaz. Bağ, sen değiştirene kadar kalır.</p>
+    <label className={modalLabel}>Madde anahtarı<input data-testid="link-key-input" className={cn(modalControl, 'font-mono')} value={value} placeholder="HOT-38017" autoFocus autoComplete="off" onChange={event => { setValue(event.target.value); setError('') }} /></label>
+    {shown.length > 0 && <ul className="mt-2 mb-0 list-none overflow-hidden rounded-lg border border-line p-0" data-testid="link-suggestions">{shown.map(item => <li key={item.key}><button type="button" className="flex w-full cursor-pointer gap-2 border-0 border-b border-line-soft bg-transparent px-3 py-2 text-left text-[13px] text-inherit hover:bg-hover" onClick={() => { setValue(item.key); setError('') }}><span className="font-mono font-semibold text-strong">{item.key}</span><span className="min-w-0 truncate text-muted">{item.title}</span></button></li>)}</ul>}
+    {error && <div className="mt-3 rounded-lg border border-red-border bg-red-soft p-2.5 text-[13px] text-red-text" role="alert" data-testid="link-error">{error}</div>}
+    <footer className={cn(modalFoot, 'items-center')}>
       {removable && <button type="button" className={cn(button, buttonDangerSubtle, 'mr-auto')} data-testid="link-remove" disabled={busy} onClick={() => void submit('')}>Bağlantıyı kaldır</button>}
       <button type="button" className={button} onClick={onClose} disabled={busy}>Vazgeç</button>
       <button type="submit" className={cn(button, buttonPrimary)} data-testid="link-submit" disabled={busy || !key}>Bağla</button>
@@ -559,12 +721,12 @@ export function CreateWorkItemDialog({ onClose, onCreate }: { onClose: () => voi
     }
   }
   return <><button className={modalScrim} aria-label="Vazgeç" onClick={onClose} /><form className={modalShell} role="dialog" aria-modal="true" aria-labelledby="create-work-title" data-testid="create-dialog" onSubmit={event => { event.preventDefault(); void submit() }}><ModalClose />
-    <span className="flex size-[42px] items-center justify-center rounded-lg border border-green-border bg-green-soft text-green [&_svg]:h-5 [&_svg]:w-auto"><Plus /></span>
-    <h2 className="mt-[18px] mb-2 text-[18px]" id="create-work-title">Madde ekle</h2>
-    <p className="m-0 text-[11px] leading-[1.6] text-muted">Jira anahtarı ve kısa bir başlık yaz. Durum, sıradaki ve linkleri madde sayfasından ya da bir sohbetten doldurabilirsin.</p>
-    <label className="mt-3 flex flex-col gap-1.5 text-[12px] text-muted">Madde anahtarı<input data-testid="create-key-input" className="h-9 rounded-md border border-line-strong bg-subtle px-2.5 font-mono text-[13px] text-strong outline-none focus:border-blue" value={key} placeholder="HOT-38017" autoFocus autoComplete="off" onChange={event => { setKey(event.target.value); setError('') }} /></label>
-    <label className="mt-3 flex flex-col gap-1.5 text-[12px] text-muted">Başlık<input data-testid="create-title-input" className="h-9 rounded-md border border-line-strong bg-subtle px-2.5 text-[13px] text-strong outline-none focus:border-blue" value={title} onChange={event => { setTitle(event.target.value); setError('') }} /></label>
-    {error && <div className="mt-2.5 rounded-[5px] border border-red-border bg-red-soft p-2 text-[12px] text-red-text" role="alert" data-testid="create-error">{error}</div>}
-    <footer className="mt-[22px] flex justify-end gap-2"><button type="button" className={button} onClick={onClose} disabled={busy}>Vazgeç</button><button type="submit" className={cn(button, buttonPrimary)} data-testid="create-submit" disabled={busy}>Ekle</button></footer>
+    <span className={cn(modalIcon, modalIconSafe)}><Plus /></span>
+    <h2 className={modalTitle} id="create-work-title">Madde ekle</h2>
+    <p className={modalCopy}>Jira anahtarı ve kısa bir başlık yaz. Durum, sıradaki ve linkleri madde sayfasından ya da bir sohbetten doldurabilirsin.</p>
+    <label className={modalLabel}>Madde anahtarı<input data-testid="create-key-input" className={cn(modalControl, 'font-mono')} value={key} placeholder="HOT-38017" autoFocus autoComplete="off" onChange={event => { setKey(event.target.value); setError('') }} /></label>
+    <label className={modalLabel}>Başlık<input data-testid="create-title-input" className={modalControl} value={title} onChange={event => { setTitle(event.target.value); setError('') }} /></label>
+    {error && <div className="mt-3 rounded-lg border border-red-border bg-red-soft p-2.5 text-[13px] text-red-text" role="alert" data-testid="create-error">{error}</div>}
+    <footer className={modalFoot}><button type="button" className={button} onClick={onClose} disabled={busy}>Vazgeç</button><button type="submit" className={cn(button, buttonPrimary)} data-testid="create-submit" disabled={busy}>Ekle</button></footer>
   </form></>
 }

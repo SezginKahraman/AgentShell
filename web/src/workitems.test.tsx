@@ -1,9 +1,12 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { PAGE_ACTIONS_ID } from './pageKit'
 import { buildTimeline, conversationSummary, CreateWorkItemDialog, createTrailingThrottle, ItemTimeline, LinkWorkItemDialog, linkErrorText, phaseBar, transitionText, updateActor, WorkBoardPage, WorkItemPage } from './workitems'
 import type { AgentEvent, AgentSession, BoardGroup, BoardItem, TimelineEntry, WorkAgent, WorkBoard, WorkItemConversation, WorkItemDetail, WorkItemPatch } from './types'
 
-afterEach(() => { cleanup(); vi.useRealTimers() })
+// Sayfa düğmeleri kabuk başlığındaki yuvaya basılır; testte yuvayı biz koyarız.
+beforeEach(() => { const host = document.createElement('div'); host.id = PAGE_ACTIONS_ID; document.body.appendChild(host) })
+afterEach(() => { cleanup(); vi.useRealTimers(); document.getElementById(PAGE_ACTIONS_ID)?.remove() })
 
 const now = new Date(2026, 11, 9, 12, 0, 0)
 const minutesAgo = (minutes: number) => new Date(now.getTime() - minutes * 60_000).toISOString()
@@ -409,7 +412,7 @@ describe('timeline update rows', () => {
     render(<ItemTimeline entries={[entry]} itemKey="HOT-1" agents={sessions} now={now} />)
     const row = screen.getByTestId('timeline-update')
     expect(row).toHaveAttribute('data-source', 'agent')
-    expect((row.querySelector('.rounded-sm') as HTMLElement).style.backgroundColor).not.toBe('')
+    expect((row.querySelector('.rounded-full') as HTMLElement).style.backgroundColor).not.toBe('')
     expect(screen.queryByTestId('timeline-update-changes')).not.toBeInTheDocument()
     fireEvent.click(screen.getByTestId('timeline-update-toggle'))
     const changes = screen.getByTestId('timeline-update-changes')
@@ -544,21 +547,21 @@ describe('board card record and board actions', () => {
     expect(within(screen.getByTestId('work-row-HOT-1')).getByTestId('work-status-note')).toHaveTextContent('Webhook tamam')
     expect(within(screen.getByTestId('work-row-HOT-1')).getByTestId('work-blocked-by')).toHaveTextContent('Kim blokluyor: DEV-21407')
     const note = within(screen.getByTestId('work-row-HOT-2')).getByTestId('work-status-note')
-    expect(note.className).toContain('truncate')
+    expect(note.className).toContain('line-clamp-2')
     expect(note).toHaveAttribute('title', expect.stringContaining('Çok uzun'))
     expect(within(screen.getByTestId('work-row-HOT-3')).queryByTestId('work-status-note')).not.toBeInTheDocument()
   })
 
-  it('makes "Yeni sohbet" the main action and "Madde ekle" a small link', () => {
+  it('makes "Madde ekle" the main action next to "Yeni sohbet"', () => {
     const onNewChat = vi.fn()
     const onOpenChat = vi.fn()
     const loose = workAgent('aaaaaaaa-1', { title: 'AgentShell' })
     render(<WorkBoardPage board={board({ unlinked: [loose] })} onOpen={() => undefined} onLink={() => undefined} onCreate={() => undefined} onNewChat={onNewChat} onOpenChat={onOpenChat} now={now} />)
     const main = screen.getByTestId('work-new-chat')
     expect(main).toHaveTextContent('Yeni sohbet')
-    expect(main.className).toContain('bg-accent')
+    expect(main.className).not.toContain('bg-accent')
     expect(screen.getByTestId('work-create-open')).toHaveTextContent('Madde ekle')
-    expect(screen.getByTestId('work-create-open').className).not.toContain('bg-accent')
+    expect(screen.getByTestId('work-create-open').className).toContain('bg-accent')
     fireEvent.click(main)
     expect(onNewChat).toHaveBeenCalledTimes(1)
     fireEvent.click(screen.getByTestId('chat-open-aaaaaaaa-1'))
