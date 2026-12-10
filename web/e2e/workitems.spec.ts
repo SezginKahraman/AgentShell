@@ -375,7 +375,7 @@ test('the item page lets the user pick an AgentShell phase, shows it next to the
   await page.getByTestId('work-row-HOT-38017').click()
   await page.getByTestId('work-phase-select').selectOption('')
   await expect(page.getByTestId('work-item-status')).toHaveText('Testing')
-  await page.setViewportSize({ width: 1100, height: 900 })
+  await page.setViewportSize({ width: 800, height: 900 })
   const stacked = await page.getByTestId('work-journey').boundingBox()
   const stackedActivity = await page.getByTestId('work-activity').boundingBox()
   expect(stackedActivity!.y).toBeGreaterThan(stacked!.y + stacked!.height - 1)
@@ -512,4 +512,67 @@ test('Settings lists the sprints; renaming the current one shows on the board se
   await expect(current.getByTestId('sprint-reset')).toBeEnabled()
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Work items', exact: true }).click()
   await expect(page.getByTestId('work-sprint-range')).toContainText('Odak sprinti')
+})
+
+// Aktivite, yan yana durduğunda Yolculuk'la aynı yüksekliktedir (az satırda da); dar alanda alt alta durur ve aralarında boşluk kalmaz.
+for (const [width, sideBySide] of [[1440, true], [1280, true], [800, false]] as const) {
+  test(`Aktivite matches Yolculuk's height at ${width} px with few rows (${sideBySide ? 'side by side' : 'stacked without a gap'})`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 })
+    // HOT-41171 yalnız bir olay taşır; Yolculuk yedi şeritli ve Aktivite'den çok daha uzundur.
+    await page.goto('/work-items/HOT-41171')
+    const journey = page.getByTestId('work-journey')
+    const activity = page.getByTestId('work-activity')
+    await expect(journey).toBeVisible()
+    await expect(activity.getByTestId('work-timeline')).toBeVisible()
+    const j = (await journey.boundingBox())!
+    const a = (await activity.boundingBox())!
+    if (sideBySide) {
+      expect(a.x).toBeGreaterThan(j.x + j.width - 1)
+      expect(Math.abs(a.y - j.y)).toBeLessThan(2)
+      expect(Math.abs(a.height - j.height)).toBeLessThan(2)
+    } else {
+      expect(a.y).toBeGreaterThan(j.y + j.height - 1)
+      expect(a.y - (j.y + j.height)).toBeLessThan(30)
+    }
+    // Satırlar kartın içinde kayar: kayan alan kartın içinde kalır.
+    const scroll = (await activity.getByTestId('work-activity-scroll').boundingBox())!
+    expect(scroll.y + scroll.height).toBeLessThanOrEqual(a.y + a.height + 1)
+  })
+}
+
+test('an empty sprint shows the selector and the summary before the empty state in both views', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  // Bir yıla yakın önceki ay: demo maddelerinin hiçbiri o sprintte yok.
+  const old = new Date(); old.setMonth(old.getMonth() - 10)
+  const oldID = `${old.getFullYear()}-${String(old.getMonth() + 1).padStart(2, '0')}`
+  await page.addInitScript(id => window.localStorage.setItem('agentshell.work.sprint', id), oldID)
+  for (const view of ['list', 'cards']) {
+    await page.addInitScript(v => window.localStorage.setItem('agentshell.work.view', v), view)
+    await page.goto('/work-items')
+    const selector = page.getByTestId('work-sprint')
+    const empty = page.getByTestId('work-empty')
+    await expect(empty).toContainText('Bu sprintte madde yok')
+    const s = (await selector.boundingBox())!
+    const e = (await empty.boundingBox())!
+    expect(s.y + s.height).toBeLessThanOrEqual(e.y)
+    await expect(page.getByTestId(view === 'list' ? 'work-stat-total' : 'work-summary')).toBeVisible()
+  }
+})
+
+test('Aktivite fills a tall card on its own: older days show without clicking and the area scrolls', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1400 })
+  await page.goto('/work-items/HOT-38017')
+  const scroll = page.getByTestId('work-activity-scroll')
+  await expect(scroll.getByTestId('work-timeline')).toBeVisible()
+  // Dünün satırları tıklamadan görünür ve kayan alan doludur (içerik alandan uzundur).
+  await expect(scroll.getByTestId('timeline-day-header').nth(1)).toBeVisible()
+  const metrics = await scroll.evaluate(node => ({ scrollHeight: node.scrollHeight, clientHeight: node.clientHeight }))
+  expect(metrics.scrollHeight).toBeGreaterThan(metrics.clientHeight - 1)
+  // Çok sayfalı geçmiş kaydırınca sonuna kadar gelir; geçmiş bitince yedek düğme kalkar.
+  for (let i = 0; i < 6 && (await page.getByTestId('work-events-more').count()); i++) {
+    await scroll.evaluate(node => { node.scrollTop = node.scrollHeight })
+    await page.waitForTimeout(200)
+  }
+  await expect(page.getByTestId('work-events-more')).toHaveCount(0)
+  await expect(page.getByTestId('timeline-activity').last()).toContainText('Başladı')
 })

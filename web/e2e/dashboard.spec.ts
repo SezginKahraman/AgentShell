@@ -959,3 +959,31 @@ test('Postman environment export keeps secrets typed and imports back', async ({
   await expect(page.getByLabel('API_URL stage')).toHaveValue('http://127.0.0.1:8080')
   await expect(page.getByLabel('GOOGLE_TOKEN stage')).toHaveAttribute('type', 'password')
 })
+
+// Gövde düzenleyici istek bölmesinin kalan yüksekliğini doldurur: alt kenarı curl şeridinin üst kenarına birkaç pikselden fazla uzak değildir (uzun ekranda da).
+for (const viewport of [{ width: 1440, height: 900 }, { width: 1920, height: 1200 }]) {
+  test(`HTTP Body editor fills the request pane at ${viewport.width}x${viewport.height}`, async ({ page }) => {
+    await page.setViewportSize(viewport)
+    await page.goto('/')
+    await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'HTTP', exact: true }).click()
+    await expect(page.getByTestId('http-page')).toBeVisible()
+    await page.getByTestId('http-tab-body').click()
+    await page.getByLabel('Request body').fill('{"city":"IST","guests":2}')
+    await page.getByTestId('http-beautify-body').click()
+    const editor = page.getByLabel('Request body')
+    await expect(editor).toHaveValue(/"guests": 2/)
+    const curlRow = page.getByTestId('http-response-copy-request').locator('xpath=..')
+    await expect(curlRow).toBeVisible()
+    const editorBox = (await editor.boundingBox())!
+    const curlBox = (await curlRow.boundingBox())!
+    expect(editorBox.height).toBeGreaterThan(95)
+    expect(curlBox.y - (editorBox.y + editorBox.height)).toBeLessThanOrEqual(4)
+    expect(curlBox.y - (editorBox.y + editorBox.height)).toBeGreaterThanOrEqual(-1)
+    // Uzun gövde alanın içinde kayar, bölmeyi uzatmaz.
+    const long = Array.from({ length: 80 }, (_, i) => `  "k${i}": ${i}`).join(',\n')
+    await editor.fill(`{\n${long}\n}`)
+    const afterBox = (await editor.boundingBox())!
+    expect(Math.abs(afterBox.height - editorBox.height)).toBeLessThan(2)
+    expect(await editor.evaluate(node => node.scrollHeight > node.clientHeight)).toBe(true)
+  })
+}

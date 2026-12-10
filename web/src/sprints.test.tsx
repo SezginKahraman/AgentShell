@@ -78,6 +78,20 @@ describe('sprint selector and chips', () => {
     expect(screen.getByTestId('work-empty')).toHaveTextContent('Bu sprintte madde yok')
   })
 
+  it('always puts the sprint selector and the summary before the empty state, in both views', () => {
+    for (const view of ['list', 'cards']) {
+      window.localStorage.setItem('agentshell.work.view', view)
+      const { unmount } = render(<WorkBoardPage board={{ groups: [], unlinked: [], waiting_count: 0, sprints }} sprint="current" onSprint={() => undefined} onOpen={() => undefined} onLink={() => undefined} now={now} />)
+      const selector = screen.getByTestId('work-sprint')
+      const summary = screen.getByTestId(view === 'list' ? 'work-stat-total' : 'work-summary')
+      const empty = screen.getByTestId('work-empty')
+      const before = (a: HTMLElement, b: HTMLElement) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
+      expect(before(selector, summary), `${view}: seçici özetten önce`).toBe(true)
+      expect(before(summary, empty), `${view}: özet boş durumdan önce`).toBe(true)
+      unmount()
+    }
+  })
+
   it('remembers the choice in localStorage and falls back to Bu sprint for a bad value', () => {
     expect(readWorkSprint()).toBe('current')
     writeWorkSprint('2026-11')

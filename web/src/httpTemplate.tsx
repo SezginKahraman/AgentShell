@@ -55,6 +55,7 @@ export function TemplateField({
   multiline = false,
   bare = false,
   flush = false,
+  fill = false,
   minHeight,
 }: {
   value: string
@@ -72,6 +73,8 @@ export function TemplateField({
   bare?: boolean
   // Kenarlıksız çok satır: dış kap (ör. istek kartı) çerçeveyi çizer, alan kartın kenarına kadar uzanır.
   flush?: boolean
+  // Çok satırlı alan kapsayıcısının kalan yüksekliğini doldurur (kapsayıcı flex sütunu olmalı); minHeight alt sınır olarak kalır, kayma alanın içindedir.
+  fill?: boolean
   minHeight?: number
 }) {
   const overlayRef = useRef<HTMLPreElement>(null)
@@ -172,7 +175,8 @@ export function TemplateField({
   const inputClass = cn(
     'relative z-[1] m-0 w-full border-0 bg-transparent font-mono text-transparent caret-strong outline-none [-webkit-text-fill-color:transparent] placeholder:text-faint placeholder:[-webkit-text-fill-color:var(--text-faint)]',
     size,
-    multiline && 'resize-y',
+    multiline && !fill && 'resize-y',
+    fill && 'h-full resize-none',
     hit && 'cursor-pointer',
   )
   const control = multiline ? <textarea
@@ -202,7 +206,7 @@ export function TemplateField({
     onBlur={onBlur}
   />
 
-  return <div className={cn('relative min-w-0 has-[.http-var-editor]:z-[6]', !bare && !flush && 'rounded-lg border border-line bg-subtle focus-within:border-blue', flush && 'bg-subtle', bare && 'flex-1', hit && 'cursor-pointer')} onMouseMove={onMove} onMouseLeave={() => { if (!editor) setTip(null) }} onMouseDown={onDown}>
+  return <div className={cn('relative min-w-0 has-[.http-var-editor]:z-[6]', fill && 'min-h-0 flex-1', !bare && !flush && 'rounded-lg border border-line bg-subtle focus-within:border-blue', flush && 'bg-subtle', bare && 'flex-1', hit && 'cursor-pointer')} onMouseMove={onMove} onMouseLeave={() => { if (!editor) setTip(null) }} onMouseDown={onDown}>
     <pre ref={overlayRef} className={cn('pointer-events-none absolute inset-0 m-0 w-full font-mono text-strong [word-break:break-word]', size, multiline ? 'overflow-auto whitespace-pre-wrap' : 'overflow-hidden whitespace-pre')} style={shared} aria-hidden>{value ? <TemplateText text={value} vars={vars} /> : <span>{placeholder}</span>}</pre>
     {control}
     {tip && !editor && <span className={cn('pointer-events-none absolute z-[3] max-w-[min(420px,70vw)] wrap-anywhere rounded-md bg-[var(--text-strong)] px-2 py-1.5 font-mono text-[11px] leading-[1.35] text-[var(--surface)]', onDefineVar && 'pointer-events-auto cursor-pointer')} role="tooltip" style={{ left: tip.x, top: tip.y }} onMouseDown={event => {

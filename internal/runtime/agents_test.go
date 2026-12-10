@@ -2022,3 +2022,76 @@ func TestUpdateEventWithoutChangeStillLinks(t *testing.T) {
 		t.Error("hatalı yanıt ve başarısız çağrı bağ kurmaz")
 	}
 }
+
+// Canlıda görülen vaka (HOT-40093, DEV-21545): konuşma MCP aracı yerine Bash ile (curl, betik) agent-update ucuna yazdı; güncelleme satırı sahipsiz kalıyor ve
+// çizelgede "Bir sohbet" görünüyordu. Çıktıdaki update_id'ler konuşmaya bağlanır.
+func TestBashAgentUpdateCallsAttributeTheRowsToTheSession(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{})
+	first := writeUpdateRow(t, s, "HOT-77")
+	second := writeUpdateRow(t, s, "HOT-78")
+	other := writeUpdateRow(t, s, "HOT-79")
+	curl := func(ids ...int64) agents.HookInput {
+		var out string
+		for _, id := range ids {
+			out += fmt.Sprintf(`{"key":"HOT-77","phase":"development","record":{"status_note":"x"},"refs":[],"summary":"Durum güncellendi","title":"","update_id":%d}`+"\n", id)
+		}
+		return toolHook("s1", "Bash", map[string]any{"command": "curl -s -X POST http://127.0.0.1:4242/api/work-items/HOT-77/agent-update -d @/tmp/body.json"}, map[string]any{"stdout": out, "stderr": ""})
+	}
+	_, _ = m.IngestAgentEvent("claude", curl(first, second))
+	eventually(t, "iki satır da konuşmaya bağlandı", func() bool {
+		return updateRowSession(t, s, "HOT-77", first) == "s1" && updateRowSession(t, s, "HOT-78", second) == "s1"
+	})
+	if got := updateRowSession(t, s, "HOT-79", other); got != "" {
+		t.Errorf("çıktıda olmayan satıra dokunulmamalı: %q", got)
+	}
+	// Olay sıradan bir Bash olayıdır (milestone değil); başka çıktı ya da başarısız komut satır sahiplenmez.
+	for _, e := range sessionEvents(t, s, "s1") {
+		if e.Kind == domain.EventKindItemUpdate {
+			t.Errorf("Bash olayı item_update olmamalı: %+v", e)
+		}
+	}
+	for name, h := range map[string]agents.HookInput{
+		"update_id var, kayıt yok": toolHook("s1", "Bash", map[string]any{"command": "echo"}, map[string]any{"stdout": fmt.Sprintf(`{"update_id":%d}`, other)}),
+		"başarısız komut": func() agents.HookInput {
+			h := toolHook("s1", "Bash", map[string]any{"command": "curl"}, map[string]any{"stdout": fmt.Sprintf(`{"record":{},"update_id":%d}`, other)})
+			h.HookEventName = "PostToolUseFailure"
+			return h
+		}(),
+	} {
+		_, _ = m.IngestAgentEvent("claude", h)
+		time.Sleep(150 * time.Millisecond)
+		if got := updateRowSession(t, s, "HOT-79", other); got != "" {
+			t.Errorf("%s: satır sahiplenilmemeli: %q", name, got)
+		}
+	}
+}
+
+// MCP aracının gerçek yanıt biçimleri: JSON bloğu ve ardından "Uyarı:" satırı (iki metin bloğu), sarmalayıcı nesne, JSON metni; update_id sayı ya da metin olabilir.
+func TestUpdateEventAttributesInTheRealMCPResponseShapes(t *testing.T) {
+	body := func(id string) string {
+		return `{"key":"HOT-77","phase":"todo","record":{"status_note":"x"},"refs":[],"summary":"Durum güncellendi","update_id":` + id + `,"warning":"Jira durumu bilinmiyor, jira_get_issue(HOT-77) çağır"}`
+	}
+	shapes := map[string]func(id int64) any{
+		"iki metin bloğu (JSON + uyarı)": func(id int64) any {
+			return []map[string]string{{"type": "text", "text": body(fmt.Sprint(id))}, {"type": "text", "text": "Uyarı: Jira durumu bilinmiyor, jira_get_issue(HOT-77) çağır"}}
+		},
+		"content sarmalayıcısı": func(id int64) any {
+			return map[string]any{"content": []map[string]string{{"type": "text", "text": body(fmt.Sprint(id))}}}
+		},
+		"structuredContent ile": func(id int64) any {
+			return map[string]any{"content": []map[string]string{{"type": "text", "text": body(fmt.Sprint(id))}}, "structuredContent": map[string]any{"key": "HOT-77", "update_id": id}}
+		},
+		"update_id metin": func(id int64) any {
+			return map[string]any{"key": "HOT-77", "update_id": fmt.Sprint(id), "summary": "Durum güncellendi"}
+		},
+		"JSON metni ve uyarı satırı": func(id int64) any { return body(fmt.Sprint(id)) + "\nUyarı: Jira durumu bilinmiyor" },
+	}
+	for name, shape := range shapes {
+		t.Run(name, func(t *testing.T) {
+			m, s, _ := agentTestManager(t, Config{})
+			id := writeUpdateRow(t, s, "HOT-77")
+			_, _ = m.IngestAgentEvent("claude", updateHook("s1", "HOT-77", id, shape(id)))
+			eventually(t, "satırın konuşması yazıldı", func() bool { return updateRowSession(t, s, "HOT-77", id) == "s1" })
+		})
+	}
+}

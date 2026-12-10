@@ -98,7 +98,7 @@ describe('Aktivite scroll', () => {
     const activity = await screen.findByTestId('work-activity')
     const scroll = within(activity).getByTestId('work-activity-scroll')
     expect(scroll.className).toContain('overflow-y-auto')
-    expect(activity.className).toContain('min-[1200px]:h-0')
+    expect(activity.className).toContain('@[880px]:h-0')
     await waitFor(() => expect(within(scroll).getByTestId('work-timeline')).toBeInTheDocument())
     const more = within(activity).getByTestId('work-events-more')
     expect(scroll.contains(more)).toBe(false)
@@ -213,5 +213,69 @@ describe('Jira\'yı oku', () => {
     const copy = vi.fn(async () => undefined)
     expect(await requestJiraRead(unknown([conversation()]), failing, copy)).toContain('panoya kopyalandı')
     expect(await requestJiraRead(unknown(), failing, async () => { throw new Error('yok') })).toContain('Pano kullanılamadı')
+  })
+})
+
+describe('Aktivite fills its area', () => {
+  // jsdom yerleşim yapmaz: kayan alanın yüksekliğini 500, içeriğin yüksekliğini olay satırı başına 120 px diye taklit ederiz.
+  const originalClient = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight')
+  const originalScroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollHeight')
+  beforeEach(() => {
+    Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get() { return (this as HTMLElement).dataset.testid === 'work-activity-scroll' ? 500 : 0 } })
+    Object.defineProperty(HTMLElement.prototype, 'scrollHeight', { configurable: true, get() { return (this as HTMLElement).dataset.testid === 'work-activity-scroll' ? (this as HTMLElement).querySelectorAll('[data-testid^="timeline-event-"]').length * 120 : 0 } })
+  })
+  afterEach(() => {
+    if (originalClient) Object.defineProperty(HTMLElement.prototype, 'clientHeight', originalClient); else delete (HTMLElement.prototype as unknown as Record<string, unknown>).clientHeight
+    if (originalScroll) Object.defineProperty(HTMLElement.prototype, 'scrollHeight', originalScroll); else delete (HTMLElement.prototype as unknown as Record<string, unknown>).scrollHeight
+  })
+
+  const detail: WorkItemDetail = {
+    item: { key: 'HOT-1', title: 'Madde', status: 'Testing', blocked: false, hidden: false, in_notes: true, source: 'manual', updated_at: minutesAgo(1), phase: 'testing', phase_label: 'Testing' },
+    children: [], conversations: [], phase_durations: [], record: { status_note: '', next_step: '', blocked_by: '', open_points: '', details: '' }, refs: [], updates: [],
+  }
+  // Her sayfa iki olay taşır; olaylar günlere yayılır (bugünden geriye), toplam on iki olay.
+  const pages = Array.from({ length: 6 }, (_, page) => ({
+    entries: [event(`e${page * 2}`, 'commit', page * 1500 + 10), event(`e${page * 2 + 1}`, 'commit', page * 1500 + 20)],
+    next_cursor: page === 5 ? '' : `c${page + 1}`,
+  }))
+  const apiFor = () => ({
+    getWorkItem: vi.fn(async () => detail), updateWorkItem: vi.fn(async () => detail),
+    workItemTimeline: vi.fn(async (_key: string, options: { cursor?: string } = {}) => pages[options.cursor ? Number(options.cursor.slice(1)) : 0]),
+  })
+
+  it('keeps fetching older pages without a click until the area is full, then stops', async () => {
+    const api = apiFor()
+    render(<WorkItemPage api={api} itemKey="HOT-1" onBack={() => undefined} now={now} />)
+    // 500 px alan, olay başına 120 px: içerik alt kenara 240 px'ten uzak olana (en az 740 px, yani yedi olay) kadar okunur; sayfalar iki olay taşır, dört sayfa.
+    await waitFor(() => expect(api.workItemTimeline).toHaveBeenCalledTimes(4))
+    await waitFor(() => expect(screen.getAllByTestId(/^timeline-event-/)).toHaveLength(8))
+    await new Promise(resolve => setTimeout(resolve, 100))
+    expect(api.workItemTimeline).toHaveBeenCalledTimes(4)
+    // Daha eski günler tıklamadan görünür (olaylar birden çok güne yayılır) ve yedek düğme hâlâ altta durur.
+    expect(screen.getAllByTestId('timeline-day').length).toBeGreaterThan(1)
+    expect(screen.getByTestId('work-events-more')).toBeInTheDocument()
+  })
+
+  it('loads the next page when the user scrolls near the bottom, and the button works as a fallback', async () => {
+    const api = apiFor()
+    render(<WorkItemPage api={api} itemKey="HOT-1" onBack={() => undefined} now={now} />)
+    await waitFor(() => expect(api.workItemTimeline).toHaveBeenCalledTimes(4))
+    const area = screen.getByTestId('work-activity-scroll')
+    Object.defineProperty(area, 'scrollTop', { configurable: true, value: 300 }) // 960 - 300 - 500 = 160 < 240
+    fireEvent.scroll(area)
+    await waitFor(() => expect(api.workItemTimeline).toHaveBeenCalledTimes(5))
+    // Geçmiş bitene kadar sürer (yedek düğme de çalışır); sonunda düğme kaybolur.
+    fireEvent.click(await screen.findByTestId('work-events-more'))
+    await waitFor(() => expect(screen.queryByTestId('work-events-more')).not.toBeInTheDocument())
+    expect(screen.getAllByTestId(/^timeline-event-/)).toHaveLength(12)
+  })
+
+  it('stops when a page comes back empty even though a cursor is given', async () => {
+    const api = { ...apiFor(), workItemTimeline: vi.fn(async (_key: string, options: { cursor?: string } = {}) => (options.cursor ? { entries: [], next_cursor: 'c-loop' } : { entries: [event('only', 'commit', 10)], next_cursor: 'c-loop' })) }
+    render(<WorkItemPage api={api} itemKey="HOT-1" onBack={() => undefined} now={now} />)
+    await waitFor(() => expect(api.workItemTimeline).toHaveBeenCalledTimes(2))
+    await new Promise(resolve => setTimeout(resolve, 100))
+    expect(api.workItemTimeline).toHaveBeenCalledTimes(2)
+    expect(screen.queryByTestId('work-events-more')).not.toBeInTheDocument()
   })
 })

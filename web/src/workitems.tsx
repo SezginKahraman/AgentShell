@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, ChevronRight, Copy, ClipboardList, Clock, Columns3, Diamond, ExternalLink, FileCode, FileText, GitMerge, Hammer, Hourglass, Link2, List, MessageSquare, MessageSquarePlus, OctagonAlert, Plus, Server } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { AgentShellApi } from './api/client'
@@ -290,6 +290,9 @@ export function WorkBoardPage({ board, onOpen, onLink, onCreate, onNewChat, onOp
   const groups = board.groups.filter(group => group.items.length)
   const empty = !groups.length && !board.unlinked.length
   const stats = boardStats(board)
+  const sprintFiltered = !!onSprint && sprint !== 'all'
+  // Süzgeç hiç madde bırakmadıysa (maddesiz sohbetler görünse bile) boş durum yine söylenir.
+  const showEmpty = empty || (sprintFiltered && !groups.length)
   const tabs: { id: string; label: string; count: number }[] = [{ id: 'all', label: 'Tümü', count: stats.total }, ...groups.map(group => ({ id: group.id, label: group.label, count: group.items.length })), ...(board.unlinked.length ? [{ id: 'unlinked', label: "Maddesiz chat'ler", count: board.unlinked.length }] : [])]
   const activeTab = tabs.some(item => item.id === tab) ? tab : 'all'
   const shown = view === 'list' && activeTab !== 'all' ? groups.filter(group => group.id === activeTab) : groups
@@ -315,15 +318,14 @@ export function WorkBoardPage({ board, onOpen, onLink, onCreate, onNewChat, onOp
       {onCreate && <button type="button" className={button} data-testid="work-create-open" onClick={onCreate}><Plus /> Madde ekle</button>}
       {onNewChat && <button type="button" className={cn(button, buttonPrimary)} data-testid="work-new-chat" onClick={onNewChat}><MessageSquarePlus /> Yeni sohbet</button>}
     </PageActions>
-    {empty && <div className={cn(card, 'flex min-h-40 flex-col items-center justify-center gap-2 p-6 text-center text-faint [&_svg]:size-5')} data-testid="work-empty"><ClipboardList /><strong className="text-[13px] text-ink">{sprint !== 'all' && onSprint ? 'Bu sprintte madde yok. Önceki sprintlere ya da Tümü\'ne bak.' : EMPTY_BOARD}</strong></div>}
     {onSprint && <SprintSelector board={board} sprint={sprint} onSprint={onSprint} />}
-    {!empty && view === 'list' && <section aria-label="Özet" className="flex flex-wrap gap-3">
+    {(!empty || sprintFiltered) && view === 'list' && <section aria-label="Özet" className="flex flex-wrap gap-3">
       <StatCard testId="work-stat-total" icon={<ClipboardList />} value={stats.total} label="Toplam madde" />
       <StatCard testId="work-stat-blocked" icon={<OctagonAlert />} value={stats.blocked} label="Bloklu" tone={stats.blocked ? 'red' : 'neutral'} />
       <StatCard testId="work-stat-working" icon={<MessageSquare />} value={stats.working} label="Çalışan chat" tone="green" trailing={stats.quiet ? `${stats.quiet} sessiz` : undefined} />
       <StatCard testId="work-stat-waiting" icon={<Hourglass />} value={stats.waiting} label="Senden bekleyen" tone="amber" />
     </section>}
-    {!empty && view === 'cards' && <p className="m-0 flex flex-wrap items-center gap-x-5 gap-y-1 text-[13px] leading-5 text-secondary" data-testid="work-summary">
+    {(!empty || sprintFiltered) && view === 'cards' && <p className="m-0 flex flex-wrap items-center gap-x-5 gap-y-1 text-[13px] leading-5 text-secondary" data-testid="work-summary">
       <span><strong className="text-strong">{stats.total}</strong> madde</span>
       <span><strong className={stats.blocked ? 'text-red-text' : 'text-strong'}>{stats.blocked}</strong> bloklu</span>
       <span><strong className="text-green-strong">{stats.working}</strong> chat çalışıyor{stats.quiet > 0 && <> · <strong className="text-amber-text">{stats.quiet}</strong> sessiz</>}</span>
@@ -333,6 +335,7 @@ export function WorkBoardPage({ board, onOpen, onLink, onCreate, onNewChat, onOp
       <div className="flex flex-wrap gap-2">{tabs.map(item => <button key={item.id} type="button" data-testid={`work-tab-${item.id}`} aria-pressed={activeTab === item.id} className={cn('inline-flex h-10 cursor-pointer items-center gap-2 rounded-full border px-3.5 text-[13px] font-semibold', activeTab === item.id ? 'border-strong bg-strong text-surface' : 'border-line bg-surface text-secondary hover:border-line-strong')} onClick={() => setTab(item.id)}>{item.label}<span className={cn('rounded-full px-[7px] text-[12px] font-bold', activeTab === item.id ? 'bg-surface/20 text-surface' : 'bg-chip text-secondary')}>{item.count}</span></button>)}</div>
       <div className="flex items-center gap-4 text-[12px] leading-[18px] text-muted" aria-hidden="true">{([['bg-accent', 'Tamamlandı'], ['bg-amber', 'Şu an'], ['bg-line', 'Sırada']] as const).map(([tone, text]) => <span key={text} className="flex items-center gap-1.5"><i className={cn('h-1.5 w-4 rounded-[3px]', tone)} />{text}</span>)}</div>
     </nav>}
+    {showEmpty && <div className={cn(card, 'flex min-h-40 flex-col items-center justify-center gap-2 p-6 text-center text-faint [&_svg]:size-5')} data-testid="work-empty"><ClipboardList /><strong className="text-[13px] text-ink">{sprint !== 'all' && onSprint ? 'Bu sprintte madde yok. Önceki sprintlere ya da Tümü\'ne bak.' : EMPTY_BOARD}</strong></div>}
     {view === 'list' && <>
       {active.map(group => <section key={group.id} data-testid={`work-group-${group.id}`} className="flex flex-col gap-2">
         <div className="flex items-center gap-2.5 px-1"><span className={cn('size-2.5 rounded-full', groupDot[group.id])} /><h2 className={groupTitle}>{group.label}</h2><span className={countPill} data-testid={`work-count-${group.id}`}>{group.items.length}</span>{group.id === 'unknown' && <InfoTip text={UNKNOWN_HINT} label="Durum bilinmiyor açıklaması" testId="work-unknown-hint" />}</div>
@@ -511,7 +514,7 @@ export function ItemTimeline({ entries, itemKey, agents, now = new Date(), compl
   const colorOf = (id: string) => { const agent = bySession.get(id); return agent ? agentColor(agent) : agentColor({ color: 0 }) }
   const days = buildTimeline(entries, itemKey, titleOf, now, complete)
   if (!days.length) return <div className="py-6 text-center text-[13px] text-faint" data-testid="work-timeline-empty">Bu görünümde olay yok.</div>
-  return <div className="flex flex-col gap-5" data-testid="work-timeline">{days.map(day => <div key={day.key} data-testid="timeline-day">
+  return <div className="flex flex-col gap-5" data-testid="work-timeline">{days.map((day, index) => <div key={`${day.key}-${index}`} data-testid="timeline-day">
     <div className="sticky top-0 z-[1] mb-1.5 flex items-center gap-3 bg-surface py-1" data-testid="timeline-day-header"><span className="text-[11px] leading-4 font-bold tracking-[.04em] text-muted uppercase">{day.label}</span><span className="h-px flex-1 bg-line-soft" /><span className="text-[11px] font-semibold text-faint">{day.rows.length} olay</span></div>
     {day.rows.map(row => {
       if (row.type === 'transition') {
@@ -744,20 +747,36 @@ function PhaseSelector({ item, onChange }: { item: { agentshell_phase?: WorkPhas
 }
 
 // ActivitySection Bağlantılar ağının hemen altındaki tam genişlikli Aktivite bölümüdür: konuşma süzgeci çipleri ve gün gün çizelge, daha eski olaylar sayfalanır.
-function ActivitySection({ entries, itemKey, agents, session, onFilter, now, complete, hasMore, onMore, screenshotHref }: { entries: TimelineEntry[]; itemKey: string; agents: AgentSession[]; session: string; onFilter: (id: string) => void; now: Date; complete: boolean; hasMore: boolean; onMore: () => void; screenshotHref?: (event: AgentEvent) => string }) {
-  // Geniş ekranda kart Yolculuk'la aynı yüksekliktedir (h-0 + min-h-full: kendi içeriği satır yüksekliğini belirlemez) ve satırlar kartın içinde kayar;
-  // dar ekranda doğal yükseklikte, en çok 560 px'lik kayan bir alandır. "Daha eski olaylar" kayan alanın altında, her an görünür durur.
-  return <section className={cn(card, 'flex min-h-[320px] flex-col gap-3 px-6 py-5 min-[1200px]:h-0 min-[1200px]:min-h-full')} data-testid="work-activity">
+function ActivitySection({ entries, itemKey, agents, session, onFilter, now, complete, hasMore, onMore, screenshotHref }: { entries: TimelineEntry[]; itemKey: string; agents: AgentSession[]; session: string; onFilter: (id: string) => void; now: Date; complete: boolean; hasMore: boolean; onMore: () => Promise<unknown>; screenshotHref?: (event: AgentEvent) => string }) {
+  // Kayan alan boş kalmasın: ilk sayfa alanı doldurmuyorsa ve daha eski sayfa varsa kaynak tükenene ya da alan dolana kadar kendiliğinden okunur; kullanıcı aşağı
+  // kaydırdıkça (alt kenara 240 px kala) sonraki sayfa gelir. "Daha eski olaylar" düğmesi yedek olarak altta kalır (ör. otomatik okuma hata verdiyse).
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const loading = useRef(false)
+  const fetchMore = useCallback(async () => {
+    if (loading.current) return
+    loading.current = true
+    try { await onMore() } finally { loading.current = false }
+  }, [onMore])
+  useEffect(() => {
+    const area = scrollRef.current
+    // Yerleşim yoksa (clientHeight 0) alan ölçülemez; otomatik doldurma yalnız gerçek yerleşimde çalışır.
+    if (!area || !hasMore || area.clientHeight === 0) return
+    // Alan dolmadıysa ya da alt kenara 240 px'ten yakınsa bir sayfa daha okunur (art arda gelen okuma olayları aynı satırda birleştiği için içerik uzamasa da sayfa ilerler).
+    if (area.scrollHeight - area.scrollTop - area.clientHeight < 240) void fetchMore()
+  }, [entries, hasMore, fetchMore])
+  // İçerik alanı 880 px ve genişse (pencere genişliği değil, kenar çubuğu açık ya da kapalı fark etmez) kart Yolculuk'la aynı yüksekliktedir (h-0 + min-h-full: kendi içeriği satır yüksekliğini belirlemez) ve satırlar kartın içinde kayar;
+  // dar alanda doğal yükseklikte, en çok 560 px'lik kayan bir alandır. "Daha eski olaylar" kayan alanın altında, her an görünür durur.
+  return <section className={cn(card, 'flex min-h-[320px] flex-col gap-3 px-6 py-5 @[880px]:h-0 @[880px]:min-h-full')} data-testid="work-activity">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="min-w-0"><h3 className="m-0 text-[16px] leading-6 font-bold">Aktivite</h3><p className="m-0 text-[13px] leading-[19px] text-muted">Maddede olan her şey: sohbetlerin işleri, kayıt güncellemeleri ve Jira geçişleri; en yeni üstte.</p></div>
       {agents.length > 0 && <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Konuşmaya göre süz" data-testid="work-activity-filter">
         {agents.map(agent => <button key={agent.id} type="button" aria-pressed={session === agent.id} data-testid={`activity-filter-${agent.id}`} className={cn('inline-flex h-7 max-w-[200px] cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[12px] font-semibold', session === agent.id ? 'border-strong bg-hover text-strong' : 'border-line bg-surface text-secondary hover:bg-hover')} onClick={() => onFilter(agent.id)}><span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: agentColor(agent) }} /><span className="truncate">{agent.title.trim() || shortId(agent.id)}</span></button>)}
       </div>}
     </div>
-    <div className="min-h-0 flex-1 overflow-y-auto pr-1 max-[1199px]:max-h-[560px]" data-testid="work-activity-scroll">
+    <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto pr-1 @max-[879px]:max-h-[560px]" data-testid="work-activity-scroll" onScroll={event => { const area = event.currentTarget; if (hasMore && area.scrollHeight - area.scrollTop - area.clientHeight < 240) void fetchMore() }}>
       <ItemTimeline entries={entries} itemKey={itemKey} agents={agents} now={now} complete={complete} screenshotHref={screenshotHref} />
     </div>
-    {hasMore && <button type="button" className={cn(button, 'self-start')} data-testid="work-events-more" onClick={onMore}>Daha eski olaylar</button>}
+    {hasMore && <button type="button" className={cn(button, 'self-start')} data-testid="work-events-more" onClick={() => void fetchMore()}>Daha eski olaylar</button>}
   </section>
 }
 
@@ -797,7 +816,8 @@ export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged
     setEdits(count => count + 1)
     onChanged?.()
   }, [api, itemKey, onChanged])
-  const more = useCallback(() => api.workItemTimeline(itemKey, { cursor: next, session: session || undefined, limit: TIMELINE_PAGE }).then(page => { setEntries(current => [...current, ...page.entries]); setNext(page.next_cursor) }).catch(() => undefined), [api, itemKey, next, session])
+  // Daha eski sayfa: boş sayfa gelirse geçmiş bitmiş sayılır (otomatik doldurma sonsuz dönmesin).
+  const more = useCallback(() => api.workItemTimeline(itemKey, { cursor: next, session: session || undefined, limit: TIMELINE_PAGE }).then(page => { setEntries(current => [...current, ...page.entries]); setNext(page.entries.length ? page.next_cursor : '') }).catch(() => undefined), [api, itemKey, next, session])
   const toggle = (id: string) => setSession(current => current === id ? '' : id)
   // Yerel yol düğümü tarayıcıda açılamaz: yol panoya kopyalanır ve kısa bir bildirim gösterilir.
   const copyPath = useCallback((text: string) => {
@@ -836,9 +856,9 @@ export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged
     <div className="flex flex-col gap-5" data-testid="work-record">
       <RecordBlocked blockedBy={detail.record.blocked_by} reason={item.blocked_reason ?? ''} blocked={item.blocked} blockerRef={detail.refs.find(ref => refRelation(ref) === 'blocked_by')} itemKey={item.key} itemTitle={item.title} save={save} />
       <NetworkSection network={network} notice={notice} />
-      <div className="grid items-start gap-5 min-[1200px]:grid-cols-2 min-[1200px]:items-stretch" data-testid="work-journey-activity">
+      <div className="grid items-start gap-5 @[880px]:grid-cols-2 @[880px]:items-stretch" data-testid="work-journey-activity">
         <JourneyPanel lanes={lanes} summary={journeySummary(detail.journey, detail.refs)} />
-        <ActivitySection entries={entries} itemKey={itemKey} agents={agents} session={session} onFilter={toggle} now={now} complete={!next} hasMore={!!next} onMore={() => void more()} screenshotHref={screenshotHref} />
+        <ActivitySection entries={entries} itemKey={itemKey} agents={agents} session={session} onFilter={toggle} now={now} complete={!next} hasMore={!!next} onMore={more} screenshotHref={screenshotHref} />
       </div>
       <div className="grid items-start gap-5 @[960px]:grid-cols-[minmax(0,1fr)_minmax(320px,380px)]">
         <div className="flex min-w-0 flex-col gap-5">

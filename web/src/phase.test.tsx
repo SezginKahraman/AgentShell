@@ -75,7 +75,7 @@ describe('item page phase', () => {
   it('puts Yolculuk left of Aktivite under the graph, two columns from 1200 px, and the record sections below', async () => {
     render(<WorkItemPage api={apiFor(detail())} itemKey="HOT-1" onBack={() => undefined} now={now} />)
     const pair = await screen.findByTestId('work-journey-activity')
-    expect(pair.className).toContain('min-[1200px]:grid-cols-2')
+    expect(pair.className).toContain('@[880px]:grid-cols-2')
     expect(Array.from(pair.children).map(child => child.getAttribute('data-testid'))).toEqual(['work-journey', 'work-activity'])
     const follows = (a: HTMLElement, b: HTMLElement) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
     expect(follows(screen.getByTestId('work-network'), pair)).toBe(true)

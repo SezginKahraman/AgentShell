@@ -226,6 +226,10 @@ func (a *agentIngest) attributeItemUpdate(ctx context.Context, session *domain.A
 	if !a.isTracked(session.ID) {
 		return ""
 	}
+	// MCP aracı yerine Bash ile (curl, betik) agent-update ucuna yazan konuşmanın satırları da konuşmasına bağlanır; olay sınıfı değişmez.
+	for _, bashID := range agents.BashAgentUpdateIDs(h) {
+		_ = a.m.store.SetWorkItemUpdateSession(ctx, bashID, session.ID)
+	}
 	key, id, ok := agents.ItemUpdateCall(h)
 	if !ok {
 		return ""

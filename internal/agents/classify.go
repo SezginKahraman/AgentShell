@@ -921,8 +921,9 @@ func itemUpdateObject(c *toolCall) map[string]any {
 	if !strings.HasPrefix(text, "{") {
 		return nil
 	}
+	// İlk JSON değeri okunur: yanıtın ardından "Uyarı: ..." gibi bir metin satırı gelebilir (update_work_item uyarısı; istemci blokları tek metne birleştirebilir).
 	var obj map[string]any
-	if json.Unmarshal([]byte(text), &obj) != nil {
+	if json.NewDecoder(strings.NewReader(text)).Decode(&obj) != nil {
 		return nil
 	}
 	return obj
@@ -948,6 +949,26 @@ func ItemUpdateCall(h HookInput) (key string, updateID int64, ok bool) {
 		return "", 0, false
 	}
 	return strings.TrimSpace(str(c.input, "key")), itemUpdateID(c), true
+}
+
+// agentUpdateIDPattern agent-update yanıtındaki update_id değerini yakalar.
+var agentUpdateIDPattern = regexp.MustCompile(`"update_id"\s*:\s*(\d+)`)
+
+// BashAgentUpdateIDs bir konuşmanın Bash ile (curl, betik) AgentShell'in agent-update ucuna yazdığı güncelleme satırlarının kimlikleridir. MCP aracı yerine
+// doğrudan HTTP çağrısı yapan konuşmanın güncellemeleri de konuşmasına bağlansın diye çıktıdaki update_id değerleri okunur; çıktı agent-update yanıtının
+// biçiminde değilse (update_id ile birlikte "record" yok) boş döner. Başarısız komut sayılmaz.
+func BashAgentUpdateIDs(h HookInput) []int64 {
+	c := newToolCall(h)
+	if h.HookEventName != "PostToolUse" || c.name != "Bash" || c.failed || !c.commandOK() || !strings.Contains(c.output, `"record"`) {
+		return nil
+	}
+	var ids []int64
+	for _, match := range agentUpdateIDPattern.FindAllStringSubmatch(c.output, -1) {
+		if id, err := strconv.ParseInt(match[1], 10, 64); err == nil && id > 0 {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 // isItemUpdate AgentShell'in update_work_item çağrısının bir güncelleme satırı yazdığı (update_id > 0) durumdur; değişiklik olmayan çağrı activity kalır.

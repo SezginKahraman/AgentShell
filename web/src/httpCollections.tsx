@@ -1377,7 +1377,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
                 return { ...current, body, bodyTemplates: current.bodyTemplates.map(item => item.id === current.activeBodyID ? { ...item, body } : item) }
               })}>Beautify</button>
             </div>
-            <label className="block flex-1 border-t border-line-soft bg-subtle" title="Send uses this body without saving it. Save writes the selected template."><span className="sr-only">Body</span><TemplateField multiline flush minHeight={200} ariaLabel="Request body" value={draft.body} vars={resolved.vars} envName={httpEnv} onDefineVar={saveVar} onChange={body => setDraft(current => ({
+            <label className="flex min-h-0 flex-1 flex-col border-t border-line-soft bg-subtle" title="Send uses this body without saving it. Save writes the selected template."><span className="sr-only">Body</span><TemplateField multiline flush fill minHeight={96} ariaLabel="Request body" value={draft.body} vars={resolved.vars} envName={httpEnv} onDefineVar={saveVar} onChange={body => setDraft(current => ({
               ...current,
               body,
               bodyTemplates: current.bodyTemplates.map(item => item.id === current.activeBodyID ? { ...item, body } : item),
