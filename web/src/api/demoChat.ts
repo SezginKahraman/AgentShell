@@ -157,9 +157,9 @@ export class DemoChats {
     this.later(300, () => this.finishTurn(id, `Anladım: "${text.slice(0, 60)}". Üzerinde çalışıyorum ve bitince haber vereceğim.`))
   }
 
-  // setMode demoda izin kipini değiştirir: yalnız default, acceptEdits, plan (bypass 400); durum olayı yeni kipi taşır.
+  // setMode demoda izin kipini değiştirir: yalnız default, acceptEdits, plan, auto, dontAsk (bypass 400); durum olayı yeni kipi taşır.
   async setMode(id: string, mode: ChatMode): Promise<ChatMode> {
-    if (!['default', 'acceptEdits', 'plan'].includes(mode)) throw Object.assign(new Error('geçersiz istek: izin kipi default, acceptEdits ya da plan olmalı'), { status: 400 })
+    if (!['default', 'acceptEdits', 'plan', 'auto', 'dontAsk'].includes(mode)) throw Object.assign(new Error('geçersiz istek: izin kipi default, acceptEdits, plan, auto ya da dontAsk olmalı'), { status: 400 })
     const chat = this.chat(id)
     chat.state = { ...chat.state, mode }
     const session = this.sessions.find(item => item.id === id)

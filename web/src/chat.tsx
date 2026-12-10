@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { Check, ChevronLeft, ChevronRight, Copy, MessageSquarePlus, Monitor, Moon, Send, ShieldQuestion, Square, Sun, X } from 'lucide-react'
 import { agentTitle, clientLabel, stateText } from './agents'
 import type { AgentShellApi } from './api/client'
-import { CHAT_MODE_LABEL, isChatMode, PERMISSION_MODES } from './chatMode'
+import { isChatMode, ModeMenu } from './chatMode'
 import { SessionPanel } from './chatPanel'
 import { AgentRail, PANEL_KEY, RAIL_KEY, railBadge, readFlag, useMediaQuery, writeFlag } from './chatRail'
 import { Markdown } from './markdown'
@@ -304,9 +304,9 @@ export interface ChatPageProps {
   now?: Date
 }
 
-// ChatPage bir konuşmanın sayfasıdır: üç sütun (sol konuşma listesi, orta sohbet, sağ "Oturum" paneli). Geçmiş konuşma dosyasından (yukarı kaydırınca eski sayfalar),
-// canlı olaylar akıştan gelir. Onaylar satır içi çözülür, Durdur turu keser; konuşma başka yerde açık görünüyorsa yazma alanı kapalıdır (tek yazıcı kuralı).
-export function ChatPage({ api, agent, backLabel = 'Agents', onBack, onDetails, onOpenItem, agents, onSwitch, onNewChat, itemStatus, leading, theme, onToggleTheme, now = new Date() }: ChatPageProps) {
+// ChatView bir konuşmanın görünümüdür (geçmiş, akış, composer, üst çubuk ve panel). ChatPage onu oturum kimliğiyle anahtarlar: konuşma değişince mesajlar, sayfalama imleci,
+// canlı akış aboneliği, taslak ve devam eden istekler birlikte sıfırlanır; bir önceki konuşmanın hiçbir durumu yenisine sızmaz.
+function ChatView({ api, agent, backLabel = 'Agents', onBack, onDetails, onOpenItem, itemStatus, leading, theme, onToggleTheme, now = new Date() }: Omit<ChatPageProps, 'agents' | 'onSwitch' | 'onNewChat'>) {
   const [history, setHistory] = useState<ChatMessage[]>([])
   const [next, setNext] = useState('')
   const [historyError, setHistoryError] = useState('')
@@ -325,11 +325,15 @@ export function ChatPage({ api, agent, backLabel = 'Agents', onBack, onDetails, 
   const scroller = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
   const known = useRef(new Set<string>())
+  // alive görünüm kaldırıldıktan (konuşma değişti) sonra gelen yanıtların ve zamanlayıcıların hiçbir şey yazmaması içindir.
+  const alive = useRef(true)
+  useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
   const id = agent.id
 
   const loadNewest = useCallback(async () => {
     try {
       const page = await api.agentMessages(id, undefined, HISTORY_PAGE)
+      if (!alive.current) return false
       let grew = false
       for (const message of page.messages) if (!known.current.has(message.uuid)) { known.current.add(message.uuid); grew = true }
       setHistory(current => {
@@ -340,17 +344,19 @@ export function ChatPage({ api, agent, backLabel = 'Agents', onBack, onDetails, 
       setHistoryError('')
       return grew
     } catch (e) {
-      setHistoryError(e instanceof Error ? e.message : 'Konuşma okunamadı')
+      if (alive.current) setHistoryError(e instanceof Error ? e.message : 'Konuşma okunamadı')
       return false
     }
   }, [api, id])
 
-  useEffect(() => { known.current = new Set(); stick.current = true; setHistory([]); setNext(''); setLive(emptyLive()); setStateKnown(false); setForced(false); setText(''); setSendError(''); setModeError(''); setCopied(false); void loadNewest() }, [id, loadNewest])
+  useEffect(() => { void loadNewest() }, [loadNewest])
 
   // Tur bitince konuşma dosyasından yeniden okunur; yeni mesajlar geldiyse canlı satırlar çıkarılır (dosya geç yazılırsa bir kez daha denenir).
   const reconcile = useCallback((attempt = 0) => {
     window.setTimeout(() => {
+      if (!alive.current) return
       void loadNewest().then(grew => {
+        if (!alive.current) return
         if (grew) setLive(current => ({ ...current, items: current.items.filter(item => item.kind === 'result'), results: {} }))
         else if (attempt < 2) reconcile(attempt + 1)
       })
@@ -377,12 +383,16 @@ export function ChatPage({ api, agent, backLabel = 'Agents', onBack, onDetails, 
     setLoadingOlder(true)
     try {
       const page = await api.agentMessages(id, next, HISTORY_PAGE)
+      if (!alive.current) return
       page.messages.forEach(message => known.current.add(message.uuid))
       setHistory(current => [...page.messages, ...current])
       setNext(page.next_cursor)
       window.requestAnimationFrame(() => { if (element) element.scrollTop += element.scrollHeight - before })
-    } catch (e) { setHistoryError(e instanceof Error ? e.message : 'Eski mesajlar okunamadı') } finally { setLoadingOlder(false) }
-  }, [api, id, next, loadingOlder])
+    } catch (e) {
+      // Bayat ya da geçersiz imleç: imleç bırakılır ve geçmiş sondan yeniden okunur (hata bandı gösterilmez).
+      if (/imleç/i.test(e instanceof Error ? e.message : '')) { setNext(''); setHistoryError(''); void loadNewest() } else setHistoryError(e instanceof Error ? e.message : 'Eski mesajlar okunamadı')
+    } finally { setLoadingOlder(false) }
+  }, [api, id, next, loadingOlder, loadNewest])
 
   const onScroll = () => {
     const element = scroller.current
@@ -425,10 +435,7 @@ export function ChatPage({ api, agent, backLabel = 'Agents', onBack, onDetails, 
   }
   useEffect(() => { let cancelled = false; void api.chatCapabilities?.().then(value => { if (!cancelled) setCapabilities(value) }).catch(() => undefined); return () => { cancelled = true } }, [api])
 
-  // Sütunlar: sol liste daraltılabilir (tercih saklanır; 900 px altında hep simge şeridi), sağ panel "Ayrıntılar" ile açılıp kapanır (tercih saklanır;
-  // 1200 px altında satır içi değil, üstte açılan bir katmandır ve her açılışta kapalı başlar).
-  const [railCollapsed, setRailCollapsedState] = useState(() => !readFlag(RAIL_KEY, true))
-  const setRailCollapsed = useCallback((collapsed: boolean) => { setRailCollapsedState(collapsed); writeFlag(RAIL_KEY, !collapsed) }, [])
+  // Sağ panel "Ayrıntılar" ile açılıp kapanır (tercih saklanır; 1200 px altında satır içi değil, üstte açılan bir katmandır ve her açılışta kapalı başlar).
   const overlay = useMediaQuery('(max-width: 1199px)')
   const [panelWide, setPanelWide] = useState(() => readFlag(PANEL_KEY, true))
   const [panelOverlay, setPanelOverlay] = useState(false)
@@ -442,8 +449,7 @@ export function ChatPage({ api, agent, backLabel = 'Agents', onBack, onDetails, 
   const toneText = badge.pill.split(' ').filter(token => token.startsWith('text-')).join(' ')
   const headerButton = 'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border-0 bg-transparent px-2.5 text-[13px] font-semibold text-secondary hover:bg-hover hover:text-strong [&_svg]:size-4'
 
-  return <section className="relative flex h-full min-h-0 w-full flex-1 bg-surface" data-testid="chat-page" data-session={id}>
-    <AgentRail agents={agents ?? [agent]} currentID={id} collapsed={railCollapsed} onCollapsed={setRailCollapsed} onSwitch={next => { if (next !== id) onSwitch?.(next) }} onNewChat={onNewChat} now={now} />
+  return <div className="relative flex min-h-0 min-w-0 flex-1" data-testid="chat-view" data-session={id}>
     <div className="flex min-w-0 flex-1 flex-col">
       <header className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-1 border-b border-line-soft px-5 py-2 max-[620px]:px-3">
         {leading}
@@ -482,12 +488,7 @@ export function ChatPage({ api, agent, backLabel = 'Agents', onBack, onDetails, 
                 <textarea className="resize-none border-0 bg-transparent text-[15px] leading-[22px] text-strong outline-none placeholder:text-faint disabled:cursor-not-allowed" rows={2} placeholder={elsewhere ? 'Başka yerde açık olduğu için kapalı' : 'Mesaj yaz (Enter gönderir, Shift+Enter satır ekler)'} aria-label="Mesaj" data-testid="chat-input" value={text} disabled={elsewhere} onChange={event => setText(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send() } }} />
                 <div className="flex items-center justify-between gap-2">
                   <span className="flex min-w-0 items-center gap-3">
-                    {api.setChatMode && <label className="flex shrink-0 items-center gap-1.5 text-[12px] font-semibold text-secondary">
-                      <span className="sr-only">İzin modu</span>
-                      <select className="h-8 cursor-pointer rounded-lg border border-line bg-surface px-2 text-[12px] font-semibold text-strong outline-none focus:border-blue disabled:cursor-wait disabled:opacity-60" aria-label="İzin modu" title="Claude'un araç izinlerini nasıl sorduğu" data-testid="chat-mode" value={mode} disabled={modeBusy} onChange={event => void changeMode(event.target.value as ChatMode)}>
-                        {PERMISSION_MODES.map(item => <option key={item} value={item}>{CHAT_MODE_LABEL[item]}</option>)}
-                      </select>
-                    </label>}
+                    {api.setChatMode && <ModeMenu mode={mode} busy={modeBusy} onChange={next => void changeMode(next)} />}
                     <span className="truncate text-[11px] leading-4 text-faint max-[620px]:hidden">Enter gönderir · Shift+Enter yeni satır</span>
                   </span>
                   <button type="button" aria-label="Gönder" className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-[10px] border-0 bg-blue text-white hover:brightness-110 disabled:cursor-not-allowed disabled:bg-line-strong disabled:opacity-60 [&_svg]:size-4" data-testid="chat-send" disabled={elsewhere || sending || !text.trim()} onClick={() => void send()}><Send /></button>
@@ -505,13 +506,26 @@ export function ChatPage({ api, agent, backLabel = 'Agents', onBack, onDetails, 
       <button type="button" className="absolute inset-0 z-10 cursor-default border-0 bg-overlay-strong/40" aria-label="Paneli kapat" data-testid="chat-panel-scrim" onClick={() => setPanelOverlay(false)} />
       <SessionPanel agent={agent} stateLabel={stateLabel} itemStatus={itemStatus} onOpenItem={onOpenItem} resume={resumeCommand(agent)} resumeCopied={copied} onCopyResume={() => void copyResume()} onDetails={onDetails} onClose={() => setPanelOverlay(false)} overlay mode={mode} capabilities={capabilities} onOpenFolder={api.openAgentFolder ? (which, withApp) => api.openAgentFolder?.(id, which, withApp) as Promise<void> : undefined} />
     </>}
+  </div>
+}
+
+// ChatPage bir konuşmanın sayfasıdır: üç sütun (sol konuşma listesi, orta sohbet, sağ "Oturum" paneli). Geçmiş konuşma dosyasından (yukarı kaydırınca eski sayfalar),
+// canlı olaylar akıştan gelir. Onaylar satır içi çözülür, Durdur turu keser; konuşma başka yerde açık görünüyorsa yazma alanı kapalıdır (tek yazıcı kuralı).
+// Sol liste sayfada kalır (kaydırması ve araması korunur); konuşma görünümü oturum kimliğiyle anahtarlanır ve her geçişte baştan kurulur.
+export function ChatPage({ agents, onSwitch, onNewChat, ...view }: ChatPageProps) {
+  const { agent, now = new Date() } = view
+  const [railCollapsed, setRailCollapsedState] = useState(() => !readFlag(RAIL_KEY, true))
+  const setRailCollapsed = useCallback((collapsed: boolean) => { setRailCollapsedState(collapsed); writeFlag(RAIL_KEY, !collapsed) }, [])
+  return <section className="relative flex h-full min-h-0 w-full flex-1 bg-surface" data-testid="chat-page" data-session={agent.id}>
+    <AgentRail agents={agents ?? [agent]} currentID={agent.id} collapsed={railCollapsed} onCollapsed={setRailCollapsed} onSwitch={next => { if (next !== agent.id) onSwitch?.(next) }} onNewChat={onNewChat} now={now} />
+    <ChatView key={agent.id} {...view} now={now} />
   </section>
 }
 
 // ---- Yeni sohbet ----
 
 export const CHAT_MODELS: [string, string][] = [['', 'Varsayılan'], ['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']]
-export const CHAT_MODES: [string, string][] = [['', 'Varsayılan (her işlem için sorar)'], ['acceptEdits', 'Düzenlemeleri kabul et'], ['plan', 'Plan']]
+export const CHAT_MODES: [string, string][] = [['', 'Varsayılan (her işlem için sorar)'], ['acceptEdits', 'Düzenlemeleri kabul et'], ['plan', 'Plan'], ['auto', 'Otomatik (güvenli görülen adımları kendisi onaylar)'], ['dontAsk', 'Sormadan reddet (hiç sormaz, izinli olmayanı reddeder)']]
 const CUSTOM_FOLDER = '__custom'
 
 // NewChatDialog "Yeni sohbet" penceresidir: klasör, model, izin kipi ve ilk mesaj. workItemKey doluysa anahtar mesaja yazılır ve work_item olarak gönderilir.

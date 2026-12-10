@@ -379,8 +379,8 @@ export interface ChatMessage { uuid: string; parent_uuid?: string; at: string; r
 export interface ChatMessagePage { messages: ChatMessage[]; next_cursor: string }
 export interface ChatQuestion { question: string; header?: string; multi_select?: boolean; options: { label: string; description?: string }[] }
 export interface ChatApproval { request_id: string; tool_name: string; tool_use_id?: string; input_summary: string; input?: unknown; input_truncated?: boolean; description?: string; questions?: ChatQuestion[]; at: string }
-// mode geçerli izin kipidir (default, acceptEdits, plan); eski sunucuda gelmeyebilir.
-export type ChatMode = 'default' | 'acceptEdits' | 'plan'
+// mode geçerli izin kipidir (default, acceptEdits, plan, auto, dontAsk); eski sunucuda gelmeyebilir.
+export type ChatMode = 'default' | 'acceptEdits' | 'plan' | 'auto' | 'dontAsk'
 export interface ChatState { running: boolean; turn: boolean; pending_approvals: ChatApproval[]; last_error?: string; mode?: ChatMode }
 // ChatCapabilities panelin gösterebileceği yerel eylemlerdir (klasör açma, VS Code `code` komutu).
 export interface ChatCapabilities { open_folder: boolean; code: boolean }

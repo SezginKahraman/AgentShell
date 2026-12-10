@@ -26,11 +26,12 @@ const (
 	EventInterrupted  = "interrupted"   // durdurma isteği gönderildi
 )
 
-// İzinli izin kipleri: boş ve "default" bayrak eklemez. bypassPermissions ve diğer kipler asla geçirilmez.
-var permissionModes = map[string]bool{"": true, "default": true, "acceptEdits": true, "plan": true}
+// İzinli izin kipleri: boş ve "default" bayrak eklemez. auto ve dontAsk Claude Code 2.1.340'ta hem --permission-mode ile hem set_permission_mode ile doğrulandı.
+// bypassPermissions (ve manual gibi diğer kipler) asla geçirilmez: bu bir boşluk değil, ilke kararıdır.
+var permissionModes = map[string]bool{"": true, "default": true, "acceptEdits": true, "plan": true, "auto": true, "dontAsk": true}
 
 // settableModes sohbet sırasında seçilebilen kiplerdir (boş değil): bypassPermissions ve --dangerously-skip-permissions hiçbir yoldan sunulmaz ya da kabul edilmez.
-var settableModes = map[string]bool{"default": true, "acceptEdits": true, "plan": true}
+var settableModes = map[string]bool{"default": true, "acceptEdits": true, "plan": true, "auto": true, "dontAsk": true}
 
 // Question AskUserQuestion aracının bir sorusudur.
 type Question struct {

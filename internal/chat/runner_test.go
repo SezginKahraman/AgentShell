@@ -557,7 +557,7 @@ func TestTwoStartsTwoSessions(t *testing.T) {
 
 func TestNoBypassFlags(t *testing.T) {
 	h := newHarness(t, nil)
-	for _, mode := range []string{"bypassPermissions", "dontAsk", "auto", "manual", "--dangerously-skip-permissions", "plan --foo", "BYPASSPERMISSIONS"} {
+	for _, mode := range []string{"bypassPermissions", "manual", "--dangerously-skip-permissions", "plan --foo", "BYPASSPERMISSIONS", "Auto", "dontask"} {
 		if _, err := h.runner.Start(context.Background(), StartSpec{Cwd: h.cwd, Prompt: "x", PermissionMode: mode}); !errors.Is(err, ErrInvalid) {
 			t.Errorf("izin kipi %q reddedilmeli: %v", mode, err)
 		}
@@ -596,7 +596,7 @@ func TestNoBypassFlags(t *testing.T) {
 		return n == 4
 	})
 	all := strings.Join(h.logLines(), "\n")
-	for _, bad := range []string{"bypassPermissions", "dangerously", "skip-permissions", "dontAsk"} {
+	for _, bad := range []string{"bypassPermissions", "dangerously", "skip-permissions"} {
 		if strings.Contains(all, bad) {
 			t.Errorf("argv %q içermemeli", bad)
 		}
@@ -729,7 +729,7 @@ func TestSetModeRejectsBypassAndUnknownModes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []string{"bypassPermissions", "dangerously-skip-permissions", "dontAsk", "auto", "", "bogus"} {
+	for _, mode := range []string{"bypassPermissions", "dangerously-skip-permissions", "manual", "", "bogus"} {
 		if _, err := h.runner.SetMode(context.Background(), id, mode); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%q reddedilmeli: %v", mode, err)
 		}
@@ -852,5 +852,37 @@ func TestStoredModeSurvivesARunnerRestart(t *testing.T) {
 	h.waitLog("argv", "--resume="+other)
 	if strings.Contains(strings.Join(h.logLines(), "\n"), "bypassPermissions") {
 		t.Fatal("bypass süreç satırına girmemeli")
+	}
+}
+
+// auto ve dontAsk (Claude Code 2.1.340'ta doğrulandı) hem başlatırken hem canlı geçişte kabul edilir; bypassPermissions yine hiçbir yoldan geçmez.
+func TestAutoAndDontAskAreAcceptedAtSpawnAndLive(t *testing.T) {
+	h := newHarness(t, nil)
+	for _, mode := range []string{"auto", "dontAsk"} {
+		id, err := h.runner.Start(context.Background(), StartSpec{Cwd: h.cwd, Prompt: "x", PermissionMode: mode})
+		if err != nil {
+			t.Fatalf("%s başlatılmalı: %v", mode, err)
+		}
+		h.waitLog("argv "+mode, "--permission-mode="+mode)
+		if h.sessions.modes[id] != mode {
+			t.Errorf("%s saklanmalı: %v", mode, h.sessions.modes)
+		}
+	}
+	id, err := h.runner.Start(context.Background(), h.spec("canlı"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"auto", "dontAsk", "plan"} {
+		got, err := h.runner.SetMode(context.Background(), id, mode)
+		if err != nil || got != mode {
+			t.Fatalf("SetMode %s: %q %v", mode, got, err)
+		}
+		h.waitLog("control "+mode, `"mode":"`+mode+`","subtype":"set_permission_mode"`)
+		if state, _ := h.runner.State(context.Background(), id); state.Mode != mode {
+			t.Errorf("durum kipi %s: %+v", mode, state)
+		}
+	}
+	if strings.Contains(strings.Join(h.logLines(), "\n"), "bypassPermissions") {
+		t.Fatal("bypass hiçbir satıra girmemeli")
 	}
 }

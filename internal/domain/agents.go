@@ -128,6 +128,10 @@ func PermissionModeLabel(mode string) string {
 		return "Düzenlemeleri kabul et"
 	case "plan":
 		return "Plan"
+	case "auto":
+		return "Otomatik"
+	case "dontAsk":
+		return "Sormadan reddet"
 	default:
 		return "Varsayılan"
 	}

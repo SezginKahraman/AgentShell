@@ -383,30 +383,60 @@ describe('izin modu, klasör açma ve tema (Task 45)', () => {
     return { api: full as unknown as Parameters<typeof ChatPage>[0]['api'], raw: full, state }
   }
 
-  it('offers exactly the three modes (never bypass) and shows the current one', async () => {
+  it('offers the five supported modes, each with a one-line hint, never bypass, and shows the current one', async () => {
     const { api, state } = withApi()
     render(<ChatPage api={api} agent={agent('a1', { permission_mode: 'plan' })} onBack={() => undefined} now={now} />)
-    const select = screen.getByTestId('chat-mode') as HTMLSelectElement
-    expect(select.value).toBe('plan')
-    expect(Array.from(select.options).map(option => [option.value, option.textContent])).toEqual([['default', 'Varsayılan'], ['acceptEdits', 'Düzenlemeleri kabul et'], ['plan', 'Plan']])
+    const button = screen.getByTestId('chat-mode')
+    expect(button).toHaveTextContent('Plan')
+    expect(button).toHaveAttribute('data-mode', 'plan')
+    expect(screen.queryByTestId('chat-mode-list')).toBeNull()
+    fireEvent.click(button)
+    const options = within(screen.getByTestId('chat-mode-list')).getAllByRole('option')
+    expect(options.map(option => option.getAttribute('data-testid'))).toEqual(['chat-mode-option-default', 'chat-mode-option-acceptEdits', 'chat-mode-option-plan', 'chat-mode-option-auto', 'chat-mode-option-dontAsk'])
+    expect(options.map(option => option.textContent)).toEqual([
+      'VarsayılanHer işlem için sorar', 'Düzenlemeleri kabul etDosya düzenlemelerini sormadan kabul eder', 'PlanYalnız plan çıkarır, değişiklik yapmaz',
+      'OtomatikGüvenli görülen adımları kendisi onaylar', 'Sormadan reddetHiç sormaz; önceden izinli olmayanı reddeder',
+    ])
+    expect(options[2]).toHaveAttribute('aria-selected', 'true')
+    expect(screen.queryByTestId('chat-mode-option-bypassPermissions')).toBeNull()
     expect(screen.getByTestId('panel-mode')).toHaveTextContent('Plan')
-    // Akıştan gelen durum saklı kipin önüne geçer.
-    await state({ mode: 'acceptEdits' })
-    expect(select.value).toBe('acceptEdits')
-    expect(screen.getByTestId('panel-mode')).toHaveTextContent('Düzenlemeleri kabul et')
+    // Akıştan gelen durum saklı kipin önüne geçer; yeni kipler adlarıyla görünür.
+    await state({ mode: 'auto' })
+    expect(screen.getByTestId('chat-mode')).toHaveTextContent('Otomatik')
+    expect(screen.getByTestId('panel-mode')).toHaveTextContent('Otomatik')
+    await state({ mode: 'dontAsk' })
+    expect(screen.getByTestId('panel-mode')).toHaveTextContent('Sormadan reddet')
   })
 
-  it('sends the chosen mode, shows the answer and keeps the old mode when the server refuses', async () => {
+  it('closes the list on Escape and outside click without changing anything', () => {
     const { api, raw } = withApi()
     render(<ChatPage api={api} agent={agent('a1')} onBack={() => undefined} now={now} />)
-    fireEvent.change(screen.getByTestId('chat-mode'), { target: { value: 'acceptEdits' } })
-    await waitFor(() => expect(raw.setChatMode).toHaveBeenCalledWith('a1', 'acceptEdits'))
-    await waitFor(() => expect((screen.getByTestId('chat-mode') as HTMLSelectElement).value).toBe('acceptEdits'))
-    expect(screen.getByTestId('panel-mode')).toHaveTextContent('Düzenlemeleri kabul et')
-    raw.setChatMode.mockRejectedValueOnce(new Error('geçersiz istek: izin kipi default, acceptEdits ya da plan olmalı'))
-    fireEvent.change(screen.getByTestId('chat-mode'), { target: { value: 'plan' } })
-    expect(await screen.findByTestId('chat-mode-error')).toHaveTextContent('izin kipi')
-    expect((screen.getByTestId('chat-mode') as HTMLSelectElement).value).toBe('acceptEdits')
+    fireEvent.click(screen.getByTestId('chat-mode'))
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByTestId('chat-mode-list')).toBeNull()
+    fireEvent.click(screen.getByTestId('chat-mode'))
+    fireEvent.mouseDown(document.body)
+    expect(screen.queryByTestId('chat-mode-list')).toBeNull()
+    fireEvent.click(screen.getByTestId('chat-mode'))
+    fireEvent.click(screen.getByTestId('chat-mode-option-default'))
+    expect(raw.setChatMode).not.toHaveBeenCalled()
+  })
+
+  it('sends the chosen mode (including auto and dontAsk), shows the answer and keeps the old mode when the server refuses', async () => {
+    const { api, raw } = withApi()
+    render(<ChatPage api={api} agent={agent('a1')} onBack={() => undefined} now={now} />)
+    for (const [mode, label] of [['acceptEdits', 'Düzenlemeleri kabul et'], ['auto', 'Otomatik'], ['dontAsk', 'Sormadan reddet']] as const) {
+      fireEvent.click(screen.getByTestId('chat-mode'))
+      fireEvent.click(screen.getByTestId(`chat-mode-option-${mode}`))
+      await waitFor(() => expect(raw.setChatMode).toHaveBeenLastCalledWith('a1', mode))
+      await waitFor(() => expect(screen.getByTestId('chat-mode')).toHaveTextContent(label))
+      expect(screen.getByTestId('panel-mode')).toHaveTextContent(label)
+    }
+    raw.setChatMode.mockRejectedValueOnce(new Error('Cannot set permission mode: auto_mode_unavailable'))
+    fireEvent.click(screen.getByTestId('chat-mode'))
+    fireEvent.click(screen.getByTestId('chat-mode-option-plan'))
+    expect(await screen.findByTestId('chat-mode-error')).toHaveTextContent('auto_mode_unavailable')
+    expect(screen.getByTestId('chat-mode')).toHaveTextContent('Sormadan reddet')
   })
 
   it('hides the mode control when the API cannot change it', () => {
@@ -459,5 +489,93 @@ describe('izin modu, klasör açma ve tema (Task 45)', () => {
     cleanup()
     render(<ChatPage api={api} agent={agent('a1')} onBack={() => undefined} now={now} />)
     expect(screen.queryByTestId('chat-theme-toggle')).toBeNull()
+  })
+})
+
+describe('switching conversations resets the whole view (Task 47)', () => {
+  const idA = 'aaaaaaaa-0000-4000-8000-000000000001'
+  const idB = 'bbbbbbbb-0000-4000-8000-000000000002'
+  const pagesOf = (map: Record<string, Record<string, { messages: ChatMessage[]; next_cursor: string }>>) => {
+    const unsubscribed: string[] = []
+    const api = {
+      agentMessages: vi.fn(async (id: string, before?: string) => {
+        const page = map[id]?.[before ?? '']
+        if (!page) throw new Error('geçersiz imleç')
+        return page
+      }),
+      subscribeChat: vi.fn((id: string, _onEvent: (event: ChatEvent) => void) => () => { unsubscribed.push(id) }),
+      sendChat: vi.fn(async () => undefined), interruptChat: vi.fn(async () => undefined), decideChat: vi.fn(async () => undefined),
+    }
+    return { api, unsubscribed }
+  }
+  const history = {
+    [idA]: { '': { messages: [message(3, 'user', { text: 'A son soru' }), message(4, 'assistant', { text: 'A son cevap' })], next_cursor: '120' }, '120': { messages: [message(1, 'user', { text: 'A eski soru' })], next_cursor: '' } },
+    [idB]: { '': { messages: [message(11, 'user', { text: 'B tek soru' })], next_cursor: '' } },
+  }
+
+  it('shows only the new conversation after A to B and never sends A\'s cursor for B', async () => {
+    const { api, unsubscribed } = pagesOf(history)
+    const first = agent(idA, { title: 'A' })
+    const second = agent(idB, { title: 'B' })
+    const { rerender } = render(<ChatPage api={api} agent={first} agents={[first, second]} onBack={() => undefined} now={now} />)
+    await screen.findByText('A son cevap')
+    expect(screen.getByTestId('chat-older')).toBeInTheDocument()
+    rerender(<ChatPage api={api} agent={second} agents={[first, second]} onBack={() => undefined} now={now} />)
+    expect(await screen.findByText('B tek soru')).toBeInTheDocument()
+    expect(screen.queryByText('A son cevap')).toBeNull()
+    expect(screen.queryByText('A son soru')).toBeNull()
+    expect(screen.queryByTestId('chat-older')).toBeNull()
+    expect(screen.queryByTestId('chat-history-error')).toBeNull()
+    expect(api.agentMessages.mock.calls.filter(call => call[0] === idB).every(call => call[1] === undefined)).toBe(true)
+    // Akış aboneliği de yenilendi: A kapandı, B açıldı.
+    expect(unsubscribed).toContain(idA)
+    expect(api.subscribeChat.mock.calls.map(call => call[0])).toEqual([idA, idB])
+    // Bir kaydırma olayı artık yeni konuşma için eski imleç gönderemez.
+    fireEvent.scroll(screen.getByTestId('chat-messages'))
+    await act(async () => { await Promise.resolve() })
+    expect(api.agentMessages.mock.calls.filter(call => call[0] === idB && call[1] !== undefined)).toEqual([])
+  })
+
+  it('ignores a late answer for the previous conversation', async () => {
+    let release: (value: { messages: ChatMessage[]; next_cursor: string }) => void = () => undefined
+    const { api } = pagesOf(history)
+    api.agentMessages.mockImplementationOnce(() => new Promise(resolve => { release = resolve }))
+    const first = agent(idA, { title: 'A' })
+    const second = agent(idB, { title: 'B' })
+    const { rerender } = render(<ChatPage api={api} agent={first} agents={[first, second]} onBack={() => undefined} now={now} />)
+    rerender(<ChatPage api={api} agent={second} agents={[first, second]} onBack={() => undefined} now={now} />)
+    await screen.findByText('B tek soru')
+    await act(async () => { release({ messages: [message(9, 'assistant', { text: 'A gecikmiş cevap' })], next_cursor: '999' }) })
+    expect(screen.queryByText('A gecikmiş cevap')).toBeNull()
+    expect(screen.queryByTestId('chat-older')).toBeNull()
+  })
+
+  it('drops a stale cursor and reloads from the tail instead of showing the error banner', async () => {
+    const { api } = pagesOf({ [idA]: { '': { messages: [message(3, 'user', { text: 'A son soru' })], next_cursor: 'bozuk' } } })
+    // İlk okumada bayat imleç gelir; sondan yeniden okununca (sunucu artık geçerli bir durum verir) imleç yoktur.
+    api.agentMessages.mockImplementationOnce(async () => ({ messages: [message(3, 'user', { text: 'A son soru' })], next_cursor: 'bozuk' }))
+    api.agentMessages.mockImplementationOnce(async () => { throw new Error('geçersiz imleç') })
+    api.agentMessages.mockImplementation(async () => ({ messages: [message(3, 'user', { text: 'A son soru' })], next_cursor: '' }))
+    render(<ChatPage api={api} agent={agent(idA)} onBack={() => undefined} now={now} />)
+    fireEvent.click(await screen.findByTestId('chat-older'))
+    await waitFor(() => expect(screen.queryByTestId('chat-older')).toBeNull())
+    expect(screen.queryByTestId('chat-history-error')).toBeNull()
+    expect(screen.getByText('A son soru')).toBeInTheDocument()
+    // Sondan yeniden okundu (imleçsiz ikinci çağrı).
+    expect(api.agentMessages.mock.calls.filter(call => call[1] === undefined).length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('goes back and forth between chats (browser back/forward) with the right messages every time', async () => {
+    const { api } = pagesOf(history)
+    const first = agent(idA, { title: 'A' })
+    const second = agent(idB, { title: 'B' })
+    const { rerender } = render(<ChatPage api={api} agent={first} agents={[first, second]} onBack={() => undefined} now={now} />)
+    await screen.findByText('A son cevap')
+    for (const [target, shown, hidden] of [[second, 'B tek soru', 'A son cevap'], [first, 'A son cevap', 'B tek soru'], [second, 'B tek soru', 'A son soru']] as const) {
+      rerender(<ChatPage api={api} agent={target} agents={[first, second]} onBack={() => undefined} now={now} />)
+      expect(await screen.findByText(shown)).toBeInTheDocument()
+      expect(screen.queryByText(hidden)).toBeNull()
+      expect(screen.queryByTestId('chat-history-error')).toBeNull()
+    }
   })
 })

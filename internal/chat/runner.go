@@ -359,7 +359,7 @@ func buildArgs(id string, resume bool, model, mode, title string) ([]string, err
 		return nil, fmt.Errorf("%w: oturum kimliği UUID olmalı", ErrInvalid)
 	}
 	if !permissionModes[mode] {
-		return nil, fmt.Errorf("%w: izin kipi default, acceptEdits ya da plan olmalı", ErrInvalid)
+		return nil, fmt.Errorf("%w: izin kipi default, acceptEdits, plan, auto ya da dontAsk olmalı", ErrInvalid)
 	}
 	if model != "" && !modelPattern.MatchString(model) {
 		return nil, fmt.Errorf("%w: model adı geçersiz", ErrInvalid)
@@ -398,7 +398,7 @@ func (r *Runner) Start(ctx context.Context, spec StartSpec) (string, error) {
 		return "", err
 	}
 	if spec.PermissionMode != "" && !settableModes[spec.PermissionMode] {
-		return "", fmt.Errorf("%w: izin kipi default, acceptEdits ya da plan olmalı", ErrInvalid)
+		return "", fmt.Errorf("%w: izin kipi default, acceptEdits, plan, auto ya da dontAsk olmalı", ErrInvalid)
 	}
 	if _, _, err = r.cfg.CLI(ctx); err != nil {
 		return "", err
@@ -1108,7 +1108,7 @@ func parseControlResult(raw json.RawMessage) controlResult {
 // kalıcı yazılır ve sonraki başlatma ya da resume `--permission-mode=<kip>` ile açılır. Dönen değer şimdi geçerli (ya da sonraki başlatmada geçerli olacak) kiptir.
 func (r *Runner) SetMode(ctx context.Context, sessionID, mode string) (string, error) {
 	if !settableModes[mode] {
-		return "", fmt.Errorf("%w: izin kipi default, acceptEdits ya da plan olmalı", ErrInvalid)
+		return "", fmt.Errorf("%w: izin kipi default, acceptEdits, plan, auto ya da dontAsk olmalı", ErrInvalid)
 	}
 	c, err := r.conv(ctx, sessionID)
 	if err != nil {

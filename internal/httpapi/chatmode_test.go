@@ -42,7 +42,7 @@ func TestChatModeEndpoint(t *testing.T) {
 		t.Errorf("GET: %d", status)
 	}
 	// bypass ve diğer tüm kipler 400, bilinmeyen alan 400, bilinmeyen oturum 404.
-	for _, mode := range []string{"bypassPermissions", "dontAsk", "auto", "", "dangerously-skip-permissions"} {
+	for _, mode := range []string{"bypassPermissions", "manual", "", "dangerously-skip-permissions", "dontask"} {
 		if status, out := panelDo(t, srv, http.MethodPost, path, map[string]string{"mode": mode}, nil); status != http.StatusBadRequest {
 			t.Errorf("%q: %d %s", mode, status, out)
 		}
@@ -56,6 +56,12 @@ func TestChatModeEndpoint(t *testing.T) {
 	session, _ := m.Store().AgentSession(context.Background(), started.ID)
 	if session.PermissionMode != "" {
 		t.Fatalf("reddedilenler kip yazmamalı: %q", session.PermissionMode)
+	}
+	// auto ve dontAsk kabul edilir (CLI 2.1.340'ta doğrulandı).
+	for _, mode := range []string{"auto", "dontAsk"} {
+		if status, out := panelDo(t, srv, http.MethodPost, path, map[string]string{"mode": mode}, nil); status != http.StatusOK || !strings.Contains(string(out), `"mode":"`+mode+`"`) {
+			t.Errorf("%s: %d %s", mode, status, out)
+		}
 	}
 	// Canlı süreç: kip değişir, kalıcı yazılır, durum ve çizelge satırı gelir.
 	status, out := panelDo(t, srv, http.MethodPost, path, map[string]string{"mode": "acceptEdits"}, nil)
@@ -79,12 +85,12 @@ func TestChatModeEndpoint(t *testing.T) {
 				rows = append(rows, e)
 			}
 		}
-		if len(rows) > 0 {
+		if len(rows) >= 3 {
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	if len(rows) != 1 || rows[0].Summary != "İzin modu: Düzenlemeleri kabul et" || len(rows[0].Refs) != 0 {
+	if len(rows) != 3 || rows[0].Summary != "İzin modu: Düzenlemeleri kabul et" || rows[1].Summary != "İzin modu: Sormadan reddet" || rows[2].Summary != "İzin modu: Otomatik" || len(rows[0].Refs) != 0 {
 		t.Fatalf("çizelge satırı: %+v", rows)
 	}
 }
