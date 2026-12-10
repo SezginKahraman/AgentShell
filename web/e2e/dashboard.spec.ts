@@ -369,24 +369,23 @@ test('checks are inspected before execution and can be collapsed, copied, edited
 test('light and dark theme selection persists', async ({ page }) => {
   await page.goto('/')
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
-  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#f6f8fb')
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#f8faf9')
 
   await page.getByTestId('theme-toggle').click()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
-  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#090a09')
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#101211')
   expect(await page.evaluate(() => {
     const styles = getComputedStyle(document.documentElement)
-    return Object.fromEntries(['--bg', '--surface', '--green', '--purple', '--orange', '--red'].map(token => [
+    return Object.fromEntries(['--bg', '--surface', '--green', '--purple', '--red'].map(token => [
       token,
       styles.getPropertyValue(token).trim(),
     ]))
   })).toEqual({
-    '--bg': '#090a09',
-    '--surface': '#111211',
-    '--green': '#55d85a',
-    '--purple': '#b56be3',
-    '--orange': '#ff9800',
-    '--red': '#ff453a',
+    '--bg': '#101211',
+    '--surface': '#1a1c1b',
+    '--green': '#2dc44d',
+    '--purple': '#a67cff',
+    '--red': '#ff5a5f',
   })
   expect(await page.evaluate(() => localStorage.getItem('agentshell.theme'))).toBe('dark')
 
