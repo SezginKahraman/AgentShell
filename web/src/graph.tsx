@@ -1,3 +1,4 @@
+import { ExternalLink } from 'lucide-react'
 import { useId } from 'react'
 import type { ReactNode } from 'react'
 import { cn } from './ui'
@@ -24,6 +25,15 @@ export interface GraphNodeModel {
   onSelect?: () => void
   testId?: string
   extra?: ReactNode
+  // className düğüm kartının tamamını (zemin, kenar, metin) belirler (palet); icon başlığın önündeki simge; href düğümü bağlantı yapar (yalnız http/https, yeni sekme);
+  // secondary düğümün köşesindeki ikinci eylemdir: href verilirse yeni sekmede bağlantı, onSelect verilirse düğme (ör. "madde sayfasını aç").
+  className?: string
+  icon?: ReactNode
+  href?: string
+  // trailing href düğümündeki sağ uç simgesini değiştirir (ör. yolu kopyala simgesi); hint düğmenin title'ıdır.
+  trailing?: ReactNode
+  hint?: string
+  secondary?: { href?: string; onSelect?: () => void; label: string; icon?: ReactNode }
 }
 
 export interface GraphEdgeModel {
@@ -135,6 +145,7 @@ const nodeTone: Record<GraphTone, string> = {
 }
 const edgeStroke: Record<GraphEdgeTone, string> = { neutral: 'stroke-muted', prereq: 'stroke-purple', danger: 'stroke-red', info: 'stroke-blue' }
 const edgeFill: Record<GraphEdgeTone, string> = { neutral: 'fill-muted', prereq: 'fill-purple', danger: 'fill-red', info: 'fill-blue' }
+const secondaryClass = 'absolute top-1 right-1 inline-flex size-5 items-center justify-center rounded bg-surface/80 text-muted hover:text-strong focus-visible:outline-2 focus-visible:outline-blue [&_svg]:size-3'
 const dash: Record<GraphLine, string | undefined> = { solid: undefined, dashed: '6 6', dotted: '2 5' }
 
 // GraphCanvas düğüm ve kenar modellerini çizer. layerLabels katman bandının köşesine yazılan etiketlerdir ("Step 1 · parallel").
@@ -163,16 +174,27 @@ export function GraphCanvas({ nodes, edges, options, layerLabels, ariaLabel, tes
       })}
       {nodes.map(node => {
         const spot = layout.nodes[node.id]
+        const custom = !!node.className
         const body = <>
-          <span className="flex min-w-0 items-center gap-1.5"><strong className="min-w-0 truncate text-[13px] leading-[18px] font-bold text-strong">{node.title}</strong>{node.badge && <em className="shrink-0 rounded bg-chip px-1 text-[10px] leading-4 font-bold tracking-[.04em] text-secondary uppercase not-italic">{node.badge}</em>}</span>
-          {node.subtitle && <span className="truncate text-[12px] leading-4 text-muted">{node.subtitle}</span>}
+          <span className="flex min-w-0 items-center gap-1.5">{node.icon && <span className="shrink-0 [&_svg]:size-4" aria-hidden="true">{node.icon}</span>}<strong className={cn('min-w-0 truncate text-[13px] leading-[18px] font-bold', custom ? 'text-inherit' : 'text-strong')}>{node.title}</strong>{node.badge && <em className="shrink-0 rounded bg-chip px-1 text-[10px] leading-4 font-bold tracking-[.04em] text-secondary uppercase not-italic">{node.badge}</em>}{node.trailing ? <span className="ml-auto shrink-0 opacity-60 [&_svg]:size-3" aria-hidden="true">{node.trailing}</span> : node.href && <ExternalLink className="ml-auto size-3 shrink-0 opacity-60" aria-hidden="true" />}</span>
+          {node.subtitle && <span className={cn('truncate text-[12px] leading-4', custom ? 'opacity-80' : 'text-muted')}>{node.subtitle}</span>}
           {node.extra}
         </>
-        const shell = cn('absolute flex min-w-0 flex-col justify-center gap-0.5 rounded-lg border border-l-4 bg-surface px-3 py-1.5 text-left', nodeTone[node.tone ?? 'neutral'], node.dashed ? 'border-dashed border-purple' : 'border-line', node.selected && 'ring-2 ring-accent')
+        const shell = cn('absolute flex min-w-0 rounded-lg border', custom ? node.className : cn('border-l-4 bg-surface', nodeTone[node.tone ?? 'neutral'], node.dashed ? 'border-dashed border-purple' : 'border-line'), node.selected && 'ring-2 ring-accent')
         const style = { left: spot.x, top: spot.y, width: opts.nodeWidth, height: opts.nodeHeight }
-        return node.onSelect
-          ? <button key={node.id} type="button" className={cn(shell, 'cursor-pointer hover:border-line-strong focus-visible:outline-2 focus-visible:outline-blue')} style={style} data-testid={node.testId} aria-pressed={node.selected} onClick={node.onSelect}>{body}</button>
-          : <div key={node.id} tabIndex={0} className={cn(shell, 'focus-visible:outline-2 focus-visible:outline-blue')} style={style} data-testid={node.testId}>{body}</div>
+        const inner = 'flex h-full w-full min-w-0 flex-1 flex-col justify-center gap-0.5 rounded-[inherit] border-0 bg-transparent px-3 py-1.5 text-left text-inherit no-underline'
+        const focus = 'focus-visible:outline-2 focus-visible:outline-blue'
+        const primary = node.href
+          ? <a href={node.href} target="_blank" rel="noopener noreferrer" title={node.hint} className={cn(inner, 'cursor-pointer', focus)} data-testid={node.testId}>{body}</a>
+          : node.onSelect
+            ? <button type="button" title={node.hint} className={cn(inner, 'cursor-pointer', focus)} data-testid={node.testId} aria-pressed={node.selected} onClick={node.onSelect}>{body}</button>
+            : <div tabIndex={0} className={cn(inner, focus)} data-testid={node.testId}>{body}</div>
+        return <div key={node.id} className={cn(shell, (node.href || node.onSelect) && 'hover:brightness-[.97]')} style={style}>
+          {primary}
+          {node.secondary && (node.secondary.href
+            ? <a href={node.secondary.href} target="_blank" rel="noopener noreferrer" className={secondaryClass} aria-label={node.secondary.label} title={node.secondary.label} data-testid={node.testId ? `${node.testId}-secondary` : undefined}>{node.secondary.icon ?? <ExternalLink />}</a>
+            : <button type="button" className={cn(secondaryClass, 'cursor-pointer border-0')} aria-label={node.secondary.label} title={node.secondary.label} data-testid={node.testId ? `${node.testId}-secondary` : undefined} onClick={node.secondary.onSelect}>{node.secondary.icon ?? <ExternalLink />}</button>)}
+        </div>
       })}
     </div>
     <ul className="sr-only" aria-label={`${ariaLabel}: bağlantılar`} data-testid={testId ? `${testId}-edges` : undefined}>{edges.map(edge => <li key={`${edge.from}>${edge.to}`}>{edge.description}{edge.label ? ` (${edge.label})` : ''}{!nodeNames.has(edge.from) || !nodeNames.has(edge.to) ? ' (bilinmeyen düğüm)' : ''}</li>)}</ul>

@@ -413,7 +413,7 @@ describe('timeline update rows', () => {
     render(<ItemTimeline entries={[entry]} itemKey="HOT-1" agents={sessions} now={now} />)
     const row = screen.getByTestId('timeline-update')
     expect(row).toHaveAttribute('data-source', 'agent')
-    expect((row.querySelector('.rounded-full') as HTMLElement).style.backgroundColor).not.toBe('')
+    expect(within(row).getByTestId('timeline-bar').style.borderLeftColor).not.toBe('')
     expect(screen.queryByTestId('timeline-update-changes')).not.toBeInTheDocument()
     fireEvent.click(screen.getByTestId('timeline-update-toggle'))
     const changes = screen.getByTestId('timeline-update-changes')

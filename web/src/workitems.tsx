@@ -6,6 +6,7 @@ import { agentColor, agoText, clientLabel, clock, dayKey, dayLabel, folderOf, la
 import { Markdown, safeHref } from './markdown'
 import { ModalClose } from './modalClose'
 import { CollapsibleList, InfoTip, PageActions, StatCard } from './pageKit'
+import { eventIcon, NODE_STYLES, typeIcon, typeOfEvent, typeOfRef } from './palette'
 import { buildItemNetwork, journeyLanes, JourneyPanel, journeySummary, NetworkSection, REF_RELATION_LABEL, refRelation, reminderDraft } from './workNetwork'
 import type { AgentEvent, AgentSession, AgentState, BoardConversation, BoardGroup, BoardItem, PhaseDuration, TimelineEntry, WorkAgent, WorkBoard, WorkFieldChange, WorkGroupID, WorkItemConversation, WorkItemDetail, WorkItemPatch, WorkPhase, WorkRef, WorkRefInput, WorkRefRelation, WorkRefKind, WorkUpdateSource } from './types'
 import { button, buttonPrimary, buttonDangerSubtle, buttonSmall, card, cn, field as fieldControl, fieldSmall, modalControl, modalCopy, modalFoot, modalIcon, modalIconSafe, modalLabel, modalScrim, modalShell as baseModalShell, modalTitle, segmentItem, segmentItemActive, segmented } from './ui'
@@ -335,39 +336,45 @@ export function buildTimeline(entries: TimelineEntry[], itemKey: string, titleOf
   return days
 }
 
-const rowGrid = 'grid grid-cols-[40px_10px_minmax(0,1fr)] gap-3 py-1.5'
-const rowTime = 'pt-px text-[12px] leading-5 font-semibold text-muted'
-const rowDot = 'mt-[5px] size-2.5 rounded-full'
+const rowTime = 'pt-1 text-[12px] leading-5 font-semibold tabular-nums text-muted'
 const linkButton = 'cursor-pointer border-0 bg-transparent p-0 text-[13px] font-semibold text-blue-text hover:underline'
 
 function Who({ title, color }: { title: string; color: string }) {
   return <><strong className="text-[13px] font-bold" data-testid="timeline-who" style={{ color }}>{title}</strong><br /></>
 }
 
+// TimelineRow Aktivite'nin tek satırıdır: saat, tür simgesi (grafikteki palet) ve içerik; sol kenardaki kalın çubuk konuşmanın rengini taşır (nokta çizgili çubuk Jira geçişidir).
+function TimelineRow({ at, kind, color, dotted, barTestId, tint, children, className }: { at: string; kind: string; color?: string; dotted?: boolean; barTestId?: string; tint?: boolean; children: ReactNode; className?: string }) {
+  const type = typeOfEvent(kind)
+  return <div data-testid={barTestId} className={cn('grid grid-cols-[44px_28px_minmax(0,1fr)] gap-3 rounded-r-lg border-l-[3px] py-2 pr-2 pl-3 hover:bg-hover/60', dotted && 'border-dotted', tint && 'bg-red-soft/40', className)} style={color ? { borderLeftColor: color } : undefined}>
+    <span className={rowTime}>{clock(at)}</span>
+    <span className={cn('flex size-7 items-center justify-center rounded-lg [&_svg]:size-4', NODE_STYLES[type].soft)} data-testid={`timeline-icon-${type}`} aria-hidden="true">{eventIcon(kind)}</span>
+    <div className="min-w-0 text-[13px] leading-[19px] [overflow-wrap:anywhere]">{children}</div>
+  </div>
+}
+
 function TimelineEvent({ event, who, childKey, color, screenshotHref }: { event: AgentEvent; who?: string; childKey?: string; color: string; screenshotHref: (event: AgentEvent) => string }) {
   const screenshot = typeof event.refs?.screenshot === 'string' ? event.refs.screenshot : ''
-  return <div data-testid={`timeline-event-${event.id}`} className={cn(rowGrid, !event.ok && '[&_.ev-text]:text-red-text')}>
-    <span className={rowTime}>{clock(event.at)}</span>
-    <span className={rowDot} style={{ backgroundColor: color }} />
-    <span className="ev-text min-w-0 text-[13px] leading-[19px] [overflow-wrap:anywhere]">
-      {who && <Who title={who} color={color} />}
-      {childKey && <span className="mr-1 font-mono text-[12px] text-muted" data-testid="timeline-child-key">{childKey} ·</span>}
-      {event.summary || event.tool_name}
-      {event.mcp_server && <span className="ml-1 text-[12px] text-muted">· {event.mcp_server}</span>}
-      {screenshot && <a className="ml-1 text-[12px] text-blue-text underline" href={screenshotHref(event)} target="_blank" rel="noreferrer">ekran görüntüsü</a>}
-    </span>
+  return <div data-testid={`timeline-event-${event.id}`} className={cn(!event.ok && '[&_.ev-text]:text-red-text')}>
+    <TimelineRow at={event.at} kind={event.kind} color={color} barTestId="timeline-bar" tint={!event.ok}>
+      <span className="ev-text">
+        {who && <Who title={who} color={color} />}
+        {childKey && <span className="mr-1 font-mono text-[12px] text-muted" data-testid="timeline-child-key">{childKey} ·</span>}
+        {event.summary || event.tool_name}
+        {event.mcp_server && <span className="ml-1 text-[12px] text-muted">· {event.mcp_server}</span>}
+        {screenshot && <a className="ml-1 text-[12px] text-blue-text underline" href={screenshotHref(event)} target="_blank" rel="noreferrer">ekran görüntüsü</a>}
+      </span>
+    </TimelineRow>
   </div>
 }
 
 function TimelineActivity({ row, color, screenshotHref }: { row: Extract<TimelineRowModel, { type: 'activity' }>; color: string; screenshotHref: (event: AgentEvent) => string }) {
   const [open, setOpen] = useState(false)
   return <div data-testid="timeline-activity">
-    <div className={rowGrid}>
-      <span className={rowTime}>{clock(row.events[row.events.length - 1].at)}</span>
-      <span className={cn(rowDot, 'opacity-40')} style={{ backgroundColor: color }} />
-      <span className="text-[13px] leading-[19px] text-muted">{row.who && <Who title={row.who} color={color} />}{row.label} <button type="button" className={linkButton} onClick={() => setOpen(value => !value)}>{open ? 'gizle' : 'göster'}</button></span>
-    </div>
-    {open && row.events.map(event => <TimelineEvent key={event.id} event={event} color={color} screenshotHref={screenshotHref} />)}
+    <TimelineRow at={row.events[row.events.length - 1].at} kind="activity" color={color} barTestId="timeline-bar">
+      <span className="text-muted">{row.who && <Who title={row.who} color={color} />}{row.label} <button type="button" className={linkButton} onClick={() => setOpen(value => !value)}>{open ? 'gizle' : 'göster'}</button></span>
+    </TimelineRow>
+    {open && <div className="ml-6">{row.events.map(event => <TimelineEvent key={event.id} event={event} color={color} screenshotHref={screenshotHref} />)}</div>}
   </div>
 }
 
@@ -379,26 +386,22 @@ function TimelineUpdate({ row }: { row: Extract<TimelineRowModel, { type: 'updat
   const [open, setOpen] = useState(false)
   const color = updateBarColor(row)
   return <div data-testid="timeline-update" data-source={row.source}>
-    <div className={rowGrid}>
-      <span className={rowTime}>{clock(row.at)}</span>
-      <span className={rowDot} style={{ backgroundColor: color }} />
-      <span className="min-w-0 text-[13px] leading-[19px] [overflow-wrap:anywhere]">
-        {row.who && <Who title={row.who} color={color} />}
-        <span data-testid="timeline-update-summary">{row.summary}</span>{' '}
-        {row.changes.length > 0 && <button type="button" className={linkButton} data-testid="timeline-update-toggle" aria-expanded={open} onClick={() => setOpen(value => !value)}>{open ? 'gizle' : 'göster'}</button>}
-        {open && <div className="mt-2 grid gap-2" data-testid="timeline-update-changes">{row.changes.map(change => <div key={change.field} className="rounded-lg border border-line p-2.5">
-          <div className="mb-1 text-[12px] font-bold text-muted">{fieldNames[change.field] ?? change.field}</div>
-          <div className="grid gap-1 text-[13px]">
-            <div><span className="mr-1 text-[12px] text-muted">Önce</span><span className="whitespace-pre-wrap text-red-text" data-testid="update-before">{change.before || '(boş)'}</span></div>
-            <div><span className="mr-1 text-[12px] text-muted">Sonra</span><span className="whitespace-pre-wrap text-green-strong" data-testid="update-after">{change.after || '(boş)'}</span></div>
-          </div>
-        </div>)}</div>}
-      </span>
-    </div>
+    <TimelineRow at={row.at} kind="item_update" color={color} barTestId="timeline-bar">
+      {row.who && <Who title={row.who} color={color} />}
+      <span data-testid="timeline-update-summary">{row.summary}</span>{' '}
+      {row.changes.length > 0 && <button type="button" className={linkButton} data-testid="timeline-update-toggle" aria-expanded={open} onClick={() => setOpen(value => !value)}>{open ? 'gizle' : 'göster'}</button>}
+      {open && <div className="mt-2 grid gap-2" data-testid="timeline-update-changes">{row.changes.map(change => <div key={change.field} className="rounded-lg border border-line bg-surface p-2.5">
+        <div className="mb-1 text-[12px] font-bold text-muted">{fieldNames[change.field] ?? change.field}</div>
+        <div className="grid gap-1 text-[13px]">
+          <div><span className="mr-1 text-[12px] text-muted">Önce</span><span className="whitespace-pre-wrap text-red-text" data-testid="update-before">{change.before || '(boş)'}</span></div>
+          <div><span className="mr-1 text-[12px] text-muted">Sonra</span><span className="whitespace-pre-wrap text-green-strong" data-testid="update-after">{change.after || '(boş)'}</span></div>
+        </div>
+      </div>)}</div>}
+    </TimelineRow>
   </div>
 }
 
-// ItemTimeline günlere bölünmüş çizelgeyi çizer. Geçiş satırları mavi ve noktalı çubukludur.
+// ItemTimeline günlere bölünmüş çizelgeyi çizer (yeniden eskiye). Geçiş satırları mavi ve noktalı çubukludur.
 export function ItemTimeline({ entries, itemKey, agents, now = new Date(), complete = true, screenshotHref }: { entries: TimelineEntry[]; itemKey: string; agents: AgentSession[]; now?: Date; complete?: boolean; screenshotHref?: (event: AgentEvent) => string }) {
   const bySession = useMemo(() => new Map(agents.map(agent => [agent.id, agent])), [agents])
   const hrefOf = screenshotHref ?? ((event: AgentEvent) => `/api/agents/${encodeURIComponent(event.session_id)}/events/${encodeURIComponent(event.id)}/screenshot`)
@@ -406,14 +409,14 @@ export function ItemTimeline({ entries, itemKey, agents, now = new Date(), compl
   const colorOf = (id: string) => { const agent = bySession.get(id); return agent ? agentColor(agent) : agentColor({ color: 0 }) }
   const days = buildTimeline(entries, itemKey, titleOf, now, complete)
   if (!days.length) return <div className="py-6 text-center text-[13px] text-faint" data-testid="work-timeline-empty">Bu görünümde olay yok.</div>
-  return <div data-testid="work-timeline">{days.map(day => <div key={day.key} className="mt-3 first:mt-0">
-    <div className="mb-1.5 text-[11px] leading-4 font-bold tracking-[.04em] text-muted uppercase">{day.label}</div>
+  return <div className="flex flex-col gap-5" data-testid="work-timeline">{days.map(day => <div key={day.key} data-testid="timeline-day">
+    <div className="mb-1.5 flex items-center gap-3"><span className="text-[11px] leading-4 font-bold tracking-[.04em] text-muted uppercase">{day.label}</span><span className="h-px flex-1 bg-line-soft" /><span className="text-[11px] font-semibold text-faint">{day.rows.length} olay</span></div>
     {day.rows.map(row => {
       if (row.type === 'transition') {
-        return <div key={row.key} data-testid="timeline-transition" className={rowGrid}>
-          <span className={rowTime}>{clock(row.at)}</span>
-          <span data-testid="timeline-transition-bar" className="mx-auto min-h-4 border-l-[3px] border-dotted border-blue-text" />
-          <span className="text-[13px] leading-[19px] text-blue-text">{row.childKey && <span className="mr-1 font-mono text-[12px]">{row.childKey} ·</span>}{row.text}</span>
+        return <div key={row.key} data-testid="timeline-transition">
+          <TimelineRow at={row.at} kind="jira_transition" dotted color="var(--blue)" barTestId="timeline-transition-bar" className="text-blue-text">
+            {row.childKey && <span className="mr-1 font-mono text-[12px]">{row.childKey} ·</span>}<span className="text-blue-text">{row.text}</span>
+          </TimelineRow>
         </div>
       }
       if (row.type === 'update') return <TimelineUpdate key={row.key} row={row} />
@@ -560,16 +563,10 @@ export function RecordBlocked({ blockedBy, reason, blocked = false, blockerRef, 
 const REF_KINDS: [WorkRefKind, string][] = [['jira', 'Jira'], ['mr', 'MR'], ['build', 'Build'], ['env', 'Ortam'], ['snippet', 'Snippet'], ['doc', 'Doküman'], ['analysis', 'Analiz'], ['external', 'Dış'], ['other', 'Diğer']]
 const REF_RELATIONS: [WorkRefRelation, string][] = [['related', 'İlişkili'], ['blocked_by', 'Bloklayan'], ['blocks', 'Bloklar'], ['source', 'Kaynak']]
 const kindLabel = (kind: string) => REF_KINDS.find(([id]) => id === kind)?.[1] ?? 'Diğer'
-const refLook: Record<WorkRefKind, { icon: ReactNode; tone: string }> = {
-  analysis: { icon: <FileText />, tone: 'bg-amber-soft text-amber-text' },
-  external: { icon: <Link2 />, tone: 'bg-red-soft text-red-text' },
-  jira: { icon: <Diamond />, tone: 'bg-blue-soft text-blue-text' },
-  mr: { icon: <GitMerge />, tone: 'bg-purple-soft text-purple-text' },
-  build: { icon: <Hammer />, tone: 'bg-amber-soft text-amber-text' },
-  env: { icon: <Server />, tone: 'bg-green-soft text-green-strong' },
-  snippet: { icon: <FileCode />, tone: 'bg-chip text-secondary' },
-  doc: { icon: <FileText />, tone: 'bg-chip text-secondary' },
-  other: { icon: <Link2 />, tone: 'bg-chip text-secondary' },
+// refLook Linkler simgesinin rengi ve çizimi: renk grafikteki düğümle aynı paletten (palette.tsx) gelir; snippet ve diğer, doküman rengini koruyup kendi simgesini taşır.
+const refLook = (kind: string): { icon: ReactNode; tone: string } => {
+  const type = typeOfRef(kind)
+  return { icon: kind === 'snippet' ? <FileCode /> : kind === 'other' ? <Link2 /> : typeIcon(type), tone: NODE_STYLES[type].soft }
 }
 
 // RefLabel linkin adıdır: http(s) adresi yeni sekmede açılan bağlantı, yerel yol ya da başka şema düz kod metnidir.
@@ -603,7 +600,7 @@ export function RecordRefs({ refs, save }: { refs: WorkRef[]; save: SaveFn }) {
     <div className="mb-1 flex items-center justify-between gap-2"><h3 className={asideTitle}>Linkler</h3>{!section.editing && <button type="button" className={editLink} data-testid="record-refs-add" onClick={() => section.setEditing(true)}>+ Link ekle</button>}</div>
     {refs.length > 0
       ? <CollapsibleList items={refs} limit={5} testId="record-refs" render={reference => <div key={reference.ref_id ?? reference.url} className="flex items-start gap-3 border-t border-line-soft py-2.5 first:border-t-0" data-testid="record-ref-row">
-          <span className={cn('flex size-8 shrink-0 items-center justify-center rounded-lg [&_svg]:size-4', refLook[reference.kind]?.tone ?? refLook.other.tone)} aria-hidden="true">{(refLook[reference.kind] ?? refLook.other).icon}</span>
+          <span className={cn('flex size-8 shrink-0 items-center justify-center rounded-lg [&_svg]:size-4', refLook(reference.kind).tone)} aria-hidden="true">{refLook(reference.kind).icon}</span>
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="min-w-0 text-[14px] leading-5"><RefLabel reference={reference} /></span>
             <span className="flex flex-wrap items-center gap-1.5 text-[12px] leading-[18px] text-muted"><span className="rounded bg-chip px-1.5 font-semibold text-secondary" data-testid="ref-kind">{kindLabel(reference.kind)}</span>{refRelation(reference) !== 'related' && <span className={cn('rounded px-1.5 font-semibold', refRelation(reference) === 'blocked_by' ? 'bg-red-soft text-red-text' : 'bg-inset text-secondary')} data-testid="ref-relation">{REF_RELATION_LABEL[refRelation(reference)]}</span>}{reference.status && <span>{reference.status}</span>}{reference.note && <span>{reference.note}</span>}</span>
@@ -623,9 +620,23 @@ export function RecordRefs({ refs, save }: { refs: WorkRef[]; save: SaveFn }) {
   </div>
 }
 
+// ActivitySection Bağlantılar ağının hemen altındaki tam genişlikli Aktivite bölümüdür: konuşma süzgeci çipleri ve gün gün çizelge, daha eski olaylar sayfalanır.
+function ActivitySection({ entries, itemKey, agents, session, onFilter, now, complete, hasMore, onMore, screenshotHref }: { entries: TimelineEntry[]; itemKey: string; agents: AgentSession[]; session: string; onFilter: (id: string) => void; now: Date; complete: boolean; hasMore: boolean; onMore: () => void; screenshotHref?: (event: AgentEvent) => string }) {
+  return <section className={cn(card, 'flex flex-col gap-3 px-6 py-5')} data-testid="work-activity">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="min-w-0"><h3 className="m-0 text-[16px] leading-6 font-bold">Aktivite</h3><p className="m-0 text-[13px] leading-[19px] text-muted">Maddede olan her şey: sohbetlerin işleri, kayıt güncellemeleri ve Jira geçişleri; en yeni üstte.</p></div>
+      {agents.length > 0 && <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Konuşmaya göre süz" data-testid="work-activity-filter">
+        {agents.map(agent => <button key={agent.id} type="button" aria-pressed={session === agent.id} data-testid={`activity-filter-${agent.id}`} className={cn('inline-flex h-7 max-w-[200px] cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[12px] font-semibold', session === agent.id ? 'border-strong bg-hover text-strong' : 'border-line bg-surface text-secondary hover:bg-hover')} onClick={() => onFilter(agent.id)}><span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: agentColor(agent) }} /><span className="truncate">{agent.title.trim() || shortId(agent.id)}</span></button>)}
+      </div>}
+    </div>
+    <ItemTimeline entries={entries} itemKey={itemKey} agents={agents} now={now} complete={complete} screenshotHref={screenshotHref} />
+    {hasMore && <button type="button" className={cn(button, 'self-start')} data-testid="work-events-more" onClick={onMore}>Daha eski olaylar</button>}
+  </section>
+}
+
 // WorkItemPage madde sayfasıdır: başlık, faz çubuğu, kayıt bölümleri, konuşma satırları (tıklayınca çizelgeyi o konuşmaya daraltır, yeniden tıklayınca kaldırır) ve gün gün çizelge.
 // refreshToken değişince (agent olayları) madde ve çizelgenin ilk sayfası yeniden okunur.
-export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged, onOpenChat, onNewChat, titleOf, now = new Date(), screenshotHref }: { api: Pick<AgentShellApi, 'getWorkItem' | 'workItemTimeline' | 'updateWorkItem'>; itemKey: string; refreshToken?: number; onBack: () => void; onChanged?: () => void; onOpenChat?: (agent: WorkAgent) => void; onNewChat?: () => void; titleOf?: (key: string) => string | undefined; now?: Date; screenshotHref?: (event: AgentEvent) => string }) {
+export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged, onOpenChat, onNewChat, onOpenItem, titleOf, now = new Date(), screenshotHref }: { api: Pick<AgentShellApi, 'getWorkItem' | 'workItemTimeline' | 'updateWorkItem'>; itemKey: string; refreshToken?: number; onBack: () => void; onChanged?: () => void; onOpenChat?: (agent: WorkAgent) => void; onNewChat?: () => void; onOpenItem?: (key: string) => void; titleOf?: (key: string) => string | undefined; now?: Date; screenshotHref?: (event: AgentEvent) => string }) {
   const [detail, setDetail] = useState<WorkItemDetail | null>(null)
   const [entries, setEntries] = useState<TimelineEntry[]>([])
   const [next, setNext] = useState('')
@@ -633,6 +644,7 @@ export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged
   const [error, setError] = useState('')
   const [edits, setEdits] = useState(0)
   const [siblings, setSiblings] = useState<string[]>([])
+  const [notice, setNotice] = useState('')
   useEffect(() => {
     let cancelled = false
     api.getWorkItem(itemKey).then(value => { if (!cancelled) { setDetail(value); setError('') } }).catch((reason: unknown) => { if (!cancelled) setError(reason instanceof Error ? reason.message : 'Madde okunamadı') })
@@ -660,10 +672,15 @@ export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged
   }, [api, itemKey, onChanged])
   const more = useCallback(() => api.workItemTimeline(itemKey, { cursor: next, session: session || undefined, limit: TIMELINE_PAGE }).then(page => { setEntries(current => [...current, ...page.entries]); setNext(page.next_cursor) }).catch(() => undefined), [api, itemKey, next, session])
   const toggle = (id: string) => setSession(current => current === id ? '' : id)
+  // Yerel yol düğümü tarayıcıda açılamaz: yol panoya kopyalanır ve kısa bir bildirim gösterilir.
+  const copyPath = useCallback((text: string) => {
+    void navigator.clipboard.writeText(text).then(() => setNotice(`Yol kopyalandı: ${text}`), () => setNotice('Pano kullanılamadı: yol kopyalanamadı'))
+    window.setTimeout(() => setNotice(''), 3500)
+  }, [])
   const agents = useMemo(() => (detail?.conversations ?? []).map(conversation => conversation.agent), [detail])
   if (!detail) return <section className={cn(card, 'p-6 text-center text-[13px] text-muted')} data-testid="work-item-page">{error || 'Yükleniyor…'}<div className="mt-3"><button type="button" className={button} onClick={onBack}><ArrowLeft /> Work items</button></div></section>
   const item = detail.item
-  const network = buildItemNetwork({ item, refs: detail.refs, conversations: detail.conversations, children: detail.children, siblings, journey: detail.journey, titleOf, now, onOpenChat: onOpenChat ? id => { const found = detail.conversations.find(conversation => conversation.agent.id === id); if (found) onOpenChat(found.agent) } : undefined })
+  const network = buildItemNetwork({ item, refs: detail.refs, conversations: detail.conversations, children: detail.children, siblings, journey: detail.journey, titleOf, now, onOpenItem, onCopy: copyPath, onOpenChat: onOpenChat ? id => { const found = detail.conversations.find(conversation => conversation.agent.id === id); if (found) onOpenChat(found.agent) } : undefined })
   const lanes = journeyLanes({ item, refs: detail.refs, blockedBy: detail.record.blocked_by, journey: detail.journey, now })
   const meta = [item.parent_key && `üst madde ${item.parent_key}`, detail.children.length > 0 && `alt maddeler ${detail.children.join(', ')}`].filter(Boolean)
   return <div className="flex flex-col gap-5" data-testid="work-item-page">
@@ -686,7 +703,8 @@ export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged
     <PhaseBar phase={item.phase} durations={detail.phase_durations} labels />
     <div className="flex flex-col gap-5" data-testid="work-record">
       <RecordBlocked blockedBy={detail.record.blocked_by} reason={item.blocked_reason ?? ''} blocked={item.blocked} blockerRef={detail.refs.find(ref => refRelation(ref) === 'blocked_by')} itemKey={item.key} itemTitle={item.title} save={save} />
-      <NetworkSection network={network} />
+      <NetworkSection network={network} notice={notice} />
+      <ActivitySection entries={entries} itemKey={itemKey} agents={agents} session={session} onFilter={toggle} now={now} complete={!next} hasMore={!!next} onMore={() => void more()} screenshotHref={screenshotHref} />
       <div className="grid items-start gap-5 @[960px]:grid-cols-[minmax(0,1fr)_minmax(320px,380px)]">
         <div className="flex min-w-0 flex-col gap-5">
           <section className={cn(card, 'grid grid-cols-1 overflow-hidden @[640px]:grid-cols-2')}>
@@ -704,11 +722,6 @@ export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged
             {detail.conversations.length
               ? <CollapsibleList items={detail.conversations} limit={5} testId="work-conversations" className="mx-5" render={conversation => <ConversationRow key={conversation.agent.id} conversation={conversation} selected={session === conversation.agent.id} onToggle={toggle} onOpen={onOpenChat} now={now} />} />
               : <div className="px-5 py-2 text-[13px] text-faint">Bu maddeye bağlı konuşma yok.</div>}
-          </section>
-          <section className={cn(asideCard, 'gap-3 px-5')}>
-            <h3 className={asideTitle}>Aktivite</h3>
-            <ItemTimeline entries={entries} itemKey={itemKey} agents={agents} now={now} complete={!next} screenshotHref={screenshotHref} />
-            {next && <button type="button" className={button} data-testid="work-events-more" onClick={() => void more()}>Daha eski olaylar</button>}
           </section>
         </aside>
       </div>
