@@ -632,6 +632,22 @@ Spec section "Conversations on the web (Phase 2c)". Global Constraints apply. Ad
 - [ ] **Step 3:** The user starts "Yeni sohbet" from the board with a Jira key: the conversation appears tracked, approvals show as buttons, Durdur works, the conversation writes the item with `update_work_item` and the item lands on the board.
 - [ ] **Step 4:** Idle close and resume: send a message after the process closed.
 
+# Design catch-up (2026-12-10)
+
+The Wingie redesign (d336a1b..79e2dd7) brought the look but not most of the content layer of the 23 design screens (copied to `.superpowers/sdd/2026-12-09-work-tracking/design/`). Gap list: `.superpowers/sdd/2026-12-09-work-tracking/design-gaps.md`. New UI uses `web/src/pageKit.tsx` and `web/src/ui.ts`. User's priorities: the item's Bağlantılar network, links list limit, long prose into tooltips, stack start order as a graph, Tests "Run now" placement.
+
+### Task 31: First wave (UI only)
+
+`InfoTip` (ⓘ, focus and Esc close, `aria-describedby`) and moving long descriptions on stacks, services, tests and item empty states into it; `CollapsibleList` (first 5, "Tümünü göster (N)") for Linkler and other long lists; Tests "Run now" in the header actions next to Edit; Kart view: 5 equal columns as in the design, no overflow at 1440 px; board header: "Yeni sohbet" primary, "Madde ekle" secondary; item page: the blocker band only on blocked items.
+
+### Task 32: Stack graph
+
+`GraphCanvas` (layered layout, SVG edges, node cards) and the stack start order as a graph per `StackGraph.dc.html` from `depends_on`, `wait_for`, `wait_timeout_ms`, `depends_on_stacks`. UI only.
+
+### Task 33: Bağlantılar, Yolculuk, Hatırlatma yaz
+
+Data per design-gaps.md "Bağlantılar diyagramı: veri modeli önerisi": `work_item_refs` gains `relation` (`blocked_by`, `blocks`, `related`, `source`; default `related`), `owner`, `since`, `status`, `title`; kinds `analysis`, `external`; url-less refs get a stable `ref_id`. `update_work_item` and the item PUT carry them; existing refs migrate (`doc` with a local path → `source`, others `related`). The item page draws the network with `GraphCanvas` (chat and sources left, item center, blockers and related right), the Yolculuk panel, and the blocked banner with owner and since. "Hatırlatma yaz" builds a Turkish draft from the blocker's owner, since and note and copies it to the clipboard; it sends nothing. The work-tracking skill and the tool description tell agents to record blockers with relation, owner and since. Deploy events gain `env` and `version` refs when the classifier can tell.
+
 # Phase 3: Connectors (task level)
 
 1. **Jira connector.** Settings: base URL, token as a secret; every 5 minutes status, assignee, due, epic, parent, flag, "is blocked by" links and changelog for board items; JQL `work_item_jql` default "assigned to me and not Done".
