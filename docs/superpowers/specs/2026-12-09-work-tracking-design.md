@@ -335,6 +335,14 @@ Jira often lags the work (an item is coded while Jira still says Backlog). The u
 - When a conversation's own work suggests a new phase (code started, MR opened, stage or prod deploy), it asks the user whether to move the Jira status and which AgentShell phase to set, and changes nothing without a yes. Epics never go to Done (CLAUDE.md).
 - Layout: under Bağlantılar, Yolculuk on the left and Aktivite on the right.
 
+## Sprints, dates and status mapping (2026-12-10)
+
+- **Sprints are calendar months** (user decision). AgentShell generates them ("Aralık 2026" = 1 to 31 December, local time); Settings lists them and lets the user rename one or change its dates. The board and the item list filter by "Bu sprint", a past sprint, or "Tümü". An item belongs to a sprint when anything happened on it in that range (event, update, transition) or it was open (not done) during it. Cards show "bu sprintte başladı / bitti / bloklandı".
+- **Item dates:** `started_at` (first entry into development or later), `done_at` (first entry into live or Jira Done), blocked periods (from blocker updates and blocked_by refs: start, end). Derived from transitions, phase updates and blocker updates; a conversation may set `started_at` and `done_at` explicitly through `update_work_item` when history is incomplete (an explicit value wins). `get_work_item` returns the dates, the blocked periods and the phase history; `list_work_items` filters by sprint, phase and date range.
+- **Status mapping:** "Doğrulamaya Hazır" maps to UAT (live, Done by Jirauto). The status → phase map is editable in Settings (`work_item_phase_map`), seeded with the built-in names. A status name missing from the map shows a visible "Bilinmeyen statü: X · eşle" chip on the card and item page, linking to that setting.
+- **Unknown status:** `update_work_item` on an item whose Jira status is empty answers with a warning "Jira durumu bilinmiyor, jira_get_issue(<KEY>) çağır". The board's "Durum bilinmiyor" card says "Bu madde için Jira hiç okunmadı" and offers "Jira'yı oku": for a web-run, idle conversation it sends that request; otherwise it copies the request text for the user to paste.
+- **Journey from links:** when no MR or deploy event was seen, Yolculuk uses the item's links (`mr`, `build`, `env` kinds) instead of saying "görülmedi".
+
 ## Tracking a conversation
 
 - `/agentshell:track` in a conversation tracks it from that moment; `/agentshell:untrack` stops. Earlier history of the conversation is not backfilled. Untracking keeps the recorded history; tracking again resumes on the same row.
