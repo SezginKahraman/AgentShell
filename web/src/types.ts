@@ -327,8 +327,10 @@ export interface AgentSession {
   color: number
   // Panelden başlatılmış ya da devam ettirilmiş sohbet (konuşma dosyası bu yüzden okunabilir).
   web_run?: boolean
+  // permission_mode panelden seçilen izin kipidir; boşsa varsayılan.
+  permission_mode?: ChatMode
 }
-export type AgentEventKind = 'activity' | 'env_up' | 'test_run' | 'browser_test' | 'commit' | 'push' | 'mr' | 'pipeline' | 'tag' | 'deploy' | 'jira_transition'
+export type AgentEventKind = 'activity' | 'env_up' | 'test_run' | 'browser_test' | 'commit' | 'push' | 'mr' | 'pipeline' | 'tag' | 'deploy' | 'jira_transition' | 'item_update' | 'permission_mode'
 export interface AgentEvent {
   id: string
   session_id: string
@@ -377,7 +379,11 @@ export interface ChatMessage { uuid: string; parent_uuid?: string; at: string; r
 export interface ChatMessagePage { messages: ChatMessage[]; next_cursor: string }
 export interface ChatQuestion { question: string; header?: string; multi_select?: boolean; options: { label: string; description?: string }[] }
 export interface ChatApproval { request_id: string; tool_name: string; tool_use_id?: string; input_summary: string; input?: unknown; input_truncated?: boolean; description?: string; questions?: ChatQuestion[]; at: string }
-export interface ChatState { running: boolean; turn: boolean; pending_approvals: ChatApproval[]; last_error?: string }
+// mode geçerli izin kipidir (default, acceptEdits, plan); eski sunucuda gelmeyebilir.
+export type ChatMode = 'default' | 'acceptEdits' | 'plan'
+export interface ChatState { running: boolean; turn: boolean; pending_approvals: ChatApproval[]; last_error?: string; mode?: ChatMode }
+// ChatCapabilities panelin gösterebileceği yerel eylemlerdir (klasör açma, VS Code `code` komutu).
+export interface ChatCapabilities { open_folder: boolean; code: boolean }
 export type ChatEventType = 'assistant' | 'tool_use' | 'tool_result' | 'approval' | 'approval_done' | 'result' | 'state' | 'exit' | 'user_message' | 'interrupted'
 export interface ChatEvent {
   type: ChatEventType

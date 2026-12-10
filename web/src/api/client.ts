@@ -1,4 +1,4 @@
-import type { ChatDecision, ChatEvent, ChatFolders, ChatMessagePage, ChatStartInput, ChatState, AgentEventPage, AgentSession, CheckDefinition, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckInput, Collection, CollectionInput, CommandInput, CommandSource, ComposeInspectInput, ComposeProject, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPFolder, HTTPCompareResult, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, LogResponse, NeededStack, Project, ProjectInput, PromoteRunInput, PromoteRunResult, Run, RuntimeInfo, SavedCommand, ShutdownResult, Snapshot, Stack, StackInput, Summary, Listener, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, WorkItemPatch, WorkSprint, WorkspaceSettings } from '../types'
+import type { ChatCapabilities, ChatMode, ChatDecision, ChatEvent, ChatFolders, ChatMessagePage, ChatStartInput, ChatState, AgentEventPage, AgentSession, CheckDefinition, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckInput, Collection, CollectionInput, CommandInput, CommandSource, ComposeInspectInput, ComposeProject, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPFolder, HTTPCompareResult, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, LogResponse, NeededStack, Project, ProjectInput, PromoteRunInput, PromoteRunResult, Run, RuntimeInfo, SavedCommand, ShutdownResult, Snapshot, Stack, StackInput, Summary, Listener, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, WorkItemPatch, WorkSprint, WorkspaceSettings } from '../types'
 import type { PostmanCollectionDocument } from '../httpCollectionTransfer'
 import type { PostmanEnvironmentDocument } from '../environmentTransfer'
 
@@ -73,6 +73,9 @@ export interface AgentShellApi {
   chatState(id: string): Promise<ChatState>
   sendChat(id: string, text: string): Promise<void>
   interruptChat(id: string): Promise<void>
+  setChatMode(id: string, mode: ChatMode): Promise<ChatMode>
+  chatCapabilities(): Promise<ChatCapabilities>
+  openAgentFolder(id: string, which: 'cwd' | 'repo', withApp?: 'code'): Promise<void>
   decideChat(id: string, requestID: string, decision: ChatDecision): Promise<void>
   subscribeChat(id: string, onEvent: (event: ChatEvent) => void): () => void
   listWorkItems(projectID?: string, sprint?: string): Promise<WorkBoard>
@@ -227,6 +230,9 @@ export class HttpApi implements AgentShellApi {
   async chatState(id: string) { return (await request<{ state: ChatState }>(`/api/chats/${encodeURIComponent(id)}`)).state }
   async sendChat(id: string, text: string) { await request(`/api/chats/${encodeURIComponent(id)}/messages`, { method: 'POST', body: JSON.stringify({ text }) }) }
   async interruptChat(id: string) { await request(`/api/chats/${encodeURIComponent(id)}/interrupt`, { method: 'POST' }) }
+  async setChatMode(id: string, mode: ChatMode) { return (await request<{ mode: ChatMode }>(`/api/chats/${encodeURIComponent(id)}/mode`, { method: 'POST', body: JSON.stringify({ mode }) })).mode }
+  async chatCapabilities() { const value = await request<Partial<ChatCapabilities> | null>('/api/chats/capabilities'); return { open_folder: !!value?.open_folder, code: !!value?.code } }
+  async openAgentFolder(id: string, which: 'cwd' | 'repo', withApp?: 'code') { await request(`/api/agents/${encodeURIComponent(id)}/open-folder`, { method: 'POST', body: JSON.stringify({ which, ...(withApp ? { with: withApp } : {}) }) }) }
   async decideChat(id: string, requestID: string, decision: ChatDecision) { await request(`/api/chats/${encodeURIComponent(id)}/approvals/${encodeURIComponent(requestID)}`, { method: 'POST', body: JSON.stringify(decision) }) }
   subscribeChat(id: string, onEvent: (event: ChatEvent) => void) {
     const source = new EventSource(`/api/chats/${encodeURIComponent(id)}/events`)

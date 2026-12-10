@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { groupTools, toolApp, toolSummaryText, ChatPage } from './chat'
 import type { ChatRow } from './chat'
@@ -367,5 +367,97 @@ describe('responsive', () => {
     expect(screen.getByTestId('chat-rail')).toHaveAttribute('data-collapsed', 'true')
     expect(screen.getByTestId('rail-toggle')).toBeDisabled()
     expect(screen.queryByTestId('rail-search')).toBeNull()
+  })
+})
+
+describe('izin modu, klasör açma ve tema (Task 45)', () => {
+  const withApi = (extra: Record<string, unknown> = {}) => {
+    const { api, state } = fakeApi()
+    const full = {
+      ...api,
+      setChatMode: vi.fn(async (_id: string, mode: string) => mode),
+      chatCapabilities: vi.fn(async () => ({ open_folder: true, code: true })),
+      openAgentFolder: vi.fn(async () => undefined),
+      ...extra,
+    }
+    return { api: full as unknown as Parameters<typeof ChatPage>[0]['api'], raw: full, state }
+  }
+
+  it('offers exactly the three modes (never bypass) and shows the current one', async () => {
+    const { api, state } = withApi()
+    render(<ChatPage api={api} agent={agent('a1', { permission_mode: 'plan' })} onBack={() => undefined} now={now} />)
+    const select = screen.getByTestId('chat-mode') as HTMLSelectElement
+    expect(select.value).toBe('plan')
+    expect(Array.from(select.options).map(option => [option.value, option.textContent])).toEqual([['default', 'Varsayılan'], ['acceptEdits', 'Düzenlemeleri kabul et'], ['plan', 'Plan']])
+    expect(screen.getByTestId('panel-mode')).toHaveTextContent('Plan')
+    // Akıştan gelen durum saklı kipin önüne geçer.
+    await state({ mode: 'acceptEdits' })
+    expect(select.value).toBe('acceptEdits')
+    expect(screen.getByTestId('panel-mode')).toHaveTextContent('Düzenlemeleri kabul et')
+  })
+
+  it('sends the chosen mode, shows the answer and keeps the old mode when the server refuses', async () => {
+    const { api, raw } = withApi()
+    render(<ChatPage api={api} agent={agent('a1')} onBack={() => undefined} now={now} />)
+    fireEvent.change(screen.getByTestId('chat-mode'), { target: { value: 'acceptEdits' } })
+    await waitFor(() => expect(raw.setChatMode).toHaveBeenCalledWith('a1', 'acceptEdits'))
+    await waitFor(() => expect((screen.getByTestId('chat-mode') as HTMLSelectElement).value).toBe('acceptEdits'))
+    expect(screen.getByTestId('panel-mode')).toHaveTextContent('Düzenlemeleri kabul et')
+    raw.setChatMode.mockRejectedValueOnce(new Error('geçersiz istek: izin kipi default, acceptEdits ya da plan olmalı'))
+    fireEvent.change(screen.getByTestId('chat-mode'), { target: { value: 'plan' } })
+    expect(await screen.findByTestId('chat-mode-error')).toHaveTextContent('izin kipi')
+    expect((screen.getByTestId('chat-mode') as HTMLSelectElement).value).toBe('acceptEdits')
+  })
+
+  it('hides the mode control when the API cannot change it', () => {
+    const { api } = fakeApi()
+    render(<ChatPage api={api} agent={agent('a1')} onBack={() => undefined} now={now} />)
+    expect(screen.queryByTestId('chat-mode')).toBeNull()
+  })
+
+  it('opens the recorded folder and repo (no path is sent) and hides VS Code when `code` is missing', async () => {
+    const { api, raw } = withApi()
+    render(<ChatPage api={api} agent={agent('sess-1')} onBack={() => undefined} now={now} />)
+    fireEvent.click(await screen.findByTestId('panel-cwd-open'))
+    await waitFor(() => expect(raw.openAgentFolder).toHaveBeenCalledWith('sess-1', 'cwd', undefined))
+    fireEvent.click(screen.getByTestId('panel-repo-open'))
+    await waitFor(() => expect(raw.openAgentFolder).toHaveBeenCalledWith('sess-1', 'repo', undefined))
+    fireEvent.click(screen.getByTestId('panel-cwd-code'))
+    await waitFor(() => expect(raw.openAgentFolder).toHaveBeenCalledWith('sess-1', 'cwd', 'code'))
+    expect(screen.getByTestId('panel-cwd-copy')).toBeInTheDocument()
+    cleanup()
+    const noCode = withApi({ chatCapabilities: vi.fn(async () => ({ open_folder: true, code: false })) })
+    render(<ChatPage api={noCode.api} agent={agent('sess-1')} onBack={() => undefined} now={now} />)
+    await screen.findByTestId('panel-cwd-open')
+    expect(screen.queryByTestId('panel-cwd-code')).toBeNull()
+  })
+
+  it('shows an error note when opening fails and has no open buttons without the API', async () => {
+    const { api } = withApi({ openAgentFolder: vi.fn(async () => { throw new Error('klasör artık yok') }) })
+    render(<ChatPage api={api} agent={agent('sess-1')} onBack={() => undefined} now={now} />)
+    fireEvent.click(await screen.findByTestId('panel-cwd-open'))
+    expect(await screen.findByTestId('panel-open-note')).toHaveTextContent('klasör artık yok')
+    cleanup()
+    const plain = fakeApi()
+    render(<ChatPage api={plain.api} agent={agent('sess-1')} onBack={() => undefined} now={now} />)
+    expect(screen.queryByTestId('panel-cwd-open')).toBeNull()
+    expect(screen.getByTestId('panel-cwd-copy')).toBeInTheDocument()
+  })
+
+  it('puts the theme toggle before "VS Code\'da aç" and calls the shell toggle', () => {
+    const { api } = fakeApi()
+    const toggle = vi.fn()
+    render(<ChatPage api={api} agent={agent('a1')} theme="light" onToggleTheme={toggle} onBack={() => undefined} now={now} />)
+    const button = screen.getByTestId('chat-theme-toggle')
+    expect(button).toHaveAttribute('aria-label', 'Switch to dark theme')
+    expect(button.compareDocumentPosition(screen.getByTestId('chat-open-vscode')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    fireEvent.click(button)
+    expect(toggle).toHaveBeenCalled()
+    cleanup()
+    render(<ChatPage api={api} agent={agent('a1')} theme="dark" onToggleTheme={toggle} onBack={() => undefined} now={now} />)
+    expect(screen.getByTestId('chat-theme-toggle')).toHaveAttribute('aria-label', 'Switch to light theme')
+    cleanup()
+    render(<ChatPage api={api} agent={agent('a1')} onBack={() => undefined} now={now} />)
+    expect(screen.queryByTestId('chat-theme-toggle')).toBeNull()
   })
 })

@@ -1,5 +1,5 @@
 import type { AgentShellApi } from './client'
-import type { ChatDecision, ChatEvent, ChatStartInput, AgentEvent, AgentEventKind, AgentSession, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, ComposeInspectInput, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, SprintOverride, WorkItemPatch, WorkPhase, WorkSprint, WorkStep, WorkspaceSettings } from '../types'
+import type { ChatCapabilities, ChatMode, ChatDecision, ChatEvent, ChatStartInput, AgentEvent, AgentEventKind, AgentSession, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, ComposeInspectInput, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, SprintOverride, WorkItemPatch, WorkPhase, WorkSprint, WorkStep, WorkspaceSettings } from '../types'
 import { httpCollectionVars, interpolateTemplate } from '../httpInterpolate'
 import { exportPostmanCollectionDocument, parseHTTPCollectionDocument } from '../httpCollectionTransfer'
 import { importPostmanEnvironmentDocument, postmanEnvironmentDocument } from '../environmentTransfer'
@@ -742,6 +742,11 @@ export class DemoApi implements AgentShellApi {
   chatState(id: string) { return this.chats.state(id) }
   sendChat(id: string, text: string) { return this.chats.send(id, text) }
   interruptChat(id: string) { return this.chats.interrupt(id) }
+  setChatMode(id: string, mode: ChatMode) { return this.chats.setMode(id, mode) }
+  async chatCapabilities(): Promise<ChatCapabilities> { return { open_folder: true, code: true } }
+  async openAgentFolder(id: string, which: 'cwd' | 'repo', withApp?: 'code') { this.openedFolders.push({ id, which, with: withApp }) }
+  // openedFolders demoda "klasörü aç" çağrılarının kaydıdır (gerçek bir klasör açılmaz); testler bakar.
+  readonly openedFolders: { id: string; which: 'cwd' | 'repo'; with?: 'code' }[] = []
   decideChat(id: string, requestID: string, decision: ChatDecision) { return this.chats.decide(id, requestID, decision) }
   subscribeChat(id: string, onEvent: (event: ChatEvent) => void) { return this.chats.subscribe(id, onEvent) }
 	async getSettings(): Promise<WorkspaceSettings> { return { http_history_limit: httpHistoryLimit, claude_cli_path: this.claudeCLIPath, work_item_phase_map: { ...this.phaseMap }, work_sprints: { ...this.sprintOverrides } } }

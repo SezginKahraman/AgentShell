@@ -27,6 +27,8 @@ const (
 	EventKindDeploy         = "deploy"
 	EventKindJiraTransition = "jira_transition"
 	EventKindItemUpdate     = "item_update"
+	// EventKindPermissionMode sohbetin izin kipi değişti ("İzin modu: Plan"); mesaj metni taşımaz.
+	EventKindPermissionMode = "permission_mode"
 )
 
 const (
@@ -58,12 +60,14 @@ type AgentSession struct {
 	// Tracked oturumun kullanıcı tarafından takibe alındığını söyler; takipsiz oturumun olayları saklanmaz.
 	// Takip öncesinde yazılmış satırlar takipte sayılır.
 	// WebRun oturumun AgentShell'in çalıştırdığı bir sohbet olduğunu söyler (panelden başlatıldı ya da panelden devam ettirildi); konuşma dosyası bu yüzden okunabilir.
-	WebRun      bool               `json:"web_run"`
-	Tracked     bool               `json:"tracked"`
-	TrackedAt   *time.Time         `json:"tracked_at,omitempty"`
-	UntrackedAt *time.Time         `json:"untracked_at,omitempty"`
-	Repos       []AgentSessionRepo `json:"repos,omitempty"`
-	Subagents   []AgentSubagent    `json:"subagents,omitempty"`
+	WebRun bool `json:"web_run"`
+	// PermissionMode panelden seçilen izin kipidir (default, acceptEdits, plan); boşsa varsayılan. Sonraki süreç başlatmada --permission-mode olarak geçer.
+	PermissionMode string             `json:"permission_mode,omitempty"`
+	Tracked        bool               `json:"tracked"`
+	TrackedAt      *time.Time         `json:"tracked_at,omitempty"`
+	UntrackedAt    *time.Time         `json:"untracked_at,omitempty"`
+	Repos          []AgentSessionRepo `json:"repos,omitempty"`
+	Subagents      []AgentSubagent    `json:"subagents,omitempty"`
 }
 
 // AgentSessionRepo oturumun dokunduğu bir repoyu ve o andaki dalı tutar.
@@ -115,4 +119,16 @@ func EffectiveAgentState(s AgentSession, now time.Time) string {
 		return AgentStale
 	}
 	return s.State
+}
+
+// PermissionModeLabel izin kipinin kullanıcıya gösterilen Türkçe adıdır (default, acceptEdits, plan).
+func PermissionModeLabel(mode string) string {
+	switch mode {
+	case "acceptEdits":
+		return "Düzenlemeleri kabul et"
+	case "plan":
+		return "Plan"
+	default:
+		return "Varsayılan"
+	}
 }

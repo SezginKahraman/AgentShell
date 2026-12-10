@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/agentshell/agentshell/internal/domain"
@@ -55,6 +56,36 @@ func (m *Manager) ChatSession(ctx context.Context, id string) (cwd string, track
 		return "", false, false, err
 	}
 	return session.Cwd, session.Tracked, session.WebRun, nil
+}
+
+// ChatPermissionMode oturumda saklı izin kipini döner (boş: hiç seçilmemiş ya da oturum yok).
+func (m *Manager) ChatPermissionMode(ctx context.Context, id string) string {
+	session, err := m.store.AgentSession(ctx, id)
+	if err != nil {
+		return ""
+	}
+	return session.PermissionMode
+}
+
+// SetChatPermissionMode izin kipini kalıcı yazar; announce açıksa zaman çizelgesine "İzin modu: <ad>" satırı eklenir (mesaj metni taşımaz). Sonraki süreç başlatma
+// ya da resume bu kipi --permission-mode olarak geçer.
+func (m *Manager) SetChatPermissionMode(ctx context.Context, id, mode string, announce bool) error {
+	if err := m.store.SetAgentPermissionMode(ctx, id, mode); err != nil {
+		return err
+	}
+	if announce {
+		session, err := m.store.AgentSession(ctx, id)
+		if err == nil && session.Tracked {
+			now := time.Now().UTC()
+			event := domain.AgentEvent{
+				ID: fmt.Sprintf("ev_%016x_pm", now.UnixNano()), SessionID: id, At: now, HookEvent: "PermissionMode", OK: true,
+				Kind: domain.EventKindPermissionMode, Summary: "İzin modu: " + domain.PermissionModeLabel(mode), WorkItem: session.WorkItem,
+			}
+			_ = m.store.InsertAgentEvents(ctx, []domain.AgentEvent{event})
+		}
+	}
+	m.publishAgent(id)
+	return nil
 }
 
 // MarkChatWebRun var olan bir oturumu panelden devam ettirilen (web_run) olarak işaretler; konuşma dosyası bundan sonra okunabilir.

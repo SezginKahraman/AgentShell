@@ -1,4 +1,4 @@
-import type { AgentSession, ChatApproval, ChatDecision, ChatEvent, ChatFolders, ChatMessage, ChatMessagePage, ChatStartInput, ChatState } from '../types'
+import type { AgentSession, ChatMode, ChatApproval, ChatDecision, ChatEvent, ChatFolders, ChatMessage, ChatMessagePage, ChatStartInput, ChatState } from '../types'
 
 // Demo web sohbetleri: gerçek claude çalışmaz; betikli bir konuşma (yazma izni isteği, sonra sonuç) bellekte yürür.
 
@@ -44,7 +44,7 @@ export class DemoChats {
   private chat(id: string): DemoChat {
     let chat = this.chats.get(id)
     if (!chat) {
-      chat = { state: { running: false, turn: false, pending_approvals: [] }, history: seedHistory(id, 64), listeners: new Set() }
+      chat = { state: { running: false, turn: false, pending_approvals: [], mode: 'default' }, history: seedHistory(id, 64), listeners: new Set() }
       // Onay bekleyen demo konuşması: panelden görülen çalışan bir tur ve bir yazma izni isteği.
       if (id.startsWith('b71e04d2')) {
         chat.state = { running: true, turn: true, pending_approvals: [WRITE_APPROVAL(new Date().toISOString())] }
@@ -147,6 +147,18 @@ export class DemoChats {
     this.emit(id, { type: 'user_message' })
     this.setAgentState(id, 'working')
     this.later(300, () => this.finishTurn(id, `Anladım: "${text.slice(0, 60)}". Üzerinde çalışıyorum ve bitince haber vereceğim.`))
+  }
+
+  // setMode demoda izin kipini değiştirir: yalnız default, acceptEdits, plan (bypass 400); durum olayı yeni kipi taşır.
+  async setMode(id: string, mode: ChatMode): Promise<ChatMode> {
+    if (!['default', 'acceptEdits', 'plan'].includes(mode)) throw Object.assign(new Error('geçersiz istek: izin kipi default, acceptEdits ya da plan olmalı'), { status: 400 })
+    const chat = this.chat(id)
+    chat.state = { ...chat.state, mode }
+    const session = this.sessions.find(item => item.id === id)
+    if (session) session.permission_mode = mode
+    this.emit(id, { type: 'state', state: structuredClone(chat.state) })
+    this.onChange()
+    return mode
   }
 
   async interrupt(id: string): Promise<void> {

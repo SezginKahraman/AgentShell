@@ -38,6 +38,8 @@ type Server struct {
 	repair *claudeplugin.Repair
 	// chats web'den başlatılan Claude sohbetlerinin çalıştırıcısıdır (nil ise /api/chats 503 döner).
 	chats *chat.Runner
+	// folders klasör açma komutunun çalıştırıcısıdır (boşsa gerçek komut kullanılır).
+	folders folderExec
 }
 
 type Option func(*Server)

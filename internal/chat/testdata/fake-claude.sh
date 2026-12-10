@@ -21,6 +21,14 @@ while IFS= read -r line; do
   case "$line" in
     *'"subtype":"initialize"'*)
       sed "s/__INIT_ID__/$(request_id "$line")/" "$dir/init-response.json" ;;
+    *'"subtype":"set_permission_mode"'*)
+      mode="$(printf '%s' "$line" | sed -n 's/.*"mode":"\([^"]*\)".*/\1/p')"
+      if [ -n "$FAKE_REJECT_MODE" ]; then
+        printf '{"type":"control_response","response":{"subtype":"error","request_id":"%s","error":"Cannot set permission mode","error_code":"invalid_mode"}}\n' "$(request_id "$line")"
+      else
+        printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{"mode":"%s"}}}\n' "$(request_id "$line")" "$mode"
+        printf '{"type":"system","subtype":"status","status":null,"permissionMode":"%s"}\n' "$mode"
+      fi ;;
     *'"subtype":"interrupt"'*)
       sed "s/__INT_ID__/$(request_id "$line")/" "$dir/interrupt-ack.json"
       cat "$dir/turn-aborted.jsonl" ;;

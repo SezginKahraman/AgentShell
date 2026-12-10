@@ -37,7 +37,7 @@ func boolInt(v bool) int {
 
 // agentSessionWriteCols UpsertAgentSession'ın yazdığı sütunlardır; takip sütunlarını yalnız SetAgentTracking değiştirir.
 const agentSessionWriteCols = `id,client,title,title_source,cwd,repo_root,branch,worktree,model,state,state_since,started_at,last_event_at,ended_at,end_reason,transcript_path,work_item`
-const agentSessionCols = agentSessionWriteCols + `,tracked,tracked_at,untracked_at,web_run`
+const agentSessionCols = agentSessionWriteCols + `,tracked,tracked_at,untracked_at,web_run,permission_mode`
 
 // UpsertAgentSession oturumu id'ye göre yazar. Gelen Title boşsa saklı başlık korunur.
 func (s *Store) UpsertAgentSession(ctx context.Context, v *domain.AgentSession) error {
@@ -60,7 +60,7 @@ func scanAgentSession(row scanner) (domain.AgentSession, error) {
 	var ended, trackedAt, untrackedAt sql.NullString
 	var tracked, webRun int
 	err := row.Scan(&v.ID, &v.Client, &v.Title, &v.TitleSource, &v.Cwd, &v.RepoRoot, &v.Branch, &worktree, &v.Model, &v.State,
-		&stateSince, &started, &last, &ended, &v.EndReason, &v.TranscriptPath, &v.WorkItem, &tracked, &trackedAt, &untrackedAt, &webRun)
+		&stateSince, &started, &last, &ended, &v.EndReason, &v.TranscriptPath, &v.WorkItem, &tracked, &trackedAt, &untrackedAt, &webRun, &v.PermissionMode)
 	if errors.Is(err, sql.ErrNoRows) {
 		return v, ErrNotFound
 	}
@@ -383,6 +383,11 @@ func (s *Store) SetClaudePluginRepair(ctx context.Context, on bool) error {
 // SetAgentWebRun oturumu AgentShell'in çalıştırdığı bir sohbet olarak işaretler (kalıcıdır: yeniden başlatmadan sonra da konuşma dosyası okunur); oturum yoksa ErrNotFound.
 func (s *Store) SetAgentWebRun(ctx context.Context, sessionID string, webRun bool) error {
 	return affected(s.db.ExecContext(ctx, `UPDATE agent_sessions SET web_run=? WHERE id=?`, boolInt(webRun), sessionID))
+}
+
+// SetAgentPermissionMode sohbetin izin kipini kalıcı yazar (sonraki süreç başlatma bunu --permission-mode olarak geçer); oturum yoksa ErrNotFound.
+func (s *Store) SetAgentPermissionMode(ctx context.Context, sessionID, mode string) error {
+	return affected(s.db.ExecContext(ctx, `UPDATE agent_sessions SET permission_mode=? WHERE id=?`, mode, sessionID))
 }
 
 // SetAgentSessionState yalnız oturumun durumunu ve durum zamanını yazar (satırın diğer alanlarına dokunmaz); sohbet çalıştırıcısı onay beklerken ve tur

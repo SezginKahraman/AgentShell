@@ -52,6 +52,8 @@ var (
 	ErrNoApproval     = errors.New("bu istek için bekleyen onay yok")
 	ErrUnknownSession = errors.New("sohbet bulunamadı")
 	ErrInvalid        = errors.New("geçersiz istek")
+	// ErrModeTimeout süreç izin kipi isteğine zamanında yanıt vermediğinde döner (kip değişmiş sayılmaz).
+	ErrModeTimeout = errors.New("claude izin kipi isteğine zamanında yanıt vermedi")
 	// ErrTooMany eşzamanlı sohbet süreci sınırı dolduğunda döner.
 	ErrTooMany = errors.New("aynı anda en çok 8 sohbet süreci çalışabilir; biri kapanınca tekrar dene")
 )
@@ -80,6 +82,10 @@ type Sessions interface {
 	ChatRunEnded(ctx context.Context, runID, failure string)
 	// LostChats AgentShell kapanırken tur ortasında olan web_run oturumlarını döner (yeniden başlatmada yarım kalmış sayılır).
 	LostChats(ctx context.Context) []string
+	// ChatPermissionMode oturumda saklı izin kipini döner (boş: hiç seçilmemiş). SetChatPermissionMode kipi kalıcı yazar; announce açıksa zaman çizelgesine
+	// "İzin modu: <ad>" satırı da yazılır (mesaj metni taşımaz).
+	ChatPermissionMode(ctx context.Context, id string) string
+	SetChatPermissionMode(ctx context.Context, id, mode string, announce bool) error
 }
 
 // Config çalıştırıcının ayarlarıdır.
@@ -94,6 +100,8 @@ type Config struct {
 	MaxProcesses int
 	// Env sürece eklenen ortam değişkenleridir (testler içindir).
 	Env []string
+	// ModeTimeout set_permission_mode yanıtı için bekleme süresidir (varsayılan 10 sn).
+	ModeTimeout time.Duration
 }
 
 // StartSpec yeni bir sohbetin başlangıç isteğidir. Title yalnız kullanıcı yazdıysa verilir (süreç komut satırına -n ile geçer); boşsa satır başlığı istemin ilk
@@ -129,6 +137,9 @@ func NewRunner(cfg Config) *Runner {
 	}
 	if cfg.MaxProcesses <= 0 {
 		cfg.MaxProcesses = defaultMaxProcesses
+	}
+	if cfg.ModeTimeout <= 0 {
+		cfg.ModeTimeout = 10 * time.Second
 	}
 	return &Runner{cfg: cfg, convs: map[string]*conv{}}
 }
@@ -177,6 +188,8 @@ type proc struct {
 	idle    *time.Timer
 	runID   string
 	seq     int
+	// waiters bekleyen control_request'lerin (set_permission_mode) yanıt kanallarıdır, istek kimliğine göre.
+	waiters map[string]chan controlResult
 
 	stderr *tail
 	// done süreç çıktıktan, okuyucu bittikten ve onExit çalıştıktan sonra kapanır.
@@ -384,6 +397,9 @@ func (r *Runner) Start(ctx context.Context, spec StartSpec) (string, error) {
 	if _, err = buildArgs(placeholderID, false, spec.Model, spec.PermissionMode, spec.Title); err != nil {
 		return "", err
 	}
+	if spec.PermissionMode != "" && !settableModes[spec.PermissionMode] {
+		return "", fmt.Errorf("%w: izin kipi default, acceptEdits ya da plan olmalı", ErrInvalid)
+	}
 	if _, _, err = r.cfg.CLI(ctx); err != nil {
 		return "", err
 	}
@@ -397,6 +413,9 @@ func (r *Runner) Start(ctx context.Context, spec StartSpec) (string, error) {
 	}
 	if err = r.cfg.Sessions.RegisterChat(ctx, id, title, cwd, strings.TrimSpace(spec.WorkItem)); err != nil {
 		return "", err
+	}
+	if spec.PermissionMode != "" {
+		_ = r.cfg.Sessions.SetChatPermissionMode(ctx, id, spec.PermissionMode, false)
 	}
 	c := r.add(&conv{id: id, cwd: cwd, mode: spec.PermissionMode, model: spec.Model, explicitTitle: strings.TrimSpace(spec.Title)})
 	c.mu.Lock()
@@ -487,7 +506,12 @@ func (r *Runner) conv(ctx context.Context, id string) (*conv, error) {
 	if existing := r.convs[id]; existing != nil {
 		return existing, nil
 	}
-	c = &conv{r: r, id: id, cwd: cwd, subs: map[int]chan Event{}}
+	// Saklı izin kipi (sonraki süreç başlatma bunu geçer); tanınmayan değer sessizce varsayılana döner.
+	mode := r.cfg.Sessions.ChatPermissionMode(ctx, id)
+	if !settableModes[mode] {
+		mode = ""
+	}
+	c = &conv{r: r, id: id, cwd: cwd, mode: mode, subs: map[int]chan Event{}}
 	r.convs[id] = c
 	return c, nil
 }
@@ -659,7 +683,10 @@ func (r *Runner) State(ctx context.Context, sessionID string) (State, error) {
 }
 
 func (c *conv) stateLocked() State {
-	state := State{PendingApprovals: []Approval{}, LastError: c.lastError}
+	state := State{PendingApprovals: []Approval{}, LastError: c.lastError, Mode: c.mode}
+	if state.Mode == "" {
+		state.Mode = "default"
+	}
 	if c.p != nil {
 		state.Running, state.Turn = true, c.p.turn
 		for _, id := range c.p.order {
@@ -777,7 +804,7 @@ func (c *conv) spawnLocked(resume bool) error {
 	}
 	p := &proc{
 		cmd: cmd, stdin: stdin, pending: map[string]*pendingApproval{}, stderr: &tail{}, done: make(chan struct{}), reader: make(chan struct{}), quit: make(chan struct{}),
-		wake: make(chan struct{}, 1), initID: "init-" + newUUID()[:8],
+		wake: make(chan struct{}, 1), initID: "init-" + newUUID()[:8], waiters: map[string]chan controlResult{},
 	}
 	cmd.Stdout, cmd.Stderr, cmd.WaitDelay = pw, p.stderr, exitGrace
 	if err = cmd.Start(); err != nil {
@@ -971,6 +998,18 @@ func (c *conv) handleLine(p *proc, raw []byte) {
 		if line.RequestID == p.initID {
 			p.setReady()
 		}
+		c.mu.Lock()
+		waiter := p.waiters[line.RequestID]
+		delete(p.waiters, line.RequestID)
+		c.mu.Unlock()
+		if waiter != nil {
+			waiter <- parseControlResult(line.Response)
+		}
+	case "system":
+		// CLI izin kipini kendisi değiştirdiğinde (ör. plan onayından sonra) ya da başlarken bildirir; yalnız izinli kipler izlenir.
+		if line.Subtype == "status" && settableModes[line.PermissionMode] {
+			_ = c.applyMode(context.Background(), line.PermissionMode)
+		}
 	case "result":
 		c.mu.Lock()
 		p.turn = false
@@ -1041,4 +1080,98 @@ func (c *conv) emitLocked(e Event) {
 			delete(c.subs, id)
 		}
 	}
+}
+
+// controlResult bir control_request'in yanıtıdır (set_permission_mode: başarıda geçerli kip, hatada CLI'nin metni).
+type controlResult struct {
+	ok   bool
+	mode string
+	err  string
+}
+
+func parseControlResult(raw json.RawMessage) controlResult {
+	var r struct {
+		Subtype  string `json:"subtype"`
+		Error    string `json:"error"`
+		Response struct {
+			Mode string `json:"mode"`
+		} `json:"response"`
+	}
+	if json.Unmarshal(raw, &r) != nil {
+		return controlResult{err: "yanıt okunamadı"}
+	}
+	return controlResult{ok: r.Subtype == "success", mode: r.Response.Mode, err: r.Error}
+}
+
+// SetMode sohbetin izin kipini değiştirir (yalnız default, acceptEdits, plan; bypassPermissions hiçbir yoldan kabul edilmez). Süreç açıksa CLI'ye set_permission_mode
+// control_request'i gönderilir ve control_response beklenir; CLI reddederse hata döner ve kip değişmez. Süreç yoksa (boşta kapanmış ya da hiç açılmamış) kip oturuma
+// kalıcı yazılır ve sonraki başlatma ya da resume `--permission-mode=<kip>` ile açılır. Dönen değer şimdi geçerli (ya da sonraki başlatmada geçerli olacak) kiptir.
+func (r *Runner) SetMode(ctx context.Context, sessionID, mode string) (string, error) {
+	if !settableModes[mode] {
+		return "", fmt.Errorf("%w: izin kipi default, acceptEdits ya da plan olmalı", ErrInvalid)
+	}
+	c, err := r.conv(ctx, sessionID)
+	if err != nil {
+		return "", err
+	}
+	c.mu.Lock()
+	p := c.p
+	if p == nil || p.closing {
+		c.mu.Unlock()
+		return mode, c.applyMode(ctx, mode)
+	}
+	p.seq++
+	requestID := fmt.Sprintf("mode-%d", p.seq)
+	wait := make(chan controlResult, 1)
+	p.waiters[requestID] = wait
+	if err = p.enqueue(setModeLine(requestID, mode), false); err != nil {
+		delete(p.waiters, requestID)
+		c.mu.Unlock()
+		if errors.Is(err, ErrNotRunning) {
+			return mode, c.applyMode(ctx, mode)
+		}
+		return "", err
+	}
+	c.mu.Unlock()
+	select {
+	case res := <-wait:
+		if !res.ok {
+			message := res.err
+			if message == "" {
+				message = "claude kipi değiştirmedi"
+			}
+			return "", fmt.Errorf("%w: %s", ErrInvalid, message)
+		}
+		applied := mode
+		if settableModes[res.mode] {
+			applied = res.mode
+		}
+		return applied, c.applyMode(ctx, applied)
+	case <-p.done:
+		// Yanıtlamadan çıktı: kip sonraki başlatmada geçer.
+		return mode, c.applyMode(ctx, mode)
+	case <-time.After(r.cfg.ModeTimeout):
+		c.mu.Lock()
+		delete(p.waiters, requestID)
+		c.mu.Unlock()
+		return "", ErrModeTimeout
+	case <-ctx.Done():
+		c.mu.Lock()
+		delete(p.waiters, requestID)
+		c.mu.Unlock()
+		return "", ctx.Err()
+	}
+}
+
+// applyMode bellekteki ve saklı kipi günceller; kip gerçekten değiştiyse zaman çizelgesine satır yazılır ve abonelere durum olayı gider.
+func (c *conv) applyMode(ctx context.Context, mode string) error {
+	c.mu.Lock()
+	changed := c.mode != mode && !(c.mode == "" && mode == "default")
+	c.mode = mode
+	c.mu.Unlock()
+	err := c.r.cfg.Sessions.SetChatPermissionMode(ctx, c.id, mode, changed)
+	if changed {
+		c.emit(Event{Type: EventState})
+	}
+	return err
 }

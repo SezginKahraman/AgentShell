@@ -550,3 +550,33 @@ func TestAgentWebRunStateAndClaudePathSetting(t *testing.T) {
 		t.Errorf("temizleme: %v", err)
 	}
 }
+
+// İzin kipi oturumla kalıcıdır; hook/oturum yazımı (UpsertAgentSession) onu silmez; olmayan oturum ErrNotFound.
+func TestAgentPermissionModeIsStoredPerSession(t *testing.T) {
+	s := agentStore(t)
+	ctx := context.Background()
+	session := domain.AgentSession{ID: "pm1", Client: "claude-code", Title: "x", State: domain.AgentWorking, StateSince: time.Now(), StartedAt: time.Now(), LastEventAt: time.Now()}
+	if err := s.UpsertAgentSession(ctx, &session); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.AgentSession(ctx, "pm1")
+	if got.PermissionMode != "" {
+		t.Fatalf("varsayılan boş olmalı: %q", got.PermissionMode)
+	}
+	if err := s.SetAgentPermissionMode(ctx, "pm1", "acceptEdits"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertAgentSession(ctx, &session); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ = s.AgentSession(ctx, "pm1"); got.PermissionMode != "acceptEdits" {
+		t.Fatalf("kip korunmalı: %q", got.PermissionMode)
+	}
+	list, _ := s.AgentSessions(ctx, AgentSessionFilter{IncludeUntracked: true, IncludeEnded: true, Limit: 10})
+	if len(list) != 1 || list[0].PermissionMode != "acceptEdits" {
+		t.Fatalf("liste: %+v", list)
+	}
+	if err := s.SetAgentPermissionMode(ctx, "yok", "plan"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("olmayan oturum: %v", err)
+	}
+}

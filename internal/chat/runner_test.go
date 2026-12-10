@@ -22,10 +22,13 @@ type fakeSessions struct {
 	runCount   int
 	lost       []string
 	failReg    error
+	// modes saklı izin kipleri; modeRows "İzin modu" satırı yazılan (announce açık) çağrılardır.
+	modes    map[string]string
+	modeRows []string
 }
 
 func newFakeSessions() *fakeSessions {
-	return &fakeSessions{registered: map[string][2]string{}, cwds: map[string]string{}, webRun: map[string]bool{}, states: map[string][]string{}, runs: map[string]string{}}
+	return &fakeSessions{registered: map[string][2]string{}, cwds: map[string]string{}, webRun: map[string]bool{}, states: map[string][]string{}, runs: map[string]string{}, modes: map[string]string{}}
 }
 
 func (f *fakeSessions) RegisterChat(_ context.Context, id, title, cwd, workItem string) error {
@@ -77,6 +80,22 @@ func (f *fakeSessions) ChatRunEnded(_ context.Context, runID, failure string) {
 }
 
 func (f *fakeSessions) LostChats(context.Context) []string { return f.lost }
+
+func (f *fakeSessions) ChatPermissionMode(_ context.Context, id string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.modes[id]
+}
+
+func (f *fakeSessions) SetChatPermissionMode(_ context.Context, id, mode string, announce bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.modes[id] = mode
+	if announce {
+		f.modeRows = append(f.modeRows, id+":"+mode)
+	}
+	return nil
+}
 
 func (f *fakeSessions) lastState(id string) string {
 	f.mu.Lock()
@@ -699,5 +718,139 @@ func TestApprovalSummaryMasksSecrets(t *testing.T) {
 	a := h.collectNow(id).wait(t, EventApproval).Approval
 	if a == nil || a.ToolName != "Bash" || strings.Contains(a.InputSummary, "supersecretvalue123") || !strings.Contains(a.InputSummary, "touch probe-file.txt") || !strings.Contains(string(a.Input), "supersecretvalue123") {
 		t.Errorf("approval = %+v", a)
+	}
+}
+
+// ---- Sohbet sırasında izin kipi ----
+
+func TestSetModeRejectsBypassAndUnknownModes(t *testing.T) {
+	h := newHarness(t, nil)
+	id, err := h.runner.Start(context.Background(), h.spec("merhaba"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"bypassPermissions", "dangerously-skip-permissions", "dontAsk", "auto", "", "bogus"} {
+		if _, err := h.runner.SetMode(context.Background(), id, mode); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%q reddedilmeli: %v", mode, err)
+		}
+	}
+	// Süreç hiçbir reddedilen kip satırı görmedi ve kayıtlı kip değişmedi.
+	if strings.Contains(strings.Join(h.logLines(), "\n"), "set_permission_mode") {
+		t.Fatal("reddedilen kip sürece gitmemeli")
+	}
+	if len(h.sessions.modeRows) != 0 {
+		t.Fatalf("satır yazılmamalı: %v", h.sessions.modeRows)
+	}
+	// Başlatırken de bypass kabul edilmez.
+	if _, err := h.runner.Start(context.Background(), StartSpec{Cwd: h.cwd, Prompt: "x", PermissionMode: "bypassPermissions"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("Start bypass: %v", err)
+	}
+}
+
+func TestSetModeOnALiveProcessSendsTheControlRequestAndWaitsForTheResponse(t *testing.T) {
+	h := newHarness(t, nil)
+	id, err := h.runner.Start(context.Background(), h.spec("merhaba"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	feed, cancel, err := h.runner.Subscribe(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cancel()
+	mode, err := h.runner.SetMode(context.Background(), id, "acceptEdits")
+	if err != nil || mode != "acceptEdits" {
+		t.Fatalf("SetMode: %q %v", mode, err)
+	}
+	h.waitLog("control_request", `"mode":"acceptEdits","subtype":"set_permission_mode"`)
+	state, _ := h.runner.State(context.Background(), id)
+	if state.Mode != "acceptEdits" {
+		t.Fatalf("durum kipi: %+v", state)
+	}
+	if h.sessions.modes[id] != "acceptEdits" {
+		t.Fatalf("kalıcı kip: %v", h.sessions.modes)
+	}
+	// Yanıt ve CLI'nin status satırı aynı kipi bildirir; satır yalnız bir kez yazılır.
+	time.Sleep(200 * time.Millisecond)
+	h.sessions.mu.Lock()
+	rows := append([]string(nil), h.sessions.modeRows...)
+	h.sessions.mu.Unlock()
+	if len(rows) != 1 || rows[0] != id+":acceptEdits" {
+		t.Fatalf("zaman çizelgesi satırları: %v", rows)
+	}
+	// Abone güncel kipi taşıyan bir durum olayı aldı.
+	sawMode := false
+	for len(feed) > 0 {
+		if e := <-feed; e.Type == EventState && e.State != nil && e.State.Mode == "acceptEdits" {
+			sawMode = true
+		}
+	}
+	if !sawMode {
+		t.Fatal("durum olayı yeni kipi taşımalı")
+	}
+}
+
+func TestSetModeIsRefusedByTheCLIAndNothingChanges(t *testing.T) {
+	h := newHarness(t, func(cfg *Config) { cfg.Env = append(cfg.Env, "FAKE_REJECT_MODE=1") })
+	id, err := h.runner.Start(context.Background(), h.spec("merhaba"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.runner.SetMode(context.Background(), id, "plan"); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "Cannot set permission mode") {
+		t.Fatalf("CLI reddi: %v", err)
+	}
+	state, _ := h.runner.State(context.Background(), id)
+	if state.Mode != "default" || len(h.sessions.modeRows) != 0 {
+		t.Fatalf("kip değişmemeli: %+v %v", state, h.sessions.modeRows)
+	}
+}
+
+func TestSetModeWithoutAProcessIsStoredAndUsedAtTheNextSpawn(t *testing.T) {
+	h := newHarness(t, nil)
+	// VS Code'dan gelen, süreci olmayan takipli oturum.
+	id := "11111111-2222-4333-8444-555555555555"
+	if err := h.sessions.RegisterChat(context.Background(), id, "eski", h.cwd, ""); err != nil {
+		t.Fatal(err)
+	}
+	mode, err := h.runner.SetMode(context.Background(), id, "plan")
+	if err != nil || mode != "plan" {
+		t.Fatalf("SetMode: %q %v", mode, err)
+	}
+	if h.sessions.modes[id] != "plan" || len(h.sessions.modeRows) != 1 {
+		t.Fatalf("saklı kip: %v %v", h.sessions.modes, h.sessions.modeRows)
+	}
+	if strings.Contains(strings.Join(h.logLines(), "\n"), "set_permission_mode") {
+		t.Fatal("süreç yokken control_request gitmemeli")
+	}
+	// Sonraki mesaj --resume ile ve saklı kiple açar.
+	if err := h.runner.Send(context.Background(), id, "devam"); err != nil {
+		t.Fatal(err)
+	}
+	h.waitLog("argv", "--resume="+id)
+	all := strings.Join(h.logLines(), "\n")
+	if !strings.Contains(all, "--permission-mode=plan") || strings.Contains(all, "--permission-mode=default") {
+		t.Fatalf("sonraki başlatma kipi: %s", all)
+	}
+}
+
+func TestStoredModeSurvivesARunnerRestart(t *testing.T) {
+	h := newHarness(t, nil)
+	id := "22222222-3333-4444-8555-666666666666"
+	_ = h.sessions.RegisterChat(context.Background(), id, "eski", h.cwd, "")
+	h.sessions.modes[id] = "acceptEdits"
+	state, err := h.runner.State(context.Background(), id)
+	if err != nil || state.Mode != "acceptEdits" {
+		t.Fatalf("saklı kip yüklenmeli: %+v %v", state, err)
+	}
+	// Tanınmayan saklı değer sessizce varsayılana döner (bypass asla yüklenmez).
+	other := "33333333-4444-4555-8666-777777777777"
+	_ = h.sessions.RegisterChat(context.Background(), other, "eski", h.cwd, "")
+	h.sessions.modes[other] = "bypassPermissions"
+	if err := h.runner.Send(context.Background(), other, "x"); err != nil {
+		t.Fatal(err)
+	}
+	h.waitLog("argv", "--resume="+other)
+	if strings.Contains(strings.Join(h.logLines(), "\n"), "bypassPermissions") {
+		t.Fatal("bypass süreç satırına girmemeli")
 	}
 }

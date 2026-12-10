@@ -31,6 +31,8 @@ func chatError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusTooManyRequests, err.Error())
 	case errors.Is(err, chat.ErrNotRunning), errors.Is(err, chat.ErrCLINotFound):
 		writeError(w, http.StatusConflict, err.Error())
+	case errors.Is(err, chat.ErrModeTimeout):
+		writeError(w, http.StatusGatewayTimeout, err.Error())
 	default:
 		fail(w, err)
 	}
@@ -50,10 +52,14 @@ func (s *Server) chatsAPI(w http.ResponseWriter, r *http.Request, rest []string)
 		s.chatStart(w, r)
 	case len(rest) == 1 && rest[0] == "folders":
 		s.chatFolders(w, r)
+	case len(rest) == 1 && rest[0] == "capabilities":
+		s.chatCapabilities(w, r)
 	case len(rest) == 1:
 		s.chatState(w, r, rest[0])
 	case len(rest) == 2 && rest[1] == "messages":
 		s.chatSend(w, r, rest[0])
+	case len(rest) == 2 && rest[1] == "mode":
+		s.chatMode(w, r, rest[0])
 	case len(rest) == 2 && rest[1] == "interrupt":
 		s.chatInterrupt(w, r, rest[0])
 	case len(rest) == 2 && rest[1] == "events":
@@ -180,6 +186,27 @@ func (s *Server) chatSend(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"ok": true})
+}
+
+// chatMode POST /api/chats/{id}/mode {mode}: sohbetin izin kipini değiştirir (default, acceptEdits, plan; bypassPermissions 400). Süreç açıksa CLI'ye bildirilir
+// ve yanıtı beklenir, değilse kip saklanır ve sonraki başlatmada geçer. Yanıt geçerli kipi taşır.
+func (s *Server) chatMode(w http.ResponseWriter, r *http.Request, id string) {
+	if r.Method != http.MethodPost {
+		method(w)
+		return
+	}
+	var in struct {
+		Mode string `json:"mode"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	mode, err := s.chats.SetMode(r.Context(), id, in.Mode)
+	if err != nil {
+		chatError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "mode": mode})
 }
 
 // chatInterrupt POST /api/chats/{id}/interrupt: çalışan turu durdurur (Durdur düğmesi); süreç açık kalır.

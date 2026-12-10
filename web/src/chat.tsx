@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Check, ChevronLeft, ChevronRight, Copy, MessageSquarePlus, Monitor, Send, ShieldQuestion, Square, X } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, Copy, MessageSquarePlus, Monitor, Moon, Send, ShieldQuestion, Square, Sun, X } from 'lucide-react'
 import { agentTitle, clientLabel, stateText } from './agents'
 import type { AgentShellApi } from './api/client'
+import { CHAT_MODE_LABEL, isChatMode, PERMISSION_MODES } from './chatMode'
 import { SessionPanel } from './chatPanel'
 import { AgentRail, PANEL_KEY, RAIL_KEY, railBadge, readFlag, useMediaQuery, writeFlag } from './chatRail'
 import { Markdown } from './markdown'
 import { ModalClose } from './modalClose'
-import type { AgentSession, ChatApproval, ChatDecision, ChatEvent, ChatFolders, ChatMessage, ChatState, ChatToolCall, ChatToolResult } from './types'
+import type { AgentSession, ChatApproval, ChatCapabilities, ChatDecision, ChatEvent, ChatFolders, ChatMessage, ChatMode, ChatState, ChatToolCall, ChatToolResult } from './types'
 import { button, buttonDanger, buttonPrimary, buttonSmall, card, cn, field, fieldSmall, modalControl, modalCopy, modalFoot, modalIcon, modalIconSafe, modalLabel, modalScrim, modalShell, modalTitle, rowDivider } from './ui'
 
 // ---- Saf yardımcılar (testler bunları doğrudan çağırır) ----
@@ -276,7 +277,8 @@ export function ApprovalCard({ approval, onDecide }: { approval: ChatApproval; o
   </div>
 }
 
-type ChatApi = Pick<AgentShellApi, 'agentMessages' | 'subscribeChat' | 'sendChat' | 'interruptChat' | 'decideChat'>
+// setChatMode, chatCapabilities ve openAgentFolder isteğe bağlıdır: yoksa izin kipi seçicisi ve klasör düğmeleri gösterilmez.
+type ChatApi = Pick<AgentShellApi, 'agentMessages' | 'subscribeChat' | 'sendChat' | 'interruptChat' | 'decideChat'> & Partial<Pick<AgentShellApi, 'setChatMode' | 'chatCapabilities' | 'openAgentFolder'>>
 
 const HISTORY_PAGE = 40
 
@@ -296,12 +298,15 @@ export interface ChatPageProps {
   // itemStatus bağlı maddenin Jira durumudur; leading dar ekranda gezinme düğmesini taşır.
   itemStatus?: string
   leading?: ReactNode
+  // theme ve onToggleTheme kabuk başlığındaki tema düğmesinin aynısını sohbet üst çubuğuna koyar (aynı davranış ve saklama).
+  theme?: 'light' | 'dark'
+  onToggleTheme?: () => void
   now?: Date
 }
 
 // ChatPage bir konuşmanın sayfasıdır: üç sütun (sol konuşma listesi, orta sohbet, sağ "Oturum" paneli). Geçmiş konuşma dosyasından (yukarı kaydırınca eski sayfalar),
 // canlı olaylar akıştan gelir. Onaylar satır içi çözülür, Durdur turu keser; konuşma başka yerde açık görünüyorsa yazma alanı kapalıdır (tek yazıcı kuralı).
-export function ChatPage({ api, agent, backLabel = 'Agents', onBack, onDetails, onOpenItem, agents, onSwitch, onNewChat, itemStatus, leading, now = new Date() }: ChatPageProps) {
+export function ChatPage({ api, agent, backLabel = 'Agents', onBack, onDetails, onOpenItem, agents, onSwitch, onNewChat, itemStatus, leading, theme, onToggleTheme, now = new Date() }: ChatPageProps) {
   const [history, setHistory] = useState<ChatMessage[]>([])
   const [next, setNext] = useState('')
   const [historyError, setHistoryError] = useState('')
@@ -313,6 +318,9 @@ export function ChatPage({ api, agent, backLabel = 'Agents', onBack, onDetails, 
   const [sending, setSending] = useState(false)
   const [sendError, setSendError] = useState('')
   const [forced, setForced] = useState(false)
+  const [modeError, setModeError] = useState('')
+  const [modeBusy, setModeBusy] = useState(false)
+  const [capabilities, setCapabilities] = useState<ChatCapabilities | undefined>()
   const [copied, setCopied] = useState(false)
   const scroller = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
@@ -337,7 +345,7 @@ export function ChatPage({ api, agent, backLabel = 'Agents', onBack, onDetails, 
     }
   }, [api, id])
 
-  useEffect(() => { known.current = new Set(); stick.current = true; setHistory([]); setNext(''); setLive(emptyLive()); setStateKnown(false); setForced(false); setText(''); setSendError(''); setCopied(false); void loadNewest() }, [id, loadNewest])
+  useEffect(() => { known.current = new Set(); stick.current = true; setHistory([]); setNext(''); setLive(emptyLive()); setStateKnown(false); setForced(false); setText(''); setSendError(''); setModeError(''); setCopied(false); void loadNewest() }, [id, loadNewest])
 
   // Tur bitince konuşma dosyasından yeniden okunur; yeni mesajlar geldiyse canlı satırlar çıkarılır (dosya geç yazılırsa bir kez daha denenir).
   const reconcile = useCallback((attempt = 0) => {
@@ -405,6 +413,17 @@ export function ChatPage({ api, agent, backLabel = 'Agents', onBack, onDetails, 
     setCopied(true)
   }
   const cwd = agent.cwd || agent.repo_root || agent.repos?.[0]?.repo_root || ''
+  // İzin kipi: akıştan gelen durum (canlı) önce, yoksa oturumda saklı kip; seçim sunucuya gider (açık süreçte CLI'ye bildirilir) ve dönen kip yazılır.
+  const mode: ChatMode = isChatMode(state.mode) ? state.mode : isChatMode(agent.permission_mode) ? agent.permission_mode : 'default'
+  const changeMode = async (next: ChatMode) => {
+    if (!api.setChatMode || next === mode) return
+    setModeBusy(true); setModeError('')
+    try {
+      const applied = await api.setChatMode(id, next)
+      setLive(current => ({ ...current, state: { ...current.state, mode: applied } }))
+    } catch (e) { setModeError(e instanceof Error ? e.message : 'İzin kipi değiştirilemedi') } finally { setModeBusy(false) }
+  }
+  useEffect(() => { let cancelled = false; void api.chatCapabilities?.().then(value => { if (!cancelled) setCapabilities(value) }).catch(() => undefined); return () => { cancelled = true } }, [api])
 
   // Sütunlar: sol liste daraltılabilir (tercih saklanır; 900 px altında hep simge şeridi), sağ panel "Ayrıntılar" ile açılıp kapanır (tercih saklanır;
   // 1200 px altında satır içi değil, üstte açılan bir katmandır ve her açılışta kapalı başlar).
@@ -434,6 +453,7 @@ export function ChatPage({ api, agent, backLabel = 'Agents', onBack, onDetails, 
         <span className="shrink-0 text-[13px] leading-5 text-muted" data-testid="chat-client">{clientLabel(agent.client)}{agent.model ? ` · ${agent.model}` : ''}</span>
         <div className="ml-auto flex items-center gap-1">
           {state.turn && <button type="button" className={cn(headerButton, 'text-red-text hover:bg-red-soft hover:text-red-text')} data-testid="chat-stop" onClick={() => void api.interruptChat(id).catch(() => undefined)}><Square /> Durdur</button>}
+          {onToggleTheme && <button type="button" className={cn(headerButton, 'w-8 justify-center px-0')} aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`} title={theme === 'dark' ? 'Açık tema' : 'Koyu tema'} aria-pressed={theme === 'dark'} data-testid="chat-theme-toggle" onClick={onToggleTheme}>{theme === 'dark' ? <Sun /> : <Moon />}</button>}
           <button type="button" className={headerButton} data-testid="chat-open-vscode" onClick={() => void copyResume()} title="Komutu panoya kopyalar"><Copy /> VS Code'da aç</button>
           <button type="button" className={cn(headerButton, panelOpen && 'bg-hover text-strong')} aria-pressed={panelOpen} data-testid="chat-details" onClick={togglePanel}>Ayrıntılar</button>
         </div>
@@ -461,20 +481,29 @@ export function ChatPage({ api, agent, backLabel = 'Agents', onBack, onDetails, 
               <div className={cn('flex flex-col gap-2 rounded-2xl px-4 py-3', elsewhere ? 'border border-line-soft bg-inset' : 'border border-line bg-surface shadow-[0_1px_2px_rgba(0,0,0,.04)] focus-within:border-blue focus-within:shadow-[0_0_0_3px_var(--blue-soft)]')}>
                 <textarea className="resize-none border-0 bg-transparent text-[15px] leading-[22px] text-strong outline-none placeholder:text-faint disabled:cursor-not-allowed" rows={2} placeholder={elsewhere ? 'Başka yerde açık olduğu için kapalı' : 'Mesaj yaz (Enter gönderir, Shift+Enter satır ekler)'} aria-label="Mesaj" data-testid="chat-input" value={text} disabled={elsewhere} onChange={event => setText(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send() } }} />
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] leading-4 text-faint">Enter gönderir · Shift+Enter yeni satır</span>
+                  <span className="flex min-w-0 items-center gap-3">
+                    {api.setChatMode && <label className="flex shrink-0 items-center gap-1.5 text-[12px] font-semibold text-secondary">
+                      <span className="sr-only">İzin modu</span>
+                      <select className="h-8 cursor-pointer rounded-lg border border-line bg-surface px-2 text-[12px] font-semibold text-strong outline-none focus:border-blue disabled:cursor-wait disabled:opacity-60" aria-label="İzin modu" title="Claude'un araç izinlerini nasıl sorduğu" data-testid="chat-mode" value={mode} disabled={modeBusy} onChange={event => void changeMode(event.target.value as ChatMode)}>
+                        {PERMISSION_MODES.map(item => <option key={item} value={item}>{CHAT_MODE_LABEL[item]}</option>)}
+                      </select>
+                    </label>}
+                    <span className="truncate text-[11px] leading-4 text-faint max-[620px]:hidden">Enter gönderir · Shift+Enter yeni satır</span>
+                  </span>
                   <button type="button" aria-label="Gönder" className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-[10px] border-0 bg-blue text-white hover:brightness-110 disabled:cursor-not-allowed disabled:bg-line-strong disabled:opacity-60 [&_svg]:size-4" data-testid="chat-send" disabled={elsewhere || sending || !text.trim()} onClick={() => void send()}><Send /></button>
                 </div>
               </div>
               {sendError && <div className="text-[13px] text-red-text" role="alert" data-testid="chat-send-error">{sendError}</div>}
+              {modeError && <div className="text-[13px] text-red-text" role="alert" data-testid="chat-mode-error">{modeError}</div>}
             </div>
           </footer>
         </main>
-        {panelOpen && !overlay && <SessionPanel agent={agent} stateLabel={stateLabel} itemStatus={itemStatus} onOpenItem={onOpenItem} resume={resumeCommand(agent)} resumeCopied={copied} onCopyResume={() => void copyResume()} onDetails={onDetails} />}
+        {panelOpen && !overlay && <SessionPanel agent={agent} stateLabel={stateLabel} itemStatus={itemStatus} onOpenItem={onOpenItem} resume={resumeCommand(agent)} resumeCopied={copied} onCopyResume={() => void copyResume()} onDetails={onDetails} mode={mode} capabilities={capabilities} onOpenFolder={api.openAgentFolder ? (which, withApp) => api.openAgentFolder?.(id, which, withApp) as Promise<void> : undefined} />}
       </div>
     </div>
     {panelOpen && overlay && <>
       <button type="button" className="absolute inset-0 z-10 cursor-default border-0 bg-overlay-strong/40" aria-label="Paneli kapat" data-testid="chat-panel-scrim" onClick={() => setPanelOverlay(false)} />
-      <SessionPanel agent={agent} stateLabel={stateLabel} itemStatus={itemStatus} onOpenItem={onOpenItem} resume={resumeCommand(agent)} resumeCopied={copied} onCopyResume={() => void copyResume()} onDetails={onDetails} onClose={() => setPanelOverlay(false)} overlay />
+      <SessionPanel agent={agent} stateLabel={stateLabel} itemStatus={itemStatus} onOpenItem={onOpenItem} resume={resumeCommand(agent)} resumeCopied={copied} onCopyResume={() => void copyResume()} onDetails={onDetails} onClose={() => setPanelOverlay(false)} overlay mode={mode} capabilities={capabilities} onOpenFolder={api.openAgentFolder ? (which, withApp) => api.openAgentFolder?.(id, which, withApp) as Promise<void> : undefined} />
     </>}
   </section>
 }

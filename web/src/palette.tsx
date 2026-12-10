@@ -1,4 +1,4 @@
-import { Bug, Clock, Database, Diamond, FileSearch, FileText, FlaskConical, Flag, GitMerge, Hammer, Link2, Lock, Pencil, Rocket, Server, Users } from 'lucide-react'
+import { Bug, Clock, Database, Diamond, FileSearch, FileText, FlaskConical, Flag, GitMerge, Hammer, Link2, Lock, Pencil, Rocket, Server, ShieldCheck, Users } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { cn } from './ui'
 
@@ -55,7 +55,7 @@ export function typeOfEvent(kind: string): NodeType {
     case 'commit': case 'push': case 'mr': case 'pipeline': case 'tag': return 'git'
     case 'deploy': return 'build'
     case 'jira_transition': return 'jira'
-    case 'item_update': return 'chat'
+    case 'item_update': case 'permission_mode': return 'chat'
     case 'test_run': case 'browser_test': return 'test'
     default: return 'neutral'
   }
@@ -84,6 +84,7 @@ export function eventIcon(kind: string): ReactNode {
   switch (kind) {
     case 'test_run': case 'browser_test': return <FlaskConical />
     case 'item_update': return <Pencil />
+    case 'permission_mode': return <ShieldCheck />
     case 'activity': return <Link2 />
     default: return ICONS[typeOfEvent(kind)]
   }

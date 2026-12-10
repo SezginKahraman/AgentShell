@@ -29,6 +29,9 @@ const (
 // İzinli izin kipleri: boş ve "default" bayrak eklemez. bypassPermissions ve diğer kipler asla geçirilmez.
 var permissionModes = map[string]bool{"": true, "default": true, "acceptEdits": true, "plan": true}
 
+// settableModes sohbet sırasında seçilebilen kiplerdir (boş değil): bypassPermissions ve --dangerously-skip-permissions hiçbir yoldan sunulmaz ya da kabul edilmez.
+var settableModes = map[string]bool{"default": true, "acceptEdits": true, "plan": true}
+
 // Question AskUserQuestion aracının bir sorusudur.
 type Question struct {
 	Question    string   `json:"question"`
@@ -73,12 +76,13 @@ type Event struct {
 	Error          string             `json:"error,omitempty"`
 }
 
-// State bir sohbetin anlık durumudur: süreç çalışıyor mu, bir tur sürüyor mu, bekleyen onaylar, son hata ve şimdiye dek tur maliyetlerinin toplamı.
+// State bir sohbetin anlık durumudur: süreç çalışıyor mu, bir tur sürüyor mu, bekleyen onaylar, son hata ve geçerli izin kipi (default, acceptEdits, plan).
 type State struct {
 	Running          bool       `json:"running"`
 	Turn             bool       `json:"turn"`
 	PendingApprovals []Approval `json:"pending_approvals"`
 	LastError        string     `json:"last_error,omitempty"`
+	Mode             string     `json:"mode"`
 }
 
 // Decision bir onay isteğine verilen karardır. Behavior "allow" ya da "deny"; Message red gerekçesi; Answers AskUserQuestion yanıtlarıdır (soru -> seçilen etiket).
@@ -100,6 +104,8 @@ type incoming struct {
 	Response        json.RawMessage `json:"response"`
 	IsError         bool            `json:"is_error"`
 	TerminalReason  string          `json:"terminal_reason"`
+	// PermissionMode system/status satırında geçerli izin kipidir (CLI kipi kendisi değiştirdiğinde de gelir, ör. plan onayından sonra).
+	PermissionMode string `json:"permissionMode"`
 }
 
 type contentBlock struct {
@@ -193,6 +199,11 @@ func marshalLine(v any) []byte {
 // initializeLine Claude Code 2.1.317'den beri stream-json kipinde ilk stdin satırı olarak zorunlu olan initialize isteğidir.
 func initializeLine(requestID string) []byte {
 	return marshalLine(map[string]any{"type": "control_request", "request_id": requestID, "request": map[string]any{"subtype": "initialize"}})
+}
+
+// setModeLine çalışan sürecin izin kipini değiştirir (Claude Code 2.1.340'ta doğrulandı: control_response {mode} ile yanıtlar).
+func setModeLine(requestID, mode string) []byte {
+	return marshalLine(map[string]any{"type": "control_request", "request_id": requestID, "request": map[string]any{"subtype": "set_permission_mode", "mode": mode}})
 }
 
 func userLine(text string) []byte {
