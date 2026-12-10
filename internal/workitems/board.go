@@ -31,6 +31,11 @@ func Board(now time.Time, items []domain.WorkItem, active map[string]bool) []Boa
 
 // BoardWith Board ile aynıdır; fazları verilen durum eşlemesiyle türetir.
 func BoardWith(phases PhaseMap, now time.Time, items []domain.WorkItem, active map[string]bool) []BoardEntry {
+	return BoardWithin(phases, now, items, active, CompletedWindow)
+}
+
+// BoardWithin BoardWith ile aynıdır; biten maddelerin tahtada kalma süresini window verir (0 sınırsız: sprint ve tarih süzgeçleri eski bitenleri de görmek ister).
+func BoardWithin(phases PhaseMap, now time.Time, items []domain.WorkItem, active map[string]bool, window time.Duration) []BoardEntry {
 	out := make([]BoardEntry, 0, len(items))
 	for _, item := range items {
 		if item.Hidden || !(IsRecordItem(item) || active[item.Key]) {
@@ -43,7 +48,7 @@ func BoardWith(phases PhaseMap, now time.Time, items []domain.WorkItem, active m
 			if changed.IsZero() {
 				changed = item.UpdatedAt
 			}
-			if !changed.IsZero() && now.Sub(changed) > CompletedWindow {
+			if window > 0 && !changed.IsZero() && now.Sub(changed) > window {
 				continue
 			}
 		}

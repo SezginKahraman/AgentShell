@@ -56,6 +56,7 @@ type boardView struct {
 			AgentShellPhase string   `json:"agentshell_phase"`
 			JiraPhase       string   `json:"jira_phase"`
 			StatusUnmapped  bool     `json:"status_unmapped"`
+			SprintEvents    []string `json:"sprint_events"`
 			Children        []string `json:"children"`
 			URL             string   `json:"url"`
 			Blocked         bool     `json:"blocked"`
@@ -85,6 +86,13 @@ type boardView struct {
 		} `json:"repos"`
 	} `json:"unlinked"`
 	WaitingCount int `json:"waiting_count"`
+	Sprint       *struct {
+		ID string `json:"id"`
+	} `json:"sprint"`
+	Sprints []struct {
+		ID      string `json:"id"`
+		Current bool   `json:"current"`
+	} `json:"sprints"`
 }
 
 func (b boardView) keys(group string) []string {
@@ -1154,10 +1162,11 @@ func TestAgentShellPhaseOverridesJiraPhaseOverHTTP(t *testing.T) {
 	seedItem(t, m, domain.WorkItem{Key: "HOT-9", Title: "Backlog'daki ama kodlanan", Status: "Backlog", Source: domain.WorkItemSourceManual})
 	var detail struct {
 		Item struct {
-			Phase           string `json:"phase"`
-			AgentShellPhase string `json:"agentshell_phase"`
-			JiraPhase       string `json:"jira_phase"`
-			JiraPhaseLabel  string `json:"jira_phase_label"`
+			Phase           string   `json:"phase"`
+			AgentShellPhase string   `json:"agentshell_phase"`
+			SprintEvents    []string `json:"sprint_events"`
+			JiraPhase       string   `json:"jira_phase"`
+			JiraPhaseLabel  string   `json:"jira_phase_label"`
 		} `json:"item"`
 		Updates []struct {
 			Source  string `json:"source"`
@@ -1285,7 +1294,8 @@ func TestPhaseMapSettingSeedsEditsAndFlagsUnmappedStatus(t *testing.T) {
 	}
 	var detail struct {
 		Item struct {
-			StatusUnmapped bool `json:"status_unmapped"`
+			StatusUnmapped bool     `json:"status_unmapped"`
+			SprintEvents   []string `json:"sprint_events"`
 		} `json:"item"`
 	}
 	request(t, srv.Client(), "GET", srv.URL+"/api/work-items/HOT-1", nil, &detail)
@@ -1310,3 +1320,207 @@ func TestAgentUpdateWarnsWhenJiraStatusIsUnknown(t *testing.T) {
 		t.Errorf("durumu bilinen maddede uyarı olmamalı: %q", known.Warning)
 	}
 }
+
+// Sprint süzgeci: aralıkta bir şey olan ya da o sırada açık olan maddeler üyedir; biten madde yalnız bittiği sprintte (ve açıktaydığı sprintlerde) görünür,
+// kartlar "bu sprintte başladı / bitti" çipi taşır ve diğer süzgeçler (faz, başlangıç, bitiş) birlikte çalışır.
+func TestBoardSprintFilterMembershipChipsAndDateFilters(t *testing.T) {
+	srv, m := testServer(t)
+	ctx := context.Background()
+	now := time.Now()
+	thisMonth := func(day int) time.Time { return time.Date(now.Year(), now.Month(), day, 10, 0, 0, 0, time.Local) }
+	lastMonth := func(day int) time.Time { return time.Date(now.Year(), now.Month()-1, day, 10, 0, 0, 0, time.Local) }
+	transition := func(key, from, to string, at time.Time) {
+		tr := domain.WorkItemTransition{Key: key, At: at, FromStatus: from, ToStatus: to}
+		if err := m.Store().InsertWorkItemTransition(ctx, &tr); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A: bu ay başladı, bu ay hâlâ açık. B: geçen ay başlayıp geçen ay bitti. C: geçen ay başladı, hâlâ açık. D: hiç geçmişi olmayan taze madde.
+	seedItem(t, m, domain.WorkItem{Key: "A-1", Status: "In Development", Source: domain.WorkItemSourceManual, UpdatedAt: thisMonth(16)})
+	transition("A-1", "To Do", "In Development", thisMonth(15))
+	seedItem(t, m, domain.WorkItem{Key: "B-1", Status: "Done", Source: domain.WorkItemSourceManual, StatusChangedAt: lastMonth(12), UpdatedAt: lastMonth(12)})
+	transition("B-1", "To Do", "In Progress", lastMonth(5))
+	transition("B-1", "In Progress", "Done", lastMonth(12))
+	seedItem(t, m, domain.WorkItem{Key: "C-1", Status: "Testing", Source: domain.WorkItemSourceManual, UpdatedAt: lastMonth(20)})
+	transition("C-1", "To Do", "In Development", lastMonth(6))
+	seedItem(t, m, domain.WorkItem{Key: "D-1", Status: "Backlog", Source: domain.WorkItemSourceManual, UpdatedAt: now})
+
+	keysOf := func(query string) (board boardView, keys map[string]bool) {
+		t.Helper()
+		board = boardView{}
+		if status := request(t, srv.Client(), "GET", srv.URL+"/api/work-items"+query, nil, &board); status != http.StatusOK {
+			t.Fatalf("%s: %d", query, status)
+		}
+		keys = map[string]bool{}
+		for _, group := range board.Groups {
+			for _, item := range group.Items {
+				keys[item.Key] = true
+			}
+		}
+		return
+	}
+	_, current := keysOf("?sprint=current")
+	if !current["A-1"] || !current["C-1"] || !current["D-1"] || current["B-1"] {
+		t.Errorf("bu sprint: %v", current)
+	}
+	previousID := lastMonth(1).Format("2006-01")
+	_, previous := keysOf("?sprint=" + previousID)
+	if !previous["B-1"] || !previous["C-1"] || previous["A-1"] || previous["D-1"] {
+		t.Errorf("geçen sprint (B bitti, C açıktaydı): %v", previous)
+	}
+	// Süzgeçsiz tahta değişmez (eski biten madde 30 günlük pencereyi aşmış olabilir) ve "all" süzgeç sayılmaz.
+	_, all := keysOf("?sprint=all")
+	if !all["A-1"] || !all["D-1"] {
+		t.Errorf("all: %v", all)
+	}
+	// Çipler ve tarihler: geçen sprintte B hem başladı hem bitti, bu sprintte A başladı.
+	prevBoard, _ := keysOf("?sprint=" + previousID)
+	var chips map[string][]string = map[string][]string{}
+	for _, group := range prevBoard.Groups {
+		for _, item := range group.Items {
+			chips[item.Key] = item.SprintEvents
+		}
+	}
+	if got := chips["B-1"]; len(got) != 2 || got[0] != "started" || got[1] != "done" {
+		t.Errorf("B çipleri: %v", got)
+	}
+	if got := chips["C-1"]; len(got) != 1 || got[0] != "started" {
+		t.Errorf("C çipleri: %v", got)
+	}
+	if prevBoard.Sprint == nil || prevBoard.Sprint.ID != previousID || len(prevBoard.Sprints) != 4 || !prevBoard.Sprints[3].Current {
+		t.Errorf("sprint bilgisi: %+v %+v", prevBoard.Sprint, prevBoard.Sprints)
+	}
+	// Diğer süzgeçler.
+	_, byPhase := keysOf("?phase=testing")
+	if !byPhase["C-1"] || byPhase["A-1"] {
+		t.Errorf("faz: %v", byPhase)
+	}
+	_, started := keysOf("?started_from=" + thisMonth(1).Format("2006-01-02") + "&started_to=" + thisMonth(28).Format("2006-01-02"))
+	if !started["A-1"] || started["C-1"] || started["B-1"] {
+		t.Errorf("başlangıç aralığı: %v", started)
+	}
+	_, done := keysOf("?done_from=" + lastMonth(1).Format("2006-01-02") + "&done_to=" + lastMonth(28).Format("2006-01-02"))
+	if !done["B-1"] || len(done) != 1 {
+		t.Errorf("bitiş aralığı: %v", done)
+	}
+	for _, bad := range []string{"?sprint=nisan", "?phase=bitti", "?started_from=dun", "?blocked_in=2026-13"} {
+		if status := request(t, srv.Client(), "GET", srv.URL+"/api/work-items"+bad, nil, nil); status != http.StatusBadRequest {
+			t.Errorf("%s: %d", bad, status)
+		}
+	}
+}
+
+// Madde sayfası türetilmiş tarihleri, bloklu dönemleri ve faz geçmişini verir; açık başlangıç ve bitiş türetilenin yerine geçer ve güncelleme satırına yazılır.
+func TestItemDetailDatesBlockedPeriodsAndExplicitOverride(t *testing.T) {
+	srv, m := testServer(t)
+	ctx := context.Background()
+	seedItem(t, m, domain.WorkItem{Key: "HOT-5", Status: "Testing", Source: domain.WorkItemSourceManual})
+	at := time.Date(2026, 12, 2, 10, 0, 0, 0, time.Local)
+	for i, to := range []string{"In Development", "Testing"} {
+		tr := domain.WorkItemTransition{Key: "HOT-5", At: at.AddDate(0, 0, i*2), ToStatus: to}
+		if err := m.Store().InsertWorkItemTransition(ctx, &tr); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Bloklan ve çöz: iki güncelleme satırı.
+	if _, _, err := m.Store().ApplyWorkItemRecord(ctx, "HOT-5", domain.WorkItemRecordPatch{BlockedBy: strPtr("DEV-1")}, domain.UpdateSourceAgent, "", at.AddDate(0, 0, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := m.Store().ApplyWorkItemRecord(ctx, "HOT-5", domain.WorkItemRecordPatch{Blocked: boolRef(false)}, domain.UpdateSourceUser, "", at.AddDate(0, 0, 3)); err != nil {
+		t.Fatal(err)
+	}
+	type view struct {
+		StartedAt       *time.Time `json:"started_at"`
+		DoneAt          *time.Time `json:"done_at"`
+		StartedExplicit bool       `json:"started_explicit"`
+		Blocked         []struct {
+			Start time.Time  `json:"start"`
+			End   *time.Time `json:"end"`
+			Days  float64    `json:"days"`
+		} `json:"blocked_periods"`
+		BlockedTotal float64 `json:"blocked_total_days"`
+		History      []struct {
+			Phase  string `json:"phase"`
+			Source string `json:"source"`
+		} `json:"phase_history"`
+	}
+	var got view
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-items/HOT-5", nil, &got)
+	if got.StartedAt == nil || !got.StartedAt.Equal(at) || got.DoneAt != nil || got.StartedExplicit {
+		t.Errorf("türetilmiş: %+v", got)
+	}
+	if len(got.Blocked) != 1 || got.Blocked[0].End == nil || got.Blocked[0].Days != 2 || got.BlockedTotal != 2 {
+		t.Errorf("bloklu dönem: %+v", got.Blocked)
+	}
+	if len(got.History) != 2 || got.History[0].Phase != "development" || got.History[1].Phase != "testing" || got.History[0].Source != "jira" {
+		t.Errorf("faz geçmişi: %+v", got.History)
+	}
+	// Açık başlangıç/bitiş (PUT: kullanıcı) kazanır; geçersiz tarih 400; boş metin türetilene döndürür.
+	var explicit view
+	if status := request(t, srv.Client(), "PUT", srv.URL+"/api/work-items/HOT-5", map[string]any{"started_at": "2026-11-20", "done_at": "2026-12-09T08:00:00Z"}, &explicit); status != http.StatusOK {
+		t.Fatalf("PUT: %d", status)
+	}
+	if explicit.StartedAt == nil || explicit.StartedAt.In(time.Local).Format("2006-01-02") != "2026-11-20" || !explicit.StartedExplicit || explicit.DoneAt == nil {
+		t.Errorf("açık değer: %+v", explicit)
+	}
+	if status := request(t, srv.Client(), "PUT", srv.URL+"/api/work-items/HOT-5", map[string]any{"started_at": "dün"}, nil); status != http.StatusBadRequest {
+		t.Errorf("geçersiz tarih: %d", status)
+	}
+	var updates struct {
+		Updates []struct {
+			Summary string `json:"summary"`
+		} `json:"updates"`
+	}
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-items/HOT-5", nil, &updates)
+	if updates.Updates[0].Summary != "Başlangıç, Bitiş güncellendi" {
+		t.Errorf("satır: %q", updates.Updates[0].Summary)
+	}
+	var cleared view
+	request(t, srv.Client(), "PUT", srv.URL+"/api/work-items/HOT-5", map[string]any{"started_at": "", "done_at": ""}, &cleared)
+	if cleared.StartedExplicit || cleared.StartedAt == nil || !cleared.StartedAt.Equal(at) || cleared.DoneAt != nil {
+		t.Errorf("temizleme: %+v", cleared)
+	}
+}
+
+// Sprint değişiklikleri yalnız panelden yazılır, doğrulanır ve liste uçunda görünür.
+func TestWorkSprintsSettingAndList(t *testing.T) {
+	srv, _ := testServer(t)
+	now := time.Now()
+	id := now.Format("2006-01")
+	override := map[string]any{"work_sprints": map[string]any{id: map[string]string{"name": "Odak sprinti"}}}
+	if status, _ := panelDo(t, srv, http.MethodPut, "/api/settings", override, map[string]string{}); status != http.StatusForbidden {
+		t.Errorf("panel dışı: %d", status)
+	}
+	for _, bad := range []map[string]any{{"work_sprints": map[string]any{"aralik": map[string]string{}}}, {"work_sprints": map[string]any{id: map[string]string{"start": "x"}}}} {
+		if status, _ := panelDo(t, srv, http.MethodPut, "/api/settings", bad, nil); status != http.StatusBadRequest {
+			t.Errorf("%v: %d", bad, status)
+		}
+	}
+	if status, raw := panelDo(t, srv, http.MethodPut, "/api/settings", override, nil); status != http.StatusOK {
+		t.Fatalf("panel: %d %s", status, raw)
+	}
+	var list struct {
+		Sprints []struct {
+			ID         string `json:"id"`
+			Name       string `json:"name"`
+			Overridden bool   `json:"overridden"`
+			Current    bool   `json:"current"`
+		} `json:"sprints"`
+	}
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-sprints", nil, &list)
+	if len(list.Sprints) != 10 {
+		t.Fatalf("liste: %+v", list.Sprints)
+	}
+	current := list.Sprints[6]
+	if current.ID != id || !current.Current || !current.Overridden || current.Name != "Odak sprinti" || list.Sprints[5].Overridden {
+		t.Errorf("güncel: %+v", current)
+	}
+	// Boş nesne hepsini varsayılana döndürür.
+	panelDo(t, srv, http.MethodPut, "/api/settings", map[string]any{"work_sprints": map[string]any{}}, nil)
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-sprints", nil, &list)
+	if list.Sprints[6].Overridden || list.Sprints[6].Name == "Odak sprinti" {
+		t.Errorf("sıfırlama: %+v", list.Sprints[6])
+	}
+}
+
+func strPtr(v string) *string { return &v }

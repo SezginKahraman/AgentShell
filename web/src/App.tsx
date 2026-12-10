@@ -10,7 +10,7 @@ import {
 import { CircleAlert } from 'lucide-react'
 import { ChatPage, NewChatDialog } from './chat'
 import { activeAgentCount, AgentDetail, AgentHeading, AgentsPage, ClaudeCodeSettings, demoScreenshotHref } from './agents'
-import { CreateWorkItemDialog, createTrailingThrottle, LinkWorkItemDialog, PhaseMapSetting, requestJiraRead, workItemSuggestions, WorkBoardPage, WorkItemPage } from './workitems'
+import { CreateWorkItemDialog, createTrailingThrottle, LinkWorkItemDialog, PhaseMapSetting, readWorkSprint, requestJiraRead, SprintSettings, writeWorkSprint, workItemSuggestions, WorkBoardPage, WorkItemPage } from './workitems'
 import { BrandMark } from './BrandMark'
 import { resolveApi } from './api'
 import type { AgentShellApi } from './api/client'
@@ -1612,7 +1612,7 @@ function AgentDrawer({ agent, api, close, untrack, onLink }: { agent: AgentSessi
 }
 
 // Settings sayfasının bölümleri: sol gezinme bağlantıları ve her bölümün kart kimliği buradan türer.
-const settingsSectionIDs = ['runtime', 'claude', 'mcp', 'env', 'http', 'statuses', 'shutdown'] as const
+const settingsSectionIDs = ['runtime', 'claude', 'mcp', 'env', 'http', 'statuses', 'sprints', 'shutdown'] as const
 type SettingsSectionID = typeof settingsSectionIDs[number]
 const settingsAnchor = (id: SettingsSectionID) => `settings-${id}`
 
@@ -1663,6 +1663,7 @@ function SettingsPage({ runtime, mode, api, onShutdown, onPhaseMapSaved }: { run
       {nav('env', 'Environments', 'bg-transparent')}
       {nav('http', 'HTTP requests', 'bg-transparent')}
       {nav('statuses', 'Durum eşlemesi', 'bg-transparent')}
+      {nav('sprints', 'Sprintler', 'bg-transparent')}
       {nav('shutdown', 'Shutdown', 'bg-transparent', { danger: true })}
     </nav>
     <div className="flex min-w-0 flex-col gap-5">
@@ -1684,6 +1685,7 @@ function SettingsPage({ runtime, mode, api, onShutdown, onPhaseMapSaved }: { run
       <div id={settingsAnchor('env')} className={cn(card, 'scroll-mt-4 overflow-hidden')}><EnvironmentsPanel api={api} /></div>
       <SettingsSection id="http" title="HTTP requests"><HTTPHistorySetting api={api} /></SettingsSection>
       <SettingsSection id="statuses" title="Jira durum eşlemesi" subtitle="Durum adı → faz (Work items tahtası)"><PhaseMapSetting api={api} onSaved={onPhaseMapSaved} /></SettingsSection>
+      <SettingsSection id="sprints" title="Sprintler" subtitle="Takvim ayları; ad ve tarihler değiştirilebilir"><SprintSettings api={api} onSaved={onPhaseMapSaved} /></SettingsSection>
       <SettingsSection id="shutdown" title="Shutdown" danger
         subtitle={<span className="text-secondary">Stops the AgentShell runtime. The {runtime?.managed_runs ?? 0} managed runs{runtime?.api_url && /^https?:\/\//.test(runtime.api_url) ? <> and the dashboard at {runtime.api_url.replace(/^https?:\/\//, '')}</> : ' and the dashboard'} go down with it.</span>}
         action={<button className={cn(button, 'border-red bg-red font-bold text-on-primary hover:border-red hover:bg-red hover:brightness-95')} data-testid="open-shutdown" onClick={onShutdown} disabled={!runtime || runtime.status !== 'running'}><Power /> Stop AgentShell</button>} />
@@ -1745,6 +1747,9 @@ export default function App() {
   const [newChat, setNewChat] = useState<{ workItem?: string; from: Page } | null>(null)
   const [board, setBoard] = useState<WorkBoard | null>(null)
   // Madde sayfası (/work-items/{ANAHTAR}): açık maddenin anahtarı; chatReturnItem sohbetin geri düğmesinin döneceği maddedir.
+  // Work items tahtasının sprint süzgeci (current, 2026-12, all); seçim tarayıcıda saklanır. suggestBoard süzgeçsiz tahtadır (madde önerileri ve başlıklar için).
+  const [workSprint, setWorkSprintState] = useState(readWorkSprint)
+  const [suggestBoard, setSuggestBoard] = useState<WorkBoard | null>(null)
   const [workItemKey, setWorkItemKey] = useState(() => parseLocation(window.location.pathname).workItemKey ?? '')
   const [chatReturnItem, setChatReturnItem] = useState('')
   const [workTick, setWorkTick] = useState(0)
@@ -1922,7 +1927,16 @@ export default function App() {
   // Ajan listesi anlık görüntüden ayrı yüklenir: hook olayları sık gelir ve yalnız bu liste yenilenmelidir.
   const reloadAgents = useCallback(async () => { if (!api) return; try { setAgents(await api.listAgents(true, workspaceIDRef.current ?? undefined)) } catch { /* ajan listesi alınamazsa eskisi kalır */ } finally { setAgentsLoaded(true) } }, [api])
   // Pano ve madde sayfası agent olaylarında yenilenir; olaylar sık geldiği için 1 sn'lik geç bir kısıtlamayla toplanır.
-  const reloadBoard = useCallback(async () => { if (!api) return; try { setBoard(await api.listWorkItems(workspaceIDRef.current ?? undefined)) } catch { /* pano alınamazsa eskisi kalır */ } }, [api])
+  const reloadBoard = useCallback(async () => {
+    if (!api) return
+    try {
+      const project = workspaceIDRef.current ?? undefined
+      setBoard(await api.listWorkItems(project, workSprint))
+      // Süzgeç açıkken madde önerileri ve başlıklar için süzgeçsiz tahta da okunur.
+      setSuggestBoard(workSprint === 'all' ? null : await api.listWorkItems(project, 'all'))
+    } catch { /* pano alınamazsa eskisi kalır */ }
+  }, [api, workSprint])
+  const setWorkSprint = useCallback((ref: string) => { writeWorkSprint(ref); setWorkSprintState(ref) }, [])
   useEffect(() => {
     const throttle = createTrailingThrottle(() => { void reloadBoard(); setWorkTick(tick => tick + 1) }, 1000)
     workThrottle.current = throttle
@@ -2227,8 +2241,8 @@ export default function App() {
 		{!loaded && !error ? <PageLoading /> : <>
 		{page === 'dashboard' && <Dashboard data={view} select={select} runAction={runAction} runAgain={runAgain} busy={busy} navigate={setPage} promote={setPromoteRun} accepting={accepting} commandAction={commandAction} recreateCommand={recreateCommand} stackAction={stackAction} openCommand={command => openCommand(command.id)} openStack={stack => setSelectedStackID(stack.id)} workspaceName={workspace?.name} />}
         {page === 'work-items' && api && (workItemKey
-          ? <WorkItemPage api={api} itemKey={workItemKey} titleOf={key => workItemSuggestions(board).find(item => item.key === key)?.title} refreshToken={workTick} onBack={() => setPage('work-items')} onChanged={() => void reloadBoard()} onOpenItem={openWorkItem} onMapStatus={openStatusMap} onOpenChat={agent => openChat(agent.id, 'work-items')} onNewChat={() => setNewChat({ workItem: workItemKey, from: 'work-items' })} screenshotHref={api.mode === 'demo' ? demoScreenshotHref : undefined} />
-          : <WorkBoardPage board={board} onOpen={openWorkItem} onMapStatus={openStatusMap} onReadJira={readJira} onLink={agent => setLinkTarget({ agent, canRemove: false })} onCreate={() => setCreateWorkOpen(true)} onNewChat={() => setNewChat({ from: 'work-items' })} onOpenChat={agent => openChat(agent.id, 'work-items')} />)}
+          ? <WorkItemPage api={api} itemKey={workItemKey} titleOf={key => workItemSuggestions(suggestBoard ?? board).find(item => item.key === key)?.title} refreshToken={workTick} onBack={() => setPage('work-items')} onChanged={() => void reloadBoard()} onOpenItem={openWorkItem} onMapStatus={openStatusMap} onOpenChat={agent => openChat(agent.id, 'work-items')} onNewChat={() => setNewChat({ workItem: workItemKey, from: 'work-items' })} screenshotHref={api.mode === 'demo' ? demoScreenshotHref : undefined} />
+          : <WorkBoardPage board={board} sprint={workSprint} onSprint={setWorkSprint} onOpen={openWorkItem} onMapStatus={openStatusMap} onReadJira={readJira} onLink={agent => setLinkTarget({ agent, canRemove: false })} onCreate={() => setCreateWorkOpen(true)} onNewChat={() => setNewChat({ from: 'work-items' })} onOpenChat={agent => openChat(agent.id, 'work-items')} />)}
         {page === 'agents' && (chatID
           ? chatAgent
             ? <ChatPage api={api!} agent={chatAgent} backLabel={chatFrom === 'work-items' ? (chatReturnItem || 'Work items') : 'Agents'} onBack={() => chatFrom === 'work-items' && chatReturnItem ? openWorkItem(chatReturnItem) : setPage(chatFrom)} onOpenItem={chatAgent.work_item ? () => openWorkItem(chatAgent.work_item as string) : undefined} onDetails={() => setSelectedAgentID(chatAgent.id)} />
@@ -2251,7 +2265,7 @@ export default function App() {
     </main>
     {createWorkOpen && api && <CreateWorkItemDialog onClose={() => setCreateWorkOpen(false)} onCreate={async (key, title) => { await api.createWorkItem(key, title); await reloadBoard(); openWorkItem(key) }} />}
     {newChat && api && <NewChatDialog api={api} workItemKey={newChat.workItem} onClose={() => setNewChat(null)} onStarted={async id => { await Promise.all([reloadAgents(), reloadBoard()]); openChat(id, newChat.from) }} />}
-    {linkTarget && api && <LinkWorkItemDialog agent={linkTarget.agent} suggestions={workItemSuggestions(board)} canRemove={linkTarget.canRemove} onClose={() => setLinkTarget(null)} onLink={async key => { await api.setAgentWorkItem(linkTarget.agent.id, key); await Promise.all([reloadBoard(), reloadAgents()]); setWorkTick(tick => tick + 1) }} />}
+    {linkTarget && api && <LinkWorkItemDialog agent={linkTarget.agent} suggestions={workItemSuggestions(suggestBoard ?? board)} canRemove={linkTarget.canRemove} onClose={() => setLinkTarget(null)} onLink={async key => { await api.setAgentWorkItem(linkTarget.agent.id, key); await Promise.all([reloadBoard(), reloadAgents()]); setWorkTick(tick => tick + 1) }} />}
     {selectedAgent && api && <AgentDrawer agent={selectedAgent} api={api} onLink={() => setLinkTarget({ agent: selectedAgent })} close={() => setSelectedAgentID('')} untrack={async () => { await api.untrackAgent(selectedAgent.id); setSelectedAgentID(''); await reloadAgents() }} />}
     {selected && api && <DetailDrawer run={selected} tab={tab} setTab={setTab} close={() => { setSelected(null); setCheckReturnID('') }} back={checkBack} checks={data.checks.filter(check => check.owner_type === 'run' && check.owner_id === selected.id)} commands={data.commands} api={api} action={a => runAction(selected, a)} runCheck={checkAction} busy={busy === selected.id} globalBusy={busy} accepting={accepting} refresh={reload} />}
 	{selectedCheck && api && <TestDrawer check={selectedCheck} ownerLabel={checkOwnerLabel(selectedCheck, checkCatalog)} commands={data.commands} httpRequests={flattenHTTPRequests(data.http_collections)} api={api} close={() => setSelectedCheckID('')} openOwner={() => openCheckOwner(selectedCheck)} runCheck={checkAction} busy={busy} accepting={accepting} refresh={reload} initialView={testView} />}

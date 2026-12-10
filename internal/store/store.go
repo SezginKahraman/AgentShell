@@ -181,7 +181,7 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 		// Madde kaydı (Phase 2b): konuşmaların ve kullanıcının yazdığı alanlar.
 		// Linkler ağı (Task 33): ilişki, sahip, bekleme başlangıcı, dış durum, başlık ve kararlı kimlik.
 		"work_item_refs": {"ref_id TEXT NOT NULL DEFAULT ''", "relation TEXT NOT NULL DEFAULT ''", "owner TEXT NOT NULL DEFAULT ''", "since TEXT NOT NULL DEFAULT ''", "status TEXT NOT NULL DEFAULT ''", "title TEXT NOT NULL DEFAULT ''"},
-		"work_items":     {"phase TEXT NOT NULL DEFAULT ''", "status_note TEXT NOT NULL DEFAULT ''", "next_step TEXT NOT NULL DEFAULT ''", "blocked_by TEXT NOT NULL DEFAULT ''", "open_points TEXT NOT NULL DEFAULT ''", "details TEXT NOT NULL DEFAULT ''"},
+		"work_items":     {"phase TEXT NOT NULL DEFAULT ''", "started_at TEXT NOT NULL DEFAULT ''", "done_at TEXT NOT NULL DEFAULT ''", "status_note TEXT NOT NULL DEFAULT ''", "next_step TEXT NOT NULL DEFAULT ''", "blocked_by TEXT NOT NULL DEFAULT ''", "open_points TEXT NOT NULL DEFAULT ''", "details TEXT NOT NULL DEFAULT ''"},
 		// Eski veritabanlarına eklenen sütun SQLite kuralı gereği DEFAULT 1 alır; takip öncesi satırları aşağıdaki tek seferlik
 		// geçiş takipten çıkarır. Yeni satırların takip durumunu çalışma zamanı açıkça yazar (SetAgentTracking).
 		"agent_sessions": {"tracked INTEGER NOT NULL DEFAULT 1", "tracked_at TEXT", "untracked_at TEXT", "web_run INTEGER NOT NULL DEFAULT 0"},

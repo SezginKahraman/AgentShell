@@ -1,4 +1,4 @@
-import type { ChatDecision, ChatEvent, ChatFolders, ChatMessagePage, ChatStartInput, ChatState, AgentEventPage, AgentSession, CheckDefinition, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckInput, Collection, CollectionInput, CommandInput, CommandSource, ComposeInspectInput, ComposeProject, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPFolder, HTTPCompareResult, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, LogResponse, NeededStack, Project, ProjectInput, PromoteRunInput, PromoteRunResult, Run, RuntimeInfo, SavedCommand, ShutdownResult, Snapshot, Stack, StackInput, Summary, Listener, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, WorkItemPatch, WorkspaceSettings } from '../types'
+import type { ChatDecision, ChatEvent, ChatFolders, ChatMessagePage, ChatStartInput, ChatState, AgentEventPage, AgentSession, CheckDefinition, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckInput, Collection, CollectionInput, CommandInput, CommandSource, ComposeInspectInput, ComposeProject, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPFolder, HTTPCompareResult, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, LogResponse, NeededStack, Project, ProjectInput, PromoteRunInput, PromoteRunResult, Run, RuntimeInfo, SavedCommand, ShutdownResult, Snapshot, Stack, StackInput, Summary, Listener, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, WorkItemPatch, WorkSprint, WorkspaceSettings } from '../types'
 import type { PostmanCollectionDocument } from '../httpCollectionTransfer'
 import type { PostmanEnvironmentDocument } from '../environmentTransfer'
 
@@ -75,7 +75,8 @@ export interface AgentShellApi {
   interruptChat(id: string): Promise<void>
   decideChat(id: string, requestID: string, decision: ChatDecision): Promise<void>
   subscribeChat(id: string, onEvent: (event: ChatEvent) => void): () => void
-  listWorkItems(projectID?: string): Promise<WorkBoard>
+  listWorkItems(projectID?: string, sprint?: string): Promise<WorkBoard>
+  workSprints(): Promise<WorkSprint[]>
   getWorkItem(key: string): Promise<WorkItemDetail>
   workItemTimeline(key: string, options?: { cursor?: string; session?: string; limit?: number }): Promise<TimelinePage>
   updateWorkItem(key: string, patch: WorkItemPatch): Promise<WorkItemDetail>
@@ -234,10 +235,14 @@ export class HttpApi implements AgentShellApi {
     types.forEach(type => source.addEventListener(type, handler))
     return () => source.close()
   }
-  async listWorkItems(projectID?: string) {
-    const board = await request<Partial<WorkBoard> | null>(`/api/work-items${projectID ? `?project_id=${encodeURIComponent(projectID)}` : ''}`)
-    return { groups: board?.groups ?? [], unlinked: board?.unlinked ?? [], waiting_count: board?.waiting_count ?? 0 }
+  async listWorkItems(projectID?: string, sprint?: string) {
+    const query = new URLSearchParams()
+    if (projectID) query.set('project_id', projectID)
+    if (sprint) query.set('sprint', sprint)
+    const board = await request<Partial<WorkBoard> | null>(`/api/work-items${query.size ? `?${query}` : ''}`)
+    return { groups: board?.groups ?? [], unlinked: board?.unlinked ?? [], waiting_count: board?.waiting_count ?? 0, ...(board?.sprint ? { sprint: board.sprint } : {}), sprints: board?.sprints ?? [] }
   }
+  async workSprints() { return (await request<{ sprints?: WorkSprint[] }>('/api/work-sprints')).sprints ?? [] }
   getWorkItem(key: string) { return request<WorkItemDetail>(`/api/work-items/${encodeURIComponent(key)}`) }
   async workItemTimeline(key: string, options: { cursor?: string; session?: string; limit?: number } = {}) {
     const params = new URLSearchParams()

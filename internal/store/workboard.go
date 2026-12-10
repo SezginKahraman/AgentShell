@@ -244,6 +244,31 @@ func (s *Store) SetWorkItemPhaseMap(ctx context.Context, entries map[string]stri
 	return err
 }
 
+const workSprintsKey = "work_sprints"
+
+// WorkSprintOverrides work_sprints ayarını (kimlik -> değişiklik) döner; yazılmamışsa ya da bozuksa boş harita.
+func (s *Store) WorkSprintOverrides(ctx context.Context) map[string]domain.SprintOverride {
+	out := map[string]domain.SprintOverride{}
+	var raw string
+	if err := s.db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key=?`, workSprintsKey).Scan(&raw); err != nil || json.Unmarshal([]byte(raw), &out) != nil || out == nil {
+		return map[string]domain.SprintOverride{}
+	}
+	return out
+}
+
+// SetWorkSprintOverrides sprint değişikliklerini tümüyle değiştirir (boş harita hepsini varsayılana döndürür); geçersiz giriş ErrWorkSprints döner.
+func (s *Store) SetWorkSprintOverrides(ctx context.Context, overrides map[string]domain.SprintOverride) error {
+	if err := workitems.ValidateSprintOverrides(overrides, time.Local); err != nil {
+		return fmt.Errorf("%w: %v", domain.ErrWorkSprints, err)
+	}
+	raw, err := json.Marshal(overrides)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, workSprintsKey, string(raw))
+	return err
+}
+
 const claudeCLIPathKey = "claude_cli_path"
 
 // ClaudeCLIPath claude_cli_path ayarını döner; yazılmamışsa boştur.

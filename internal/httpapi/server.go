@@ -189,6 +189,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 	case "work-items":
 		s.workItemsAPI(w, r, parts[2:])
 		return
+	case "work-sprints":
+		s.workSprintsAPI(w, r)
+		return
 	case "integrations":
 		s.integrationsAPI(w, r, parts[2:])
 		return
@@ -1880,7 +1883,7 @@ func fail(w http.ResponseWriter, e error) {
 		status = http.StatusConflict
 	} else if errors.Is(e, runtimepkg.ErrDiskCritical) {
 		status = http.StatusInsufficientStorage
-	} else if errors.Is(e, domain.ErrInvalidCommandParameters) || errors.Is(e, domain.ErrInvalidEnvironment) || errors.Is(e, domain.ErrHTTPRequest) || errors.Is(e, domain.ErrWorkItemRef) || errors.Is(e, domain.ErrWorkItemPhase) {
+	} else if errors.Is(e, domain.ErrInvalidCommandParameters) || errors.Is(e, domain.ErrInvalidEnvironment) || errors.Is(e, domain.ErrHTTPRequest) || errors.Is(e, domain.ErrWorkItemRef) || errors.Is(e, domain.ErrWorkItemPhase) || errors.Is(e, domain.ErrWorkItemDate) || errors.Is(e, domain.ErrWorkSprints) {
 		status = http.StatusBadRequest
 	}
 	writeError(w, status, e.Error())

@@ -7,7 +7,8 @@ import { safeHref } from './markdown'
 import { InfoTip } from './pageKit'
 import { boxClass, ClaudeMark, NODE_STYLES, PaletteLegend, typeIcon, typeOfRef } from './palette'
 import type { NodeType } from './palette'
-import type { JourneyEvent, WorkItem, WorkItemConversation, WorkJourney, WorkRef } from './types'
+import { formatDay } from './sprints'
+import type { BlockedPeriod, JourneyEvent, WorkItem, WorkItemConversation, WorkJourney, WorkRef } from './types'
 import { card, cn } from './ui'
 
 // Madde sayfasının Bağlantılar ağı ve Yolculuk paneli: veri GET /api/work-items/{key} yanıtındandır (refs, conversations, children, parent_key, journey).
@@ -65,13 +66,15 @@ export interface ItemNetworkInput {
 export interface ItemNetwork { nodes: GraphNodeModel[]; edges: GraphEdgeModel[]; hasRelations: boolean }
 
 // codeLine merkez düğümün "kod" satırıdır: bilinen en ileri olay (prod deploy, stage deploy, MR); hiçbiri yoksa "kod yok".
-export function codeLine(journey?: WorkJourney): string {
+// Olay görülmediyse bağlı linkler konuşur (Yolculuk ile aynı kural): mr linkleri varsa "7 MR", yoksa "kod yok".
+export function codeLine(journey?: WorkJourney, refs: WorkRef[] = []): string {
   const prod = journey?.deploy_prod
   if (prod) return `prod: ${prod.version ?? prod.summary}`
   const stage = journey?.deploy_stage
   if (stage) return `stage: ${stage.version ?? stage.summary}`
   if (journey?.mr) return journey.mr.summary
-  return 'kod yok'
+  const mrs = refs.filter(ref => ref.kind === 'mr').length
+  return mrs ? `${mrs} MR` : 'kod yok'
 }
 
 // buildItemNetwork sabit üç sütunlu ağı kurar: solda konuşmalar (en çok üç, çalışan önce, fazlası "+N") ve kaynak dosyalar, ortada madde,
@@ -82,7 +85,7 @@ export function buildItemNetwork(input: ItemNetworkInput): ItemNetwork {
   const nodes: GraphNodeModel[] = []
   const edges: GraphEdgeModel[] = []
   const name = item.key
-  nodes.push({ id: 'item', layer: 1, title: item.key, subtitle: SHORT(item.title || 'Başlıksız madde', 48), tone: 'info', className: boxClass('item', item.blocked), icon: typeIcon('item'), testId: 'network-node-item', extra: <span className="truncate text-[11px] leading-4 text-white/75">{item.status ? `Jira: ${item.status}` : 'Jira durumu bilinmiyor'} · {codeLine(journey)}</span> })
+  nodes.push({ id: 'item', layer: 1, title: item.key, subtitle: SHORT(item.title || 'Başlıksız madde', 48), tone: 'info', className: boxClass('item', item.blocked), icon: typeIcon('item'), testId: 'network-node-item', extra: <span className="truncate text-[11px] leading-4 text-white/75">{item.status ? `Jira: ${item.status}` : 'Jira durumu bilinmiyor'} · {codeLine(journey, refs)}</span> })
 
   // refNode bir linkin düğümünü türüne göre boyar ve eylemini kurar.
   const refNode = (ref: WorkRef, layer: number, fields: Pick<GraphNodeModel, 'title' | 'subtitle' | 'tone'>): GraphNodeModel => {
@@ -201,9 +204,12 @@ export function NetworkSection({ network, notice }: { network: ItemNetwork; noti
 // ---- Yolculuk ----
 
 // link şeridin bağlantılı başlığıdır (yalnız http/https); mark '…' şeridin linklerden (olay görülmeden) kurulduğunu ya da henüz bitmediğini söyler.
-export interface JourneyLane { id: string; type: NodeType; mark: '✓' | '!' | '–' | '…'; lane: string; title: string; meta?: string; link?: { href: string; text: string } }
+export interface JourneyLane { lines?: string[]; id: string; type: NodeType; mark: '✓' | '!' | '–' | '…'; lane: string; title: string; meta?: string; link?: { href: string; text: string } }
 
 const dayText = (iso: string, now: Date) => agoText(iso, now)
+
+// daysText bir sürenin kısa yazısıdır: bir günden azsa "<1 g", yoksa tam gün.
+export const daysText = (days: number) => (days < 1 ? '<1 g' : `${Math.round(days)} g`)
 
 // refsOf bir türdeki linkleri en yeni önce (added_at) döner.
 const refsOf = (refs: WorkRef[], match: (ref: WorkRef) => boolean) => refs.filter(match).sort((a, b) => b.added_at.localeCompare(a.added_at))
@@ -228,8 +234,10 @@ const eventLane = (id: string, type: NodeType, lane: string, event: JourneyEvent
 }
 
 // journeyLanes Yolculuk şeritlerini eldeki veriden kurar; bilinmeyen şerit "bilinmiyor" ya da "görülmedi" der, hiçbir şey uydurulmaz.
-export function journeyLanes(input: { item: Pick<WorkItem, 'status' | 'blocked' | 'blocked_reason'>; refs: WorkRef[]; blockedBy: string; journey?: WorkJourney; now: Date }): JourneyLane[] {
-  const { item, refs, blockedBy, journey, now } = input
+export function journeyLanes(input: { item: Pick<WorkItem, 'status' | 'blocked' | 'blocked_reason'>; refs: WorkRef[]; blockedBy: string; journey?: WorkJourney; blockedPeriods?: BlockedPeriod[]; now: Date }): JourneyLane[] {
+  const { item, refs, blockedBy, journey, blockedPeriods = [], now } = input
+  // Bloklu dönemler Blokaj şeridinde satır satır listelenir ("03.12 – 05.12 (2 g)", sürüyorsa "devam").
+  const periodLines = blockedPeriods.map(period => `${formatDay(period.start, now)} – ${period.end ? formatDay(period.end, now) : 'devam'} (${daysText(period.days)})`)
   const analysis = refs.find(ref => ref.kind === 'analysis')
   const blocker = refs.find(ref => refRelation(ref) === 'blocked_by')
   const lanes: JourneyLane[] = []
@@ -241,9 +249,9 @@ export function journeyLanes(input: { item: Pick<WorkItem, 'status' | 'blocked' 
     : { id: 'jira', type: 'jira', mark: '–', lane: 'Jira', title: 'bilinmiyor', meta: 'Bir sohbet bileti Jira\'dan okuyunca dolar' })
   if (item.blocked) {
     const waiting = blocker ? refName(blocker) : blockedBy || item.blocked_reason || 'Bloklu'
-    lanes.push({ id: 'blocker', type: 'external', mark: '!', lane: 'Blokaj', title: waiting, meta: [blocker?.owner, blocker?.since && `${blocker.since.slice(0, 10)}'den beri`, blocker?.note].filter(Boolean).join(' · ') || item.blocked_reason || undefined })
+    lanes.push({ id: 'blocker', type: 'external', mark: '!', lane: 'Blokaj', title: waiting, meta: [blocker?.owner, blocker?.since && `${blocker.since.slice(0, 10)}'den beri`, blocker?.note].filter(Boolean).join(' · ') || item.blocked_reason || undefined, ...(periodLines.length ? { lines: periodLines } : {}) })
   } else {
-    lanes.push({ id: 'blocker', type: 'external', mark: '–', lane: 'Blokaj', title: 'Blokaj yok' })
+    lanes.push({ id: 'blocker', type: 'external', mark: '–', lane: 'Blokaj', title: 'Blokaj yok', ...(periodLines.length ? { lines: periodLines, meta: 'Daha önce bloklandı' } : {}) })
   }
   // Olay görülmediyse linkler konuşur: mr linkleri Kod şeridini, build linkleri Jenkins şeritlerini, env linkleri "Ortam" bilgisini doldurur.
   // Build linki adında ya da adresinde "prod" geçiyorsa (stage geçmiyorsa) prod şeridine, diğerleri stage şeridine yazılır.
@@ -266,7 +274,7 @@ export function JourneyPanel({ lanes, summary }: { lanes: JourneyLane[]; summary
     <ol className="m-0 flex list-none flex-col p-0">
       {lanes.map(lane => <li key={lane.id} data-testid={`journey-${lane.id}`} className="flex items-start gap-3 border-t border-line-soft py-2.5 first:border-t-0">
         <span className={cn('relative flex size-7 shrink-0 items-center justify-center rounded-lg [&_svg]:size-4', NODE_STYLES[lane.type].soft)} data-testid={`journey-type-${lane.type}`} aria-hidden="true">{typeIcon(lane.type)}<span className={cn('absolute -right-1 -bottom-1 flex size-3.5 items-center justify-center rounded-full border border-surface text-[9px] leading-none font-bold', markTone[lane.mark])}>{lane.mark}</span></span>
-        <span className="flex min-w-0 flex-col gap-0.5"><span className="text-[11px] leading-4 font-bold tracking-[.04em] text-muted uppercase">{lane.lane}</span><span className="text-[13px] leading-[18px] font-semibold text-strong [overflow-wrap:anywhere]">{lane.title}{lane.link && <> · <a href={lane.link.href} target="_blank" rel="noopener noreferrer" className="font-bold text-blue-text hover:underline" data-testid={`journey-${lane.id}-link`}>{lane.link.text}</a></>}</span>{lane.meta && <span className="text-[12px] leading-4 text-muted [overflow-wrap:anywhere]">{lane.meta}</span>}</span>
+        <span className="flex min-w-0 flex-col gap-0.5"><span className="text-[11px] leading-4 font-bold tracking-[.04em] text-muted uppercase">{lane.lane}</span><span className="text-[13px] leading-[18px] font-semibold text-strong [overflow-wrap:anywhere]">{lane.title}{lane.link && <> · <a href={lane.link.href} target="_blank" rel="noopener noreferrer" className="font-bold text-blue-text hover:underline" data-testid={`journey-${lane.id}-link`}>{lane.link.text}</a></>}</span>{lane.meta && <span className="text-[12px] leading-4 text-muted [overflow-wrap:anywhere]">{lane.meta}</span>}{lane.lines?.map(line => <span key={line} className="text-[12px] leading-4 text-secondary" data-testid="journey-blocked-period">{line}</span>)}</span>
       </li>)}
     </ol>
   </section>

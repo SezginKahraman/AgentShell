@@ -22,6 +22,8 @@ var recordFieldLabels = []struct {
 }{
 	{"Başlık", []string{"title"}},
 	{"Faz", []string{"phase"}},
+	{"Başlangıç", []string{"started_at"}},
+	{"Bitiş", []string{"done_at"}},
 	{"Durum", []string{"status_note"}},
 	{"Sıradaki", []string{"next_step"}},
 	{"Blokaj", []string{"blocked", "blocked_reason"}},
@@ -29,6 +31,15 @@ var recordFieldLabels = []struct {
 	{"Açık konular", []string{"open_points"}},
 	{"Ayrıntılar", []string{"details"}},
 	{"Linkler", []string{"refs"}},
+}
+
+// displayDay saklı RFC3339 anını güncelleme satırı için yerel gün olarak yazar; boş değer boş kalır.
+func displayDay(stored string) string {
+	t, err := time.Parse(time.RFC3339, stored)
+	if err != nil {
+		return ""
+	}
+	return t.In(time.Local).Format("2006-01-02")
 }
 
 func cutText(text string) string {
@@ -70,6 +81,7 @@ type recordState struct {
 	statusNote, nextStep, blockedBy    string
 	openPoints, details, blockedReason string
 	phase                              string
+	startedAt, doneAt                  string
 	blocked                            bool
 }
 
@@ -89,8 +101,8 @@ func (s *Store) ApplyWorkItemRecord(ctx context.Context, key string, patch domai
 	var cur recordState
 	var blocked int
 	var itemSource string
-	err = tx.QueryRowContext(ctx, `SELECT title,title_source,status_note,next_step,blocked,blocked_reason,blocked_by,open_points,details,source,phase FROM work_items WHERE key=?`, key).
-		Scan(&cur.title, &cur.titleSource, &cur.statusNote, &cur.nextStep, &blocked, &cur.blockedReason, &cur.blockedBy, &cur.openPoints, &cur.details, &itemSource, &cur.phase)
+	err = tx.QueryRowContext(ctx, `SELECT title,title_source,status_note,next_step,blocked,blocked_reason,blocked_by,open_points,details,source,phase,started_at,done_at FROM work_items WHERE key=?`, key).
+		Scan(&cur.title, &cur.titleSource, &cur.statusNote, &cur.nextStep, &blocked, &cur.blockedReason, &cur.blockedBy, &cur.openPoints, &cur.details, &itemSource, &cur.phase, &cur.startedAt, &cur.doneAt)
 	switch {
 	case err == sql.ErrNoRows:
 		itemSource = domain.WorkItemSourceManual
@@ -116,6 +128,32 @@ func (s *Store) ApplyWorkItemRecord(ctx context.Context, key string, patch domai
 		assign(v)
 	}
 	text("title", cur.title, patch.Title, func(v string) { next.title = v })
+	// Açık başlangıç ve bitiş: boş metin kaldırır (türetilene döner), dolu değer gün ya da RFC3339 olarak okunur ve RFC3339 saklanır; satırda yerel gün yazılır.
+	explicit := func(field, current string, value *string, assign func(string)) error {
+		if value == nil {
+			return nil
+		}
+		stored := ""
+		if v := strings.TrimSpace(*value); v != "" {
+			parsed, ok := workitems.ParseExplicitDate(v, time.Local)
+			if !ok {
+				return fmt.Errorf("%w: %s 2026-12-03 ya da RFC3339 olmalı", domain.ErrWorkItemDate, field)
+			}
+			stored = parsed.UTC().Format(time.RFC3339)
+		}
+		if stored == current {
+			return nil
+		}
+		changes = append(changes, domain.WorkItemFieldChange{Field: field, Before: displayDay(current), After: displayDay(stored)})
+		assign(stored)
+		return nil
+	}
+	if err = explicit("started_at", cur.startedAt, patch.StartedAt, func(v string) { next.startedAt = v }); err != nil {
+		return domain.WorkItemUpdate{}, false, err
+	}
+	if err = explicit("done_at", cur.doneAt, patch.DoneAt, func(v string) { next.doneAt = v }); err != nil {
+		return domain.WorkItemUpdate{}, false, err
+	}
 	if patch.Phase != nil {
 		phase, ok := workitems.ParsePhase(*patch.Phase)
 		if !ok {
@@ -275,8 +313,8 @@ func (s *Store) ApplyWorkItemRecord(ctx context.Context, key string, patch domai
 	if itemSource == domain.WorkItemSourceObserved {
 		itemSource = domain.WorkItemSourceManual
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE work_items SET phase=?,title=?,title_source=?,status_note=?,next_step=?,blocked=?,blocked_reason=?,blocked_by=?,open_points=?,details=?,source=?,updated_at=? WHERE key=?`,
-		next.phase, next.title, titleSource, next.statusNote, next.nextStep, boolInt(next.blocked), next.blockedReason, next.blockedBy, next.openPoints, next.details, itemSource, agentTS(at), key); err != nil {
+	if _, err = tx.ExecContext(ctx, `UPDATE work_items SET phase=?,started_at=?,done_at=?,title=?,title_source=?,status_note=?,next_step=?,blocked=?,blocked_reason=?,blocked_by=?,open_points=?,details=?,source=?,updated_at=? WHERE key=?`,
+		next.phase, next.startedAt, next.doneAt, next.title, titleSource, next.statusNote, next.nextStep, boolInt(next.blocked), next.blockedReason, next.blockedBy, next.openPoints, next.details, itemSource, agentTS(at), key); err != nil {
 		return domain.WorkItemUpdate{}, false, err
 	}
 	raw, err := json.Marshal(changes)

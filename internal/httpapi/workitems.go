@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"path/filepath"
 	"sort"
@@ -85,6 +86,10 @@ type boardItem struct {
 	Conversations []boardConversation `json:"conversations"`
 	WaitingReason string              `json:"waiting_reason,omitempty"`
 	QuietSince    *time.Time          `json:"quiet_since,omitempty"`
+	// StartedAt, DoneAt ve SprintEvents yalnız süzgeç verildiğinde dolar: kartın tarihleri ve "bu sprintte başladı / bitti / bloklandı" çipleri (started, done, blocked).
+	StartedAt    *time.Time `json:"started_at,omitempty"`
+	DoneAt       *time.Time `json:"done_at,omitempty"`
+	SprintEvents []string   `json:"sprint_events,omitempty"`
 }
 
 type boardGroup struct {
@@ -98,6 +103,9 @@ type boardResponse struct {
 	Unlinked []workItemAgentView `json:"unlinked"`
 	// WaitingCount kenar çubuğu rozetidir: bekleme nedeni olan kart sayısı.
 	WaitingCount int `json:"waiting_count"`
+	// Sprint süzgeçteki sprinttir (sprint verilmediyse yok); Sprints seçici için bugünün ayı ve önceki üç aydır (eskiden yeniye).
+	Sprint  *workitems.Sprint  `json:"sprint,omitempty"`
+	Sprints []workitems.Sprint `json:"sprints"`
 }
 
 // workItemURL şablondaki {key}'i değiştirir; şablon boşsa boş döner.
@@ -192,7 +200,34 @@ func (s *Server) workItemBoard(w http.ResponseWriter, r *http.Request) {
 	}
 
 	phases := s.store.WorkItemPhaseMap(ctx)
-	entries := workitems.BoardWith(phases, now, snap.Items, snap.Active)
+	overrides := s.store.WorkSprintOverrides(ctx)
+	filter, err := workitems.ParseFilter(r.URL.Query(), now, overrides, time.Local)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	// Süzgeç verildiyse eski biten maddeler de aranabilir (30 günlük "Tamamlananlar" penceresi uygulanmaz) ve her maddenin geçmişi bir seferde okunur.
+	window := workitems.CompletedWindow
+	var allFacts map[string]*workitems.Facts
+	if filter.Active() {
+		window = 0
+		from, to := filter.SprintRange()
+		if allFacts, err = s.store.WorkItemFacts(ctx, from, to); err != nil {
+			fail(w, err)
+			return
+		}
+	}
+	entries := workitems.BoardWithin(phases, now, snap.Items, snap.Active, window)
+	entryByKey := make(map[string]workitems.BoardEntry, len(entries))
+	for _, entry := range entries {
+		entryByKey[entry.Item.Key] = entry
+	}
+	factsOf := func(key string) workitems.Facts {
+		if f, ok := allFacts[key]; ok {
+			return *f
+		}
+		return workitems.Facts{}
+	}
 	top, childKeys, _ := workitems.RollUp(entries)
 	groups := make([]boardGroup, len(workitems.Groups))
 	groupIndex := map[string]int{}
@@ -261,6 +296,31 @@ func (s *Server) workItemBoard(w http.ResponseWriter, r *http.Request) {
 			quiet := wait.QuietSince
 			item.QuietSince = &quiet
 		}
+		if filter.Active() {
+			// Üst kart, kendisi ya da çocuklarından biri süzgeci geçiyorsa kalır; kartın tarihleri ve sprint çipleri üst maddenindir.
+			keep := false
+			for _, key := range keys {
+				member := entryByKey[key]
+				d := phases.Dates(member.Item, factsOf(key), now)
+				if filter.Match(member.Phase, member.Item, d, factsOf(key), now) {
+					keep = true
+				}
+			}
+			if !keep {
+				continue
+			}
+			d := phases.Dates(entry.Item, factsOf(entry.Item.Key), now)
+			if d.StartedAt != nil {
+				item.StartedAt = d.StartedAt
+			}
+			if d.DoneAt != nil {
+				item.DoneAt = d.DoneAt
+			}
+			if filter.Sprint != nil {
+				from, to := filter.SprintRange()
+				item.SprintEvents = workitems.SprintEvents(from, to, d)
+			}
+		}
 		group := groupIndex[workitems.GroupOf(entry)]
 		groups[group].Items = append(groups[group].Items, item)
 	}
@@ -272,7 +332,8 @@ func (s *Server) workItemBoard(w http.ResponseWriter, r *http.Request) {
 		}
 		unlinked = append(unlinked, newWorkItemAgentView(session, now))
 	}
-	writeJSON(w, http.StatusOK, boardResponse{Groups: groups, Unlinked: unlinked, WaitingCount: waitingCount})
+	recent := workitems.Sprints(now, overrides, time.Local, 3, 0)
+	writeJSON(w, http.StatusOK, boardResponse{Groups: groups, Unlinked: unlinked, WaitingCount: waitingCount, Sprint: filter.Sprint, Sprints: recent})
 }
 
 func boolRef(v bool) *bool { return &v }
@@ -296,6 +357,13 @@ type workItemView struct {
 	JiraPhaseLabel string `json:"jira_phase_label"`
 	StatusUnmapped bool   `json:"status_unmapped,omitempty"`
 	URL            string `json:"url,omitempty"`
+}
+
+// blockedPeriodView bir bloklu dönemdir; End yoksa dönem sürüyor. Days gündür (bir ondalık; sürüyorsa şimdiye kadar).
+type blockedPeriodView struct {
+	Start time.Time  `json:"start"`
+	End   *time.Time `json:"end,omitempty"`
+	Days  float64    `json:"days"`
 }
 
 type phaseDurationView struct {
@@ -429,6 +497,20 @@ func (s *Server) writeWorkItemDetail(w http.ResponseWriter, r *http.Request, key
 	if !wait.QuietSince.IsZero() {
 		response["quiet_since"] = wait.QuietSince
 	}
+	itemFacts, err := s.store.WorkItemFactsFor(ctx, key)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	dates := phases.Dates(item, itemFacts, now)
+	periods := make([]blockedPeriodView, 0, len(dates.Blocked))
+	for _, period := range dates.Blocked {
+		periods = append(periods, blockedPeriodView{Start: period.Start, End: period.End, Days: math.Round(period.Days(now)*10) / 10})
+	}
+	response["started_at"], response["done_at"] = dates.StartedAt, dates.DoneAt
+	response["started_explicit"], response["done_explicit"] = dates.StartedExplicit, dates.DoneExplicit
+	response["blocked_periods"], response["blocked_total_days"] = periods, math.Round(dates.BlockedTotalDays(now)*10)/10
+	response["phase_history"] = dates.History
 	writeJSON(w, status, response)
 }
 
@@ -579,7 +661,10 @@ type recordFields struct {
 	OpenPoints    *string `json:"open_points"`
 	Details       *string `json:"details"`
 	// Phase AgentShell fazıdır (todo, development, review, testing, uat, live); boş metin Jira'dan türetmeye döner.
-	Phase      *string     `json:"phase"`
+	Phase *string `json:"phase"`
+	// StartedAt ve DoneAt açık başlangıç ve bitiştir (2026-12-03 ya da RFC3339); boş metin kaldırır ve türetilene döner. Açık değer türetilenin yerine geçer.
+	StartedAt  *string     `json:"started_at"`
+	DoneAt     *string     `json:"done_at"`
 	AddRefs    []recordRef `json:"add_refs"`
 	RemoveRefs []string    `json:"remove_refs"`
 }
@@ -587,7 +672,7 @@ type recordFields struct {
 func (f recordFields) patch() (domain.WorkItemRecordPatch, error) {
 	patch := domain.WorkItemRecordPatch{
 		Title: f.Title, StatusNote: f.StatusNote, NextStep: f.NextStep, Blocked: f.Blocked, BlockedReason: f.BlockedReason,
-		BlockedBy: f.BlockedBy, OpenPoints: f.OpenPoints, Details: f.Details, Phase: f.Phase, RemoveRefs: f.RemoveRefs,
+		BlockedBy: f.BlockedBy, OpenPoints: f.OpenPoints, Details: f.Details, Phase: f.Phase, StartedAt: f.StartedAt, DoneAt: f.DoneAt, RemoveRefs: f.RemoveRefs,
 	}
 	if f.Phase != nil {
 		if _, ok := workitems.ParsePhase(*f.Phase); !ok {
@@ -780,4 +865,14 @@ func (s *Server) agentWorkItem(w http.ResponseWriter, r *http.Request, id string
 		return
 	}
 	writeJSON(w, http.StatusOK, newWorkItemAgentView(session, time.Now()))
+}
+
+// workSprintsAPI GET /api/work-sprints: Ayarlar'ın "Sprintler" listesi (son altı ay, bu ay ve gelecek üç ay; değişiklikler uygulanmış, değiştirilenler işaretli).
+// Yazma /api/settings'teki work_sprints ile yapılır (yalnız panel).
+func (s *Server) workSprintsAPI(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		method(w)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"sprints": workitems.Sprints(time.Now(), s.store.WorkSprintOverrides(r.Context()), time.Local, 6, 3)})
 }

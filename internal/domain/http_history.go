@@ -49,7 +49,19 @@ type Settings struct {
 	ClaudeCLIPath string `json:"claude_cli_path"`
 	// WorkItemPhaseMap Jira durum adı -> faz eşlemesidir (todo, development, review, testing, uat, live); yazılmamışsa yerleşik adlarla tohumlanmış hâli gelir.
 	WorkItemPhaseMap map[string]string `json:"work_item_phase_map"`
+	// WorkSprints sprint değişiklikleridir (kimlik 2026-12 -> ad, başlangıç, bitiş); yazılmamış ay varsayılan takvim ayıdır.
+	WorkSprints map[string]SprintOverride `json:"work_sprints"`
 }
+
+// SprintOverride bir sprintin kullanıcı değişikliğidir; boş alan varsayılanı korur. Tarihler yerel gündür (2026-12-01), ikisi de dahildir.
+type SprintOverride struct {
+	Name  string `json:"name,omitempty"`
+	Start string `json:"start,omitempty"`
+	End   string `json:"end,omitempty"`
+}
+
+// ErrWorkSprints work_sprints ayarı geçersizse döner.
+var ErrWorkSprints = errors.New("geçersiz sprint ayarı")
 
 // ErrWorkItemPhaseMap work_item_phase_map ayarı geçersizse döner (boş ya da çok uzun ad, geçersiz faz, aynı ad iki kez).
 var ErrWorkItemPhaseMap = errors.New("geçersiz durum eşlemesi")

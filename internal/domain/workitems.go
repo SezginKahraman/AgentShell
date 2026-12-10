@@ -72,6 +72,9 @@ var ErrWorkItemRef = errors.New("geçersiz link")
 // ErrWorkItemPhase geçersiz AgentShell fazı hatasıdır (HTTP katmanı 400 yazar).
 var ErrWorkItemPhase = errors.New("geçersiz faz")
 
+// ErrWorkItemDate geçersiz açık başlangıç ya da bitiş tarihi hatasıdır (HTTP katmanı 400 yazar).
+var ErrWorkItemDate = errors.New("geçersiz tarih")
+
 // WorkItemRefRelations geçerli ilişkilerdir; boş ilişki "related" sayılır.
 var WorkItemRefRelations = []string{RelationBlockedBy, RelationBlocks, RelationRelated, RelationSource}
 
@@ -93,6 +96,10 @@ type WorkItem struct {
 	// Phase maddenin AgentShell fazıdır (todo, development, review, testing, uat, live); boşsa faz Jira durumundan türer. Kullanıcı ya da bir sohbet
 	// (kullanıcıya sorduktan sonra) yazar. JSON'da agentshell_phase adını taşır: phase alanı API'de etkin fazdır.
 	Phase string `json:"agentshell_phase,omitempty"`
+	// StartedAtExplicit ve DoneAtExplicit konuşmanın ya da kullanıcının açıkça yazdığı başlangıç ve bitiş anlarıdır (RFC3339; geçmiş eksik olduğunda). Doluysa
+	// geçişlerden türeyen değerin yerine geçer. API'de started_at_explicit ve done_at_explicit olarak görünür.
+	StartedAtExplicit string `json:"started_at_explicit,omitempty"`
+	DoneAtExplicit    string `json:"done_at_explicit,omitempty"`
 	// Madde kaydı alanları (Markdown olabilir): Durum, Sıradaki, Kim blokluyor, Açık konular, Ayrıntılar.
 	StatusNote string `json:"status_note,omitempty"`
 	NextStep   string `json:"next_step,omitempty"`
@@ -224,7 +231,10 @@ type WorkItemRecordPatch struct {
 	OpenPoints    *string
 	Details       *string
 	// Phase AgentShell fazıdır; boş metin fazı Jira'dan türetmeye döndürür. Geçerli değerleri çağıran doğrular (workitems.ParsePhase), depo yeniden doğrular.
-	Phase      *string
+	Phase *string
+	// StartedAt ve DoneAt açık başlangıç ve bitiş anıdır (2026-12-03 ya da RFC3339); boş metin açık değeri kaldırır ve türetilene döner.
+	StartedAt  *string
+	DoneAt     *string
 	AddRefs    []WorkItemRef
 	RemoveRefs []string
 }

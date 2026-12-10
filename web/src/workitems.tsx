@@ -6,9 +6,10 @@ import { agentColor, agoText, clientLabel, clock, dayKey, dayLabel, folderOf, la
 import { Markdown, safeHref } from './markdown'
 import { ModalClose } from './modalClose'
 import { CollapsibleList, InfoTip, PageActions, StatCard } from './pageKit'
+import { defaultSprint, formatDay } from './sprints'
 import { eventIcon, NODE_STYLES, typeIcon, typeOfEvent, typeOfRef } from './palette'
-import { buildItemNetwork, journeyLanes, JourneyPanel, journeySummary, NetworkSection, REF_RELATION_LABEL, refRelation, reminderDraft } from './workNetwork'
-import type { AgentEvent, AgentSession, AgentState, BoardConversation, BoardGroup, BoardItem, PhaseDuration, TimelineEntry, WorkAgent, WorkBoard, WorkFieldChange, WorkGroupID, WorkItemConversation, WorkItemDetail, WorkItemPatch, WorkPhase, WorkRef, WorkRefInput, WorkRefRelation, WorkRefKind, WorkUpdateSource } from './types'
+import { buildItemNetwork, daysText, journeyLanes, JourneyPanel, journeySummary, NetworkSection, REF_RELATION_LABEL, refRelation, reminderDraft } from './workNetwork'
+import type { AgentEvent, AgentSession, AgentState, BoardConversation, BoardGroup, BoardItem, PhaseDuration, TimelineEntry, WorkAgent, WorkBoard, WorkFieldChange, WorkGroupID, WorkItemConversation, WorkItemDetail, SprintOverride, WorkItemPatch, WorkPhase, WorkRef, WorkRefInput, WorkRefRelation, WorkRefKind, WorkUpdateSource } from './types'
 import { button, buttonPrimary, buttonDangerSubtle, buttonSmall, card, cn, field as fieldControl, fieldSmall, modalControl, modalCopy, modalFoot, modalIcon, modalIconSafe, modalLabel, modalScrim, modalShell as baseModalShell, modalTitle, segmentItem, segmentItemActive, segmented } from './ui'
 
 // Pano boşken gösterilen metin: madde bir sohbetten ya da "Madde ekle" ile eklenir (notlar okunmaz).
@@ -141,6 +142,14 @@ export interface RowActions { onMapStatus?: () => void; onReadJira?: (item: Boar
 // UNREAD_REASON Jira durumu hiç öğrenilmemiş (faz bilinmiyor) kartın nedenidir.
 export const UNREAD_REASON = 'Bu madde için Jira hiç okunmadı'
 
+// itemDatesText madde başlığındaki sıkı tarih satırıdır: "Başladı 03.12 · Bitti — · 2 kez bloklandı (toplam 3 g)". Bloklanmadıysa son parça yoktur.
+export function itemDatesText(detail: Pick<WorkItemDetail, 'started_at' | 'done_at' | 'blocked_periods' | 'blocked_total_days'>, now: Date = new Date()): string {
+  const parts = [`Başladı ${detail.started_at ? formatDay(detail.started_at, now) : '—'}`, `Bitti ${detail.done_at ? formatDay(detail.done_at, now) : '—'}`]
+  const count = detail.blocked_periods?.length ?? 0
+  if (count > 0) parts.push(`${count} kez bloklandı (toplam ${daysText(detail.blocked_total_days ?? 0)})`)
+  return parts.join(' · ')
+}
+
 // requestJiraRead "Jira'yı oku" düğmesinin işidir: web'den çalışan ve boşta (sırada sende, bitti, uykuda) bir konuşma varsa isteği sohbet çalıştırıcısıyla gönderir
 // (send); yoksa ya da gönderilemezse metni panoya kopyalar (copy) ve kullanıcıya konuşmaya yapıştırmasını söyler. Dönen metin bildirimdir.
 export async function requestJiraRead(item: Pick<BoardItem, 'key' | 'conversations'>, send: (id: string, text: string) => Promise<unknown>, copy: (text: string) => Promise<unknown>): Promise<string> {
@@ -158,6 +167,7 @@ function CardNotes({ item, actions }: { item: BoardItem; actions?: RowActions })
   const stop = (handler?: () => void) => (event: { stopPropagation: () => void }) => { event.stopPropagation(); handler?.() }
   return <>
     <PhaseMismatch item={item} />
+    {(item.sprint_events ?? []).map(event => <span key={event} className={cn(chipButton, SPRINT_CHIPS[event].tone)} data-testid={`sprint-chip-${event}`}>{SPRINT_CHIPS[event].text}</span>)}
     {item.status_unmapped && (actions?.onMapStatus
       ? <button type="button" className={cn(chipButton, 'bg-amber-soft text-amber-text')} data-testid="status-unmapped" title="Ayarlar'da bu durum adını bir faza eşle" onClick={stop(actions.onMapStatus)}>Bilinmeyen statü: {item.status} · eşle</button>
       : <span className={cn(chipButton, 'bg-amber-soft text-amber-text')} data-testid="status-unmapped">Bilinmeyen statü: {item.status}</span>)}
@@ -234,12 +244,41 @@ export const WORK_VIEW_KEY = 'agentshell.work.view'
 export function readWorkView(): WorkView {
   try { return window.localStorage.getItem(WORK_VIEW_KEY) === 'list' ? 'list' : 'cards' } catch { return 'cards' }
 }
+// Sprint seçimi (current, 2026-12 ya da all) tarayıcıda saklanır; kayıt yoksa Bu sprint.
+export const WORK_SPRINT_KEY = 'agentshell.work.sprint'
+export function readWorkSprint(): string {
+  try { const value = window.localStorage.getItem(WORK_SPRINT_KEY); return value && (value === 'current' || value === 'all' || /^\d{4}-\d{2}$/.test(value)) ? value : 'current' } catch { return 'current' }
+}
+export function writeWorkSprint(ref: string) {
+  try { window.localStorage.setItem(WORK_SPRINT_KEY, ref) } catch { /* depolama kapalı olabilir */ }
+}
+
 function writeWorkView(view: WorkView) {
   try { window.localStorage.setItem(WORK_VIEW_KEY, view) } catch { /* depolama kapalı olabilir */ }
 }
 
+const SPRINT_CHIPS: Record<'started' | 'done' | 'blocked', { text: string; tone: string }> = {
+  started: { text: 'bu sprintte başladı', tone: 'bg-blue-soft text-blue-text' },
+  done: { text: 'bu sprintte bitti', tone: 'bg-green-soft text-green-strong' },
+  blocked: { text: 'bu sprintte bloklandı', tone: 'bg-red-soft text-red-text' },
+}
+
+// SprintSelector "Bu sprint · önceki aylar · Tümü" seçicisidir; sprintler sunucunun verdiği listeden gelir (bugünün ayı ve önceki üç ay), seçim saklanır.
+function SprintSelector({ board, sprint, onSprint }: { board: WorkBoard; sprint: string; onSprint: (ref: string) => void }) {
+  const previous = [...(board.sprints ?? []).filter(item => !item.current)].reverse()
+  const current = (board.sprints ?? []).find(item => item.current)
+  const options: { ref: string; label: string; title?: string }[] = [{ ref: 'current', label: 'Bu sprint', title: current?.name }, ...previous.map(item => ({ ref: item.id, label: item.name })), { ref: 'all', label: 'Tümü' }]
+  return <div className="flex flex-wrap items-center gap-3" data-testid="work-sprint">
+    <span className="text-[12px] font-semibold text-muted">Sprint</span>
+    <div role="group" aria-label="Sprint" className={cn(segmented, 'flex-wrap')}>
+      {options.map(option => <button key={option.ref} type="button" title={option.title} data-testid={`work-sprint-${option.ref}`} aria-pressed={sprint === option.ref} className={cn(segmentItem, sprint === option.ref && segmentItemActive)} onClick={() => onSprint(option.ref)}>{option.label}</button>)}
+    </div>
+    {board.sprint && <span className="text-[12px] text-muted" data-testid="work-sprint-range">{board.sprint.name} · {formatDay(`${board.sprint.start}T12:00:00`)} – {formatDay(`${board.sprint.end}T12:00:00`)}</span>}
+  </div>
+}
+
 // WorkBoardPage maddeleri gruplara bölerek listeler ya da sütunlu kartlar olarak gösterir; Tamamlananlar varsayılan kapalıdır. Boş gruplar gösterilmez.
-export function WorkBoardPage({ board, onOpen, onLink, onCreate, onNewChat, onOpenChat, onMapStatus, onReadJira, now = new Date() }: { board: WorkBoard | null; onOpen: (key: string) => void; onLink: (agent: WorkAgent) => void; onCreate?: () => void; onNewChat?: () => void; onOpenChat?: (agent: WorkAgent) => void; onMapStatus?: () => void; onReadJira?: (item: BoardItem) => Promise<string>; now?: Date }) {
+export function WorkBoardPage({ board, onOpen, onLink, onCreate, onNewChat, onOpenChat, onMapStatus, onReadJira, sprint = 'all', onSprint, now = new Date() }: { board: WorkBoard | null; onOpen: (key: string) => void; onLink: (agent: WorkAgent) => void; onCreate?: () => void; onNewChat?: () => void; onOpenChat?: (agent: WorkAgent) => void; onMapStatus?: () => void; onReadJira?: (item: BoardItem) => Promise<string>; sprint?: string; onSprint?: (ref: string) => void; now?: Date }) {
   const [notice, setNotice] = useState('')
   const readJira = onReadJira ? (item: BoardItem) => { void onReadJira(item).then(setNotice).catch((reason: unknown) => setNotice(reason instanceof Error ? reason.message : "Jira'yı oku isteği gönderilemedi")); window.setTimeout(() => setNotice(''), 4500) } : undefined
   const actions: RowActions = { onMapStatus, onReadJira: readJira }
@@ -276,7 +315,8 @@ export function WorkBoardPage({ board, onOpen, onLink, onCreate, onNewChat, onOp
       {onCreate && <button type="button" className={button} data-testid="work-create-open" onClick={onCreate}><Plus /> Madde ekle</button>}
       {onNewChat && <button type="button" className={cn(button, buttonPrimary)} data-testid="work-new-chat" onClick={onNewChat}><MessageSquarePlus /> Yeni sohbet</button>}
     </PageActions>
-    {empty && <div className={cn(card, 'flex min-h-40 flex-col items-center justify-center gap-2 p-6 text-center text-faint [&_svg]:size-5')} data-testid="work-empty"><ClipboardList /><strong className="text-[13px] text-ink">{EMPTY_BOARD}</strong></div>}
+    {empty && <div className={cn(card, 'flex min-h-40 flex-col items-center justify-center gap-2 p-6 text-center text-faint [&_svg]:size-5')} data-testid="work-empty"><ClipboardList /><strong className="text-[13px] text-ink">{sprint !== 'all' && onSprint ? 'Bu sprintte madde yok. Önceki sprintlere ya da Tümü\'ne bak.' : EMPTY_BOARD}</strong></div>}
+    {onSprint && <SprintSelector board={board} sprint={sprint} onSprint={onSprint} />}
     {!empty && view === 'list' && <section aria-label="Özet" className="flex flex-wrap gap-3">
       <StatCard testId="work-stat-total" icon={<ClipboardList />} value={stats.total} label="Toplam madde" />
       <StatCard testId="work-stat-blocked" icon={<OctagonAlert />} value={stats.blocked} label="Bloklu" tone={stats.blocked ? 'red' : 'neutral'} />
@@ -768,7 +808,7 @@ export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged
   if (!detail) return <section className={cn(card, 'p-6 text-center text-[13px] text-muted')} data-testid="work-item-page"><span data-testid={error === 'Madde bulunamadı' ? 'work-item-missing' : undefined}>{error ? (error === 'Madde bulunamadı' ? `Madde bulunamadı: ${itemKey}` : error) : 'Yükleniyor…'}</span><div className="mt-3"><button type="button" className={button} onClick={onBack}><ArrowLeft /> Work items</button></div></section>
   const item = detail.item
   const network = buildItemNetwork({ item, refs: detail.refs, conversations: detail.conversations, children: detail.children, siblings, journey: detail.journey, titleOf, now, onOpenItem, onCopy: copyPath, onOpenChat: onOpenChat ? id => { const found = detail.conversations.find(conversation => conversation.agent.id === id); if (found) onOpenChat(found.agent) } : undefined })
-  const lanes = journeyLanes({ item, refs: detail.refs, blockedBy: detail.record.blocked_by, journey: detail.journey, now })
+  const lanes = journeyLanes({ item, refs: detail.refs, blockedBy: detail.record.blocked_by, journey: detail.journey, blockedPeriods: detail.blocked_periods, now })
   const meta = [item.parent_key && `üst madde ${item.parent_key}`, detail.children.length > 0 && `alt maddeler ${detail.children.join(', ')}`].filter(Boolean)
   return <div className="flex flex-col gap-5" data-testid="work-item-page">
     <button type="button" className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 self-start border-0 bg-transparent p-0 text-[14px] font-semibold text-secondary hover:text-strong [&_svg]:size-4" data-testid="work-item-back" onClick={onBack}><ArrowLeft /> Work items</button>
@@ -782,6 +822,7 @@ export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged
           {item.blocked && <span className="inline-flex items-center gap-1.5 rounded-full bg-red-soft px-2.5 py-0.5 text-[12px] leading-5 font-bold text-red-text"><span className="size-[7px] rounded-full bg-red" />Bloklu</span>}
           {!item.blocked && detail.waiting_reason && <span className="rounded-full bg-amber-soft px-2.5 py-0.5 text-[12px] leading-5 font-semibold text-amber-text" data-testid="work-item-waiting">{detail.waiting_reason}</span>}
           {meta.map(part => <span key={String(part)}>{part}</span>)}
+          <span data-testid="work-item-dates" title={[detail.started_explicit && 'Başlangıç açıkça yazıldı', detail.done_explicit && 'Bitiş açıkça yazıldı'].filter(Boolean).join(' · ') || 'Geçişlerden ve güncellemelerden türetildi'}>{itemDatesText(detail, now)}</span>
         </div>
         <h2 className="m-0 text-[28px] leading-9 font-bold tracking-[-0.01em] [overflow-wrap:anywhere] max-[620px]:text-[22px] max-[620px]:leading-7" data-testid="work-item-title">{item.key} · {item.title || 'Başlıksız madde'}</h2>
       </div>
@@ -886,6 +927,73 @@ export function PhaseMapSetting({ api, onSaved }: { api: Partial<Pick<AgentShell
       <button type="button" className={cn(button, buttonPrimary)} data-testid="phase-map-save" disabled={busy || !dirty || !!problem || !api.updateSettings} onClick={() => void save()}>Kaydet</button>
       {problem && <span className="text-[13px] text-red-text" role="alert" data-testid="phase-map-problem">{problem}</span>}
       {message && <span className={cn('text-[13px]', message.tone === 'ok' ? 'text-green-strong' : 'text-red-text')} role={message.tone === 'ok' ? 'status' : 'alert'} data-testid="phase-map-message">{message.text}</span>}
+    </div>
+  </div>
+}
+
+// ---- Sprintler (Ayarlar) ----
+
+interface SprintRow { id: string; name: string; start: string; end: string; current: boolean }
+
+// sprintOverridesOf satırlardan yalnız varsayılandan farklı olanları değişiklik olarak çıkarır (varsayılana dönen satır kaydedilmez).
+export function sprintOverridesOf(rows: Pick<SprintRow, 'id' | 'name' | 'start' | 'end'>[]): Record<string, SprintOverride> {
+  const out: Record<string, SprintOverride> = {}
+  for (const row of rows) {
+    const base = defaultSprint(row.id)
+    const override: SprintOverride = {}
+    if (row.name.trim() && row.name.trim() !== base.name) override.name = row.name.trim()
+    if (row.start && row.start !== base.start) override.start = row.start
+    if (row.end && row.end !== base.end) override.end = row.end
+    if (Object.keys(override).length) out[row.id] = override
+  }
+  return out
+}
+
+// SprintSettings Ayarlar'ın "Sprintler" bölümüdür: son altı ay, bu ay ve gelecek üç ay; ad ve tarihler düzenlenir, "Varsayılana dön" takvim ayına döndürür.
+// Yalnız panelden yazılır. Kaydedince tahta yeniden okunur (onSaved).
+export function SprintSettings({ api, onSaved }: { api: Pick<AgentShellApi, 'workSprints' | 'updateSettings' | 'getSettings'>; onSaved?: () => void }) {
+  const [rows, setRows] = useState<SprintRow[]>([])
+  const [saved, setSaved] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null)
+  const load = useCallback(async () => {
+    const list = await api.workSprints()
+    const next = list.map(item => ({ id: item.id, name: item.name, start: item.start, end: item.end, current: item.current }))
+    setRows(next); setSaved(JSON.stringify(sprintOverridesOf(next)))
+  }, [api])
+  useEffect(() => { void load().catch(() => undefined) }, [load])
+  const overrides = sprintOverridesOf(rows)
+  const dirty = JSON.stringify(overrides) !== saved
+  const invalid = rows.find(row => row.start && row.end && row.start > row.end)
+  const edit = (id: string, patch: Partial<SprintRow>) => { setMessage(null); setRows(list => list.map(row => row.id === id ? { ...row, ...patch } : row)) }
+  const save = async () => {
+    setBusy(true); setMessage(null)
+    try {
+      await api.updateSettings({ work_sprints: overrides })
+      await load()
+      setMessage({ tone: 'ok', text: 'Sprintler kaydedildi' })
+      onSaved?.()
+    } catch (reason) { setMessage({ tone: 'error', text: reason instanceof Error ? reason.message : 'Kaydedilemedi' }) } finally { setBusy(false) }
+  }
+  return <div className="flex flex-col gap-3 px-6 py-5 max-[620px]:px-4" data-testid="sprint-settings">
+    <p className="m-0 text-[13px] leading-[19px] text-muted">Sprintler takvim aylarıdır (yerel saat). Adı ya da tarihleri değiştirebilirsin; Work items tahtası ve liste seçilen sprinte göre süzülür. Bir madde, sprintte bir şey olduysa ya da o sırada açıksa o sprintte sayılır.</p>
+    <ul className="m-0 flex list-none flex-col gap-2 p-0">
+      {rows.map(row => {
+        const base = defaultSprint(row.id)
+        const changed = row.name !== base.name || row.start !== base.start || row.end !== base.end
+        return <li key={row.id} className="flex flex-wrap items-center gap-2" data-testid={`sprint-row-${row.id}`}>
+          <input className={cn(fieldControl, fieldSmall, 'min-w-44 flex-1')} aria-label={`${row.id} adı`} value={row.name} data-testid="sprint-name" onChange={event => edit(row.id, { name: event.target.value })} />
+          <input type="date" className={cn(fieldControl, fieldSmall, 'w-40')} aria-label={`${row.name} başlangıcı`} value={row.start} data-testid="sprint-start" onChange={event => edit(row.id, { start: event.target.value })} />
+          <input type="date" className={cn(fieldControl, fieldSmall, 'w-40')} aria-label={`${row.name} bitişi`} value={row.end} data-testid="sprint-end" onChange={event => edit(row.id, { end: event.target.value })} />
+          {row.current && <span className="rounded-full bg-green-soft px-2 py-0.5 text-[11px] font-semibold text-green-strong">bu sprint</span>}
+          <button type="button" className={cn(button, buttonSmall)} disabled={!changed} data-testid="sprint-reset" onClick={() => edit(row.id, { name: base.name, start: base.start, end: base.end })}>Varsayılana dön</button>
+        </li>
+      })}
+    </ul>
+    <div className="flex flex-wrap items-center gap-2">
+      <button type="button" className={cn(button, buttonPrimary)} data-testid="sprint-save" disabled={busy || !dirty || !!invalid} onClick={() => void save()}>Kaydet</button>
+      {invalid && <span className="text-[13px] text-red-text" role="alert" data-testid="sprint-problem">{invalid.name}: başlangıç bitişten sonra olamaz</span>}
+      {message && <span className={cn('text-[13px]', message.tone === 'ok' ? 'text-green-strong' : 'text-red-text')} role={message.tone === 'ok' ? 'status' : 'alert'} data-testid="sprint-message">{message.text}</span>}
     </div>
   </div>
 }

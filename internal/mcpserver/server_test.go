@@ -691,3 +691,54 @@ func TestMCPUpdateWorkItemAddsWarningLine(t *testing.T) {
 		t.Fatalf("uyarı satırı: %#v", result.Content[1])
 	}
 }
+
+// list_work_items süzgeçleri GET /api/work-items sorgu parametreleri olarak gider; geçersiz değer daemon'a gitmeden reddedilir.
+func TestMCPListWorkItemsFiltersBecomeQueryParameters(t *testing.T) {
+	var queries []string
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		queries = append(queries, r.URL.RawQuery)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"groups":[],"unlinked":[],"waiting_count":0,"sprints":[]}`)
+	}))
+	t.Cleanup(daemon.Close)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	server, err := NewServer(Config{BaseURL: daemon.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	go func() { _ = server.Run(ctx, serverTransport) }()
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "test"}, nil).Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+	if result := callTool(t, session, "list_work_items", map[string]any{}); result.IsError {
+		t.Fatalf("süzgeçsiz: %#v", result.Content)
+	}
+	args := map[string]any{"sprint": "2026-12", "phase": "testing", "started_from": "2026-12-01", "started_to": "2026-12-31", "done_from": "2026-12-02", "done_to": "2026-12-30", "blocked_in": "2026-12"}
+	if result := callTool(t, session, "list_work_items", args); result.IsError {
+		t.Fatalf("süzgeçli: %#v", result.Content)
+	}
+	if queries[0] != "" {
+		t.Errorf("süzgeçsiz sorgu boş olmalı: %q", queries[0])
+	}
+	for _, want := range []string{"sprint=2026-12", "phase=testing", "started_from=2026-12-01", "started_to=2026-12-31", "done_from=2026-12-02", "done_to=2026-12-30", "blocked_in=2026-12"} {
+		if !strings.Contains(queries[1], want) {
+			t.Errorf("sorgu %q içinde %s yok", queries[1], want)
+		}
+	}
+	calls := len(queries)
+	for _, bad := range []map[string]any{{"sprint": "nisan"}, {"phase": "bitti"}, {"started_from": "dun"}, {"blocked_in": "2026-13"}} {
+		if result := callTool(t, session, "list_work_items", bad); !result.IsError {
+			t.Errorf("%v reddedilmeli", bad)
+		}
+	}
+	if len(queries) != calls {
+		t.Errorf("geçersiz çağrı daemon'a gitmemeli")
+	}
+	if result := callTool(t, session, "list_work_items", map[string]any{"sprint": "current"}); result.IsError || !strings.Contains(queries[len(queries)-1], "sprint=current") {
+		t.Errorf("current: %v", queries)
+	}
+}

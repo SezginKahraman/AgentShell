@@ -454,3 +454,62 @@ test('a card whose Jira status was never read says so and "Jira\'yı oku" copies
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("HOT-39880'i jira_get_issue ile oku ve AgentShell'e statüsünü yaz")
   await expect(page).toHaveURL(/\/work-items$/)
 })
+
+// Gün sayısı kadar önceki anın bugünün ayında olup olmadığı (sprint çipi o aya düşer mi): ayın ilk günlerinde çip beklenmez.
+const inThisMonth = (daysAgo: number) => new Date(Date.now() - daysAgo * 86_400_000).getMonth() === new Date().getMonth()
+
+test('Kart view board filters by sprint: Bu sprint by default, Tümü shows older items, the choice survives a reload and cards carry sprint chips', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await page.goto('/work-items')
+  await expect(page.getByTestId('work-kanban')).toBeVisible()
+  const selector = page.getByTestId('work-sprint')
+  await expect(selector).toBeVisible()
+  await expect(page.getByTestId('work-sprint-current')).toHaveAttribute('aria-pressed', 'true')
+  await expect(selector.getByRole('button')).toHaveCount(5) // Bu sprint, üç önceki ay, Tümü
+  await expect(page.getByTestId('work-sprint-range')).toContainText(' – ')
+  // Çipler: yalnız o ay içinde olan olaylar.
+  const started = page.getByTestId('work-row-HOT-38017').getByTestId('sprint-chip-started')
+  await expect(started).toHaveCount(inThisMonth(3) ? 1 : 0)
+  const blocked = page.getByTestId('work-row-HOT-39734').getByTestId('sprint-chip-blocked')
+  await expect(blocked).toHaveCount(inThisMonth(2) ? 1 : 0)
+  await expect(page.getByTestId('work-row-HOT-39100')).toHaveCount(0)
+  await page.screenshot({ path: '/Users/sezgin.kahraman/AgentShell/.superpowers/sdd/2026-12-09-work-tracking/task-37-board.png', fullPage: true })
+  // Tümü: eski biten madde de gelir; seçim yenilemeden sonra da kalır.
+  await page.getByTestId('work-sprint-all').click()
+  await expect(page.getByTestId('work-sprint-all')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByTestId('work-row-HOT-39100')).toBeVisible()
+  await page.reload()
+  await expect(page.getByTestId('work-sprint-all')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByTestId('work-row-HOT-39100')).toBeVisible()
+  await expect(page.getByTestId('work-sprint-range')).toHaveCount(0)
+  // Önceki ay: şu anki ayda başlayıp açık kalan madde bile yoksa o ayın üyeleri gelir.
+  await page.getByTestId('work-sprint-current').click()
+  await expect(page.getByTestId('work-row-HOT-39100')).toHaveCount(0)
+})
+
+test('item dates show in the header and the Blokaj lane lists the blocked periods', async ({ page }) => {
+  await page.goto('/work-items/HOT-39734')
+  await expect(page.getByTestId('work-item-dates')).toContainText('Başladı')
+  await expect(page.getByTestId('work-item-dates')).toContainText('Bitti —')
+  await expect(page.getByTestId('work-item-dates')).toContainText('2 kez bloklandı')
+  await expect(page.getByTestId('journey-blocker').getByTestId('journey-blocked-period')).toHaveCount(2)
+  await expect(page.getByTestId('journey-blocker').getByTestId('journey-blocked-period').last()).toContainText('devam')
+  // Merkez düğümde MR bağlantısı olan madde "kod yok" demez.
+  await page.goto('/work-items/HOT-41171')
+  await expect(page.getByTestId('network-node-item')).toContainText('7 MR')
+  await expect(page.getByTestId('network-node-item')).not.toContainText('kod yok')
+})
+
+test('Settings lists the sprints; renaming the current one shows on the board selector', async ({ page }) => {
+  await page.goto('/settings')
+  const section = page.getByTestId('sprint-settings')
+  await expect(section).toBeVisible()
+  await expect(section.locator('[data-testid^="sprint-row-"]')).toHaveCount(10)
+  const current = section.locator('[data-testid^="sprint-row-"]').filter({ hasText: 'bu sprint' })
+  await current.getByTestId('sprint-name').fill('Odak sprinti')
+  await section.getByTestId('sprint-save').click()
+  await expect(section.getByTestId('sprint-message')).toContainText('Sprintler kaydedildi')
+  await expect(current.getByTestId('sprint-reset')).toBeEnabled()
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Work items', exact: true }).click()
+  await expect(page.getByTestId('work-sprint-range')).toContainText('Odak sprinti')
+})

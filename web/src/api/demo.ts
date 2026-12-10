@@ -1,5 +1,5 @@
 import type { AgentShellApi } from './client'
-import type { ChatDecision, ChatEvent, ChatStartInput, AgentEvent, AgentEventKind, AgentSession, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, ComposeInspectInput, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, WorkItemPatch, WorkPhase, WorkspaceSettings } from '../types'
+import type { ChatDecision, ChatEvent, ChatStartInput, AgentEvent, AgentEventKind, AgentSession, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, ComposeInspectInput, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, SprintOverride, WorkItemPatch, WorkPhase, WorkSprint, WorkspaceSettings } from '../types'
 import { httpCollectionVars, interpolateTemplate } from '../httpInterpolate'
 import { exportPostmanCollectionDocument, parseHTTPCollectionDocument } from '../httpCollectionTransfer'
 import { importPostmanEnvironmentDocument, postmanEnvironmentDocument } from '../environmentTransfer'
@@ -8,6 +8,7 @@ import { assertionLine, evaluateAssertions } from '../checkAssertions'
 import { diffJSONBodies } from '../compareDiff'
 import { effectiveAgentState } from '../agents'
 import { DemoChats } from './demoChat'
+import { sprintsAround } from '../sprints'
 import { applyDemoPatch, demoBoard, demoDefaultPhaseMap, demoDetail, demoItemTimeline, demoRecords, demoTimeline38017, demoUpdateEntries, demoWorkItems, demoWorkLinks, demoWorkSessions, emptyRecord, pageTimeline } from './demoWork'
 import type { DemoRecordState, DemoWorkItem } from './demoWork'
 
@@ -639,8 +640,12 @@ export class DemoApi implements AgentShellApi {
   private phaseMap: Record<string, string> = demoDefaultPhaseMap()
   private statusMapped = (status: string) => Object.keys(this.phaseMap).some(name => name.trim().toLowerCase() === status.trim().toLowerCase())
   private workSessions() { return [...demoAgentSessions.filter(agent => !this.untrackedAgents.has(agent.id)), ...this.chats.sessions, ...demoWorkSessions] }
-  async listWorkItems(projectID?: string): Promise<WorkBoard> {
-    const board = { ...demoBoard(this.workItems(), this.workSessions(), this.workLinks, new Date(), this.statusMapped) }
+  private sprintOverrides: Record<string, SprintOverride> = {}
+  async workSprints(): Promise<WorkSprint[]> { return sprintsAround(new Date(), this.sprintOverrides, 6, 3) }
+  async listWorkItems(projectID?: string, sprintRef?: string): Promise<WorkBoard> {
+    const now = new Date()
+    const sprint = sprintRef && sprintRef !== 'all' ? sprintsAround(now, this.sprintOverrides, 12, 3).find(entry => (sprintRef === 'current' ? entry.current : entry.id === sprintRef)) : undefined
+    const board = { ...demoBoard(this.workItems(), this.workSessions(), this.workLinks, now, this.statusMapped, sprint), sprints: sprintsAround(now, this.sprintOverrides, 3, 0) }
     if (!projectID) return structuredClone(board)
     // Çalışma alanı süzgeci: yalnız kökü proje içinde olan bir konuşması bulunan kartlar ve maddesiz konuşmalar kalır.
     const project = projects.find(item => item.id === projectID)
@@ -730,7 +735,7 @@ export class DemoApi implements AgentShellApi {
   interruptChat(id: string) { return this.chats.interrupt(id) }
   decideChat(id: string, requestID: string, decision: ChatDecision) { return this.chats.decide(id, requestID, decision) }
   subscribeChat(id: string, onEvent: (event: ChatEvent) => void) { return this.chats.subscribe(id, onEvent) }
-	async getSettings(): Promise<WorkspaceSettings> { return { http_history_limit: httpHistoryLimit, claude_cli_path: this.claudeCLIPath, work_item_phase_map: { ...this.phaseMap } } }
+	async getSettings(): Promise<WorkspaceSettings> { return { http_history_limit: httpHistoryLimit, claude_cli_path: this.claudeCLIPath, work_item_phase_map: { ...this.phaseMap }, work_sprints: { ...this.sprintOverrides } } }
 	async updateSettings(input: Partial<WorkspaceSettings>): Promise<WorkspaceSettings> {
 		if (input.http_history_limit !== undefined) {
 			if (!Number.isInteger(input.http_history_limit) || input.http_history_limit < 1 || input.http_history_limit > 50) throw demoError('http_history_limit must be between 1 and 50', 400)
@@ -750,7 +755,14 @@ export class DemoApi implements AgentShellApi {
 			this.phaseMap = Object.fromEntries(Object.entries(input.work_item_phase_map).map(([name, phase]) => [name.trim(), phase]))
 			this.emit()
 		}
-		return { http_history_limit: httpHistoryLimit, claude_cli_path: this.claudeCLIPath, work_item_phase_map: { ...this.phaseMap } }
+		if (input.work_sprints !== undefined) {
+			for (const [id, override] of Object.entries(input.work_sprints)) {
+				if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(id) || (override.start && override.end && override.start > override.end)) throw demoError('geçersiz sprint ayarı', 400)
+			}
+			this.sprintOverrides = { ...input.work_sprints }
+			this.emit()
+		}
+		return { http_history_limit: httpHistoryLimit, claude_cli_path: this.claudeCLIPath, work_item_phase_map: { ...this.phaseMap }, work_sprints: { ...this.sprintOverrides } }
 	}
   async importHTTPRequest(collectionID: string, curl: string) {
 		const collection = httpCollections.find(value => value.id === collectionID)

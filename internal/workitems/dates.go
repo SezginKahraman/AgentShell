@@ -1,0 +1,281 @@
+package workitems
+
+import (
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/agentshell/agentshell/internal/domain"
+)
+
+// Madde tarihleri: başlangıç, bitiş, bloklu dönemler ve faz geçmişi. Hepsi kayıtlı geçişlerden, faz güncellemelerinden ve blokaj güncellemelerinden türer;
+// bir konuşma ya da kullanıcı başlangıç ve bitişi açıkça yazabilir (geçmiş eksik olduğunda) ve açık değer türetilenin yerine geçer.
+
+// Facts bir maddenin tarih ve sprint hesabı için okunan geçmiştir (mağaza bunu bir seferde, madde başına sorgu olmadan toplar).
+type Facts struct {
+	Transitions []domain.WorkItemTransition
+	Updates     []domain.WorkItemUpdate
+	Refs        []domain.WorkItemRef
+	// FirstEventAt maddeye ait en eski olayın anıdır (yoksa sıfır); EventInRange sorulan aralıkta maddeye ait bir olay olup olmadığıdır.
+	FirstEventAt time.Time
+	EventInRange bool
+}
+
+// BlockedPeriod bir bloklu dönemdir; End nil ise hâlâ bloklu.
+type BlockedPeriod struct {
+	Start time.Time  `json:"start"`
+	End   *time.Time `json:"end,omitempty"`
+}
+
+// Days dönemin gün sayısıdır (devam ediyorsa now'a kadar).
+func (p BlockedPeriod) Days(now time.Time) float64 {
+	end := now
+	if p.End != nil {
+		end = *p.End
+	}
+	if end.Before(p.Start) {
+		return 0
+	}
+	return end.Sub(p.Start).Hours() / 24
+}
+
+// Overlaps dönemin [from, to) aralığıyla kesişip kesişmediğidir.
+func (p BlockedPeriod) Overlaps(from, to, now time.Time) bool {
+	end := now
+	if p.End != nil {
+		end = *p.End
+	}
+	return p.Start.Before(to) && !end.Before(from)
+}
+
+// PhaseStep faz geçmişinin bir satırıdır: o anda madde bu faza girdi. Source "jira" (durum geçişi) ya da "agentshell" (faz güncellemesi).
+type PhaseStep struct {
+	At     time.Time `json:"at"`
+	Phase  Phase     `json:"phase"`
+	Source string    `json:"source"`
+	// Status geçişin hedef Jira durum adıdır (yalnız jira kaynağında).
+	Status string `json:"status,omitempty"`
+}
+
+// ItemDates bir maddenin türetilmiş (ya da açık) tarihleridir.
+type ItemDates struct {
+	StartedAt       *time.Time      `json:"started_at,omitempty"`
+	DoneAt          *time.Time      `json:"done_at,omitempty"`
+	StartedExplicit bool            `json:"started_explicit,omitempty"`
+	DoneExplicit    bool            `json:"done_explicit,omitempty"`
+	Blocked         []BlockedPeriod `json:"blocked_periods"`
+	History         []PhaseStep     `json:"phase_history"`
+}
+
+// BlockedTotalDays bloklu dönemlerin toplam günüdür.
+func (d ItemDates) BlockedTotalDays(now time.Time) float64 {
+	total := 0.0
+	for _, period := range d.Blocked {
+		total += period.Days(now)
+	}
+	return total
+}
+
+func phaseRank(p Phase) int {
+	for i, phase := range Phases {
+		if phase == p {
+			return i
+		}
+	}
+	return -1
+}
+
+func parseStored(value string) *time.Time {
+	if value == "" {
+		return nil
+	}
+	t, err := time.Parse(time.RFC3339, value)
+	if err != nil {
+		return nil
+	}
+	return &t
+}
+
+// ParseExplicitDate açık tarihi okur: 2026-12-03 (o günün yerel öğlen 12:00'si, gün kaymasın diye) ya da RFC3339.
+func ParseExplicitDate(value string, loc *time.Location) (time.Time, bool) {
+	value = strings.TrimSpace(value)
+	if t, err := time.Parse(time.RFC3339, value); err == nil {
+		return t, true
+	}
+	if day, err := time.ParseInLocation(dateLayout, value, loc); err == nil {
+		return day.Add(12 * time.Hour), true
+	}
+	return time.Time{}, false
+}
+
+// Dates maddenin tarihlerini türetir.
+//   - Faz geçmişi: Jira geçişleri (hedef durumun fazı, eşlemede olmayan durum atlanır) ve AgentShell faz güncellemeleri; arka arkaya aynı faz tek satır olur.
+//   - started_at: geçmişte development ve sonrası bir faza ilk giriş. done_at: live fazına ilk giriş; geçmiş yoksa ve madde şu an live ise durumun değiştiği an.
+//   - Açık değerler (StartedAtExplicit, DoneAtExplicit) türetilenin yerine geçer.
+//   - Bloklu dönemler: güncelleme satırlarındaki "blocked" değişikliği (evet açar, hayır kapatır); açık dönem, hâlâ etkin blocked_by linklerinin en eski "since"
+//     tarihine çekilir; madde bloklu ama güncelleme satırı yoksa dönem o tarihten (yoksa linkin eklendiği ya da maddenin güncellendiği andan) başlar.
+func (m PhaseMap) Dates(item domain.WorkItem, f Facts, now time.Time) ItemDates {
+	var d ItemDates
+	var steps []PhaseStep
+	for _, t := range f.Transitions {
+		if strings.TrimSpace(t.ToStatus) == "" || !m.Known(t.ToStatus) {
+			continue
+		}
+		steps = append(steps, PhaseStep{At: t.At, Phase: m.PhaseOf(t.ToStatus, ""), Source: "jira", Status: t.ToStatus})
+	}
+	updates := append([]domain.WorkItemUpdate(nil), f.Updates...)
+	sort.SliceStable(updates, func(i, j int) bool { return updates[i].At.Before(updates[j].At) })
+	for _, u := range updates {
+		for _, c := range u.Changes {
+			if c.Field != "phase" {
+				continue
+			}
+			if phase, ok := ParsePhase(c.After); ok && phase != "" {
+				steps = append(steps, PhaseStep{At: u.At, Phase: phase, Source: "agentshell"})
+			}
+		}
+	}
+	sort.SliceStable(steps, func(i, j int) bool { return steps[i].At.Before(steps[j].At) })
+	for _, step := range steps {
+		if n := len(d.History); n > 0 && d.History[n-1].Phase == step.Phase {
+			continue
+		}
+		d.History = append(d.History, step)
+	}
+	if d.History == nil {
+		d.History = []PhaseStep{}
+	}
+	for _, step := range d.History {
+		at := step.At
+		if d.StartedAt == nil && phaseRank(step.Phase) >= phaseRank(PhaseDevelopment) {
+			d.StartedAt = &at
+		}
+		if d.DoneAt == nil && step.Phase == PhaseLive {
+			d.DoneAt = &at
+		}
+	}
+	if d.DoneAt == nil && m.EffectivePhase(item) == PhaseLive {
+		fallback := item.StatusChangedAt
+		if fallback.IsZero() {
+			fallback = item.UpdatedAt
+		}
+		if !fallback.IsZero() {
+			d.DoneAt = &fallback
+		}
+	}
+	if explicit := parseStored(item.StartedAtExplicit); explicit != nil {
+		d.StartedAt, d.StartedExplicit = explicit, true
+	}
+	if explicit := parseStored(item.DoneAtExplicit); explicit != nil {
+		d.DoneAt, d.DoneExplicit = explicit, true
+	}
+
+	// Bloklu dönemler.
+	d.Blocked = []BlockedPeriod{}
+	var open *time.Time
+	for _, u := range updates {
+		for _, c := range u.Changes {
+			if c.Field != "blocked" {
+				continue
+			}
+			at := u.At
+			switch c.After {
+			case "evet":
+				if open == nil {
+					open = &at
+				}
+			case "hayır":
+				if open != nil {
+					d.Blocked = append(d.Blocked, BlockedPeriod{Start: *open, End: &at})
+					open = nil
+				}
+			}
+		}
+	}
+	var earliestSince *time.Time
+	for _, ref := range f.Refs {
+		if ref.Relation != domain.RelationBlockedBy {
+			continue
+		}
+		since, ok := ParseExplicitDate(ref.Since, time.UTC)
+		if !ok {
+			since = ref.AddedAt
+		}
+		if earliestSince == nil || since.Before(*earliestSince) {
+			s := since
+			earliestSince = &s
+		}
+	}
+	switch {
+	case item.Blocked && open == nil:
+		start := item.UpdatedAt
+		if earliestSince != nil {
+			start = *earliestSince
+		}
+		open = &start
+	case item.Blocked && open != nil && earliestSince != nil && earliestSince.Before(*open):
+		open = earliestSince
+	case !item.Blocked && open != nil:
+		closed := item.UpdatedAt
+		d.Blocked = append(d.Blocked, BlockedPeriod{Start: *open, End: &closed})
+		open = nil
+	}
+	if open != nil {
+		d.Blocked = append(d.Blocked, BlockedPeriod{Start: *open})
+	}
+	return d
+}
+
+// InSprint maddenin [from, to) aralığındaki sprinte ait olup olmadığıdır: aralıkta maddede bir şey olduysa (olay, güncelleme, geçiş) ya da madde o sırada
+// açıktaysa (aralığın bitiminden önce görülmüş ve bitişi aralığın başından önce olmamış).
+func InSprint(from, to time.Time, item domain.WorkItem, d ItemDates, f Facts) bool {
+	in := func(t time.Time) bool { return !t.IsZero() && !t.Before(from) && t.Before(to) }
+	if f.EventInRange {
+		return true
+	}
+	first := f.FirstEventAt
+	earlier := func(t time.Time) {
+		if !t.IsZero() && (first.IsZero() || t.Before(first)) {
+			first = t
+		}
+	}
+	for _, t := range f.Transitions {
+		if in(t.At) {
+			return true
+		}
+		earlier(t.At)
+	}
+	for _, u := range f.Updates {
+		if in(u.At) {
+			return true
+		}
+		earlier(u.At)
+	}
+	if first.IsZero() {
+		first = item.UpdatedAt
+	}
+	if first.IsZero() || !first.Before(to) {
+		return false
+	}
+	return d.DoneAt == nil || !d.DoneAt.Before(from)
+}
+
+// SprintEvents kartın "bu sprintte başladı / bitti / bloklandı" çiplerinin anahtarlarıdır (started, done, blocked).
+func SprintEvents(from, to time.Time, d ItemDates) []string {
+	in := func(t *time.Time) bool { return t != nil && !t.Before(from) && t.Before(to) }
+	var out []string
+	if in(d.StartedAt) {
+		out = append(out, "started")
+	}
+	if in(d.DoneAt) {
+		out = append(out, "done")
+	}
+	for _, p := range d.Blocked {
+		start := p.Start
+		if in(&start) {
+			out = append(out, "blocked")
+			break
+		}
+	}
+	return out
+}

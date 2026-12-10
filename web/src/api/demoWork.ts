@@ -1,5 +1,6 @@
 import { effectiveAgentState } from '../agents'
-import type { JourneyEvent, WorkJourney, AgentEvent, AgentEventKind, AgentSession, BoardConversation, BoardGroup, BoardItem, PhaseDuration, TimelineEntry, TimelinePage, WorkAgent, WorkBoard, WorkFieldChange, WorkGroupID, WorkItem, WorkItemConversation, WorkItemDetail, WorkItemPatch, WorkPhase, WorkRecord, WorkRef, WorkUpdate } from '../types'
+import { sprintRange } from '../sprints'
+import type { JourneyEvent, WorkJourney, AgentEvent, AgentEventKind, AgentSession, BoardConversation, BoardGroup, BoardItem, PhaseDuration, TimelineEntry, TimelinePage, WorkAgent, WorkBoard, WorkFieldChange, WorkGroupID, WorkItem, WorkItemConversation, WorkItemDetail, WorkItemPatch, WorkPhase, WorkRecord, WorkRef, WorkSprint, WorkUpdate } from '../types'
 
 // Demo iş maddesi verisi: iki onaylı taslağı (tahta ve madde sayfası) yansıtır. Tüm zamanlar `now`a göredir.
 
@@ -21,19 +22,24 @@ export interface DemoWorkItem {
   parent?: string
   journey?: WorkJourney
   // last_milestone `minutes` dakika önce `summary` ile gerçekleşmiştir.
+  // Tarihler (kaç gün önce): başlangıç, bitiş ve bloklu dönemler (endDaysAgo yoksa dönem sürüyor). Sprint süzgeci ve madde sayfasındaki tarihler bunlardan gelir.
+  startedDaysAgo?: number
+  doneDaysAgo?: number
+  blockedPeriods?: { startDaysAgo: number; endDaysAgo?: number }[]
   milestone?: { minutes: number; kind: AgentEventKind; summary: string; ok?: boolean }
 }
 
 export const demoWorkItems: DemoWorkItem[] = [
-  { key: 'HOT-39734', title: 'NEXO webhook', status: 'Development', phase: 'development', blocked: true, blocked_reason: 'DevOps SQL Request bekliyor', parent: 'HOT-39700' },
-  { key: 'HOT-40480', title: 'White label affiliate', status: 'Code Review', phase: 'review', milestone: { minutes: 60, kind: 'mr', summary: 'MR !7861 açıldı' } },
-  { key: 'HOT-40093', title: 'Alt bölge vitrin sıralaması', status: 'In Development', phase: 'development', milestone: { minutes: 20, kind: 'browser_test', summary: 'Playwright 5/5 ✓' } },
-  { key: 'HOT-38017', title: 'Yatak tipi ve adedi', status: 'Testing', phase: 'testing', milestone: { minutes: 180, kind: 'deploy', summary: "stage'e deploy · v16.3.42-stage" },
+  { key: 'HOT-39734', title: 'NEXO webhook', status: 'Development', phase: 'development', startedDaysAgo: 8, blockedPeriods: [{ startDaysAgo: 8, endDaysAgo: 6 }, { startDaysAgo: 2 }], blocked: true, blocked_reason: 'DevOps SQL Request bekliyor', parent: 'HOT-39700' },
+  { key: 'HOT-40480', startedDaysAgo: 12, title: 'White label affiliate', status: 'Code Review', phase: 'review', milestone: { minutes: 60, kind: 'mr', summary: 'MR !7861 açıldı' } },
+  { key: 'HOT-40093', startedDaysAgo: 5, title: 'Alt bölge vitrin sıralaması', status: 'In Development', phase: 'development', milestone: { minutes: 20, kind: 'browser_test', summary: 'Playwright 5/5 ✓' } },
+  { key: 'HOT-38017', title: 'Yatak tipi ve adedi', status: 'Testing', phase: 'testing', startedDaysAgo: 3, milestone: { minutes: 180, kind: 'deploy', summary: "stage'e deploy · v16.3.42-stage" },
     journey: { mr: { at: new Date(Date.now() - 30 * 3600_000).toISOString(), summary: 'MR açtı: hotel !7840', ok: true, url: 'https://git.example.com/EnuygunCom/hotel/-/merge_requests/7840' }, deploy_stage: { at: new Date(Date.now() - 3 * 3600_000).toISOString(), summary: "Stage'e deploy etti: stage-deployer #1288 ✓", ok: true, version: 'v16.3.42-stage' } } },
   { key: 'HOT-40499', title: 'Misafir badge', status: 'UAT', phase: 'uat', milestone: { minutes: 1500, kind: 'deploy', summary: 'canlıda · v14.112.0' } },
   { key: 'HOT-41171', title: 'B2B OTS acente bildirimleri', status: 'Doğrulamaya Hazır', phase: 'uat', milestone: { minutes: 150, kind: 'commit', summary: 'mcp-hub: acente bildirim şablonu eklendi' } },
+  { key: 'HOT-39100', title: 'Eski ekran düzeltmesi', status: 'Done', phase: 'live', startedDaysAgo: 60, doneDaysAgo: 45 },
   { key: 'HOT-39880', title: 'Kampanya e-posta şablonu', status: '', phase: 'unknown' },
-  { key: 'HOT-39200', title: 'Dil seçici düzeltmesi', status: 'Done', phase: 'live', milestone: { minutes: 3 * 24 * 60, kind: 'deploy', summary: 'canlıda · v14.109.2' } },
+  { key: 'HOT-39200', title: 'Dil seçici düzeltmesi', status: 'Done', phase: 'live', startedDaysAgo: 40, doneDaysAgo: 3, milestone: { minutes: 3 * 24 * 60, kind: 'deploy', summary: 'canlıda · v14.109.2' } },
 ]
 
 const session = (id: string, title: string, state: AgentSession['state'], minutes: number, color: number, repo: string, branch: string): DemoSession => ({
@@ -90,17 +96,39 @@ export const demoDefaultPhaseMap = (): Record<string, string> => ({
 })
 
 // demoBoard bağlara göre tahtayı kurar: onay bekleyen konuşma, bloklu madde ve sessiz madde bekleme nedenidir (sunucudaki v1 kuralları).
-export function demoBoard(items: DemoWorkItem[], sessions: DemoSession[], links: Map<string, string>, now: Date, mapped: (status: string) => boolean = () => true): WorkBoard {
+const DAY_MS = 24 * 3600_000
+const daysAgo = (now: Date, days: number) => new Date(now.getTime() - days * DAY_MS)
+
+// demoSprintMembership sunucudaki kuralı izler: aralıkta bir şey olduysa (kilometre taşı, başlangıç, bitiş, bloklanma) ya da madde o sırada açıksa üyedir.
+function demoSprintCard(item: DemoWorkItem, range: { from: Date; to: Date }, now: Date): { member: boolean; events: ('started' | 'done' | 'blocked')[] } {
+  const inRange = (date?: Date) => !!date && date >= range.from && date < range.to
+  const started = item.startedDaysAgo !== undefined ? daysAgo(now, item.startedDaysAgo) : undefined
+  const done = item.doneDaysAgo !== undefined ? daysAgo(now, item.doneDaysAgo) : undefined
+  const events: ('started' | 'done' | 'blocked')[] = []
+  if (inRange(started)) events.push('started')
+  if (inRange(done)) events.push('done')
+  if ((item.blockedPeriods ?? []).some(period => inRange(daysAgo(now, period.startDaysAgo)))) events.push('blocked')
+  const milestone = item.milestone ? new Date(now.getTime() - item.milestone.minutes * 60_000) : undefined
+  const firstSeen = started ?? daysAgo(now, 7)
+  const open = firstSeen < range.to && (!done || done >= range.from)
+  return { member: events.length > 0 || inRange(milestone) || open, events }
+}
+
+export function demoBoard(items: DemoWorkItem[], sessions: DemoSession[], links: Map<string, string>, now: Date, mapped: (status: string) => boolean = () => true, sprint?: WorkSprint): WorkBoard {
   const effective = sessions.map(item => withEffective(item, now))
   const groups: BoardGroup[] = groupLabels.map(([id, label]) => ({ id, label, items: [] }))
   let waiting = 0
+  const range = sprint ? sprintRange(sprint) : undefined
   for (const item of [...items].sort((a, b) => a.key.localeCompare(b.key))) {
+    const sprintCard = range ? demoSprintCard(item, range, now) : undefined
+    if (sprintCard && !sprintCard.member) continue
     const mine = effective.filter(candidate => links.get(candidate.id) === item.key)
     const live = mine.filter(candidate => candidate.state !== 'ended')
     const card: BoardItem = {
       key: item.key, title: item.title, status: item.status, phase: effectivePhase(item), jira_phase: item.phase, ...(item.agentshellPhase ? { agentshell_phase: item.agentshellPhase } : {}), children: [], blocked: !!item.blocked, blocked_reason: item.blocked_reason,
       url: `https://jira.example.com/browse/${item.key}`,
       ...(item.status && !mapped(item.status) ? { status_unmapped: true } : {}),
+      ...(sprintCard ? { ...(item.startedDaysAgo !== undefined ? { started_at: daysAgo(now, item.startedDaysAgo).toISOString() } : {}), ...(item.doneDaysAgo !== undefined ? { done_at: daysAgo(now, item.doneDaysAgo).toISOString() } : {}), ...(sprintCard.events.length ? { sprint_events: sprintCard.events } : {}) } : {}),
       ...(item.statusNote ? { status_note: item.statusNote.split('\n').find(line => line.trim())?.trim() ?? '' } : {}),
       ...(item.blockedBy ? { blocked_by: item.blockedBy } : {}),
       last_milestone: item.milestone ? { at: new Date(now.getTime() - item.milestone.minutes * 60_000).toISOString(), kind: item.milestone.kind, summary: item.milestone.summary, ok: item.milestone.ok ?? true } : null,
@@ -116,7 +144,7 @@ export function demoBoard(items: DemoWorkItem[], sessions: DemoSession[], links:
     groups.find(entry => entry.id === group)?.items.push(card)
   }
   const unlinked = effective.filter(candidate => candidate.state !== 'ended' && !links.has(candidate.id))
-  return { groups, unlinked: unlinked.map(candidate => ({ ...candidate, short_id: shortId(candidate.id) })), waiting_count: waiting }
+  return { groups, unlinked: unlinked.map(candidate => ({ ...candidate, short_id: shortId(candidate.id) })), waiting_count: waiting, ...(sprint ? { sprint } : {}) }
 }
 
 const DAY = 24 * 60
@@ -154,6 +182,10 @@ export function demoDetail(item: DemoWorkItem, sessions: DemoSession[], links: M
   return {
     item: work, children: [], conversations: mine, phase_durations: demoDurations(item), ...(card?.waiting_reason ? { waiting_reason: card.waiting_reason } : {}),
     record: state.record, refs: state.refs, updates: state.updates.slice(0, 20), ...(item.journey ? { journey: item.journey } : {}),
+    ...(item.startedDaysAgo !== undefined ? { started_at: daysAgo(now, item.startedDaysAgo).toISOString() } : {}), ...(item.doneDaysAgo !== undefined ? { done_at: daysAgo(now, item.doneDaysAgo).toISOString() } : {}),
+    blocked_periods: (item.blockedPeriods ?? []).map(period => ({ start: daysAgo(now, period.startDaysAgo).toISOString(), ...(period.endDaysAgo !== undefined ? { end: daysAgo(now, period.endDaysAgo).toISOString() } : {}), days: Math.round(((period.endDaysAgo !== undefined ? daysAgo(now, period.endDaysAgo) : now).getTime() - daysAgo(now, period.startDaysAgo).getTime()) / DAY_MS * 10) / 10 })),
+    blocked_total_days: (item.blockedPeriods ?? []).reduce((total, period) => total + (period.startDaysAgo - (period.endDaysAgo ?? 0)), 0),
+    phase_history: [],
   }
 }
 

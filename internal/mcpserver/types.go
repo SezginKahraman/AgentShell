@@ -2,8 +2,10 @@ package mcpserver
 
 import (
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/agentshell/agentshell/internal/domain"
 )
@@ -190,6 +192,8 @@ type UpdateWorkItemInput struct {
 	OpenPoints    *string            `json:"open_points,omitempty" jsonschema:"Açık konular: a Markdown list"`
 	Details       *string            `json:"details,omitempty" jsonschema:"Ayrıntılar: free Markdown for anything else"`
 	Phase         *string            `json:"phase,omitempty" jsonschema:"AgentShell phase: todo, development, review, testing, uat or live; empty derives it from Jira again. Set only after the user said yes"`
+	StartedAt     *string            `json:"started_at,omitempty" jsonschema:"Explicit start day (2026-12-03 or RFC3339) when the item's history is incomplete; wins over the date derived from Jira transitions; empty clears it"`
+	DoneAt        *string            `json:"done_at,omitempty" jsonschema:"Explicit done day (2026-12-03 or RFC3339) when the item's history is incomplete; wins over the derived date; empty clears it"`
 	AddRefs       []WorkItemRefInput `json:"add_refs,omitempty" jsonschema:"Links to add; the same url (or label for external) updates the existing link; empty owner, since, status, title and relation keep the stored value"`
 	RemoveRefs    []string           `json:"remove_refs,omitempty" jsonschema:"URLs or ref_ids of links to remove"`
 }
@@ -201,6 +205,13 @@ func (in UpdateWorkItemInput) validate() error {
 	for name, value := range map[string]*string{"title": in.Title, "status_note": in.StatusNote, "next_step": in.NextStep, "blocked_reason": in.BlockedReason, "blocked_by": in.BlockedBy, "open_points": in.OpenPoints, "details": in.Details} {
 		if value != nil && len(*value) > maxRecordText {
 			return fmt.Errorf("%s is too long (at most %d bytes)", name, maxRecordText)
+		}
+	}
+	for name, value := range map[string]*string{"started_at": in.StartedAt, "done_at": in.DoneAt} {
+		if value != nil && *value != "" {
+			if _, err := time.Parse(time.RFC3339, *value); err != nil && !dayPattern.MatchString(*value) {
+				return fmt.Errorf("%s must be a day such as 2026-12-03 or an RFC3339 time", name)
+			}
 		}
 	}
 	if in.Phase != nil {
@@ -241,6 +252,12 @@ func (in UpdateWorkItemInput) payload() map[string]any {
 	}
 	if in.Phase != nil {
 		out["phase"] = *in.Phase
+	}
+	if in.StartedAt != nil {
+		out["started_at"] = *in.StartedAt
+	}
+	if in.DoneAt != nil {
+		out["done_at"] = *in.DoneAt
 	}
 	if len(in.AddRefs) > 0 {
 		out["add_refs"] = in.AddRefs
@@ -2053,4 +2070,49 @@ func (in ImportPostmanEnvironmentInput) validate() error {
 		return fmt.Errorf("values is required")
 	}
 	return nil
+}
+
+// ListWorkItemsInput list_work_items süzgeçleridir; hepsi isteğe bağlıdır ve birlikte uygulanır.
+type ListWorkItemsInput struct {
+	Sprint      string `json:"sprint,omitempty" jsonschema:"Sprint filter: current, a month such as 2026-12, or all. Sprints are calendar months"`
+	Phase       string `json:"phase,omitempty" jsonschema:"Effective phase: todo, development, review, testing, uat, live or unknown"`
+	StartedFrom string `json:"started_from,omitempty" jsonschema:"Started on or after this day (2026-12-03)"`
+	StartedTo   string `json:"started_to,omitempty" jsonschema:"Started on or before this day (2026-12-03)"`
+	DoneFrom    string `json:"done_from,omitempty" jsonschema:"Done on or after this day (2026-12-03)"`
+	DoneTo      string `json:"done_to,omitempty" jsonschema:"Done on or before this day (2026-12-03)"`
+	BlockedIn   string `json:"blocked_in,omitempty" jsonschema:"Month (2026-12): items that had a blocked period in it"`
+}
+
+var (
+	monthPattern = regexp.MustCompile(`^\d{4}-(0[1-9]|1[0-2])$`)
+	dayPattern   = regexp.MustCompile(`^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$`)
+)
+
+func (in ListWorkItemsInput) validate() error {
+	if in.Sprint != "" && in.Sprint != "current" && in.Sprint != "all" && !monthPattern.MatchString(in.Sprint) {
+		return fmt.Errorf("sprint must be current, all or a month such as 2026-12")
+	}
+	if in.Phase != "" {
+		if err := oneOf("phase", in.Phase, "todo", "development", "review", "testing", "uat", "live", "unknown"); err != nil {
+			return err
+		}
+	}
+	for name, value := range map[string]string{"started_from": in.StartedFrom, "started_to": in.StartedTo, "done_from": in.DoneFrom, "done_to": in.DoneTo} {
+		if value != "" && !dayPattern.MatchString(value) {
+			return fmt.Errorf("%s must be a day such as 2026-12-03", name)
+		}
+	}
+	if in.BlockedIn != "" && !monthPattern.MatchString(in.BlockedIn) {
+		return fmt.Errorf("blocked_in must be a month such as 2026-12")
+	}
+	return nil
+}
+
+// query süzgeçleri GET /api/work-items sorgu parametrelerine çevirir (boş değerler gönderilmez).
+func (in ListWorkItemsInput) query() url.Values {
+	query := make(url.Values)
+	for name, value := range map[string]string{"sprint": in.Sprint, "phase": in.Phase, "started_from": in.StartedFrom, "started_to": in.StartedTo, "done_from": in.DoneFrom, "done_to": in.DoneTo, "blocked_in": in.BlockedIn} {
+		setQuery(query, name, value)
+	}
+	return query
 }
