@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"unicode"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -178,6 +179,43 @@ func newHTTPClient(headers map[string]string, maxMessage int) *http.Client {
 			return nil
 		},
 	}
+}
+
+// sanitizeText bir araç açıklamasından denetim karakterlerini (\n ve \t hariç) ve görünmez biçim karakterlerini (sıfır genişlikli, çift yönlü, BOM, yumuşak kısa çizgi gibi Unicode Cf) siler:
+// gizli talimat ya da yanıltıcı görünüm taşımasınlar. Bağlayıcının kendisine ya da öteki araçlara dokunmaz.
+func sanitizeText(text string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n' || r == '\t':
+			return r
+		case unicode.IsControl(r), unicode.Is(unicode.Cf, r):
+			return -1
+		}
+		return r
+	}, text)
+}
+
+// sanitizeSchema bir şemanın (derin kopyada) her "description" alanını sanitizeText'ten geçirir; özgün değer değişmez.
+func sanitizeSchema(value any) any {
+	switch v := value.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for key, item := range v {
+			if text, ok := item.(string); ok && key == "description" {
+				out[key] = sanitizeText(text)
+				continue
+			}
+			out[key] = sanitizeSchema(item)
+		}
+		return out
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = sanitizeSchema(item)
+		}
+		return out
+	}
+	return value
 }
 
 // truncateText metni bayt sınırında (karakter ortasında kesmeden) kısaltır ve "…" ekler.

@@ -216,9 +216,14 @@ func (e *HTTPError) Error() string {
 }
 
 func (c *daemonClient) do(ctx context.Context, method, path string, query url.Values, payload any) (map[string]any, error) {
-	if c.config.requestTimeout > 0 {
+	return c.doTimeout(ctx, c.config.requestTimeout, method, path, query, payload)
+}
+
+// doTimeout do ile aynıdır ama istek zaman aşımını çağıran verir (60 sn'ye kadar süren bağlayıcı çağrıları için).
+func (c *daemonClient) doTimeout(ctx context.Context, timeout time.Duration, method, path string, query url.Values, payload any) (map[string]any, error) {
+	if timeout > 0 {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, c.config.requestTimeout)
+		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
 
@@ -256,7 +261,7 @@ func (c *daemonClient) do(ctx context.Context, method, path string, query url.Va
 	resp, err := c.config.httpClient.Do(req)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return nil, fmt.Errorf("AgentShell daemon request timed out after %s", c.config.requestTimeout)
+			return nil, fmt.Errorf("AgentShell daemon request timed out after %s", timeout)
 		}
 		return nil, fmt.Errorf("contact AgentShell daemon: %w", err)
 	}

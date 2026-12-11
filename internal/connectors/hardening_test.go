@@ -556,3 +556,51 @@ func TestToolNameCapAndNoteSummary(t *testing.T) {
 		t.Errorf("atılan uzun adlı araç kısaltılarak nedende yazmalı: %q", reason)
 	}
 }
+
+func TestToolTextIsSanitizedInTheDescriptionAndEverySchemaDescription(t *testing.T) {
+	srv := httptest.NewServer(connectortest.HTTPHandler("X-Token", "t", connectortest.Options{DirtyText: true}))
+	t.Cleanup(srv.Close)
+	h := newHarness(t)
+	h.values = map[string]string{"TOKEN": "t"}
+	rec := h.create(t, httpRecord(srv.URL, map[string]string{"X-Token": "${TOKEN}"}), "san000")
+	if h.m.Connect(context.Background(), rec.ID).Status != domain.PackageReady {
+		t.Fatal("bağlanamadı")
+	}
+	var dirty ToolInfo
+	for _, tool := range h.m.Tools("", "", "") {
+		if tool.Tool == "dirty" {
+			dirty = tool
+		}
+	}
+	want := "Temiz metin gizli talimat\nikinci satır\tsekme"
+	if dirty.Description != want {
+		t.Errorf("açıklama temizlenmeli (\\n ve \\t kalır): %q", dirty.Description)
+	}
+
+	props, _ := dirty.InputSchema.(map[string]any)["properties"].(map[string]any)
+	field, _ := props["x"].(map[string]any)
+	if got, _ := field["description"].(string); got != want {
+		t.Errorf("şemadaki description da temizlenmeli: %q", got)
+	}
+	if sanitizeText("a\u2066b\u061cc\u00add") != "abcd" {
+		t.Error("çift yönlü yalıtım, ALM ve yumuşak kısa çizgi de silinmeli")
+	}
+}
+
+func TestChangeNotificationsBumpTheVersionAndReachOnChange(t *testing.T) {
+	var calls atomic.Int32
+	h := newHarness(t, func(c *Config) { c.OnChange = func() { calls.Add(1) } })
+	start := h.m.Version()
+	rec := h.create(t, domain.Connector{CapabilityID: "fake"}, "ver000")
+	if h.m.Version() <= start {
+		t.Error("Create sürümü artırmalı")
+	}
+	before := h.m.Version()
+	if h.m.Connect(context.Background(), rec.ID).Status != domain.PackageReady {
+		t.Fatal("bağlanamadı")
+	}
+	if h.m.Version() <= before {
+		t.Error("bağlanma (durum ve araç önbelleği) sürümü artırmalı")
+	}
+	waitFor(t, "OnChange çağrılmalı", func() bool { return calls.Load() > 0 })
+}

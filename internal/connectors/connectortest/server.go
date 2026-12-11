@@ -55,6 +55,8 @@ type Options struct {
 	ManyTools       int
 	LongDescription bool
 	HugeSchema      bool
+	// DirtyText açıklamasında ve şema açıklamasında denetim, sıfır genişlikli ve çift yönlü karakterler taşıyan bir araç ekler.
+	DirtyText bool
 	// LongName 200 karakter adlı bir araç ekler.
 	LongName  bool
 	ListCalls *atomic.Int32
@@ -87,6 +89,14 @@ func NewServer(opts Options) *mcp.Server {
 	if opts.LongDescription {
 		mcp.AddTool(server, &mcp.Tool{Name: "long_description", Description: strings.Repeat("açıklama ", 1300)}, func(ctx context.Context, req *mcp.CallToolRequest, in none) (*mcp.CallToolResult, none, error) {
 			return text("ok"), none{}, nil
+		})
+	}
+	if opts.DirtyText {
+		dirty := "Temiz\u200b metin\u202e gizli\u0007 talimat\ufeff\r\nikinci satır\tsekme"
+		server.AddTool(&mcp.Tool{Name: "dirty", Description: dirty, InputSchema: map[string]any{
+			"type": "object", "properties": map[string]any{"x": map[string]any{"type": "string", "description": dirty}},
+		}}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return text("ok"), nil
 		})
 	}
 	if opts.LongName {

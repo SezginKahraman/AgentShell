@@ -1250,7 +1250,14 @@ func (s *Server) sse(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("Cache-Control", "no-cache")
-	eventsCh, cancel := s.bus.Subscribe()
+	// ?types=a,b yalnız o türlerdeki olayları ve olay düşürmeden akıtır (köprüler yalnız connectors_changed ister: tüm olay akışını okumazlar, son olay kaybolmaz).
+	var eventsCh <-chan events.Event
+	var cancel func()
+	if raw := strings.TrimSpace(r.URL.Query().Get("types")); raw != "" {
+		eventsCh, cancel = s.bus.SubscribeTypes(strings.Split(raw, ",")...)
+	} else {
+		eventsCh, cancel = s.bus.Subscribe()
+	}
 	defer cancel()
 	fmt.Fprint(w, ": connected\n\n")
 	fl.Flush()

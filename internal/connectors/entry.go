@@ -93,8 +93,12 @@ func newEntry(m *Manager, rec domain.Connector) *entry {
 
 func (e *entry) setState(state, reason string) {
 	e.mu.Lock()
+	changed := e.state != state || e.reason != reason
 	e.state, e.reason = state, reason
 	e.mu.Unlock()
+	if changed {
+		e.m.notify()
+	}
 }
 
 // redact bilinen gizli değerleri metinden siler.
@@ -117,7 +121,7 @@ func (e *entry) info(scrub func(string) string) Info {
 	if expose == "" {
 		expose = "on_demand"
 	}
-	return Info{Alias: e.rec.Alias, InstanceID: e.rec.InstanceID, CapabilityID: e.rec.CapabilityID, Transport: e.rec.Transport, Status: e.state, Reason: scrub(e.reason), Exposure: expose, ToolCount: len(e.tools), RunID: e.runID}
+	return Info{Alias: e.rec.Alias, InstanceID: e.rec.InstanceID, CapabilityID: e.rec.CapabilityID, Transport: e.rec.Transport, Status: e.state, Reason: scrub(e.reason), Exposure: expose, ToolCount: len(e.tools), RunID: e.runID, CreatedAt: e.rec.CreatedAt}
 }
 
 // start izleme goroutine'ini başlatır; girdi durdurulmuşsa başlatmaz ve false döner.
@@ -402,6 +406,7 @@ func (e *entry) attach(sess *mcp.ClientSession, proc *StdioProc, listed listing)
 		e.runID = proc.RunID
 	}
 	e.setTools(listed)
+	e.m.notify()
 }
 
 // setTools araç önbelleğini yeniler (e.mu tutulurken çağrılır).
@@ -482,10 +487,14 @@ func (e *entry) refresh(sess *mcp.ClientSession) {
 		return
 	}
 	e.mu.Lock()
-	if e.sess == sess {
+	changed := e.sess == sess
+	if changed {
 		e.setTools(listed)
 	}
 	e.mu.Unlock()
+	if changed {
+		e.m.notify()
+	}
 }
 
 // listing tools/list sonucudur: sınırlardan geçmiş araçlar ve atılan/kesilen şeylerin notları.
@@ -542,7 +551,9 @@ func (e *entry) listTools(ctx context.Context, sess *mcp.ClientSession) (listing
 				note(fmt.Sprintf("%s aracı atıldı (giriş şeması %d KiB sınırını aşıyor)", item.Name, limits.SchemaBytes>>10))
 				continue
 			}
-			item.Description = truncateText(item.Description, limits.DescriptionBytes)
+			// Bütün bağlayıcılar için: açıklama ve şema içindeki her description görünmez/denetim karakterlerinden arındırılır (kırpmadan ÖNCE: gizli karakterlerle bayt sınırı atlatılmasın).
+			item.Description = truncateText(sanitizeText(item.Description), limits.DescriptionBytes)
+			item.InputSchema = sanitizeSchema(item.InputSchema)
 			out.tools = append(out.tools, item)
 		}
 		if result.NextCursor == "" {

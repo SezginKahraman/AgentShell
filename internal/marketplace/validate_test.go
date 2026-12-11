@@ -269,3 +269,18 @@ func TestValidateMissingManifest(t *testing.T) {
 		t.Fatalf("JSON paket: %v", problems)
 	}
 }
+
+func TestValidatorRejectsReservedConnectorIDs(t *testing.T) {
+	for _, id := range []string{"agentshell", "connector", "connectors", "marketplace", "mcp", "system"} {
+		manifest := strings.Replace(mcpManifest, "    id: jira\n", "    id: "+id+"\n", 1)
+		problems := Validate(writePackage(t, map[string]string{"agentshell-package.yaml": manifest}))
+		if !has(problems, "provides[0].id", "kullanılamaz") {
+			t.Errorf("%s: %v", id, problems)
+		}
+	}
+	// Ayrılmamış kimlik bu nedenle reddedilmez.
+	problems := Validate(writePackage(t, map[string]string{"agentshell-package.yaml": mcpManifest}))
+	if has(problems, "provides[0].id", "kullanılamaz") {
+		t.Errorf("ayrılmamış ad reddedilmemeli: %v", problems)
+	}
+}

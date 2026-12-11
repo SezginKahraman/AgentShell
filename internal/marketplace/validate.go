@@ -62,6 +62,9 @@ func ValidatePackage(dir string, pkg *Package) []Problem {
 		case CapCatalog:
 			v.catalog(path, capability.Catalog)
 		case CapMCP:
+			if contains(reservedMCPIDs, capability.ID) {
+				v.fail(path+".id", "%q bağlayıcı kimliği olarak kullanılamaz (ayrılmış adlar: %s): bağlayıcı araçları <kimlik>__<araç> adıyla görünür, yerleşik ya da güven veren bir ön eki taklit edemez", capability.ID, strings.Join(reservedMCPIDs, ", "))
+			}
 			v.mcp(path, capability.MCP)
 		}
 	}
@@ -387,6 +390,9 @@ func (v *validator) catalog(path string, catalog *CatalogCapability) {
 		v.fail(path+".bundle", "geçerli JSON değil")
 	}
 }
+
+// reservedMCPIDs mcp yetenek kimliğinin (bağlayıcı takma adının) olamayacağı adlardır: güven veren ya da yerleşik ön ekleri taklit eden adlar (agentshell__run gibi görünüm).
+var reservedMCPIDs = []string{"agentshell", "connector", "connectors", "marketplace", "mcp", "system"}
 
 func (v *validator) mcp(path string, mcp *MCPCapability) {
 	switch mcp.Transport {

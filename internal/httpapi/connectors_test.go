@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,8 +20,10 @@ import (
 	"github.com/agentshell/agentshell/internal/domain"
 	"github.com/agentshell/agentshell/internal/events"
 	"github.com/agentshell/agentshell/internal/marketplace"
+	"github.com/agentshell/agentshell/internal/mcpserver"
 	runtimepkg "github.com/agentshell/agentshell/internal/runtime"
 	"github.com/agentshell/agentshell/internal/store"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // Test ikilisi kendini yeniden çalıştırarak sahte stdio MCP sunucusu olur (bağlayıcı testleri bu süreçleri gerçek Run olarak başlatır).
@@ -614,6 +617,13 @@ func TestUnqueriedToolListIsCappedAndSheetParamsAreLimited(t *testing.T) {
 		t.Errorf("sorgulu liste süzülür ve truncated değildir: %d %v", len(queried.Tools), queried.Truncated)
 	}
 
+	var broad listResp
+	_, body = e.call(http.MethodGet, "/api/connectors/tools?query=toplu", "", agent)
+	_ = json.Unmarshal([]byte(body), &broad)
+	if len(broad.Tools) != 200 || !broad.Truncated {
+		t.Errorf("sorgulu liste de 200 ile sınırlı ve truncated olmalı: %d %v", len(broad.Tools), broad.Truncated)
+	}
+
 	// Sheet param sınırları: 50'den fazla param ve 4 KiB'ı aşan değer 400.
 	base := "/api/marketplace/packages/local/acme/web/sheet"
 	many := "?"
@@ -628,5 +638,246 @@ func TestUnqueriedToolListIsCappedAndSheetParamsAreLimited(t *testing.T) {
 	}
 	if code, _ = e.call(http.MethodGet, base+"?param=A%3D"+strings.Repeat("x", 100), "", agent); code != http.StatusOK {
 		t.Errorf("sınır içi: %d", code)
+	}
+}
+
+// gatewayManifest sahte stdio bağlayıcıyı verilen gösterim kipiyle kurar; extra doluysa "grow" aracı o adla yeni bir araç ekler (tools/list_changed).
+func gatewayManifest(binary, name, id, expose, extra string) string {
+	manifest := fmt.Sprintf(`apiVersion: agentshell.dev/v1
+kind: Package
+name: %s
+version: 1.0.0
+title: Geçit
+parameters:
+  - name: TOKEN
+    type: secret
+permissions:
+  exec: [%q]
+provides:
+  - type: mcp
+    id: %s
+    transport: stdio
+    command: %q
+    expose: %s
+    env:
+      AGENTSHELL_FAKE_MCP: stdio
+      FAKE_TOKEN: "${TOKEN}"
+      AGENTSHELL_FAKE_EXPECT: "FAKE_TOKEN=%s"
+      AGENTSHELL_FAKE_EXTRA: %q
+    tools:
+      allow: ["echo", "add", "grow", "sonradan", "peek"]
+      writes: [add]
+    checks:
+      - tool: peek
+        expect: ok
+`, name, binary, id, binary, expose, sha256hex(connectorSecret), extra)
+	return manifest
+}
+
+func TestGatewayEndToEndBothExposureModes(t *testing.T) {
+	e := newConnectorEnv(t)
+	binary, _ := os.Executable()
+	e.writePackage("direct", gatewayManifest(binary, "acme/direct", "fakedirect", "direct", "sonradan"))
+	e.writePackage("ondemand", gatewayManifest(binary, "acme/ondemand", "fakeod", "on_demand", ""))
+	directID, status, reason := e.install("acme/direct", map[string]string{"TOKEN": connectorSecret})
+	if status != "ready" {
+		t.Fatalf("%s %s", status, reason)
+	}
+	odID, status, reason := e.install("acme/ondemand", map[string]string{"TOKEN": connectorSecret})
+	if status != "ready" {
+		t.Fatalf("%s %s", status, reason)
+	}
+	e.waitConnector("fakedirect", "ready")
+	e.waitConnector("fakeod", "ready")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	bridge, err := mcpserver.NewServerWithContext(ctx, mcpserver.Config{BaseURL: e.srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	go func() { _ = bridge.Run(ctx, serverTransport) }()
+	var changes atomic.Int32
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "e2e", Version: "1"}, &mcp.ClientOptions{
+		ToolListChangedHandler: func(context.Context, *mcp.ToolListChangedRequest) { changes.Add(1) },
+	}).Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	if caps := session.InitializeResult().Capabilities; caps.Tools == nil || !caps.Tools.ListChanged {
+		t.Fatalf("tools.listChanged bildirilmeli: %+v", caps)
+	}
+	list := func() map[string]*mcp.Tool {
+		result, listErr := session.ListTools(ctx, nil)
+		if listErr != nil {
+			t.Fatal(listErr)
+		}
+		out := map[string]*mcp.Tool{}
+		for _, item := range result.Tools {
+			out[item.Name] = item
+		}
+		return out
+	}
+	waitFor := func(what string, cond func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			if cond() {
+				return
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		t.Fatalf("5 sn içinde gerçekleşmedi: %s", what)
+	}
+	text := func(result *mcp.CallToolResult) string {
+		var b strings.Builder
+		for _, content := range result.Content {
+			if tc, ok := content.(*mcp.TextContent); ok {
+				b.WriteString(tc.Text)
+			}
+		}
+		return b.String()
+	}
+	var transcript strings.Builder // köprünün gösterdiği her şey (araç açıklamaları, şemalar, sonuçlar)
+
+	// İlk tools/list: doğrudan araçlar ve iki genel araç.
+	first := list()
+	for _, name := range []string{"fakedirect__echo", "fakedirect__add", "fakedirect__grow", "fakedirect__peek", "connector_search", "connector_call"} {
+		if first[name] == nil {
+			t.Fatalf("ilk tools/list'te %s olmalı", name)
+		}
+	}
+	if first["fakeod__echo"] != nil {
+		t.Error("on_demand bağlayıcının araçları doğrudan listelenmemeli")
+	}
+	if !strings.HasPrefix(first["fakedirect__echo"].Description, "[fakedirect bağlayıcısı, dış kaynak] ") {
+		t.Errorf("%q", first["fakedirect__echo"].Description)
+	}
+	for _, item := range first {
+		encoded, _ := json.Marshal(item)
+		transcript.Write(encoded)
+	}
+
+	// İki kiple çağrı: doğrudan ad ve connector_call.
+	direct, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "fakedirect__echo", Arguments: map[string]any{"text": "doğrudan"}})
+	if err != nil || direct.IsError || text(direct) != "doğrudan" {
+		t.Fatalf("%v %+v", err, direct)
+	}
+	viaCall, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "connector_call", Arguments: map[string]any{"tool": "fakeod__echo", "arguments": map[string]any{"text": "isteğe bağlı"}}})
+	if err != nil || viaCall.IsError || text(viaCall) != "isteğe bağlı" {
+		t.Fatalf("%v %+v", err, viaCall)
+	}
+	search, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "connector_search", Arguments: map[string]any{"query": "echo"}})
+	if err != nil || search.IsError {
+		t.Fatalf("%v %+v", err, search)
+	}
+	encoded, _ := json.Marshal(search.StructuredContent)
+	if !strings.Contains(string(encoded), "fakeod__echo") || !strings.Contains(string(encoded), `"direct":false`) || !strings.Contains(string(encoded), `"direct":true`) {
+		t.Errorf("search iki bağlayıcıyı da bulmalı: %s", encoded)
+	}
+	for _, result := range []*mcp.CallToolResult{direct, viaCall, search} {
+		blob, _ := json.Marshal(result)
+		transcript.Write(blob)
+	}
+	// Hazır olmayan/bilinmeyen araç isError olarak döner (protokol hatası değil).
+	if missing, callErr := session.CallTool(ctx, &mcp.CallToolParams{Name: "connector_call", Arguments: map[string]any{"tool": "fakeod__yok"}}); callErr != nil || !missing.IsError || !strings.Contains(text(missing), "bilinmeyen araç") {
+		t.Errorf("%v %+v", callErr, missing)
+	}
+
+	// Bağlayıcı araç listesini değiştirir (tools/list_changed): daemon yeniler, connectors_changed yayınlar, köprü istemciye list_changed bildirimi gönderir ve yeni araç görünür.
+	before := changes.Load()
+	started := time.Now()
+	if grown, callErr := session.CallTool(ctx, &mcp.CallToolParams{Name: "fakedirect__grow"}); callErr != nil || grown.IsError {
+		t.Fatalf("%v %+v", callErr, grown)
+	}
+	waitFor("yeni araç ve list_changed bildirimi", func() bool { return changes.Load() > before && list()["fakedirect__sonradan"] != nil })
+	if elapsed := time.Since(started); elapsed > 5*time.Second {
+		t.Errorf("değişiklik 5 sn içinde ulaşmalı: %s", elapsed)
+	}
+	if got, callErr := session.CallTool(ctx, &mcp.CallToolParams{Name: "fakedirect__sonradan"}); callErr != nil || text(got) != "sonradan" {
+		t.Errorf("%v %+v", callErr, got)
+	}
+
+	// Gizli değer köprünün gösterdiği hiçbir şeyde yok (araç açıklamaları, şemalar, sonuçlar).
+	for _, item := range list() {
+		blob, _ := json.Marshal(item)
+		transcript.Write(blob)
+	}
+	if strings.Contains(transcript.String(), connectorSecret) {
+		t.Error("gizli değer köprü çıktısında")
+	}
+
+	// Doğrudan bağlayıcı kaldırılınca doğrudan araçlar kalkar; genel araçlar on_demand bağlayıcı için kalır.
+	if code, body := e.call(http.MethodDelete, "/api/marketplace/instances/"+directID, "", e.dashboard()); code != http.StatusOK {
+		t.Fatalf("%d %s", code, body)
+	}
+	waitFor("doğrudan araçlar kalkmalı", func() bool {
+		tools := list()
+		return tools["fakedirect__echo"] == nil && tools["fakedirect__sonradan"] == nil && tools["connector_search"] != nil
+	})
+	if code, body := e.call(http.MethodDelete, "/api/marketplace/instances/"+odID, "", e.dashboard()); code != http.StatusOK {
+		t.Fatalf("%d %s", code, body)
+	}
+	waitFor("son bağlayıcıdan sonra genel araçlar da kalkmalı", func() bool { return list()["connector_search"] == nil })
+}
+
+func TestConnectorsEndpointReportsAVersionAndTheEventStreamCanBeFiltered(t *testing.T) {
+	e := newConnectorEnv(t)
+	version := func() uint64 {
+		_, body := e.call(http.MethodGet, "/api/connectors", "", nil)
+		var resp struct {
+			Version uint64 `json:"version"`
+		}
+		_ = json.Unmarshal([]byte(body), &resp)
+		return resp.Version
+	}
+	start := version()
+	binary, _ := os.Executable()
+	e.writePackage("fake", stdioManifest(binary, "acme/fake", "fake"))
+	if _, status, reason := e.install("acme/fake", map[string]string{"TOKEN": connectorSecret}); status != "ready" {
+		t.Fatalf("%s %s", status, reason)
+	}
+	if got := version(); got <= start {
+		t.Errorf("sürüm değişiklikle artmalı: %d -> %d", start, got)
+	}
+	// ?types=connectors_changed: yalnız o tür akar (başka olaylar süzülür).
+	req, _ := http.NewRequest(http.MethodGet, e.srv.URL+"/api/events?types=connectors_changed", nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	resp, err := http.DefaultClient.Do(req.WithContext(ctx))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	got := make(chan string, 8)
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			n, readErr := resp.Body.Read(buf)
+			if n > 0 {
+				got <- string(buf[:n])
+			}
+			if readErr != nil {
+				return
+			}
+		}
+	}()
+	time.Sleep(200 * time.Millisecond)
+	e.server.bus.Publish(events.Event{Type: "run", Data: map[string]any{"x": 1}})
+	e.server.bus.Publish(events.Event{Type: "connectors_changed", Data: map[string]any{}})
+	var seen strings.Builder
+	deadline := time.After(3 * time.Second)
+	for !strings.Contains(seen.String(), "event: connectors_changed") {
+		select {
+		case chunk := <-got:
+			seen.WriteString(chunk)
+		case <-deadline:
+			t.Fatalf("connectors_changed gelmedi: %q", seen.String())
+		}
+	}
+	if strings.Contains(seen.String(), "event: run") {
+		t.Errorf("süzgeç dışı olay gelmemeli: %q", seen.String())
 	}
 }

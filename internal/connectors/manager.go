@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -143,6 +144,9 @@ type Config struct {
 	CallTimeout    time.Duration   // 60 sn
 	ConnectTimeout time.Duration   // initialize + tools/list için 30 sn
 	StopTimeout    time.Duration   // kapanışta tüm bağlayıcılar için toplam bekleme
+	// OnChange bir bağlayıcının durumu, araç önbelleği ya da gösterimi değiştiğinde (kurulum, kaldırma, etkinleştirme dahil) çağrılır; olaylar birleştirilir (art arda değişiklik tek çağrı
+	// olabilir) ve çağrı hiçbir kilit altında yapılmaz. Daemon bunu `connectors_changed` olayı olarak yayınlar.
+	OnChange func()
 	// RefreshDebounce list_changed yenilemesinin gecikmesi (1 sn); PingInterval http sağlık denetimi aralığı (60 sn); Limits kötü niyetli sunucu sınırları.
 	RefreshDebounce time.Duration
 	PingInterval    time.Duration
@@ -160,6 +164,13 @@ type Outcome struct {
 type Manager struct {
 	cfg  Config
 	hook Hook
+
+	// version her değişiklikte artar (GET /api/connectors döner): olayı kaçıran köprü sürüm farkından listesinin eskidiğini anlar.
+	version atomic.Uint64
+	// changed değişiklik bildirimlerini birleştirir (kapasite 1); notifier goroutine'i OnChange'i çağırır.
+	changed  chan struct{}
+	quit     chan struct{}
+	quitOnce sync.Once
 
 	createMu sync.Mutex
 	mu       sync.Mutex
@@ -206,7 +217,34 @@ func NewManager(cfg Config) *Manager {
 	if cfg.Version == "" {
 		cfg.Version = "dev"
 	}
-	return &Manager{cfg: cfg, entries: map[string]*entry{}}
+	m := &Manager{cfg: cfg, entries: map[string]*entry{}, changed: make(chan struct{}, 1), quit: make(chan struct{})}
+	if cfg.OnChange != nil {
+		go m.notifier()
+	}
+	return m
+}
+
+// Version bağlayıcı kümesinin değişiklik sayacıdır (durum, araç önbelleği, gösterim, kurulum ve kaldırma her biri artırır).
+func (m *Manager) Version() uint64 { return m.version.Load() }
+
+// notify bir değişikliği bildirir (engellemez; bekleyen bildirim varsa birleşir).
+func (m *Manager) notify() {
+	m.version.Add(1)
+	select {
+	case m.changed <- struct{}{}:
+	default:
+	}
+}
+
+func (m *Manager) notifier() {
+	for {
+		select {
+		case <-m.changed:
+			m.cfg.OnChange()
+		case <-m.quit:
+			return
+		}
+	}
 }
 
 // SetCallTimeout araç çağrısı zaman aşımını değiştirir (varsayılan 60 sn; testler kısaltır).
@@ -245,7 +283,9 @@ func (m *Manager) Create(ctx context.Context, rec domain.Connector, shortID stri
 	if rec.CreatedAt.IsZero() {
 		rec.CreatedAt = m.cfg.Now().UTC()
 	}
-	return rec, m.cfg.Repo.SaveConnector(ctx, &rec)
+	err = m.cfg.Repo.SaveConnector(ctx, &rec)
+	m.notify()
+	return rec, err
 }
 
 // Update kaydın yapılandırmasını yeniler (takma ad ve örnek aynı kalır); bağlantıyı değiştirmez (Connect yeniden bağlar).
@@ -255,7 +295,9 @@ func (m *Manager) Update(ctx context.Context, id string, rec domain.Connector) e
 		return err
 	}
 	rec.ID, rec.InstanceID, rec.CapabilityID, rec.Alias, rec.CreatedAt = current.ID, current.InstanceID, current.CapabilityID, current.Alias, current.CreatedAt
-	return m.cfg.Repo.SaveConnector(ctx, &rec)
+	err = m.cfg.Repo.SaveConnector(ctx, &rec)
+	m.notify() // gösterim (expose) değişmiş olabilir
+	return err
 }
 
 // Delete bağlayıcıyı durdurur (süreç ve oturum kapanır) ve kaydını siler. Olmayan kayıt hata değildir.
@@ -268,6 +310,7 @@ func (m *Manager) Delete(ctx context.Context, id string) error {
 		e.stop(m.cfg.StopTimeout)
 	}
 	err := m.cfg.Repo.DeleteConnector(ctx, id)
+	m.notify()
 	if errors.Is(err, store.ErrNotFound) {
 		return nil
 	}
@@ -324,6 +367,7 @@ func (m *Manager) install(id string, e *entry) bool {
 	if old != nil {
 		old.stop(m.cfg.StopTimeout)
 	}
+	m.notify()
 	return true
 }
 
@@ -408,6 +452,7 @@ const StateDisabled = stateDisabled
 
 // Close bütün bağlayıcıları durdurur (kapanış bütçesi içinde); sonra yeni bağlantı kabul edilmez.
 func (m *Manager) Close() {
+	m.quitOnce.Do(func() { close(m.quit) })
 	m.mu.Lock()
 	m.closed = true
 	entries := make([]*entry, 0, len(m.entries))
@@ -437,6 +482,8 @@ type Info struct {
 	Exposure     string `json:"exposure"`
 	ToolCount    int    `json:"tool_count"`
 	RunID        string `json:"run_id,omitempty"`
+	// CreatedAt kurulum sırasıdır (köprü doğrudan araç bütçesini bu sıraya göre dağıtır).
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // List bağlayıcıları takma ada göre sıralı döner.

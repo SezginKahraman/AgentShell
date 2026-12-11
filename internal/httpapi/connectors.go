@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/agentshell/agentshell/internal/connectors"
 	"github.com/agentshell/agentshell/internal/domain"
+	"github.com/agentshell/agentshell/internal/events"
 	"github.com/agentshell/agentshell/internal/marketplace"
 	runtimepkg "github.com/agentshell/agentshell/internal/runtime"
 )
@@ -85,7 +87,9 @@ func (p livePlatform) DeleteConnector(ctx context.Context, id string) error {
 // attachConnectors bağlayıcı yöneticisini kurar, kapanışa ve açılışa bağlar. Açılışta hazır ve hazır-değil örneklerin bağlayıcıları arka planda yeniden bağlanır.
 func attachConnectors(server *Server, service *marketplace.Service) {
 	server.connectors = connectors.NewManager(connectors.Config{
-		Repo: server.store, Values: service.ConnectorValues, Launcher: liveLauncher{s: server}, Scrub: service.Scrub, OnStatus: server.connectorStatus, Verify: func(ctx context.Context, instanceID string) error {
+		// Bağlayıcı durumu, araç önbelleği ya da gösterimi değişince köprüler (ve panel) listelerini tazelesin: SSE'de connectors_changed.
+		OnChange: func() { server.bus.Publish(events.Event{Type: "connectors_changed", Data: map[string]any{}}) },
+		Repo:     server.store, Values: service.ConnectorValues, Launcher: liveLauncher{s: server}, Scrub: service.Scrub, OnStatus: server.connectorStatus, Verify: func(ctx context.Context, instanceID string) error {
 			// Yalnız özet UYUŞMAZLIĞI kalıcıdır; okuma hatası geçicidir ve yeniden denenir.
 			err := service.VerifyInstance(ctx, instanceID)
 			if errors.Is(err, marketplace.ErrInstanceChanged) {
@@ -134,17 +138,23 @@ func (s *Server) connectorsAPI(w http.ResponseWriter, r *http.Request, rest []st
 				views[i].Package, views[i].InstanceNo = instance.Name, instance.ShortID
 			}
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"connectors": views})
+		writeJSON(w, http.StatusOK, map[string]any{"connectors": views, "version": s.connectors.Version()})
 	case len(rest) == 1 && rest[0] == "tools" && r.Method == http.MethodGet:
 		query := r.URL.Query()
 		tools := s.connectors.Tools(query.Get("query"), query.Get("alias"), query.Get("exposure"))
 		if tools == nil {
 			tools = []connectors.ToolInfo{}
 		}
-		// Sorgusuz liste en çok maxUnqueriedTools araç döner (şemalarıyla yanıt büyümesin); kesildiyse truncated true. Ajan sorgu yazarak daraltır.
+		// Liste (sorgulu ya da sorgusuz) en çok maxConnectorTools araç döner (şemalarıyla yanıt büyümesin); kesildiyse truncated true. offset sonraki sayfayı verir (köprü eşitlemesi sayfalar).
+		if offset, err := strconv.Atoi(query.Get("offset")); err == nil && offset > 0 {
+			if offset > len(tools) {
+				offset = len(tools)
+			}
+			tools = tools[offset:]
+		}
 		truncated := false
-		if strings.TrimSpace(query.Get("query")) == "" && len(tools) > maxUnqueriedTools {
-			tools, truncated = tools[:maxUnqueriedTools], true
+		if len(tools) > maxConnectorTools {
+			tools, truncated = tools[:maxConnectorTools], true
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"tools": tools, "truncated": truncated})
 	case len(rest) == 1 && rest[0] == "call" && r.Method == http.MethodPost:
@@ -168,8 +178,8 @@ func (s *Server) connectorsAPI(w http.ResponseWriter, r *http.Request, rest []st
 	}
 }
 
-// maxUnqueriedTools sorgusuz GET /api/connectors/tools yanıtındaki araç üst sınırıdır.
-const maxUnqueriedTools = 200
+// maxConnectorTools GET /api/connectors/tools yanıtındaki araç üst sınırıdır.
+const maxConnectorTools = 200
 
 type connectorCallBody struct {
 	Tool      string         `json:"tool"`
