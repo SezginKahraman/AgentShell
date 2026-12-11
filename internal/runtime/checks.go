@@ -131,11 +131,18 @@ func (m *Manager) resolveLinkedHTTPCheck(ctx context.Context, check domain.Check
 	if err != nil {
 		return check, identity, err
 	}
-	lib, _, vars, err := m.resolveHTTPRequestEnv(ctx, request)
+	lib, _, libVars, err := m.resolveHTTPRequestEnv(ctx, request)
 	if err != nil {
 		return check, identity, err
 	}
-	redact := func(text string) string { return domain.RedactSecretValues(text, vars, lib.SecretKeys) }
+	vars, err := m.withPackageEnv(ctx, request.PackageEnv, libVars)
+	if err != nil {
+		return check, identity, err
+	}
+	patterns := maskPatterns(m.secretValues())
+	redact := func(text string) string {
+		return string(maskBytes([]byte(domain.RedactSecretValues(text, libVars, lib.SecretKeys)), patterns))
+	}
 	method, err := domain.NormalizeHTTPMethod(request.Method)
 	if err != nil {
 		return check, redact, err

@@ -1,0 +1,344 @@
+package mcpserver
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// Pazar yeri araçları. Hepsi mevcut /api/marketplace uçlarından geçer (MCP istemci koruması aynen geçerli). Hiçbir araç kurulumu onaylayamaz, reddedemez, kaldıramaz, gizli değer
+// gösteremez ya da parametre değiştiremez: bu işler yalnız panelden yapılır.
+
+const (
+	marketplaceNote = "Kurulum kullanıcının panelden onayını ister: bu araç yalnız istek açar, onay beklenir (durumu get_install ile izle). Gizli değer (parola, token) asla sohbette kullanıcıdan istenmez ve araca parametre olarak verilmez; kullanıcıyı dashboard_url bağlantısına yönlendir, gizli alanları orada kendisi girer. Bağlantı bilgisi gerektiğinde değeri kopyalama: run, save_command ve HTTP istek araçlarındaki package_env ile sürece ya da isteğe enjekte et."
+
+	packageEnvHint = "Pazar yeri örneklerinin kimlikleri (list_installed'dan). AgentShell örneklerin bağlantı çıktılarını (parola içerenler dahil) yalnız bu çağrı için sürecin ortamına verir; değer sana hiçbir yanıtta dönmez ve günlükte maskelenir. Bağlantı bilgisini kopyalama, bunu kullan."
+)
+
+type SearchMarketplaceInput struct {
+	Query string `json:"query,omitempty" jsonschema:"Aranacak sözcük (ad, başlık, etiket, açıklama); boşsa hepsi listelenir"`
+	Type  string `json:"type,omitempty" jsonschema:"Yetenek türü süzgeci: app, mcp ya da catalog"`
+}
+
+func (in SearchMarketplaceInput) validate() error {
+	return oneOf("type", in.Type, "", "app", "mcp", "catalog")
+}
+
+type DescribePackageInput struct {
+	Name    string `json:"name" jsonschema:"Paket adı, <yayıncı>/<ad> (ör. agentshell/postgres)"`
+	Source  string `json:"source,omitempty" jsonschema:"Kaynak: builtin ya da local; boşsa önce yerleşik, sonra yerel aranır"`
+	Version string `json:"version,omitempty" jsonschema:"Sürüm; boşsa kaynaktaki en yüksek geçerli sürüm"`
+}
+
+func (in DescribePackageInput) validate() error {
+	if err := required("name", in.Name); err != nil {
+		return err
+	}
+	return oneOf("source", in.Source, "", "builtin", "local")
+}
+
+type InstallPackageInput struct {
+	Name       string            `json:"name" jsonschema:"Paket adı, <yayıncı>/<ad>"`
+	Source     string            `json:"source,omitempty" jsonschema:"Kaynak: builtin ya da local"`
+	Version    string            `json:"version,omitempty" jsonschema:"Sürüm; boşsa en yüksek geçerli sürüm"`
+	Parameters map[string]string `json:"parameters,omitempty" jsonschema:"YALNIZ gizli olmayan parametre değerleri (describe_package'ta secret işaretli olanlar verilmez). Gizli değeri (parola, token) burada verme ve kullanıcıdan sohbette isteme: kullanıcı onay sayfasında girer"`
+}
+
+func (in InstallPackageInput) validate() error {
+	if err := required("name", in.Name); err != nil {
+		return err
+	}
+	return oneOf("source", in.Source, "", "builtin", "local")
+}
+
+type GetInstallInput struct {
+	InstallID string `json:"install_id" jsonschema:"install_package'ın döndürdüğü istek kimliği"`
+}
+
+func (in GetInstallInput) validate() error { return identifier("install_id", in.InstallID) }
+
+func registerMarketplaceTools(server *mcp.Server, client *daemonClient) {
+	addTool(server, "search_marketplace", "Search marketplace", toolIntent+"Pazar yerinde (yerleşik ve yerel kaynaklar) paket ara: Postgres, Redis, Mailpit gibi uygulamalar, MCP bağlayıcıları, katalog paketleri. Her sonuçta ad, sürüm, tür, kaynak, güven rozeti, geçerlilik, kısa açıklama ve sorun sayısı vardır; uyarılar ayrı döner. Bu araç yalnız okur. "+marketplaceNote,
+		readOnly("Search marketplace"), SearchMarketplaceInput.validate,
+		func(ctx context.Context, input SearchMarketplaceInput) (map[string]any, error) {
+			query := make(url.Values)
+			setQuery(query, "q", input.Query)
+			setQuery(query, "type", input.Type)
+			raw, err := client.do(ctx, http.MethodGet, "/api/marketplace/packages", query, nil)
+			if err != nil {
+				return nil, err
+			}
+			return summarizeSearch(raw), nil
+		})
+
+	addTool(server, "describe_package", "Describe package", toolIntent+"Bir paketin özetini ver: sunduğu yetenekler, parametreler (gizli olanlar yalnız adıyla ve secret işaretiyle listelenir, değerleri asla yoktur), gereksinimler, izinler ve alan yollu doğrulama sorunları. Kurmadan önce bunu oku; gizli parametreleri kullanıcı onay sayfasında girer. Bu araç yalnız okur. "+marketplaceNote,
+		readOnly("Describe package"), DescribePackageInput.validate,
+		func(ctx context.Context, input DescribePackageInput) (map[string]any, error) {
+			sources := []string{"builtin", "local"}
+			if input.Source != "" {
+				sources = []string{input.Source}
+			}
+			var lastErr error
+			for _, source := range sources {
+				query := make(url.Values)
+				setQuery(query, "version", input.Version)
+				raw, err := client.do(ctx, http.MethodGet, "/api/marketplace/packages/"+source+"/"+packageNamePath(input.Name), query, nil)
+				if err == nil {
+					return summarizeDetail(raw), nil
+				}
+				var httpErr *HTTPError
+				if errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusNotFound {
+					lastErr = err
+					continue
+				}
+				return nil, err
+			}
+			return nil, lastErr
+		})
+
+	addTool(server, "install_package", "Request package install", toolIntent+"Bir paket için kurulum İSTEĞİ aç. Kurulum kullanıcının panelden onayını ister: bu araç yalnız bekleyen bir istek kaydeder (hiçbir şey indirilmez, kopyalanmaz, başlatılmaz) ve {install_id, status: pending_approval, dashboard_url} döner; dashboard_url bağlantısını kullanıcıya ver, durumu get_install ile izle. parameters yalnız gizli olmayan değerleri alır; gizli değeri (parola, token) verme ve kullanıcıdan sohbette isteme, onay sayfasında kendisi girer (Postgres parolası gibi bazıları AgentShell tarafından üretilir). Bağlantı bilgisi gerektiğinde değeri kopyalama: kurulum hazır olunca run, save_command ve HTTP istek araçlarında package_env ile enjekte et.",
+		mutating("Request package install", false, false), InstallPackageInput.validate,
+		func(ctx context.Context, input InstallPackageInput) (map[string]any, error) {
+			payload := map[string]any{"name": input.Name}
+			if input.Source != "" {
+				payload["source"] = input.Source
+			}
+			if input.Version != "" {
+				payload["version"] = input.Version
+			}
+			if len(input.Parameters) > 0 {
+				payload["params"] = input.Parameters
+			}
+			raw, err := client.do(ctx, http.MethodPost, "/api/marketplace/installs", nil, payload)
+			if err != nil {
+				return nil, secretParameterHint(err)
+			}
+			id, _ := raw["id"].(string)
+			return map[string]any{
+				"install_id":    id,
+				"status":        "pending_approval",
+				"dashboard_url": client.dashboardURL("/marketplace/installs/" + url.PathEscape(id)),
+				"next":          "Kullanıcıdan panelde onaylamasını iste ve dashboard_url bağlantısını ver; durumu get_install ile izle. Gizli alanları kullanıcı orada girer.",
+			}, nil
+		})
+
+	addTool(server, "get_install", "Get install status", toolIntent+"Bir kurulum isteğinin durumunu ver: pending_approval (kullanıcı henüz onaylamadı), rejected, failed (neden alanıyla), installing, not_ready (neden alanıyla) ya da ready. Hazır olunca örnek ve bağlantı çıktıları (gizli parça içerenler maskeli: •••, secret: true) da döner; maskeli değeri kullanıcıya göstermek dışında kullanma, süreçlere package_env ile ver. Bu araç yalnız okur. "+marketplaceNote,
+		readOnly("Get install status"), GetInstallInput.validate,
+		func(ctx context.Context, input GetInstallInput) (map[string]any, error) {
+			install, err := client.do(ctx, http.MethodGet, "/api/marketplace/installs/"+url.PathEscape(input.InstallID), nil, nil)
+			if err != nil {
+				return nil, err
+			}
+			out := map[string]any{
+				"install_id":    input.InstallID,
+				"package":       install["name"],
+				"version":       install["version"],
+				"source":        install["source"],
+				"dashboard_url": client.dashboardURL("/marketplace/installs/" + url.PathEscape(input.InstallID)),
+			}
+			status, _ := install["status"].(string)
+			reason, _ := install["reason"].(string)
+			switch status {
+			case "pending":
+				out["status"] = "pending_approval"
+				return out, nil
+			case "approved":
+				instanceID, _ := install["instance_id"].(string)
+				instance, getErr := client.do(ctx, http.MethodGet, "/api/marketplace/instances/"+url.PathEscape(instanceID), nil, nil)
+				if getErr != nil {
+					return nil, getErr
+				}
+				view := summarizeInstance(instance)
+				out["status"], _ = instance["status"].(string)
+				if r, _ := instance["status_reason"].(string); r != "" {
+					out["reason"] = r
+				}
+				out["instance"] = view
+				return out, nil
+			default:
+				out["status"] = status
+				if reason != "" {
+					out["reason"] = reason
+				}
+				return out, nil
+			}
+		})
+
+	addTool(server, "list_installed", "List installed packages", toolIntent+"Kurulu paket örneklerini listele: kimlik, paket, durum, neden ve bağlantı çıktıları (gizli parça içerenler maskeli: •••, secret: true). Örnek kimliklerini run, save_command ve HTTP istek araçlarındaki package_env için kullan. Bu araç yalnız okur; kaldırma, parametre değiştirme ve gizli değer gösterme yalnız panelden yapılır. "+marketplaceNote,
+		readOnly("List installed packages"), nil,
+		func(ctx context.Context, _ EmptyInput) (map[string]any, error) {
+			raw, err := client.do(ctx, http.MethodGet, "/api/marketplace/instances", nil, nil)
+			if err != nil {
+				return nil, err
+			}
+			items, _ := raw["instances"].([]any)
+			out := make([]any, 0, len(items))
+			for _, item := range items {
+				if instance, ok := item.(map[string]any); ok {
+					out = append(out, summarizeInstance(instance))
+				}
+			}
+			return map[string]any{"instances": out}, nil
+		})
+}
+
+// packageNamePath "yayıncı/ad" adını yol parçalarına ayırır ve her birini kaçışlar.
+func packageNamePath(name string) string {
+	parts := strings.Split(strings.TrimSpace(name), "/")
+	for i, part := range parts {
+		parts[i] = url.PathEscape(part)
+	}
+	return strings.Join(parts, "/")
+}
+
+// secretParameterHint gizli parametre reddini Türkçe bir yönlendirmeyle sarar.
+func secretParameterHint(err error) error {
+	var httpErr *HTTPError
+	if errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusBadRequest && strings.Contains(httpErr.Body, "yalnız panelde girilir") {
+		return fmt.Errorf("gizli parametre araca verilemez: gizli değerleri (parola, token) kullanıcı AgentShell panelindeki kurulum onay sayfasında kendisi girer. İsteği gizli parametresiz yeniden aç, dönen dashboard_url bağlantısını kullanıcıya ver ve kullanıcıdan sohbette gizli değer isteme. Ayrıntı: %s", httpErr.Body)
+	}
+	return err
+}
+
+func (c *daemonClient) dashboardURL(path string) string {
+	base := *c.config.baseURL
+	base.Path = strings.TrimRight(base.Path, "/") + path
+	base.RawQuery = ""
+	return base.String()
+}
+
+func shortText(value any, max int) string {
+	text, _ := value.(string)
+	text = strings.TrimSpace(text)
+	if len([]rune(text)) > max {
+		return string([]rune(text)[:max-1]) + "…"
+	}
+	return text
+}
+
+// summarizeSearch arama yanıtını kısa satırlara indirir.
+func summarizeSearch(raw map[string]any) map[string]any {
+	packages, _ := raw["packages"].([]any)
+	out := make([]any, 0, len(packages))
+	for _, item := range packages {
+		pkg, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		types := []string{}
+		if list, _ := pkg["types"].([]any); list != nil {
+			for _, t := range list {
+				if text, _ := t.(string); text != "" {
+					types = append(types, text)
+				}
+			}
+		}
+		problems, _ := pkg["problems"].([]any)
+		out = append(out, map[string]any{
+			"name":           pkg["name"],
+			"version":        pkg["version"],
+			"type":           strings.Join(types, ","),
+			"source":         pkg["source"],
+			"trust":          pkg["source_label"],
+			"verified":       pkg["verified"],
+			"valid":          pkg["valid"],
+			"installable":    pkg["installable"],
+			"description":    shortText(pkg["description"], 160),
+			"problems_count": len(problems),
+		})
+	}
+	warnings, _ := raw["warnings"].([]any)
+	if warnings == nil {
+		warnings = []any{}
+	}
+	return map[string]any{"packages": out, "warnings": warnings}
+}
+
+// summarizeDetail paket ayrıntısını özetler: gizli parametreler yalnız adla ve secret işaretiyle verilir (varsayılan ve değer yok).
+func summarizeDetail(raw map[string]any) map[string]any {
+	manifest, _ := raw["manifest"].(map[string]any)
+	out := map[string]any{
+		"name":        raw["name"],
+		"version":     raw["version"],
+		"title":       raw["title"],
+		"description": raw["description"],
+		"publisher":   raw["publisher"],
+		"source":      raw["source"],
+		"trust":       raw["source_label"],
+		"verified":    raw["verified"],
+		"valid":       raw["valid"],
+		"installable": raw["installable"],
+		"digest":      raw["digest"],
+	}
+	if capabilities, ok := raw["capabilities"].([]any); ok {
+		out["provides"] = capabilities
+	}
+	parameters := []any{}
+	if list, _ := manifest["parameters"].([]any); list != nil {
+		for _, item := range list {
+			parameter, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			entry := map[string]any{"name": parameter["name"], "type": parameter["type"], "description": parameter["description"]}
+			if parameter["type"] == "secret" {
+				entry["secret"] = true
+				entry["note"] = "Gizli: kullanıcı onay sayfasında girer (generate: true ise AgentShell üretir); araca verilmez."
+				if parameter["generate"] == true {
+					entry["generated"] = true
+				}
+			} else {
+				if value, present := parameter["default"]; present {
+					entry["default"] = value
+				}
+				if choices, present := parameter["choices"]; present {
+					entry["choices"] = choices
+				}
+				entry["required"] = parameter["default"] == nil && parameter["required"] != false
+			}
+			parameters = append(parameters, entry)
+		}
+	}
+	out["parameters"] = parameters
+	if requires, ok := manifest["requires"]; ok {
+		out["requires"] = requires
+	}
+	if permissions, ok := manifest["permissions"]; ok {
+		out["permissions"] = permissions
+	}
+	problems, _ := raw["problems"].([]any)
+	if problems == nil {
+		problems = []any{}
+	}
+	out["problems"] = problems
+	return out
+}
+
+// summarizeInstance bir örneğin ajanlara dönen görünümü: bağlantı çıktıları sunucudan zaten maskeli gelir (gizli parça •••, secret işareti).
+func summarizeInstance(instance map[string]any) map[string]any {
+	connection, _ := instance["connection"].([]any)
+	if connection == nil {
+		connection = []any{}
+	}
+	out := map[string]any{
+		"id":         instance["id"],
+		"short_id":   instance["short_id"],
+		"package":    instance["name"],
+		"version":    instance["version"],
+		"source":     instance["source"],
+		"status":     instance["status"],
+		"connection": connection,
+	}
+	if reason, _ := instance["status_reason"].(string); reason != "" {
+		out["reason"] = reason
+	}
+	if ports, ok := instance["ports"]; ok {
+		out["ports"] = ports
+	}
+	return out
+}

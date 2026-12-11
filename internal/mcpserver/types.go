@@ -83,10 +83,14 @@ type RunInput struct {
 	WaitFor       string            `json:"wait_for,omitempty" jsonschema:"MCP response policy: spawn, exit, or ready; defaults to spawn"`
 	WaitTimeoutMS *int              `json:"wait_timeout_ms,omitempty" jsonschema:"Maximum time this MCP call waits for spawn, exit, or readiness; it does not stop the command"`
 	RunTimeoutMS  *int              `json:"run_timeout_ms,omitempty" jsonschema:"Maximum lifetime of the spawned command before AgentShell stops it; independent from wait_timeout_ms"`
+	PackageEnv    []string          `json:"package_env,omitempty" jsonschema:"Pazar yeri örnek kimlikleri (list_installed). AgentShell örneklerin bağlantı çıktılarını (parola içerenler dahil) yalnız bu sürecin ortamına verir; değer sana dönmez ve günlükte maskelenir. Bağlantı bilgisini kopyalama, bunu kullan; kullanıcıdan parola isteme"`
 }
 
 func (in RunInput) validate() error {
 	if err := required("command", in.Command); err != nil {
+		return err
+	}
+	if err := validatePackageEnv(in.PackageEnv); err != nil {
 		return err
 	}
 	if err := required("cwd", in.CWD); err != nil {
@@ -557,6 +561,7 @@ type ApplyCatalogCommand struct {
 	RestartCommand    string             `json:"restart_command,omitempty" jsonschema:"Optional external restart action; defaults to stop then start"`
 	Parameters        []CommandParameter `json:"parameters,omitempty" jsonschema:"Runtime input definitions only; never put real secret values or secret defaults here"`
 	Driver            string             `json:"driver,omitempty" jsonschema:"Set docker to let AgentShell manage containers through Docker instead of a shell process; requires the docker block"`
+	PackageEnv        []string           `json:"package_env,omitempty" jsonschema:"Pazar yeri örnek kimlikleri (list_installed). Komut her başlatıldığında örneklerin bağlantı çıktıları (parola içerenler dahil) sürecin ortamına verilir; yalnız kimlikler saklanır, değer asla. Parola/token isteme ya da komuta yazma; bunu kullan. docker sürücüsüyle kullanılamaz"`
 	Docker            *DockerInput       `json:"docker,omitempty" jsonschema:"Required when driver=docker. Set exactly one of compose_services (compose creates and manages these services from compose_files) or containers (existing container names). compose_files and compose_profiles are optional compose arguments. stop_policy is stop (default) or keep (leave containers running when the launcher stops). compose_project is derived by AgentShell from the compose config and is not accepted as input."`
 }
 
@@ -963,11 +968,15 @@ type SaveCommandInput struct {
 	Parameters        []CommandParameter `json:"parameters,omitempty" jsonschema:"Runtime input definitions. For secrets use type=secret and binding=stdin; never include a secret value or default"`
 	VisibleIn         []string           `json:"visible_in,omitempty" jsonschema:"Extra workspace identifiers that can list this launcher; does not change ownership"`
 	Driver            string             `json:"driver,omitempty" jsonschema:"Set docker to let AgentShell manage containers through Docker instead of a shell process; requires the docker block"`
+	PackageEnv        []string           `json:"package_env,omitempty" jsonschema:"Pazar yeri örnek kimlikleri (list_installed). Komut her başlatıldığında örneklerin bağlantı çıktıları (parola içerenler dahil) sürecin ortamına verilir; yalnız kimlikler saklanır, değer asla. Parola/token isteme ya da komuta yazma; bunu kullan. docker sürücüsüyle kullanılamaz"`
 	Docker            *DockerInput       `json:"docker,omitempty" jsonschema:"Required when driver=docker. Set exactly one of compose_services (compose creates and manages these services from compose_files) or containers (existing container names). compose_files and compose_profiles are optional compose arguments. stop_policy is stop (default) or keep (leave containers running when the launcher stops). compose_project is derived by AgentShell from the compose config and is not accepted as input."`
 }
 
 func (in SaveCommandInput) validate() error {
 	if err := required("name", in.Name); err != nil {
+		return err
+	}
+	if err := validatePackageEnv(in.PackageEnv); err != nil {
 		return err
 	}
 	if err := required("command", in.Command); err != nil {
@@ -2008,9 +2017,13 @@ type SaveHTTPRequestInput struct {
 	PostScript    string                    `json:"post_script,omitempty" jsonschema:"Optional Go source, package hook, with func Post(req *Request, res *Response) error. Runs after the HTTP response. req.Env writes persist to the active environment profile. Stdlib only."`
 	TimeoutMS     int                       `json:"timeout_ms,omitempty" jsonschema:"Timeout in ms; default 10000, max 120000"`
 	SortOrder     int                       `json:"sort_order,omitempty" jsonschema:"Display order inside the collection"`
+	PackageEnv    []string                  `json:"package_env,omitempty" jsonschema:"Pazar yeri örnek kimlikleri (list_installed). Her gönderimde örneklerin bağlantı çıktıları {{ÇIKTI_ADI}} değişkenleri olur (yalnız o gönderim için); kayıtta yalnız kimlikler ve yer tutucular durur, değer asla. Kullanıcıdan parola/token isteme"`
 }
 
 func (in SaveHTTPRequestInput) validate() error {
+	if err := validatePackageEnv(in.PackageEnv); err != nil {
+		return err
+	}
 	if err := identifier("collection_id", in.CollectionID); err != nil {
 		return err
 	}
@@ -2046,11 +2059,17 @@ type UpdateHTTPRequestInput struct {
 	PostScript    *string                    `json:"post_script,omitempty" jsonschema:"Replacement Go post-response script, package hook. Empty clears it."`
 	TimeoutMS     *int                       `json:"timeout_ms,omitempty" jsonschema:"New timeout in ms"`
 	SortOrder     *int                       `json:"sort_order,omitempty" jsonschema:"New display order"`
+	PackageEnv    *[]string                  `json:"package_env,omitempty" jsonschema:"Replacement pazar yeri örnek kimlik listesi (boş liste kaldırır); örneklerin bağlantı çıktıları gönderimde {{ÇIKTI_ADI}} olur, değer saklanmaz"`
 }
 
 func (in UpdateHTTPRequestInput) validate() error {
 	if err := identifier("id", in.ID); err != nil {
 		return err
+	}
+	if in.PackageEnv != nil {
+		if err := validatePackageEnv(*in.PackageEnv); err != nil {
+			return err
+		}
 	}
 	if in.CollectionID != nil {
 		if err := identifier("collection_id", *in.CollectionID); err != nil {
@@ -2189,4 +2208,30 @@ func (in ListWorkItemsInput) query() url.Values {
 		setQuery(query, name, value)
 	}
 	return query
+}
+
+// RunHTTPRequestInput kayıtlı bir HTTP isteğini gönderir; package_env yalnız bu gönderim için ek örnek kimlikleridir.
+type RunHTTPRequestInput struct {
+	ID         string   `json:"id" jsonschema:"HTTP request identifier"`
+	PackageEnv []string `json:"package_env,omitempty" jsonschema:"Bu gönderim için ek pazar yeri örnek kimlikleri (list_installed). Örneklerin bağlantı çıktıları {{ÇIKTI_ADI}} olarak yalnız bu gönderimde çözülür; sonuç, geçmiş ve yanıttaki değerler maskelenir (•••). Kullanıcıdan parola isteme"`
+}
+
+func (in RunHTTPRequestInput) validate() error {
+	if err := identifier("id", in.ID); err != nil {
+		return err
+	}
+	return validatePackageEnv(in.PackageEnv)
+}
+
+// validatePackageEnv package_env kimliklerini denetler (en çok 20, boş olmayan, en çok 64 karakter).
+func validatePackageEnv(ids []string) error {
+	if len(ids) > 20 {
+		return fmt.Errorf("package_env en çok 20 örnek alır")
+	}
+	for _, id := range ids {
+		if strings.TrimSpace(id) == "" || len(id) > 64 {
+			return fmt.Errorf("package_env örnek kimlikleri içermeli (en çok 64 karakter)")
+		}
+	}
+	return nil
 }

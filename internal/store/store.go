@@ -194,7 +194,7 @@ CREATE TABLE IF NOT EXISTS package_objects (
 		"commands":            {"collection_id TEXT NOT NULL DEFAULT ''", "description TEXT NOT NULL DEFAULT ''", "created_by TEXT NOT NULL DEFAULT ''", "created_from_run_id TEXT NOT NULL DEFAULT ''", "discovery_source TEXT NOT NULL DEFAULT ''", "fingerprint TEXT NOT NULL DEFAULT ''", "stable_key TEXT NOT NULL DEFAULT ''", "lifecycle_mode TEXT NOT NULL DEFAULT 'managed'", "stop_command TEXT NOT NULL DEFAULT ''", "restart_command TEXT NOT NULL DEFAULT ''", "parameters TEXT NOT NULL DEFAULT '[]'", "visible_in TEXT NOT NULL DEFAULT '[]'", "driver TEXT NOT NULL DEFAULT ''", "docker TEXT NOT NULL DEFAULT ''", "package_env TEXT NOT NULL DEFAULT '[]'"},
 		"stacks":              {"project_id TEXT NOT NULL DEFAULT ''", "collection_id TEXT NOT NULL DEFAULT ''", "stable_key TEXT NOT NULL DEFAULT ''", "depends_on_stacks TEXT NOT NULL DEFAULT '[]'", "environment TEXT NOT NULL DEFAULT 'local'", "env TEXT NOT NULL DEFAULT '{}'", "visible_in TEXT NOT NULL DEFAULT '[]'"},
 		"checks":              {"http_scope TEXT NOT NULL DEFAULT 'local'", "visible_in TEXT NOT NULL DEFAULT '[]'", "http_request_id TEXT NOT NULL DEFAULT ''", "assertions TEXT NOT NULL DEFAULT '[]'"},
-		"http_requests":       {"body_templates TEXT NOT NULL DEFAULT '[]'", "active_body_id TEXT NOT NULL DEFAULT ''", "pre_script TEXT NOT NULL DEFAULT ''", "post_script TEXT NOT NULL DEFAULT ''"},
+		"http_requests":       {"body_templates TEXT NOT NULL DEFAULT '[]'", "active_body_id TEXT NOT NULL DEFAULT ''", "pre_script TEXT NOT NULL DEFAULT ''", "post_script TEXT NOT NULL DEFAULT ''", "package_env TEXT NOT NULL DEFAULT '[]'"},
 		"http_collections":    {"project_id TEXT NOT NULL DEFAULT ''", "folder_id TEXT NOT NULL DEFAULT ''"},
 		"http_folders":        {"parent_id TEXT NOT NULL DEFAULT ''"},
 		"environment_library": {"secret_keys TEXT NOT NULL DEFAULT '[]'"},
@@ -1139,7 +1139,7 @@ func (s *Store) DeleteCheck(ctx context.Context, id string) error {
 }
 
 const httpCollectionCols = `id,name,description,stack_id,project_id,environment,sort_order,created_at,updated_at,folder_id`
-const httpRequestCols = `id,collection_id,name,method,url,headers,body,body_templates,active_body_id,timeout_ms,sort_order,last_result,created_at,updated_at,pre_script,post_script`
+const httpRequestCols = `id,collection_id,name,method,url,headers,body,body_templates,active_body_id,timeout_ms,sort_order,last_result,created_at,updated_at,pre_script,post_script,package_env`
 
 func (s *Store) SaveHTTPCollection(ctx context.Context, v *domain.HTTPCollection) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO http_collections(`+httpCollectionCols+`) VALUES(?,?,?,?,?,?,?,?,?,?)
@@ -1283,19 +1283,19 @@ func (s *Store) SaveHTTPRequest(ctx context.Context, v *domain.HTTPRequest) erro
 	if v.LastResult != nil {
 		last = js(v.LastResult)
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO http_requests(`+httpRequestCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO http_requests(`+httpRequestCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(id) DO UPDATE SET collection_id=excluded.collection_id,name=excluded.name,method=excluded.method,url=excluded.url,
 headers=excluded.headers,body=excluded.body,body_templates=excluded.body_templates,active_body_id=excluded.active_body_id,
 timeout_ms=excluded.timeout_ms,sort_order=excluded.sort_order,last_result=excluded.last_result,updated_at=excluded.updated_at,
-pre_script=excluded.pre_script,post_script=excluded.post_script`,
-		v.ID, v.CollectionID, v.Name, v.Method, v.URL, js(v.Headers), v.Body, js(v.BodyTemplates), v.ActiveBodyID, v.TimeoutMS, v.SortOrder, last, ts(v.CreatedAt), ts(v.UpdatedAt), v.PreScript, v.PostScript)
+pre_script=excluded.pre_script,post_script=excluded.post_script,package_env=excluded.package_env`,
+		v.ID, v.CollectionID, v.Name, v.Method, v.URL, js(v.Headers), v.Body, js(v.BodyTemplates), v.ActiveBodyID, v.TimeoutMS, v.SortOrder, last, ts(v.CreatedAt), ts(v.UpdatedAt), v.PreScript, v.PostScript, js(nonNilList(v.PackageEnv)))
 	return err
 }
 
 func scanHTTPRequest(row scanner) (domain.HTTPRequest, error) {
 	var v domain.HTTPRequest
-	var headers, templates, last, created, updated string
-	err := row.Scan(&v.ID, &v.CollectionID, &v.Name, &v.Method, &v.URL, &headers, &v.Body, &templates, &v.ActiveBodyID, &v.TimeoutMS, &v.SortOrder, &last, &created, &updated, &v.PreScript, &v.PostScript)
+	var headers, templates, last, created, updated, packageEnv string
+	err := row.Scan(&v.ID, &v.CollectionID, &v.Name, &v.Method, &v.URL, &headers, &v.Body, &templates, &v.ActiveBodyID, &v.TimeoutMS, &v.SortOrder, &last, &created, &updated, &v.PreScript, &v.PostScript, &packageEnv)
 	if errors.Is(err, sql.ErrNoRows) {
 		return v, ErrNotFound
 	}
@@ -1306,6 +1306,10 @@ func scanHTTPRequest(row scanner) (domain.HTTPRequest, error) {
 	v.UpdatedAt = parseTime(updated)
 	_ = json.Unmarshal([]byte(headers), &v.Headers)
 	_ = json.Unmarshal([]byte(templates), &v.BodyTemplates)
+	_ = json.Unmarshal([]byte(packageEnv), &v.PackageEnv)
+	if len(v.PackageEnv) == 0 {
+		v.PackageEnv = nil
+	}
 	v.Body, v.BodyTemplates, v.ActiveBodyID = domain.NormalizeHTTPBodyTemplates(v.Body, v.BodyTemplates, v.ActiveBodyID)
 	if strings.TrimSpace(last) != "" && last != "null" {
 		var result domain.HTTPResult

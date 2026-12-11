@@ -47,14 +47,10 @@ func matchEnd(data []byte, i int, patterns [][]byte) int {
 	return end
 }
 
-// maskBytes veriyi soldan sağa tarar ve gizli değerlerin kapladığı aralıkları tek bir maskeyle değiştirir. Üst üste binen ya da bitişik eşleşmeler birleştirilir (iki gizli değerin
-// kesişimi yarım artık bırakmaz).
-func maskBytes(data []byte, patterns [][]byte) []byte {
-	if len(patterns) == 0 {
-		return data
-	}
-	var out []byte
-	last := 0
+// matchIntervals gizli değerlerin kapladığı [başlangıç, bitiş) aralıklarını soldan sağa verir. Üst üste binen eşleşmeler tek aralıkta birleşir; yalnız bitişik (aralarında bayt
+// olmayan) ama üst üste binmeyen eşleşmeler ayrı aralık olarak kalır, yani ayrı maskelenir.
+func matchIntervals(data []byte, patterns [][]byte) [][2]int {
+	var out [][2]int
 	for i := 0; i < len(data); {
 		end := matchEnd(data, i, patterns)
 		if end == 0 {
@@ -66,17 +62,42 @@ func maskBytes(data []byte, patterns [][]byte) []byte {
 				end = e
 			}
 		}
-		out = append(out, data[last:i]...)
-		out = append(out, maskText...)
-		i, last = end, end
+		out = append(out, [2]int{i, end})
+		i = end
 	}
-	if last == 0 && out == nil {
+	return out
+}
+
+// renderMasked data[:upto] kısmını verilen aralıklarla maskeleyerek üretir; aralıklar upto'yu aşmamalıdır.
+func renderMasked(data []byte, intervals [][2]int, upto int) []byte {
+	var out []byte
+	last := 0
+	for _, iv := range intervals {
+		if iv[1] > upto {
+			break
+		}
+		out = append(out, data[last:iv[0]]...)
+		out = append(out, maskText...)
+		last = iv[1]
+	}
+	return append(out, data[last:upto]...)
+}
+
+// maskBytes veriyi soldan sağa tarar ve gizli değerlerin kapladığı aralıkları tek bir maskeyle değiştirir (tam, kesintisiz veri için).
+func maskBytes(data []byte, patterns [][]byte) []byte {
+	if len(patterns) == 0 {
 		return data
 	}
-	return append(out, data[last:]...)
+	intervals := matchIntervals(data, patterns)
+	if len(intervals) == 0 {
+		return data
+	}
+	return renderMasked(data, intervals, len(data))
 }
 
 // heldSuffix tamponun, bir kalıbın ÖZ ÖNEKİ olan en uzun sonekinin uzunluğunu verir: yalnız o kadarı sonraki yazmayı bekler (kalıp iki yazma arasına bölünmüş olabilir). Gerisi hemen yazılır.
+// Tamponun sonunda biten TAM bir eşleşme de, daha uzun başka bir gizli değerin öz öneki ise tutulur (uzun değer sonraki yazmada tamamlanabilir; kısa olan hemen maskelenirse uzun olanın
+// kuyruğu açıkta kalırdı).
 func heldSuffix(buf []byte, patterns [][]byte) int {
 	longest := 0
 	for _, pattern := range patterns {
@@ -95,12 +116,13 @@ func heldSuffix(buf []byte, patterns [][]byte) int {
 }
 
 // maskWriter akışa yazılan baytlardaki gizli değerleri maskeyle değiştirir. Kalıp iki Write arasına bölünse de yakalanır: yalnız bir kalıbın öz öneki olan sonek (pratikte birkaç bayt)
-// tutulur, çıktının geri kalanı gecikmeden yazılır. Tutulan sonek zamanla bırakılmaz (zamanlayıcı kalıbı ikiye bölüp günlükte yeniden birleştirirdi); süreç bitince Close bırakır.
+// ham hâliyle tutulur, çıktının geri kalanı gecikmeden maskelenip yazılır. Tutulan sonek zamanla bırakılmaz (zamanlayıcı kalıbı ikiye bölüp günlükte yeniden birleştirirdi); süreç bitince
+// Close bırakır.
 type maskWriter struct {
 	mu       sync.Mutex
 	out      io.Writer
 	patterns [][]byte
-	buf      []byte
+	buf      []byte // ham (maskelenmemiş) bekleyen baytlar
 }
 
 func newMaskWriter(out io.Writer, patterns [][]byte) *maskWriter {
@@ -110,12 +132,19 @@ func newMaskWriter(out io.Writer, patterns [][]byte) *maskWriter {
 func (w *maskWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.buf = maskBytes(append(w.buf, p...), w.patterns)
-	if emit := len(w.buf) - heldSuffix(w.buf, w.patterns); emit > 0 {
-		if _, err := w.out.Write(w.buf[:emit]); err != nil {
+	w.buf = append(w.buf, p...)
+	cutoff := len(w.buf) - heldSuffix(w.buf, w.patterns)
+	intervals := matchIntervals(w.buf, w.patterns)
+	for _, iv := range intervals {
+		if iv[0] < cutoff && cutoff < iv[1] {
+			cutoff = iv[1] // eşleşmenin ortasında kesilmez
+		}
+	}
+	if cutoff > 0 {
+		if _, err := w.out.Write(renderMasked(w.buf, intervals, cutoff)); err != nil {
 			return 0, err
 		}
-		w.buf = append([]byte(nil), w.buf[emit:]...)
+		w.buf = append([]byte(nil), w.buf[cutoff:]...)
 	}
 	return len(p), nil
 }

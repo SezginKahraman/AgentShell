@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/agentshell/agentshell/internal/domain"
+	"github.com/agentshell/agentshell/internal/marketplace"
 	runtimepkg "github.com/agentshell/agentshell/internal/runtime"
 	"github.com/agentshell/agentshell/internal/store"
 )
@@ -161,6 +162,10 @@ func (s *Server) httpRequestsAPI(w http.ResponseWriter, r *http.Request, parts [
 		}
 		sent, sendErr := s.manager.SendHTTPRequest(ctx, wire)
 		if sendErr != nil {
+			if s.installs != nil && (errors.Is(sendErr, marketplace.ErrUnknownInstance) || strings.Contains(sendErr.Error(), "hazır değil")) {
+				s.marketplaceError(w, sendErr) // package_env çözümlenemedi: 404/anlamlı ileti, yolsuz
+				return
+			}
 			respond(w, nil, sendErr)
 			return
 		}
@@ -506,7 +511,7 @@ func (s *Server) validateHTTPRequest(ctx context.Context, request *domain.HTTPRe
 		return err
 	}
 	request.Body, request.BodyTemplates, request.ActiveBodyID = domain.NormalizeHTTPBodyTemplates(request.Body, request.BodyTemplates, request.ActiveBodyID)
-	return nil
+	return s.validatePackageEnvIDs(request.PackageEnv)
 }
 
 type httpCollectionPatch struct {
@@ -556,9 +561,13 @@ type httpRequestPatch struct {
 	PostScript    *string                    `json:"post_script"`
 	TimeoutMS     *int                       `json:"timeout_ms"`
 	SortOrder     *int                       `json:"sort_order"`
+	PackageEnv    *[]string                  `json:"package_env"`
 }
 
 func (p httpRequestPatch) apply(request *domain.HTTPRequest) {
+	if p.PackageEnv != nil {
+		request.PackageEnv = *p.PackageEnv
+	}
 	if p.CollectionID != nil {
 		request.CollectionID = *p.CollectionID
 	}
@@ -612,9 +621,16 @@ type httpSendOverlay struct {
 	PreScript  *string            `json:"pre_script"`
 	PostScript *string            `json:"post_script"`
 	TimeoutMS  *int               `json:"timeout_ms"`
+	// PackageEnv yalnız bu gönderim için eklenir (kayıtlı isteğin listesine katılır); kaydedilmez.
+	PackageEnv []string `json:"package_env"`
 }
 
 func (p httpSendOverlay) apply(request *domain.HTTPRequest) {
+	for _, id := range p.PackageEnv {
+		if !containsString(request.PackageEnv, id) {
+			request.PackageEnv = append(append([]string(nil), request.PackageEnv...), id)
+		}
+	}
 	if p.Method != nil {
 		request.Method = *p.Method
 	}
@@ -822,4 +838,26 @@ func (s *Server) httpFoldersAPI(w http.ResponseWriter, r *http.Request, parts []
 	default:
 		method(w)
 	}
+}
+
+func containsString(list []string, value string) bool {
+	for _, item := range list {
+		if item == value {
+			return true
+		}
+	}
+	return false
+}
+
+// validatePackageEnvIDs package_env kimliklerini denetler: en çok 20, boş olmayan, en çok 64 karakter; pazar yeri kurulumu varsa örnekler var olmalı.
+func (s *Server) validatePackageEnvIDs(ids []string) error {
+	if len(ids) > 20 {
+		return errors.New("package_env en çok 20 örnek alır")
+	}
+	for i, id := range ids {
+		if ids[i] = strings.TrimSpace(id); ids[i] == "" || len(ids[i]) > 64 {
+			return errors.New("package_env örnek kimlikleri içermeli")
+		}
+	}
+	return nil
 }

@@ -413,9 +413,11 @@ type HTTPRequest struct {
 	PostScript    string             `json:"post_script,omitempty"`
 	TimeoutMS     int                `json:"timeout_ms,omitempty"`
 	SortOrder     int                `json:"sort_order"`
-	LastResult    *HTTPResult        `json:"last_result,omitempty"`
-	CreatedAt     time.Time          `json:"created_at"`
-	UpdatedAt     time.Time          `json:"updated_at"`
+	// PackageEnv pazar yeri örneklerinin kimlikleridir: gönderimde örneklerin bağlantı çıktıları {{ÇIKTI_ADI}} değişkenleri olur (yalnız o gönderim için, geçici). Değer hiçbir kayıtta tutulmaz.
+	PackageEnv []string    `json:"package_env,omitempty"`
+	LastResult *HTTPResult `json:"last_result,omitempty"`
+	CreatedAt  time.Time   `json:"created_at"`
+	UpdatedAt  time.Time   `json:"updated_at"`
 }
 
 // HTTPBodyTemplate is a named saved body for one HTTPRequest. Send and curl use Body.

@@ -15,15 +15,21 @@ import (
 // uçlar 503 döner. instancesDir örnek klasörlerinin köküdür (mutlak), version AgentShell sürümüdür (requires.agentshell için).
 func WithMarketplaceInstalls(registry *marketplace.Registry, instancesDir, version string) Option {
 	return func(server *Server) {
-		server.installs = marketplace.NewService(marketplace.ServiceConfig{Repo: server.store, Platform: livePlatform{s: server}, Registry: registry, InstancesDir: instancesDir, Version: version})
-		// run, save_command ve check'ler `package_env` ile örneklerin bağlantı çıktılarını süreç ortamına bu çözümleyiciyle alır (değer ajana dönmez).
-		server.manager.SetPackageEnvResolver(server.installs.Env)
-		// Süreç çıktısında gizli değerler (parolalar) kayda yazılmadan maskelenir.
-		server.manager.SetSecretValuesProvider(server.installs.SecretValues)
-		// Arka plan kurulumları kapanışta iptal edilir; yarım kalanlar açılışta "failed (sunucu yeniden başladı)" olur.
-		server.manager.OnClose(server.installs.Shutdown)
-		_ = server.installs.Reconcile(context.Background())
+		attachInstalls(server, marketplace.NewService(marketplace.ServiceConfig{Repo: server.store, Platform: livePlatform{s: server}, Registry: registry, InstancesDir: instancesDir, Version: version}))
 	}
+}
+
+// attachInstalls kurulum hizmetini sunucuya ve Manager'a bağlar: `package_env` çözümleyicisi, süreç çıktısı maskesi için gizli değer kaynağı, kapanışta arka plan işlerini iptal ve açılışta
+// yarım kalanları "failed" yapma.
+func attachInstalls(server *Server, service *marketplace.Service) {
+	server.installs = service
+	// run, save_command, HTTP istekleri ve check'ler `package_env` ile örneklerin bağlantı çıktılarını bu çözümleyiciyle alır (değer ajana dönmez).
+	server.manager.SetPackageEnvResolver(service.Env)
+	// Süreç çıktısında ve HTTP yanıtlarında gizli değerler (parolalar) kayda yazılmadan maskelenir.
+	server.manager.SetSecretValuesProvider(service.SecretValues)
+	// Arka plan kurulumları kapanışta iptal edilir; yarım kalanlar açılışta "failed (sunucu yeniden başladı)" olur.
+	server.manager.OnClose(service.Shutdown)
+	_ = service.Reconcile(context.Background())
 }
 
 // instanceView bir örnek ve bağlantı çıktılarıdır. Çıktılar HER ZAMAN maskelidir (gizli parçalar •••, secret: true); gerçek değer yalnız panelin reveal ucundadır.

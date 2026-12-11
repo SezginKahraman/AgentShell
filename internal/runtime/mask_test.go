@@ -78,3 +78,52 @@ func readFile(t *testing.T, path string) string {
 	}
 	return string(data)
 }
+
+func TestMaskDefersAShortSecretThatIsAPrefixOfALongerOne(t *testing.T) {
+	// "abcd1234" tek başına bir gizli değer ve "abcd1234wxyz"nin öz öneki: tamponun sonunda biterse hemen maskelenmez, uzun değer sonraki yazmada tamamlanabilir.
+	patterns := maskPatterns([]string{"abcd1234", "abcd1234wxyz"})
+	var out bytes.Buffer
+	w := newMaskWriter(&out, patterns)
+	_, _ = w.Write([]byte("x abcd1234"))
+	if out.String() != "x " {
+		t.Fatalf("kısa eşleşme ertelenmeli: %q", out.String())
+	}
+	_, _ = w.Write([]byte("wxyz!"))
+	if out.String() != "x •••!" {
+		t.Fatalf("uzun değer tamamen maskelenmeli, kuyruk açıkta kalmamalı: %q", out.String())
+	}
+	// Uzun değer gelmezse kısa olan devam eden yazmada maskelenir.
+	out.Reset()
+	w = newMaskWriter(&out, patterns)
+	_, _ = w.Write([]byte("a abcd1234"))
+	_, _ = w.Write([]byte(" b\n"))
+	if out.String() != "a ••• b\n" {
+		t.Fatalf("%q", out.String())
+	}
+	// Akış kısa değerle biterse Close maskeler.
+	out.Reset()
+	w = newMaskWriter(&out, patterns)
+	_, _ = w.Write([]byte("end abcd1234"))
+	_ = w.Close()
+	if out.String() != "end •••" {
+		t.Fatalf("%q", out.String())
+	}
+	// Başka bir kalıbın öneki olmayan kısa değer gecikmeden maskelenir.
+	out.Reset()
+	w = newMaskWriter(&out, maskPatterns([]string{"s3cr3tpw"}))
+	_, _ = w.Write([]byte("pw=s3cr3tpw"))
+	if out.String() != "pw=•••" {
+		t.Fatalf("%q", out.String())
+	}
+}
+
+func TestMaskMergesOverlappingMatchesButKeepsAdjacentOnesSeparate(t *testing.T) {
+	patterns := maskPatterns([]string{"abcd1234", "wxyz5678"})
+	if got := string(maskBytes([]byte("abcd1234wxyz5678"), patterns)); got != "••••••" {
+		t.Errorf("bitişik ama üst üste binmeyen eşleşmeler ayrı maskelenir: %q", got)
+	}
+	overlap := maskPatterns([]string{"abcd1234", "12345678"})
+	if got := string(maskBytes([]byte("abcd12345678"), overlap)); got != "•••" {
+		t.Errorf("üst üste binenler birleşir: %q", got)
+	}
+}

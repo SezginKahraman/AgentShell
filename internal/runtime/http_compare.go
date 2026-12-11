@@ -76,12 +76,17 @@ func (m *Manager) compareHTTPSide(ctx context.Context, request domain.HTTPReques
 	redactVars := cloneStringMap(vars)
 	finish := func(result domain.HTTPResult, host string) domain.HTTPCompareSide {
 		domain.RedactHTTPResult(&result, redactVars, lib.SecretKeys)
+		m.maskHTTPResult(&result)
 		side.URL, side.Status, side.DurationMS, side.Headers = result.URL, result.Status, result.DurationMS, result.Headers
 		side.Body, side.Truncated, side.Error, side.ScriptLog = result.Body, result.Truncated, result.Error, result.ScriptLog
 		side.Host = domain.RedactSecretValues(host, redactVars, lib.SecretKeys)
 		return side
 	}
-	method, target, body, headers, err := interpolateHTTPRequest(request, vars)
+	interpolationVars, err := m.withPackageEnv(ctx, request.PackageEnv, vars)
+	if err != nil {
+		return finish(domain.HTTPResult{Error: err.Error()}, "")
+	}
+	method, target, body, headers, err := interpolateHTTPRequest(request, interpolationVars)
 	if err != nil {
 		return finish(domain.HTTPResult{Error: err.Error()}, "")
 	}

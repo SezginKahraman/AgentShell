@@ -195,3 +195,28 @@ func TestPackageEnvIsPartOfTheFingerprintAndSurvivesACatalogReapply(t *testing.T
 		}
 	}
 }
+
+func TestHTTPRequestPackageEnvRoundTripsAndEmptyLoadsAsNil(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "h.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	ctx := context.Background()
+	collection := &domain.HTTPCollection{ID: "col", Name: "c"}
+	if err = s.SaveHTTPCollection(ctx, collection); err != nil {
+		t.Fatal(err)
+	}
+	plain := &domain.HTTPRequest{ID: "r1", CollectionID: "col", Name: "a", Method: "GET", URL: "http://x/"}
+	withEnv := &domain.HTTPRequest{ID: "r2", CollectionID: "col", Name: "b", Method: "GET", URL: "http://x/{{API_TOKEN}}", PackageEnv: []string{"pk_1"}}
+	for _, r := range []*domain.HTTPRequest{plain, withEnv} {
+		if err = s.SaveHTTPRequest(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got1, _ := s.HTTPRequest(ctx, "r1")
+	got2, _ := s.HTTPRequest(ctx, "r2")
+	if got1.PackageEnv != nil || len(got2.PackageEnv) != 1 || got2.PackageEnv[0] != "pk_1" {
+		t.Errorf("%v %v", got1.PackageEnv, got2.PackageEnv)
+	}
+}
