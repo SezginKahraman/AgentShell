@@ -216,7 +216,7 @@ func TestPackageSizeCaps(t *testing.T) {
 	}
 	// Sınırdaki paket (tam MaxPackageFiles dosya) geçerlidir.
 	ok := validFiles()
-	for i := 0; len(ok) < MaxPackageFiles; i++ {
+	for i := 0; len(ok)+1 < MaxPackageFiles; i++ { // +1: extra/ klasörü de bir giriştir
 		ok[fmt.Sprintf("extra/f%03d.txt", i)] = "x"
 	}
 	if problems := Validate(writePackage(t, ok)); len(problems) != 0 {

@@ -77,8 +77,8 @@ func TestComposePolicyForbiddenServiceKeys(t *testing.T) {
 			t.Errorf("%s reddedilmeli: %v", key, problems)
 		}
 	}
-	// privileged: false zararsızdır.
-	if problems := composeProblems(t, service("    privileged: false\n")); len(problems) != 0 {
+	// İzin listesi: privileged: false bile listede olmadığı için reddedilir.
+	if problems := composeProblems(t, service("    privileged: false\n")); !hasPrefixPath(problems, "compose.yaml: services.db.privileged") {
 		t.Errorf("privileged: false: %v", problems)
 	}
 	// include üst düzeyde reddedilir.
@@ -178,7 +178,7 @@ func TestComposePolicyBindMounts(t *testing.T) {
 		t.Errorf("external birim: %v", problems)
 	}
 	problems = composeProblems(t, service("    volumes: [\"v:/x\"]\n")+"volumes:\n  v:\n    driver_opts:\n      type: none\n      o: bind\n      device: /etc\n")
-	if !hasPrefixPath(problems, "compose.yaml: volumes.v.driver_opts.device") {
+	if !hasPrefixPath(problems, "compose.yaml: volumes.v.driver_opts") {
 		t.Errorf("driver_opts device: %v", problems)
 	}
 }

@@ -69,7 +69,12 @@ func (s *Server) marketplaceSearch(w http.ResponseWriter, r *http.Request) {
 	if results == nil {
 		results = []marketplace.Result{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"packages": results})
+	// Yerleşik tarifler hazırlanamadıysa (ör. önbellek klasörü yazılamıyor) arama yerel kaynaklarla sürer; neden uyarı olarak görünür.
+	warnings := []string{}
+	if builtinErr := s.market.BuiltinError(); builtinErr != nil {
+		warnings = append(warnings, "Yerleşik paketler yüklenemedi: "+builtinErr.Error())
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"packages": results, "warnings": warnings})
 }
 
 // marketplaceDescribe GET /api/marketplace/packages/{source}/{yayıncı}/{ad}?version=: paketin bildirimi, içerik özeti, kaynağı, güven rozeti ve doğrulama sorunları.

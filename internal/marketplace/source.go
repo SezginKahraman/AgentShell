@@ -2,6 +2,7 @@ package marketplace
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -52,7 +53,8 @@ type Registry struct {
 	builtinNames   []string
 	builtinDigests map[string]string
 	builtinReady   bool
-	builtinErr     error
+	// builtinErr son hazırlık denemesinin hatasıdır; her çağrıda yeniden hesaplanır (geçici bir sorun kalıcı olmaz).
+	builtinErr error
 }
 
 // NewRegistry bir kayıt kurar. Dosya sistemine dokunmaz; yerleşik tarifler ilk kullanımda CacheDir'e açılır.
@@ -95,9 +97,10 @@ func (r *Registry) prepareBuiltin() ([]entry, error) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.builtinErr = nil
 	if !r.builtinReady {
-		r.builtinReady = true
-		r.builtinDigests = map[string]string{}
+		digests := map[string]string{}
+		var names []string
 		items, err := fs.ReadDir(r.cfg.Builtin, "builtin")
 		if err != nil {
 			r.builtinErr = fmt.Errorf("gömülü yerleşik tarifler okunamadı: %w", err)
@@ -110,16 +113,22 @@ func (r *Registry) prepareBuiltin() ([]entry, error) {
 			digest, err := DigestFS(r.cfg.Builtin, "builtin/"+item.Name())
 			if err != nil {
 				r.builtinErr = fmt.Errorf("yerleşik %s özeti alınamadı: %w", item.Name(), err)
-				continue
+				return nil, nil // hepsi ya da hiçbiri: kısmi liste kalıcılaşmaz, sonraki çağrı yeniden dener
 			}
-			r.builtinNames = append(r.builtinNames, item.Name())
-			r.builtinDigests[item.Name()] = digest
+			names = append(names, item.Name())
+			digests[item.Name()] = digest
 		}
-		sort.Strings(r.builtinNames)
+		sort.Strings(names)
+		r.builtinNames, r.builtinDigests, r.builtinReady = names, digests, true
 	}
 	root := filepath.Join(r.cfg.CacheDir, "builtin")
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		r.builtinErr = fmt.Errorf("yerleşik tarif klasörü oluşturulamadı: %w", causeOf(err))
+		return nil, nil
+	}
+	// Silme işlemlerinden önce kök gerçek bir klasör olmalı: sembolik bağ başka bir klasörün çocuklarını sildirirdi.
+	if info, err := os.Lstat(root); err != nil || !info.IsDir() {
+		r.builtinErr = errors.New("yerleşik tarif klasörü gerçek bir klasör olmalı (sembolik bağ ya da dosya olamaz)")
 		return nil, nil
 	}
 	removeUnknown(root, r.builtinDigests)

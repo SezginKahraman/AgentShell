@@ -5,15 +5,13 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
 // Compose ilkesi: bir app paketinin compose dosyası kullanıcının makinesinde Docker ile çalışır; bu yüzden yalnız zararsız bir alt küme kabul edilir. Her ihlal
 // "compose.yaml: services.db.ports[0]: ..." biçiminde yollu bir sorundur. Çalıştırılan şey kullanıcının onayından geçse de onay ekranı bunu satır satır
 // gösteremez; kural doğrulayıcıdadır.
-
-// alwaysDeniedHostPaths hiçbir izinle bağlanamayan ana makine yollarıdır.
-var alwaysDeniedHostPaths = []string{"/", "/etc", "/var/run", "/run"}
 
 // composeCheck tek bir compose dosyasının denetimidir.
 type composeCheck struct {
@@ -26,23 +24,87 @@ func (c *composeCheck) fail(yamlPath, format string, args ...any) {
 	c.v.fail(c.file+": "+yamlPath, format, args...)
 }
 
+// İzin listesi (allow-list): listede olmayan her anahtar, adı ve yamlıyla bildirilerek reddedilir. Tehlikeli anahtarları tek tek saymak (deny-list) her yeni compose
+// özelliğinde delinirdi (provider:, build.ssh, macvlan ağ...).
+var (
+	// version: eski Compose sürüm satırıdır; zararsızdır, kabul edilir ve yok sayılır.
+	allowedTopLevel = map[string]bool{"services": true, "volumes": true, "networks": true, "version": true}
+	allowedService  = setOf("image", "command", "entrypoint", "environment", "env_file", "ports", "expose", "volumes", "tmpfs", "healthcheck", "depends_on", "working_dir", "user",
+		"restart", "labels", "stop_signal", "stop_grace_period", "init", "read_only", "shm_size", "hostname", "networks", "build", "deploy")
+	allowedBuild    = setOf("context", "dockerfile", "args", "target")
+	allowedResource = setOf("limits", "reservations")
+	allowedLimits   = setOf("cpus", "memory", "pids")
+	allowedReserve  = setOf("cpus", "memory")
+	allowedNetwork  = setOf("driver", "internal", "labels", "attachable")
+	allowedVolume   = setOf("driver", "labels")
+)
+
+func setOf(keys ...string) map[string]bool {
+	out := make(map[string]bool, len(keys))
+	for _, key := range keys {
+		out[key] = true
+	}
+	return out
+}
+
+// keyHints bazı bilinen anahtarlar için "neden olmaz"ı söyler.
+var keyHints = map[string]string{
+	"container_name": "sabit ad verir: aynı paketin iki kurulumu çakışır; adı Compose'a bırak",
+	"privileged":     "konteynere ana makinenin tam yetkisini verir",
+	"extends":        "dosyanın tamamı pakette ve denetlenebilir olmalı",
+	"include":        "dosyanın tamamı pakette ve denetlenebilir olmalı",
+	"provider":       "ana makinede bir ikili çalıştırır",
+	"secrets":        "bu sürümde desteklenmez; gizli değer environment ile verilir",
+	"configs":        "bu sürümde desteklenmez",
+	"name":           "proje adını AgentShell verir (as-<kısa kimlik>); sabit ad iki kurulumu çakıştırır",
+	"volumes_from":   "kullanıcının başka konteynerlerine erişim açar",
+	"external_links": "kullanıcının başka konteynerlerine erişim açar",
+	"cap_add":        "konteynerin yetkisini genişletir",
+	"devices":        "ana makine aygıtlarını açar",
+	"security_opt":   "güvenlik profilini gevşetir",
+	"network_mode":   "ana makine ya da başka konteyner ağını paylaşır",
+	"pid":            "ana makine ya da başka konteyner süreç alanını paylaşır",
+	"ipc":            "ana makine ya da başka konteyner IPC alanını paylaşır",
+	"userns_mode":    "kullanıcı ad alanını gevşetir",
+}
+
+func (c *composeCheck) rejectKey(yamlPath, key string, allowed map[string]bool) {
+	hint := keyHints[key]
+	if hint != "" {
+		hint = ": " + hint
+	}
+	c.fail(yamlPath, "%q anahtarı desteklenmez%s (izinli anahtarlar: %s)", key, hint, strings.Join(sortedBoolKeys(allowed), ", "))
+}
+
+func sortedBoolKeys(m map[string]bool) []string {
+	keys := make([]string, 0, len(m))
+	for key := range m {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
 // checkCompose ayrıştırılmış compose belgesini ilkeye göre denetler.
 func (v *validator) checkCompose(file string, doc map[string]any) {
 	home, _ := os.UserHomeDir()
 	c := &composeCheck{v: v, file: file, home: home}
 	c.interpolation(doc)
-	for _, key := range []string{"include"} {
-		if _, present := doc[key]; present {
-			c.fail(key, "%s bu sürümde desteklenmez: dosyanın tamamı pakette ve denetlenebilir olmalı", key)
+	for _, key := range sortedAnyKeys(doc) {
+		if !allowedTopLevel[key] && !strings.HasPrefix(key, "x-") {
+			c.rejectKey(key, key, allowedTopLevel)
 		}
 	}
 	services, _ := doc["services"].(map[string]any)
 	for _, name := range sortedAnyKeys(services) {
 		if service, ok := services[name].(map[string]any); ok {
 			c.service("services."+name, service)
+		} else {
+			c.fail("services."+name, "servis bir harita olmalı")
 		}
 	}
-	c.topLevel(doc)
+	c.volumeEntries(doc["volumes"])
+	c.networkEntries(doc["networks"])
 }
 
 // ----- ${...} başvuruları ve gizli parametrenin yeri -----
@@ -72,9 +134,23 @@ func (c *composeCheck) walk(yamlPath string, node any, level int, inEnv bool) {
 			}
 			c.walk(child, value[key], next, env)
 		}
+	case map[any]any:
+		// Anahtarı metin olmayan harita Compose'un kendisince de reddedilir; denetim ona güvenmez ve bu bloğu taramadan geçirmez.
+		c.fail(yamlPath, "haritanın anahtarları metin olmalı (metin olmayan anahtar var)")
 	case []any:
 		for i, item := range value {
-			c.walk(fmt.Sprintf("%s[%d]", yamlPath, i), item, -1, inEnv)
+			child := fmt.Sprintf("%s[%d]", yamlPath, i)
+			if text, isText := item.(string); isText && inEnv {
+				// Liste biçimi "ANAHTAR=değer": gizli parametre yalnız değer kısmında olabilir.
+				if key, val, found := strings.Cut(text, "="); found {
+					c.text(child+" (anahtar)", key, false)
+					c.text(child, val, true)
+				} else {
+					c.text(child, text, false)
+				}
+				continue
+			}
+			c.walk(child, item, -1, inEnv)
 		}
 	case string:
 		c.text(yamlPath, value, inEnv)
@@ -152,60 +228,63 @@ func (c *composeCheck) reference(yamlPath, inner string, secretOK bool) {
 // ----- servis kuralları -----
 
 func (c *composeCheck) service(base string, service map[string]any) {
-	if _, present := service["extends"]; present {
-		c.fail(base+".extends", "extends bu sürümde desteklenmez: dosyanın tamamı pakette ve denetlenebilir olmalı")
-	}
-	if _, present := service["container_name"]; present {
-		c.fail(base+".container_name", "container_name sabit bir ad verir: aynı paketin iki kurulumu çakışır; adı Compose'a bırak")
-	}
-	for _, key := range []string{"volumes_from", "external_links"} {
-		if _, present := service[key]; present {
-			c.fail(base+"."+key, "%s kullanıcının başka konteynerlerine erişim açar; desteklenmez", key)
-		}
-	}
-	if value, present := service["privileged"]; present && !isFalse(value) {
-		c.fail(base+".privileged", "privileged desteklenmez: konteynere ana makinenin tam yetkisini verir")
-	}
-	for _, key := range []string{"network_mode", "pid", "ipc", "uts", "cgroup", "userns_mode"} {
-		if value, present := service[key]; present {
-			if text, _ := value.(string); text == "host" || strings.HasPrefix(text, "container:") || !isString(value) {
-				c.fail(base+"."+key, "%s: host ya da başka bir konteynerin ad alanı paylaşılamaz (şu an: %v)", key, value)
-			}
-		}
-	}
-	for _, key := range []string{"cap_add", "devices", "security_opt", "device_cgroup_rules"} {
-		if value, present := service[key]; present && !isEmpty(value) {
-			c.fail(base+"."+key, "%s desteklenmez: konteynerin yetkisini genişletir", key)
+	for _, key := range sortedAnyKeys(service) {
+		if !allowedService[key] {
+			c.rejectKey(base+"."+key, key, allowedService)
 		}
 	}
 	c.ports(base, service["ports"])
 	c.volumes(base, service["volumes"])
 	c.build(base, service["build"])
 	c.envFiles(base, service["env_file"])
+	c.deploy(base, service["deploy"])
+	c.serviceNetworks(base, service["networks"])
 }
 
-func isString(v any) bool { _, ok := v.(string); return ok }
-
-func isFalse(v any) bool {
-	switch value := v.(type) {
-	case bool:
-		return !value
-	case string:
-		return value == "false" || value == "0" || value == "no" || value == "off"
+// deploy yalnız resources taşıyabilir; resources de yalnız limits/reservations (cpus, memory, pids). reservations.devices (GPU) yoktur.
+func (c *composeCheck) deploy(base string, node any) {
+	deploy, ok := node.(map[string]any)
+	if !ok {
+		return
 	}
-	return false
+	for _, key := range sortedAnyKeys(deploy) {
+		if key != "resources" {
+			c.fail(base+".deploy."+key, "%q anahtarı desteklenmez (deploy altında yalnız resources izinli)", key)
+		}
+	}
+	resources, _ := deploy["resources"].(map[string]any)
+	for _, key := range sortedAnyKeys(resources) {
+		if !allowedResource[key] {
+			c.rejectKey(base+".deploy.resources."+key, key, allowedResource)
+			continue
+		}
+		allowed := allowedLimits
+		if key == "reservations" {
+			allowed = allowedReserve
+		}
+		inner, _ := resources[key].(map[string]any)
+		for _, name := range sortedAnyKeys(inner) {
+			if !allowed[name] {
+				c.rejectKey(base+".deploy.resources."+key+"."+name, name, allowed)
+			}
+		}
+	}
 }
 
-func isEmpty(v any) bool {
-	switch value := v.(type) {
-	case nil:
-		return true
-	case []any:
-		return len(value) == 0
-	case map[string]any:
-		return len(value) == 0
+// serviceNetworks servis düzeyinde yalnız ağ adları ve aliases kabul edilir (sabit IP, mac adresi vb. yok).
+func (c *composeCheck) serviceNetworks(base string, node any) {
+	networks, ok := node.(map[string]any)
+	if !ok {
+		return
 	}
-	return false
+	for _, name := range sortedAnyKeys(networks) {
+		entry, _ := networks[name].(map[string]any)
+		for _, key := range sortedAnyKeys(entry) {
+			if key != "aliases" {
+				c.fail(base+".networks."+name+"."+key, "%q anahtarı desteklenmez (servis ağında yalnız aliases izinli)", key)
+			}
+		}
+	}
 }
 
 const loopback = "127.0.0.1"
@@ -240,8 +319,8 @@ func (c *composeCheck) volumes(base string, node any) {
 				continue // adsız birim ("/data")
 			}
 			source := parts[0]
-			if strings.HasPrefix(source, "$") {
-				c.fail(path, "bağlama kaynağı parametreden gelemez (ana makine yolu belirsiz): kaynağı yaz ve gerekirse permissions.filesystem'a ekle")
+			if strings.Contains(source, "$") {
+				c.fail(path, "bağlama kaynağı değişken ($) içeremez (ana makine yolu belirsiz): kaynağı sabit yaz ve gerekirse permissions.filesystem'a ekle")
 			} else if strings.HasPrefix(source, "/") || strings.HasPrefix(source, ".") || strings.HasPrefix(source, "~") {
 				c.bindSource(path, source)
 			}
@@ -251,32 +330,34 @@ func (c *composeCheck) volumes(base string, node any) {
 			switch kind {
 			case "bind":
 				c.bindSource(path+".source", source)
-			case "npipe":
-				c.fail(path+".type", "npipe desteklenmez")
+			case "volume", "tmpfs":
+			default:
+				c.fail(path+".type", "type yalnız bind, volume ya da tmpfs olabilir (şu an: %v); image, npipe ve cluster desteklenmez", value["type"])
 			}
 		}
 	}
 }
 
-// bindSource bir ana makine yolunu denetler: paket klasörü içinde ya da permissions.filesystem altında olmalı; kök, /etc, /var/run ve ev klasörünün kendisi hiçbir izinle bağlanamaz.
+// bindSource bir ana makine yolunu denetler: paket klasörü içinde ya da permissions.filesystem altında olmalı; yasak yollar (kök, /etc, /var/run, /run, ev klasörü, bunların
+// altı ve üst klasörleri; takma ad, büyük/küçük harf ve sembolik bağ çözülür) hiçbir izinle bağlanamaz.
 func (c *composeCheck) bindSource(path, source string) {
 	if source == "" {
 		c.fail(path, "bağlama kaynağı boş")
 		return
 	}
-	if strings.HasPrefix(source, "$") {
-		c.fail(path, "bağlama kaynağı parametreden gelemez (ana makine yolu belirsiz): kaynağı yaz ve gerekirse permissions.filesystem'a ekle")
+	if strings.Contains(source, "$") {
+		c.fail(path, "bağlama kaynağı değişken ($) içeremez (ana makine yolu belirsiz): kaynağı sabit yaz ve gerekirse permissions.filesystem'a ekle")
 		return
 	}
 	expanded := c.expandHome(source)
 	if filepath.IsAbs(expanded) {
-		clean := filepath.Clean(expanded)
-		if c.isDeniedHostPath(clean) {
-			c.fail(path, "%q hiçbir izinle bağlanamaz (kök, /etc, /var/run ve ev klasörünün kendisi yasak)", source)
+		if denied, why := deniedHostPath(expanded, c.home); denied {
+			c.fail(path, "%q hiçbir izinle bağlanamaz: %s", source, why)
 			return
 		}
+		canonical := canonicalHostPath(expanded, c.home)
 		for _, allowed := range c.v.pkg.Permissions.Filesystem {
-			if within(clean, filepath.Clean(c.expandHome(allowed))) {
+			if hostUnder(canonical, canonicalHostPath(allowed, c.home)) {
 				return
 			}
 		}
@@ -284,9 +365,7 @@ func (c *composeCheck) bindSource(path, source string) {
 		return
 	}
 	// Göreli yol compose dosyasının klasörüne göredir; paket klasöründen çıkamaz.
-	if !c.insidePackage(path, source) {
-		return
-	}
+	c.insidePackage(path, source)
 }
 
 func (c *composeCheck) expandHome(p string) string {
@@ -294,26 +373,6 @@ func (c *composeCheck) expandHome(p string) string {
 		return filepath.Join(c.home, strings.TrimPrefix(p, "~"))
 	}
 	return p
-}
-
-func (c *composeCheck) isDeniedHostPath(clean string) bool {
-	for _, denied := range alwaysDeniedHostPaths {
-		if clean == denied {
-			return true
-		}
-	}
-	if within(clean, "/var/run") || within(clean, "/run") {
-		return true
-	}
-	return c.home != "" && clean == filepath.Clean(c.home)
-}
-
-// within p yolunun root'un kendisi ya da altında olup olmadığını söyler.
-func within(p, root string) bool {
-	if root == "/" {
-		return true
-	}
-	return p == root || strings.HasPrefix(p, root+string(filepath.Separator))
 }
 
 // insidePackage compose dosyasının klasörüne göre göreli bir yolun paket içinde kaldığını ve özetin atladığı bir ada (.git, .DS_Store) değinmediğini denetler.
@@ -355,41 +414,23 @@ func digestSkippedComponent(rel string) string {
 func (c *composeCheck) build(base string, node any) {
 	switch value := node.(type) {
 	case string:
-		c.buildContext(base+".build", value)
+		c.insidePackage(base+".build", value)
 	case map[string]any:
+		for _, key := range sortedAnyKeys(value) {
+			if !allowedBuild[key] {
+				c.rejectKey(base+".build."+key, key, allowedBuild)
+			}
+		}
 		context := "."
 		if text, ok := value["context"].(string); ok {
 			context = text
 		}
-		if c.buildContext(base+".build.context", context) {
+		if c.insidePackage(base+".build.context", context) {
 			if dockerfile, ok := value["dockerfile"].(string); ok {
 				c.insidePackage(base+".build.dockerfile", path.Join(context, dockerfile))
 			}
 		}
-		if extra, present := value["additional_contexts"]; present {
-			switch contexts := extra.(type) {
-			case map[string]any:
-				for _, name := range sortedAnyKeys(contexts) {
-					if text, ok := contexts[name].(string); ok {
-						c.buildContext(base+".build.additional_contexts."+name, text)
-					}
-				}
-			case []any:
-				for i, item := range contexts {
-					if text, ok := item.(string); ok {
-						if eq := strings.Index(text, "="); eq >= 0 {
-							text = text[eq+1:]
-						}
-						c.buildContext(fmt.Sprintf("%s.build.additional_contexts[%d]", base, i), text)
-					}
-				}
-			}
-		}
 	}
-}
-
-func (c *composeCheck) buildContext(yamlPath, context string) bool {
-	return c.insidePackage(yamlPath, context)
 }
 
 func (c *composeCheck) envFiles(base string, node any) {
@@ -428,30 +469,37 @@ func (c *composeCheck) envFiles(base string, node any) {
 
 // ----- üst düzey bölümler -----
 
-func (c *composeCheck) topLevel(doc map[string]any) {
-	for _, section := range []string{"volumes", "networks", "secrets", "configs"} {
-		entries, _ := doc[section].(map[string]any)
-		for _, name := range sortedAnyKeys(entries) {
-			entry, _ := entries[name].(map[string]any)
-			base := section + "." + name
-			if external, present := entry["external"]; present && !isFalse(external) {
-				c.fail(base+".external", "external desteklenmez: kullanıcının var olan %s kaynağına bağlanır", strings.TrimSuffix(section, "s"))
+// volumeEntries üst düzey birimler: yalnız driver (yok ya da local) ve labels. name, external, driver_opts yoktur (var olan bir birime bağlanmak ve iki kurulumu
+// aynı birimde buluşturmak mümkün olmasın).
+func (c *composeCheck) volumeEntries(node any) {
+	entries, _ := node.(map[string]any)
+	for _, name := range sortedAnyKeys(entries) {
+		entry, _ := entries[name].(map[string]any)
+		base := "volumes." + name
+		for _, key := range sortedAnyKeys(entry) {
+			if !allowedVolume[key] {
+				c.rejectKey(base+"."+key, key, allowedVolume)
 			}
-			switch section {
-			case "secrets", "configs":
-				if file, ok := entry["file"].(string); ok {
-					c.insidePackage(base+".file", file)
-				}
-				if _, present := entry["environment"]; present {
-					c.fail(base+".environment", "environment ana makinenin ortam değişkenini okur; desteklenmez")
-				}
-			case "volumes":
-				if opts, ok := entry["driver_opts"].(map[string]any); ok {
-					if device, ok := opts["device"].(string); ok {
-						c.bindSource(base+".driver_opts.device", device)
-					}
-				}
+		}
+		if driver, present := entry["driver"]; present && driver != "local" {
+			c.fail(base+".driver", "driver yalnız local olabilir (şu an: %v)", driver)
+		}
+	}
+}
+
+// networkEntries üst düzey ağlar: yalnız driver (yok ya da bridge), internal, labels, attachable. driver_opts, ipam, name, external yoktur.
+func (c *composeCheck) networkEntries(node any) {
+	entries, _ := node.(map[string]any)
+	for _, name := range sortedAnyKeys(entries) {
+		entry, _ := entries[name].(map[string]any)
+		base := "networks." + name
+		for _, key := range sortedAnyKeys(entry) {
+			if !allowedNetwork[key] {
+				c.rejectKey(base+"."+key, key, allowedNetwork)
 			}
+		}
+		if driver, present := entry["driver"]; present && driver != "bridge" {
+			c.fail(base+".driver", "driver yalnız bridge olabilir (şu an: %v)", driver)
 		}
 	}
 }

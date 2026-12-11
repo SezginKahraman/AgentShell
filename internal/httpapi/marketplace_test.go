@@ -187,3 +187,37 @@ func TestMarketplacePackageEndpointsAre503WithoutARegistryButSchemaStillWorks(t 
 		t.Errorf("şema: %d", status)
 	}
 }
+
+func TestMarketplaceSearchWarnsWhenBuiltinsCannotBeLoadedAndRecovers(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := runtimepkg.NewManager(st, events.New(), runtimepkg.Config{DataDir: dir, StopGrace: 100 * time.Millisecond, PollInterval: time.Hour})
+	blocker := filepath.Join(dir, "engel")
+	if err = os.WriteFile(blocker, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cache := filepath.Join(blocker, "altinda") // bir dosyanın altında klasör açılamaz
+	reg := marketplace.NewRegistry(marketplace.Config{CacheDir: cache, LocalDir: t.TempDir()})
+	srv := httptest.NewServer(New(m, nil, WithMarketplace(reg)))
+	t.Cleanup(func() { srv.Close(); m.Close(); st.Close() })
+	_, body := getWith(t, srv.URL+"/api/marketplace/packages", nil)
+	var resp struct {
+		Packages []json.RawMessage `json:"packages"`
+		Warnings []string          `json:"warnings"`
+	}
+	if err = json.Unmarshal([]byte(body), &resp); err != nil || len(resp.Packages) != 0 || len(resp.Warnings) != 1 || !strings.Contains(resp.Warnings[0], "Yerleşik paketler yüklenemedi") || strings.Contains(body, blocker) {
+		t.Fatalf("uyarı bekleniyordu (yol sızmadan): %s", body)
+	}
+	// Engel kalkınca bir sonraki çağrı yerleşikleri getirir ve uyarı kaybolur (süreç ömrü boyunca yapışmaz).
+	if err = os.Remove(blocker); err != nil {
+		t.Fatal(err)
+	}
+	_, body = getWith(t, srv.URL+"/api/marketplace/packages", nil)
+	resp.Packages, resp.Warnings = nil, nil
+	if err = json.Unmarshal([]byte(body), &resp); err != nil || len(resp.Packages) != 3 || len(resp.Warnings) != 0 {
+		t.Fatalf("toparlanma: %s", body)
+	}
+}

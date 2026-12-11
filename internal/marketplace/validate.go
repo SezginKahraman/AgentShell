@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -78,7 +79,7 @@ func (v *validator) parameters() {
 		}
 		v.params[parameter.Name] = parameter
 		if reserved(parameter.Name) {
-			v.fail(path+".name", "%q ayrılmış bir ad: Docker ve kabuk ortamını belirler (DOCKER_HOST, DOCKER_CONTEXT, COMPOSE_*, PATH, HOME kullanılamaz)", parameter.Name)
+			v.fail(path+".name", "%q ayrılmış bir ad: Docker ve kabuk ortamını belirler (DOCKER_*, COMPOSE_*, BUILDKIT_*, LD_*, DYLD_*, PATH, HOME, SSH_AUTH_SOCK kullanılamaz)", parameter.Name)
 		}
 		if parameter.Generate && parameter.Type != ParamSecret {
 			v.fail(path+".generate", "generate yalnız secret türünde olur")
@@ -121,7 +122,11 @@ func (v *validator) parameters() {
 
 // reserved compose çağrısının ortamını ya da Docker bağlantısını belirleyen adlardır; paket bunları parametre olarak tanımlayamaz.
 func reserved(name string) bool {
-	return name == "DOCKER_HOST" || name == "DOCKER_CONTEXT" || name == "PATH" || name == "HOME" || strings.HasPrefix(name, "COMPOSE_")
+	switch name {
+	case "PATH", "HOME", "SSH_AUTH_SOCK":
+		return true
+	}
+	return strings.HasPrefix(name, "DOCKER_") || strings.HasPrefix(name, "COMPOSE_") || strings.HasPrefix(name, "BUILDKIT_") || strings.HasPrefix(name, "LD_") || strings.HasPrefix(name, "DYLD_")
 }
 
 func contains(list []string, value string) bool {
@@ -237,18 +242,24 @@ func (v *validator) tree() {
 	for _, link := range tree.Symlinks {
 		v.fail(link, "sembolik bağ kabul edilmez")
 	}
-	for _, file := range tree.Files {
-		if filepath.Base(file.Rel) == ".env" {
-			v.fail(file.Rel, ".env paket içinde olamaz: AgentShell kurulumda parametre değerleriyle kendisi yazar ve paketin dosyası onu ezerdi")
+	// Büyük/küçük harfe duyarsız (macOS'ta .ENV ve .env aynı dosyadır) ve klasör de olamaz.
+	for _, rel := range append(append([]string(nil), tree.dirPaths()...), tree.filePaths()...) {
+		if strings.EqualFold(filepath.Base(rel), ".env") {
+			v.fail(rel, ".env paket içinde olamaz: AgentShell kurulumda parametre değerleriyle kendisi yazar ve paketin dosyası onu ezerdi")
 		}
 	}
 }
 
-// permissions izin listesinin kendisini denetler: dosya sistemi girdileri mutlak (ya da ~ ile başlayan) olmalı ve kök, /etc, /var/run ya da ev klasörünün kendisi olamaz.
+// permissions izin listesinin kendisini denetler: dosya sistemi girdileri mutlak (ya da ~/ ile başlayan) olmalı; kök, /etc, /var/run, /run, ev klasörü, bunların altı ve üst
+// klasörleri (ör. /Users, /var) listelenemez. Takma adlar (/private/etc), büyük/küçük harf ve sembolik bağlar çözülür.
 func (v *validator) permissions() {
 	home, _ := os.UserHomeDir()
 	for i, entry := range v.pkg.Permissions.Filesystem {
 		path := fmt.Sprintf("permissions.filesystem[%d]", i)
+		if strings.Contains(entry, "$") {
+			v.fail(path, "%q değişken ($) içeremez: izin listesindeki yol sabit olmalı", entry)
+			continue
+		}
 		expanded := entry
 		if home != "" && (entry == "~" || strings.HasPrefix(entry, "~/")) {
 			expanded = filepath.Join(home, strings.TrimPrefix(entry, "~"))
@@ -257,14 +268,8 @@ func (v *validator) permissions() {
 			v.fail(path, "mutlak bir yol (ya da ~/ ile başlayan) olmalı: %q", entry)
 			continue
 		}
-		clean := filepath.Clean(expanded)
-		for _, denied := range alwaysDeniedHostPaths {
-			if clean == denied {
-				v.fail(path, "%q çok geniş: izin verilemez", entry)
-			}
-		}
-		if home != "" && clean == filepath.Clean(home) {
-			v.fail(path, "%q çok geniş: ev klasörünün kendisi izin verilemez", entry)
+		if denied, why := deniedHostPath(expanded, home); denied {
+			v.fail(path, "%q izin verilemez: %s", entry, why)
 		}
 	}
 }
@@ -327,8 +332,15 @@ func (v *validator) app(path string, app *AppCapability) {
 		return
 	}
 	var doc map[string]any
-	if err = yaml.NewDecoder(bytes.NewReader(data)).Decode(&doc); err != nil {
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	if err = decoder.Decode(&doc); err != nil {
 		v.fail(path+".compose", "compose dosyası ayrıştırılamadı: %v", err)
+		return
+	}
+	// İkinci belge sessizce yok sayılmaz: Compose belgeleri birleştirir ve ikinci belge ilkeyi (ports, privileged...) atlatırdı.
+	var extra any
+	if err = decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+		v.fail(path+".compose", "compose dosyasında tek bir belge olmalı (--- ile ayrılmış ikinci belge var)")
 		return
 	}
 	services, _ := doc["services"].(map[string]any)

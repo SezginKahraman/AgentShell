@@ -33,66 +33,98 @@ type pkgFile struct {
 	ModNs int64
 }
 
-// pkgTree bir paket klasörünün taranmış hâlidir: düz dosyalar (sıralı) ve sembolik bağlar.
+// pkgTree bir paket klasörünün taranmış hâlidir: düz dosyalar (sıralı), klasörler ve sembolik bağlar.
 type pkgTree struct {
 	Files    []pkgFile
+	Dirs     []string
 	Symlinks []string
 }
+
+func (t pkgTree) filePaths() []string {
+	out := make([]string, len(t.Files))
+	for i, f := range t.Files {
+		out[i] = f.Rel
+	}
+	return out
+}
+
+func (t pkgTree) dirPaths() []string { return t.Dirs }
 
 // TooBigError paketin sınırları aştığını söyler.
 type TooBigError struct{ Reason string }
 
 func (e *TooBigError) Error() string { return "paket çok büyük: " + e.Reason }
 
-// walkFS bir dosya sistemi kökünü (os.DirFS ya da gömülü) tarar: sınırları uygular, digestSkip adlarını atlar, sembolik bağları ve düz olmayan dosyaları ayrı toplar.
+// readDirChunk bir klasörü parçalar hâlinde okur: sınır aşılınca devasa bir klasörün tamamı belleğe alınmaz.
+const readDirChunk = 64
+
+// walkFS bir dosya sistemi kökünü (os.DirFS ya da gömülü) tarar: sınırları uygular (her giriş sayılır: dosya, klasör, bağ), digestSkip adlarını atlar, sembolik bağları ve düz
+// olmayan dosyaları ayrı toplar. Klasörler parça parça okunur.
 func walkFS(fsys fs.FS, root string) (pkgTree, error) {
 	var tree pkgTree
 	var total int64
-	err := fs.WalkDir(fsys, root, func(p string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if p == root {
-			return nil
-		}
-		if digestSkip[entry.Name()] {
-			if entry.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		rel := p
-		if root != "." {
-			rel = strings.TrimPrefix(strings.TrimPrefix(p, root), "/")
-		}
-		if strings.Count(rel, "/")+1 > MaxPackageDepth {
-			return &TooBigError{Reason: fmt.Sprintf("en çok %d klasör derinliği (%s)", MaxPackageDepth, rel)}
-		}
-		switch {
-		case entry.Type()&fs.ModeSymlink != 0:
-			tree.Symlinks = append(tree.Symlinks, rel)
-			return nil
-		case entry.IsDir():
-			return nil
-		case !entry.Type().IsRegular():
-			tree.Symlinks = append(tree.Symlinks, rel) // aygıt, soket vb.: sembolik bağ gibi reddedilir
-			return nil
-		}
-		info, err := entry.Info()
+	entries := 0
+	var visit func(dir, rel string, depth int) error
+	visit = func(dir, rel string, depth int) error {
+		handle, err := fsys.Open(dir)
 		if err != nil {
 			return err
 		}
-		if len(tree.Files) >= MaxPackageFiles {
-			return &TooBigError{Reason: fmt.Sprintf("en çok %d dosya", MaxPackageFiles)}
+		defer handle.Close()
+		reader, ok := handle.(fs.ReadDirFile)
+		if !ok {
+			return fmt.Errorf("%s klasör okunamıyor", rel)
 		}
-		total += info.Size()
-		if total > MaxPackageBytes {
-			return &TooBigError{Reason: fmt.Sprintf("en çok %d MiB", MaxPackageBytes>>20)}
+		for {
+			chunk, readErr := reader.ReadDir(readDirChunk)
+			for _, entry := range chunk {
+				if digestSkip[entry.Name()] {
+					continue
+				}
+				childRel := entry.Name()
+				if rel != "" {
+					childRel = rel + "/" + entry.Name()
+				}
+				if depth+1 > MaxPackageDepth {
+					return &TooBigError{Reason: fmt.Sprintf("en çok %d klasör derinliği (%s)", MaxPackageDepth, childRel)}
+				}
+				entries++
+				if entries > MaxPackageFiles {
+					return &TooBigError{Reason: fmt.Sprintf("en çok %d giriş (dosya, klasör ve bağ dahil)", MaxPackageFiles)}
+				}
+				switch {
+				case entry.Type()&fs.ModeSymlink != 0:
+					tree.Symlinks = append(tree.Symlinks, childRel)
+				case entry.IsDir():
+					tree.Dirs = append(tree.Dirs, childRel)
+					if err = visit(path.Join(dir, entry.Name()), childRel, depth+1); err != nil {
+						return err
+					}
+				case !entry.Type().IsRegular():
+					tree.Symlinks = append(tree.Symlinks, childRel) // aygıt, soket vb.: sembolik bağ gibi reddedilir
+				default:
+					info, infoErr := entry.Info()
+					if infoErr != nil {
+						return infoErr
+					}
+					total += info.Size()
+					if total > MaxPackageBytes {
+						return &TooBigError{Reason: fmt.Sprintf("en çok %d MiB", MaxPackageBytes>>20)}
+					}
+					tree.Files = append(tree.Files, pkgFile{Rel: childRel, Size: info.Size(), ModNs: info.ModTime().UnixNano()})
+				}
+			}
+			if errors.Is(readErr, io.EOF) {
+				return nil
+			}
+			if readErr != nil {
+				return readErr
+			}
 		}
-		tree.Files = append(tree.Files, pkgFile{Rel: rel, Size: info.Size(), ModNs: info.ModTime().UnixNano()})
-		return nil
-	})
+	}
+	err := visit(root, "", 0)
 	sort.Slice(tree.Files, func(i, j int) bool { return tree.Files[i].Rel < tree.Files[j].Rel })
+	sort.Strings(tree.Dirs)
 	sort.Strings(tree.Symlinks)
 	return tree, err
 }
@@ -121,6 +153,9 @@ func (t pkgTree) fingerprint() string {
 	h := sha256.New()
 	for _, f := range t.Files {
 		fmt.Fprintf(h, "%s\x00%d\x00%d\n", f.Rel, f.Size, f.ModNs)
+	}
+	for _, d := range t.Dirs {
+		fmt.Fprintf(h, "D%s\n", d)
 	}
 	for _, s := range t.Symlinks {
 		fmt.Fprintf(h, "L%s\n", s)

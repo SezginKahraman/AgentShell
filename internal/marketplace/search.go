@@ -87,6 +87,10 @@ func resolve(e entry) Detail {
 	} else if len(problems) == 0 {
 		problems = append(problems, Problem{Message: insp.digestErr})
 	}
+	// "agentshell/" yayıncısı yerleşik paketlere ayrılmıştır: başka bir kaynaktaki paket bu adı taşıyıp yerleşik bir paketin yerine geçemez.
+	if pkg != nil && e.source.ID != SourceBuiltin && strings.HasPrefix(pkg.Name, "agentshell/") {
+		problems = append(append([]Problem(nil), problems...), Problem{Path: "name", Message: "agentshell/ yayıncısı yerleşik paketlere ayrılmıştır; başka bir yayıncı adı kullan"})
+	}
 	// Yerleşik paketin özeti gömülüyle eşit olmalı: açıldıktan sonra değiştirilmiş bir kopya "Yerleşik" rozeti taşımaz (geçersiz sayılır).
 	if e.wantDigest != "" && result.Digest != e.wantDigest {
 		problems = append(append([]Problem(nil), problems...), Problem{Message: "yerleşik paketin özeti gömülü sürümle eşleşmiyor"})
@@ -237,6 +241,10 @@ func (r *Registry) Describe(ctx context.Context, name, source, version string) (
 	rank := map[string]int{SourceBuiltin: 0, SourceLocal: 1}
 	sort.SliceStable(candidates, func(i, j int) bool {
 		a, b := candidates[i], candidates[j]
+		// Geçerli aday geçersiz olandan önce gelir (daha yüksek sürümlü bozuk paket sürüm belirtilmeden seçilmez).
+		if a.Valid != b.Valid {
+			return a.Valid
+		}
 		if rank[a.Source] != rank[b.Source] {
 			return rank[a.Source] < rank[b.Source]
 		}

@@ -172,7 +172,10 @@ func (r Range) Satisfies(v Version) bool {
 			}
 		case "^":
 			upper := Version{Major: part.version.Major + 1}
-			if part.version.Major == 0 {
+			switch {
+			case part.version.Major == 0 && part.version.Minor == 0:
+				upper = Version{Patch: part.version.Patch + 1}
+			case part.version.Major == 0:
 				upper = Version{Minor: part.version.Minor + 1}
 			}
 			if c < 0 || !belowUpper(v, upper) {
