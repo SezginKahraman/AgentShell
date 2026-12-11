@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { GraphCanvas } from './graph'
+import { GraphCanvas, layoutGraph } from './graph'
 
 afterEach(cleanup)
 
@@ -53,5 +53,44 @@ describe('GraphCanvas', () => {
     expect(screen.getByTestId('g').className).toContain('overflow-x-auto')
     const canvas = screen.getByRole('group', { name: 'geniş' })
     expect(canvas.style.width).toBe(`${10 * 2 + 6 * 200 + 5 * 20}px`)
+  })
+})
+
+describe('layoutGraph edge routing (right)', () => {
+  const opts = { direction: 'right' as const, nodeWidth: 232, nodeHeight: 84, gapMain: 190, gapCross: 14, padding: 20 }
+  const hub = [{ id: 'item', layer: 0, title: 'madde' }, ...Array.from({ length: 6 }, (_, i) => ({ id: `r${i}`, layer: 1, title: `r${i}` })), { id: 'late', layer: 2, title: 'late' }]
+  const fan = [...Array.from({ length: 6 }, (_, i) => ({ from: 'item', to: `r${i}`, label: 'ilişkili', description: 'x' })), { from: 'r0', to: 'late', label: 'sonra', description: 'x' }, { from: 'r1', to: 'late', label: 'sonra', description: 'x' }]
+
+  it('starts every edge leaving one node at the middle of its right side, so they share one trunk', () => {
+    const layout = layoutGraph(hub, fan, opts)
+    const item = layout.nodes.item
+    const leaving = layout.edges.filter(edge => edge.from === 'item')
+    expect(leaving).toHaveLength(6)
+    for (const edge of leaving) {
+      expect(edge.startX).toBe(item.x + 232)
+      expect(edge.startY).toBe(item.y + 42)
+      expect(edge.path.startsWith(`M ${item.x + 232} ${item.y + 42} H ${item.x + 232 + 95} V `)).toBe(true)
+    }
+    expect(new Set(leaving.map(edge => edge.path.split(' V ')[0])).size).toBe(1)
+  })
+
+  it('ends every branch at the middle of the target side with the label next to the arrow, away from the trunk', () => {
+    const layout = layoutGraph(hub, fan, opts)
+    for (const edge of layout.edges.filter(candidate => candidate.from === 'item')) {
+      const target = layout.nodes[edge.to]
+      expect(edge.path.endsWith(`V ${target.y + 42} H ${target.x - 2}`)).toBe(true)
+      expect(edge.labelY).toBe(target.y + 42)
+      expect(edge.labelX).toBe(target.x - 8)
+      // Etiket gövde sütununun sağında kalır (genişliği en çok ~70px).
+      expect(edge.labelX - 70).toBeGreaterThan(layout.nodes.item.x + 232 + 95)
+    }
+  })
+
+  it('lines several labelled edges entering one node up side by side instead of on top of each other', () => {
+    const layout = layoutGraph(hub, fan, opts)
+    const [first, second] = layout.edges.filter(edge => edge.to === 'late')
+    expect(first.labelY).toBe(second.labelY)
+    expect(first.labelX).toBe(layout.nodes.late.x - 8)
+    expect(second.labelX).toBeLessThan(first.labelX - 30)
   })
 })

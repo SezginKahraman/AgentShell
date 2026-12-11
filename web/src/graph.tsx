@@ -33,6 +33,8 @@ export interface GraphNodeModel {
   // trailing href düğümündeki sağ uç simgesini değiştirir (ör. yolu kopyala simgesi); hint düğmenin title'ıdır.
   trailing?: ReactNode
   hint?: string
+  // description düğümün tam açıklamasıdır (ör. linkin uzun notu); düğüm kartında kısaltılırsa tooltip'te okunur.
+  description?: string
   secondary?: { href?: string; onSelect?: () => void; label: string; icon?: ReactNode }
 }
 
@@ -64,7 +66,8 @@ export interface GraphOptions {
 }
 
 export interface PlacedNode { id: string; x: number; y: number; layer: number }
-export interface PlacedEdge { from: string; to: string; path: string; labelX: number; labelY: number; labelAnchor: 'center' | 'end'; index: number }
+// startX/startY kenarın çıkış noktasıdır (sağa yönde kaynak düğümün kenar ortası, aynı düğümden çıkan bütün kenarlar için aynı).
+export interface PlacedEdge { from: string; to: string; path: string; startX: number; startY: number; labelX: number; labelY: number; labelAnchor: 'center' | 'end'; index: number }
 export interface GraphLayout {
   width: number
   height: number
@@ -108,33 +111,37 @@ export function layoutGraph(nodes: GraphNodeModel[], edges: GraphEdgeModel[], op
   const width = down ? widest + padding * 2 : mainTotal + padding * 2
   const height = down ? mainTotal + padding * 2 : widest + padding * 2
 
-  // Kenar uçları düğüm kenarı boyunca dağıtılır: aynı düğüme giren (ya da çıkan) kenarlar birbirinin üstüne binmez, etiketleri ayrı kalır.
+  // Aşağı yönde kenar uçları düğüm kenarı boyunca dağıtılır: aynı düğüme giren (ya da çıkan) kenarlar birbirinin üstüne binmez, etiketleri ayrı kalır.
+  // Sağa yönde ise aynı düğümden çıkan kenarlar kenarın ortasındaki tek noktadan başlar ve tek bir gövde (trunk) olarak dağıtım sütununa kadar gider, oradan dallanır;
+  // aynı düğüme girenler de hedefin kenar ortasında birleşir. Paralel çizgi demeti oluşmaz; etiketler ve oklar dalın hedef ucundadır, gövdenin üstüne düşmez.
   const exitsOf = (id: string) => edges.filter(edge => edge.from === id && placed[edge.to] && placed[edge.from])
   const entersOf = (id: string) => edges.filter(edge => edge.to === id && placed[edge.to] && placed[edge.from])
   const crossOf = (id: string) => (down ? placed[id].x : placed[id].y)
+  const labelWidth = (edge: GraphEdgeModel) => (edge.label ? edge.label.length * 6 + 14 : 0)
   const out: PlacedEdge[] = []
   edges.forEach((edge, index) => {
     const source = placed[edge.from]
     const target = placed[edge.to]
     if (!source || !target) return
-    const exits = exitsOf(edge.from).sort((a, b) => crossOf(a.to) - crossOf(b.to))
-    const enters = entersOf(edge.to).sort((a, b) => crossOf(a.from) - crossOf(b.from))
-    const exitSlot = (exits.indexOf(edge) + 1) / (exits.length + 1)
-    const enterSlot = (enters.indexOf(edge) + 1) / (enters.length + 1)
     if (down) {
-      const sx = source.x + nodeWidth * exitSlot
+      const exits = exitsOf(edge.from).sort((a, b) => crossOf(a.to) - crossOf(b.to))
+      const enters = entersOf(edge.to).sort((a, b) => crossOf(a.from) - crossOf(b.from))
+      const sx = source.x + nodeWidth * ((exits.indexOf(edge) + 1) / (exits.length + 1))
       const sy = source.y + nodeHeight
-      const tx = target.x + nodeWidth * enterSlot
+      const tx = target.x + nodeWidth * ((enters.indexOf(edge) + 1) / (enters.length + 1))
       const ty = target.y
       const mid = sy + gapMain / 2
-      out.push({ from: edge.from, to: edge.to, index, path: `M ${sx} ${sy} V ${mid} H ${tx} V ${ty - 2}`, labelX: tx, labelY: ty - gapMain / 4, labelAnchor: 'center' })
+      out.push({ from: edge.from, to: edge.to, index, startX: sx, startY: sy, path: `M ${sx} ${sy} V ${mid} H ${tx} V ${ty - 2}`, labelX: tx, labelY: ty - gapMain / 4, labelAnchor: 'center' })
     } else {
       const sx = source.x + nodeWidth
-      const sy = source.y + nodeHeight * exitSlot
+      const sy = source.y + nodeHeight / 2
       const tx = target.x
-      const ty = target.y + nodeHeight * enterSlot
+      const ty = target.y + nodeHeight / 2
       const mid = sx + gapMain / 2
-      out.push({ from: edge.from, to: edge.to, index, path: `M ${sx} ${sy} H ${mid} V ${ty} H ${tx - 2}`, labelX: tx - 8, labelY: ty, labelAnchor: 'end' })
+      // Aynı düğüme giren etiketli kenarların etiketleri dal üzerinde yan yana dizilir (birbirinin üstüne binmez).
+      const before = entersOf(edge.to).filter(other => edges.indexOf(other) < index && other.label)
+      const shift = before.reduce((sum, other) => sum + labelWidth(other) + 4, 0)
+      out.push({ from: edge.from, to: edge.to, index, startX: sx, startY: sy, path: `M ${sx} ${sy} H ${mid} V ${ty} H ${tx - 2}`, labelX: tx - 8 - shift, labelY: ty, labelAnchor: 'end' })
     }
   })
   return { width, height, nodes: placed, edges: out, layers }
@@ -302,11 +309,12 @@ export function GraphCanvas({ nodes, edges, options, layerLabels, ariaLabel, tes
         const style = { left: spot.x, top: spot.y, width: opts.nodeWidth, height: opts.nodeHeight }
         const inner = 'flex h-full w-full min-w-0 flex-1 flex-col justify-center gap-0.5 rounded-[inherit] border-0 bg-transparent px-3 py-1.5 text-left text-inherit no-underline'
         const focus = 'focus-visible:outline-2 focus-visible:outline-blue'
+        const tip = [node.description, node.hint].filter(Boolean).join(' · ') || undefined
         const primary = node.href
-          ? <a href={node.href} target="_blank" rel="noopener noreferrer" title={node.hint} className={cn(inner, 'cursor-pointer', focus)} data-testid={node.testId}>{body}</a>
+          ? <a href={node.href} target="_blank" rel="noopener noreferrer" title={tip} className={cn(inner, 'cursor-pointer', focus)} data-testid={node.testId}>{body}</a>
           : node.onSelect
-            ? <button type="button" title={node.hint} className={cn(inner, 'cursor-pointer', focus)} data-testid={node.testId} aria-pressed={node.selected} onClick={node.onSelect}>{body}</button>
-            : <div tabIndex={0} className={cn(inner, focus)} data-testid={node.testId}>{body}</div>
+            ? <button type="button" title={tip} className={cn(inner, 'cursor-pointer', focus)} data-testid={node.testId} aria-pressed={node.selected} onClick={node.onSelect}>{body}</button>
+            : <div tabIndex={0} title={tip} className={cn(inner, focus)} data-testid={node.testId}>{body}</div>
         return <div key={node.id} data-node-id={node.id} className={cn(shell, (node.href || node.onSelect) && 'hover:brightness-[.97]')} style={style}>
           {primary}
           {node.secondary && (node.secondary.href

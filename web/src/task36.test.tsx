@@ -23,8 +23,9 @@ const hot41171 = [
 describe('Yolculuk from links', () => {
   it('fills the Kod lane from mr links when no MR event was seen: count, newest by added_at, link', () => {
     const lanes = Object.fromEntries(journeyLanes({ item, refs: hot41171, blockedBy: '', now }).map(lane => [lane.id, lane]))
-    expect(lanes.code).toMatchObject({ mark: '…', title: '7 MR bağlı', link: { text: 'mcp-hub !294', href: 'https://git.example.com/mcp-hub-294' } })
-    expect(lanes.code.meta).toContain('linklerden')
+    expect(lanes.code).toMatchObject({ mark: '…', title: '7 MR bağlı', meta: 'MR olayı gelmedi; durum ajanların yazdığı linklerden' })
+    expect(lanes.code.refs).toHaveLength(7)
+    expect(lanes.code.refs?.[0].label).toBe('mcp-hub !294')
     expect(lanes.stage).toMatchObject({ mark: '–', title: 'Deploy görülmedi' })
     expect(lanes.env).toMatchObject({ lane: 'Ortam', title: '2 ortam bağlı', meta: 'mcp-hub stage · hot-b2b-ots stage' })
   })
@@ -52,8 +53,8 @@ describe('Yolculuk from links', () => {
 
   it('renders the link in the panel', () => {
     render(<JourneyPanel lanes={journeyLanes({ item, refs: hot41171, blockedBy: '', now })} summary={journeySummary(undefined, hot41171)} />)
-    expect(screen.getByTestId('journey-code')).toHaveTextContent('7 MR bağlı · mcp-hub !294')
-    expect(screen.getByTestId('journey-code-link')).toHaveAttribute('href', 'https://git.example.com/mcp-hub-294')
+    expect(screen.getByTestId('journey-code')).toHaveTextContent('7 MR bağlı')
+    expect(screen.getByTestId('journey-code-refs')).toHaveTextContent('mcp-hub !294 · mcp-hub !268 · mcp-hub !262')
     expect(screen.getByTestId('journey-env')).toHaveTextContent('2 ortam bağlı')
   })
 })

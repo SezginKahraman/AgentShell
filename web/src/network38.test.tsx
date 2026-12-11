@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { fitView, GraphCanvas, layoutGraph, zoomAt, ZOOM_MAX, ZOOM_MIN } from './graph'
-import { buildItemNetwork, cleanLabel } from './workNetwork'
+import { buildItemNetwork } from './workNetwork'
 import type { WorkRef } from './types'
 
 afterEach(cleanup)
@@ -19,7 +19,7 @@ describe('nested links', () => {
     expect([layerOf(model, 'HOT-41748'), layerOf(model, 'HOT-36500'), layerOf(model, 'HOT-1'), layerOf(model, 'HOT-9')]).toEqual([2, 3, 4, 2])
     const edge = (from: string, to: string) => model.edges.find(candidate => candidate.from === from && candidate.to === to)
     expect(edge('item', 'ref:HOT-36500')).toBeUndefined()
-    expect(edge('ref:HOT-41748', 'ref:HOT-36500')).toMatchObject({ thin: true, label: 'Aynı kod yolu' })
+    expect(edge('ref:HOT-41748', 'ref:HOT-36500')).toMatchObject({ thin: true, label: 'alt madde' })
     expect(edge('ref:HOT-36500', 'ref:HOT-1')).toMatchObject({ thin: true })
     expect(edge('item', 'ref:HOT-41748')?.thin).toBeUndefined()
     expect(edge('ref:HOT-41748', 'ref:HOT-36500')?.description).toContain('altında')
@@ -66,25 +66,21 @@ describe('nested links', () => {
 })
 
 describe('edge labels', () => {
-  it('trims dangling punctuation, caps at about 28 characters with an ellipsis and keeps the full text in the title', () => {
-    expect(cleanLabel('Aynı kod yolu:')).toBe('Aynı kod yolu')
-    expect(cleanLabel('  Ana bilet: eşleme ;  ')).toBe('Ana bilet: eşleme')
-    expect(cleanLabel('Aynı kod yolu - ')).toBe('Aynı kod yolu')
-    const long = 'Bu iş bitmeden hiçbir şey başlayamaz çünkü her şey ona bağlı'
-    const cut = cleanLabel(long)
-    expect(cut.length).toBeLessThanOrEqual(28)
-    expect(cut.endsWith('…')).toBe(true)
-    expect(cut).not.toMatch(/[:;,.\-–—]…$/)
-    const model = build([ref('X', { note: `${long}.` })])
+  it('puts the short relation word on the edge and the long note in the node tooltip', () => {
+    const long = 'Bu iş bitmeden hiçbir şey başlayamaz çünkü her şey ona bağlı.'
+    const model = build([ref('X', { note: long })])
     const edge = model.edges.find(candidate => candidate.to === 'ref:X')
-    expect(edge?.label?.length).toBeLessThanOrEqual(28)
-    expect(edge?.title).toBe(`${long}.`)
+    expect(edge?.label).toBe('ilişkili')
+    expect(edge?.title).toBeUndefined()
+    render(<GraphCanvas nodes={model.nodes} edges={model.edges} ariaLabel="ağ" testId="g" options={{ direction: 'right', nodeWidth: 232, nodeHeight: 84, gapMain: 190 }} />)
+    expect(screen.getByTestId('g-label-item-ref:X')).toHaveTextContent(/^ilişkili$/)
+    expect(screen.getByTestId('network-node-ref:X')).toHaveAttribute('title', expect.stringContaining(long))
   })
 
-  it('renders the full text as the label title and a thin connector', () => {
+  it('renders a nested link with a short label and a thin connector', () => {
     const model = build([ref('P', { note: 'Ana bilet: eşleme' }), ref('C', { parent: 'P', note: 'Aynı kod yolu: ortak sınıf' })])
     render(<GraphCanvas nodes={model.nodes} edges={model.edges} ariaLabel="ağ" testId="g" options={{ direction: 'right', nodeWidth: 232, nodeHeight: 84, gapMain: 190 }} />)
-    expect(screen.getByTestId('g-label-ref:P-ref:C')).toHaveAttribute('title', 'Aynı kod yolu: ortak sınıf')
+    expect(screen.getByTestId('g-label-ref:P-ref:C')).toHaveTextContent(/^alt madde$/)
     expect(screen.getByTestId('g-edge-ref:P-ref:C')).toHaveAttribute('stroke-width', '1.25')
     expect(screen.getByTestId('g-edge-item-ref:P')).toHaveAttribute('stroke-width', '2')
   })

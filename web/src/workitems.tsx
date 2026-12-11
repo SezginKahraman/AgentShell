@@ -8,6 +8,8 @@ import { ModalClose } from './modalClose'
 import { CollapsibleList, InfoTip, PageActions, StatCard } from './pageKit'
 import { defaultSprint, formatDay } from './sprints'
 import { eventIcon, NODE_STYLES, REF_COLOR_LABEL, REF_COLORS, REF_ICON_LABEL, REF_ICONS, refAppearance, typeIcon, typeOfEvent, typeOfRef } from './palette'
+import { RefDetailsPanel } from './workRefPanel'
+import type { RefPanelState } from './workRefPanel'
 import { buildItemNetwork, daysText, refTreeOrder, journeyLanes, JourneyPanel, journeySummary, NetworkSection, REF_RELATION_LABEL, refRelation, reminderDraft } from './workNetwork'
 import type { AgentEvent, AgentSession, AgentState, BoardConversation, BoardGroup, BoardItem, PhaseDuration, TimelineEntry, WorkAgent, WorkBoard, WorkFieldChange, WorkGroupID, WorkItemConversation, WorkItemDetail, SprintOverride, WorkItemPatch, WorkPhase, WorkRef, WorkRefInput, WorkRefRelation, WorkRefKind, WorkStep, WorkStepStatus, WorkUpdateSource } from './types'
 import { button, buttonPrimary, buttonDangerSubtle, buttonSmall, card, cn, field as fieldControl, fieldSmall, modalControl, modalCopy, modalFoot, modalIcon, modalIconSafe, modalLabel, modalScrim, modalShell as baseModalShell, modalTitle, segmentItem, segmentItemActive, segmented } from './ui'
@@ -1019,6 +1021,8 @@ export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged
   const [edits, setEdits] = useState(0)
   const [siblings, setSiblings] = useState<string[]>([])
   const [notice, setNotice] = useState('')
+  // Küme düğümü ya da Kod şeridi bir link listesinin ayrıntı panelini açar (aynı anda tek panel).
+  const [refPanel, setRefPanel] = useState<RefPanelState | null>(null)
   useEffect(() => {
     let cancelled = false
     api.getWorkItem(itemKey).then(value => { if (!cancelled) { setDetail(value); setError('') } }).catch((reason: unknown) => { if (!cancelled) setError((reason as { status?: number } | null)?.status === 404 || (reason instanceof Error && /not found|bulunamad/i.test(reason.message)) ? 'Madde bulunamadı' : reason instanceof Error ? reason.message : 'Madde okunamadı') })
@@ -1055,7 +1059,7 @@ export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged
   const agents = useMemo(() => (detail?.conversations ?? []).map(conversation => conversation.agent), [detail])
   if (!detail) return <section className={cn(card, 'p-6 text-center text-[13px] text-muted')} data-testid="work-item-page"><span data-testid={error === 'Madde bulunamadı' ? 'work-item-missing' : undefined}>{error ? (error === 'Madde bulunamadı' ? `Madde bulunamadı: ${itemKey}` : error) : 'Yükleniyor…'}</span><div className="mt-3"><button type="button" className={button} onClick={onBack}><ArrowLeft /> Work items</button></div></section>
   const item = detail.item
-  const network = buildItemNetwork({ item, refs: detail.refs, conversations: detail.conversations, children: detail.children, siblings, journey: detail.journey, steps: detail.steps, titleOf, now, onOpenItem, onCopy: copyPath, onOpenChat: onOpenChat ? id => { const found = detail.conversations.find(conversation => conversation.agent.id === id); if (found) onOpenChat(found.agent) } : undefined })
+  const network = buildItemNetwork({ item, refs: detail.refs, conversations: detail.conversations, children: detail.children, siblings, journey: detail.journey, steps: detail.steps, titleOf, now, onOpenItem, onCopy: copyPath, onOpenRefs: (title, refs) => setRefPanel({ title, refs }), onOpenChat: onOpenChat ? id => { const found = detail.conversations.find(conversation => conversation.agent.id === id); if (found) onOpenChat(found.agent) } : undefined })
   const lanes = journeyLanes({ item, refs: detail.refs, blockedBy: detail.record.blocked_by, journey: detail.journey, blockedPeriods: detail.blocked_periods, steps: detail.steps, now })
   const meta = [item.parent_key && `üst madde ${item.parent_key}`, detail.children.length > 0 && `alt maddeler ${detail.children.join(', ')}`].filter(Boolean)
   return <div className="flex flex-col gap-5" data-testid="work-item-page">
@@ -1085,8 +1089,9 @@ export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged
     <div className="flex flex-col gap-5" data-testid="work-record">
       <RecordBlocked blockedBy={detail.record.blocked_by} reason={item.blocked_reason ?? ''} blocked={item.blocked} blockerRef={detail.refs.find(ref => refRelation(ref) === 'blocked_by')} itemKey={item.key} itemTitle={item.title} save={save} />
       <NetworkSection network={network} notice={notice} />
+      {refPanel && <RefDetailsPanel state={refPanel} allRefs={detail.refs} conversations={detail.conversations} now={now} onClose={() => setRefPanel(null)} />}
       <div className="grid items-start gap-5 @[880px]:grid-cols-2 @[880px]:items-stretch" data-testid="work-journey-activity">
-        <JourneyPanel lanes={lanes} summary={journeySummary(detail.journey, detail.refs)} />
+        <JourneyPanel lanes={lanes} summary={journeySummary(detail.journey, detail.refs)} onOpenRefs={(lane, focus) => setRefPanel({ title: `Merge request'ler (${lane.refs?.length ?? 0})`, refs: lane.refs ?? [], focus, event: lane.event })} />
         <ActivitySection entries={entries} itemKey={itemKey} agents={agents} session={session} onFilter={toggle} now={now} complete={!next} hasMore={!!next} onMore={more} screenshotHref={screenshotHref} />
       </div>
       <div className="grid items-start gap-5 @[960px]:grid-cols-[minmax(0,1fr)_minmax(320px,380px)]">

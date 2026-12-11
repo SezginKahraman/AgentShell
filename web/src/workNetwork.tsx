@@ -1,4 +1,5 @@
-import { ArrowRight, Copy } from 'lucide-react'
+import { ArrowRight, Copy, List } from 'lucide-react'
+import { Fragment } from 'react'
 import type { ReactNode } from 'react'
 import { agoText, stateText } from './agents'
 import { GraphCanvas } from './graph'
@@ -18,24 +19,16 @@ const SHORT = (text: string, max: number) => (text.length > max ? `${text.slice(
 const LEFT_ROOT = 0
 const RIGHT_ROOT = 2
 const RefTreeDepthMax = 3
+// CLUSTER_MIN aynı tür ve ilişkideki kaç linkten itibaren tek küme düğümü çizileceğidir (üçe kadar ayrı düğüm).
+export const CLUSTER_MIN = 4
 const JIRA_KEY = /\b([A-Z][A-Z0-9]+-\d+)\b/
 
 export const REF_RELATION_LABEL: Record<string, string> = { blocked_by: 'Bloklayan', blocks: 'Bloklar', related: 'İlişkili', source: 'Kaynak' }
-const kindLabel: Record<string, string> = { jira: 'Jira', mr: 'MR', build: 'Build', env: 'Ortam', snippet: 'Snippet', doc: 'Doküman', analysis: 'Analiz', external: 'Dış', other: 'Diğer' }
+export const refKindLabel: Record<string, string> = { jira: 'Jira', mr: 'MR', build: 'Build', env: 'Ortam', snippet: 'Snippet', doc: 'Doküman', analysis: 'Analiz', external: 'Dış', other: 'Diğer' }
 
 // refRelation eski kayıtlarda boş olabilen ilişkiyi related sayar.
 export const refRelation = (ref: WorkRef) => ref.relation ?? 'related'
-const refName = (ref: WorkRef) => ref.label || ref.title || ref.url.split('/').pop() || ref.url
-// cleanLabel kenar etiketinin sonundaki noktalamayı ("Aynı kod yolu:") atar ve ~28 karakterde "…" ile keser; tam metin etiketin title'ında kalır.
-export const cleanLabel = (text: string, max = 28) => {
-  const trimmed = text.trim().replace(/[\s:;,.\-–—]+$/u, '')
-  return trimmed.length > max ? `${trimmed.slice(0, max - 1).trimEnd().replace(/[\s:;,.\-–—]+$/u, '')}…` : trimmed
-}
-const edgeLabelOf = (ref: WorkRef) => {
-  const words = (ref.note ?? '').trim().split(/\s+/).filter(Boolean).slice(0, 5).join(' ')
-  return cleanLabel(words) || (kindLabel[ref.kind] ?? 'ilişkili')
-}
-
+export const refName = (ref: WorkRef) => ref.label || ref.title || ref.url.split('/').pop() || ref.url
 // NodeAction düğüme tıklanınca olanı söyler. Kural (tek ve tüm türler için aynı): adres http(s) ise yeni sekmede açılır; yerel yol (/ ya da ~ ile başlar)
 // tarayıcı yerel dosya açamadığı için panoya kopyalanır; adresi olmayan ya da başka şemalı (javascript:, data:, ssh:) düğüm tıklanmaz.
 export type NodeAction = { kind: 'open'; href: string } | { kind: 'copy'; text: string } | { kind: 'none' }
@@ -70,6 +63,8 @@ export interface ItemNetworkInput {
   // onOpenItem panodaki bir maddenin kendi sayfasını açar; titleOf bilinen anahtarı panoda sayılır.
   onOpenItem?: (key: string) => void
   onCopy?: (text: string) => void
+  // onOpenRefs küme düğümüne tıklanınca üyelerin listesini açar (başlık, üyeler).
+  onOpenRefs?: (title: string, refs: WorkRef[]) => void
 }
 export interface ItemNetwork { nodes: GraphNodeModel[]; edges: GraphEdgeModel[]; hasRelations: boolean }
 
@@ -99,7 +94,7 @@ const STEP_FRAME: Record<WorkStepStatus, string> = { done: '', current: 'ring-2 
 // sağda bloklayanlar, bloklananlar, ilişkililer ve üst/alt/kardeş maddeler. Veri yoksa düğüm uydurulmaz. Her düğüm türüne göre boyanır (palette.tsx)
 // ve eylemi refAction kuralıyla belirlenir; Jira kökenli düğümler (üst, alt, kardeş, Jira linkleri) Jira'yı açar, panodaki maddeler ayrıca kendi sayfasına ikinci eylem verir.
 export function buildItemNetwork(input: ItemNetworkInput): ItemNetwork {
-  const { item, refs, conversations, children, siblings, journey, steps = [], titleOf, now, onOpenChat, onOpenItem, onCopy } = input
+  const { item, refs, conversations, children, siblings, journey, steps = [], titleOf, now, onOpenChat, onOpenItem, onCopy, onOpenRefs } = input
   const nodes: GraphNodeModel[] = []
   const edges: GraphEdgeModel[] = []
   const name = item.key
@@ -114,7 +109,7 @@ export function buildItemNetwork(input: ItemNetworkInput): ItemNetwork {
     const look = refAppearance(ref, blocked)
     const action = refAction(ref)
     const key = ref.kind === 'jira' ? JIRA_KEY.exec(ref.label || ref.url)?.[1] : undefined
-    const node: GraphNodeModel = { id: `ref:${idOf(ref)}`, layer, ...fields, badge: ref.type?.trim() || kindLabel[ref.kind], className: cn(look.className, step && STEP_FRAME[step.status]), icon: look.icon, testId: `network-node-ref:${idOf(ref)}` }
+    const node: GraphNodeModel = { id: `ref:${idOf(ref)}`, layer, ...fields, badge: ref.type?.trim() || refKindLabel[ref.kind], className: cn(look.className, step && STEP_FRAME[step.status]), icon: look.icon, description: ref.note?.trim() || undefined, testId: `network-node-ref:${idOf(ref)}` }
     if (step) node.extra = <span className={cn('w-fit rounded px-1.5 text-[10px] leading-4 font-bold', STEP_CHIP[step.status].tone)} data-testid="network-step-badge" data-status={step.status}>Adım {step.position} · {STEP_CHIP[step.status].text}</span>
     if (action.kind === 'open') { node.href = action.href; node.hint = 'Yeni sekmede aç' }
     if (action.kind === 'copy' && onCopy) { node.onSelect = () => onCopy(action.text); node.trailing = <Copy />; node.hint = 'Yolu kopyala' }
@@ -161,10 +156,47 @@ export function buildItemNetwork(input: ItemNetworkInput): ItemNetwork {
   const childrenOf = new Map<string, WorkRef[]>()
   const isChild = (ref: WorkRef) => !!ref.parent && ref.parent !== idOf(ref) && known.has(ref.parent)
   refs.forEach(ref => { if (isChild(ref)) childrenOf.set(ref.parent as string, [...(childrenOf.get(ref.parent as string) ?? []), ref]) })
+  // Üst, alt ve kardeş maddelerden biri aynı zamanda bu maddede Jira linkiyse tek düğüm çizilir: link düğümü, ilgili kenar etiketini ("alt madde") taşır.
+  // Link, etiketi anahtarın kendisi olan ya da /browse/ANAHTAR ile biten adrese sahip olandır; yorum linki (?focusedCommentId=) aynı kayıt sayılmaz.
+  const jiraKeyOf = (ref: WorkRef) => ref.kind === 'jira' ? (/^([A-Z][A-Z0-9]+-\d+)$/.exec((ref.label ?? '').trim())?.[1] ?? /\/browse\/([A-Z][A-Z0-9]+-\d+)\/?$/.exec(ref.url)?.[1]) : undefined
+  const familyOf = new Map<string, { label: string; sentence: string }>()
+  if (item.parent_key) familyOf.set(item.parent_key, { label: 'üst madde', sentence: `${item.parent_key}, ${name} maddesinin üst maddesi` })
+  children.forEach(key => familyOf.set(key, { label: 'alt madde', sentence: `${key}, ${name} maddesinin alt maddesi` }))
+  siblings.forEach(key => familyOf.set(key, { label: 'kardeş', sentence: `${key}, ${name} ile aynı üst maddenin altında` }))
+  const familyOfRef = (ref: WorkRef) => { const key = jiraKeyOf(ref); return key ? familyOf.get(key) : undefined }
+  // Kümeleme: aynı tür (kind), ilişki ve tip (type) taşıyan CLUSTER_MIN ya da daha çok link tek düğümde toplanır; üyeler tıklayınca listelenir. Başka bir kenarın ucu olan link
+  // (önkoşulu olan, önkoşul olan, üst linki olan, altı olan, adım linki, üst/alt/kardeş madde) ve bloklayanlar ayrı düğüm kalır.
+  const dependedOn = new Set(refs.flatMap(depsOf))
+  const hasChildren = new Set(refs.filter(isChild).map(ref => ref.parent as string))
+  const clusterable = (ref: WorkRef) => refRelation(ref) !== 'blocked_by' && !isChild(ref) && !depsOf(ref).length && !dependedOn.has(idOf(ref)) && !hasChildren.has(idOf(ref)) && !stepOf.has(idOf(ref)) && !familyOfRef(ref)
+  const groups = new Map<string, WorkRef[]>()
+  refs.filter(clusterable).forEach(ref => { const key = `${ref.kind}:${refRelation(ref)}${ref.type?.trim() ? `:${ref.type.trim().toLowerCase()}` : ''}`; groups.set(key, [...(groups.get(key) ?? []), ref]) })
+  const clusters = new Map<string, WorkRef[]>([...groups].filter(([, members]) => members.length >= CLUSTER_MIN))
+  const clusterKeyOf = new Map<string, string>()
+  clusters.forEach((members, key) => members.forEach(member => clusterKeyOf.set(idOf(member), key)))
+  const emittedClusters = new Set<string>()
+  const emitCluster = (key: string) => {
+    if (emittedClusters.has(key)) return
+    emittedClusters.add(key)
+    const members = clusters.get(key) as WorkRef[]
+    const first = members[0]
+    const relation = refRelation(first)
+    const side = relation === 'source' ? 'left' : 'right'
+    const word = first.type?.trim() || refKindLabel[first.kind]
+    const title = `${members.length} ${word}`
+    const names = members.map(refName)
+    const look = refAppearance(first, false)
+    const id = `cluster:${key}`
+    nodes.push({ id, layer: side === 'left' ? LEFT_ROOT : RIGHT_ROOT, title, subtitle: `${names.slice(0, 3).join(' · ')}${names.length > 3 ? ` · +${names.length - 3}` : ''}`, badge: 'Küme', className: look.className, icon: look.icon, trailing: <List />, description: names.join(' · '), testId: `network-node-${id}`, ...(onOpenRefs ? { onSelect: () => onOpenRefs(title, members), hint: 'Tüm bağlantıları göster' } : {}) })
+    const edge: Pick<GraphEdgeModel, 'label' | 'tone' | 'line' | 'arrow'> = relation === 'blocks' ? { label: 'blokluyor', tone: 'danger', line: 'dashed' } : relation === 'source' ? { label: 'kaynak', line: 'solid', arrow: false } : { label: 'ilişkili', tone: 'neutral', line: 'dashed' }
+    edges.push({ ...edge, ...(side === 'left' ? { from: id, to: 'item', arrow: false } : { from: 'item', to: id }), description: `${name} ile ${title} ilişkili: ${names.join(', ')}` })
+  }
   const emitted = new Set<string>()
   const emit = (ref: WorkRef, depth: number, side: 'left' | 'right', parentNode: GraphNodeModel | null) => {
     if (emitted.has(idOf(ref))) return
     emitted.add(idOf(ref))
+    const cluster = clusterKeyOf.get(idOf(ref))
+    if (cluster) { emitCluster(cluster); return }
     const relation = refRelation(ref)
     const layer = side === 'left' ? LEFT_ROOT + 1 - depth : floorOf(ref)
     let fields: Pick<GraphNodeModel, 'title' | 'subtitle' | 'tone'>
@@ -184,19 +216,22 @@ export function buildItemNetwork(input: ItemNetworkInput): ItemNetwork {
         break
       default:
         fields = { title: SHORT(ref.title ? `${refName(ref)} · ${ref.title}` : refName(ref), 34), subtitle: [ref.status, ref.note].filter(Boolean).join(' · ') || undefined, tone: 'neutral' }
-        edge = { label: edgeLabelOf(ref), title: ref.note?.trim() || undefined, tone: 'neutral', line: 'dashed', description: `${name} ile ${refName(ref)} ilişkili` }
+        edge = { label: 'ilişkili', tone: 'neutral', line: 'dashed', description: `${name} ile ${refName(ref)} ilişkili` }
     }
     const node = refNode(ref, layer, fields)
+    const family = relation === 'related' ? familyOfRef(ref) : undefined
+    if (family && !parentNode) edge = { label: family.label, tone: 'info', line: 'dotted', description: family.sentence }
     if (parentNode) {
       const chip = <span className="w-fit rounded bg-surface/70 px-1.5 text-[10px] leading-4 font-bold text-secondary" data-testid="network-child-chip">{relation === 'related' ? 'alt bilet' : REF_RELATION_LABEL[relation].toLowerCase()}</span>
       node.extra = node.extra ? <span className="flex flex-wrap items-center gap-1">{chip}{node.extra}</span> : chip
     }
     // Önkoşulu olan düğümün maddeyle bağı soluk ve etiketsiz çizilir; asıl okuma önkoşul oklarıdır ("sonra"). Bloklayan/bloklanan kenarlar anlamını korur.
-    if (!parentNode && side === 'right' && depsOf(ref).length && relation !== 'blocked_by' && relation !== 'blocks') edge = { ...edge, label: undefined, title: undefined, faint: true, arrow: false }
+    if (!parentNode && !family && side === 'right' && depsOf(ref).length && relation !== 'blocked_by' && relation !== 'blocks') edge = { ...edge, label: undefined, faint: true, arrow: false }
     nodes.push(node)
+    const childLabel = family?.label ?? (relation === 'related' ? 'alt madde' : edge.label)
     const toward = side === 'left' ? { from: node.id, to: parentNode?.id ?? 'item', arrow: false } : { from: parentNode?.id ?? 'item', to: node.id }
     // Çocuğun bağlantısı ince çizilir ve üst linkin açıklamasına bağlanır; kenar rengi ve çizgisi kendi relation'ından gelir.
-    edges.push({ ...edge, ...toward, ...(parentNode ? { thin: true, description: `${refName(ref)}, ${parentNode.title} altında (${edge.label ?? 'alt bilet'})` } : {}) })
+    edges.push({ ...edge, ...toward, ...(parentNode ? { thin: true, description: `${refName(ref)}, ${parentNode.title} altında (${childLabel})`, label: childLabel } : {}) })
     if (depth < RefTreeDepthMax) (childrenOf.get(idOf(ref)) ?? []).forEach(child => emit(child, depth + 1, side, node))
   }
   refs.filter(ref => !isChild(ref) && refRelation(ref) === 'source').forEach(ref => emit(ref, 1, 'left', null))
@@ -211,11 +246,15 @@ export function buildItemNetwork(input: ItemNetworkInput): ItemNetwork {
     edges.push({ from, to, label: 'sonra', tone: 'prereq', line: 'solid', description: `${refName(ref)}, ${refName(byId.get(dependency) as WorkRef)} bittikten sonra başlar` })
   }))
 
-  // Üst, alt ve kardeş maddeler Jira kökenlidir: tıklayınca Jira açılır; panodaysa köşedeki ikinci eylem kendi sayfamızı açar.
-  const family = (id: string, key: string, label: string, sentence: string) => {
+  // Üst, alt ve kardeş maddeler Jira kökenlidir: tıklayınca Jira açılır; panodaysa köşedeki ikinci eylem kendi sayfamızı açar. Bu maddede link olarak da
+  // bulunan anahtar için ikinci düğüm çizilmez (yukarıda link düğümü etiketi taşır). Başlığı bilinmeyen madde "Alt madde" gibi okunur bir alt başlık alır.
+  const linkedKeys = new Set(refs.map(jiraKeyOf).filter((key): key is string => !!key))
+  const family = (id: string, key: string, label: string, word: string) => {
+    if (linkedKeys.has(key)) return
+    const sentence = (familyOf.get(key) as { sentence: string }).sentence
     const href = jiraUrlFor(key, item)
     const onBoard = titleOf?.(key) !== undefined
-    const node: GraphNodeModel = { id, layer: RIGHT_ROOT, title: key, subtitle: titleOf?.(key) ? SHORT(titleOf(key) as string, 40) : undefined, badge: 'Jira', tone: 'info', className: boxClass('jira'), icon: typeIcon('jira'), testId: `network-node-${id}` }
+    const node: GraphNodeModel = { id, layer: RIGHT_ROOT, title: key, subtitle: titleOf?.(key) ? SHORT(titleOf(key) as string, 40) : word, badge: 'Jira', tone: 'info', className: boxClass('jira'), icon: typeIcon('jira'), description: sentence, testId: `network-node-${id}` }
     if (href) {
       node.href = href; node.hint = "Jira'da aç"
       if (onBoard && onOpenItem) node.secondary = { onSelect: () => onOpenItem(key), label: `${key} madde sayfasını aç`, icon: <ArrowRight /> }
@@ -225,14 +264,14 @@ export function buildItemNetwork(input: ItemNetworkInput): ItemNetwork {
     nodes.push(node)
     edges.push({ from: 'item', to: id, label, tone: 'info', line: 'dotted', description: sentence })
   }
-  if (item.parent_key) family('parent', item.parent_key, 'üst madde', `${item.parent_key}, ${name} maddesinin üst maddesi`)
-  children.forEach(key => family(`child:${key}`, key, 'alt madde', `${key}, ${name} maddesinin alt maddesi`))
-  siblings.forEach(key => family(`sibling:${key}`, key, 'kardeş', `${key}, ${name} ile aynı üst maddenin altında`))
+  if (item.parent_key) family('parent', item.parent_key, 'üst madde', 'Üst madde')
+  children.forEach(key => family(`child:${key}`, key, 'alt madde', 'Alt madde'))
+  siblings.forEach(key => family(`sibling:${key}`, key, 'kardeş', 'Kardeş madde'))
   return { nodes, edges, hasRelations: nodes.length > 1 }
 }
 
-function LegendLine({ tone, dashed }: { tone: 'red' | 'grey' | 'purple'; dashed?: boolean }) {
-  return <span className={cn('inline-block w-[22px] border-t-2', tone === 'red' ? 'border-red' : tone === 'purple' ? 'border-purple' : 'border-muted', dashed && 'border-dashed')} aria-hidden="true" />
+function LegendLine({ tone, dashed, dotted }: { tone: 'red' | 'grey' | 'purple' | 'blue'; dashed?: boolean; dotted?: boolean }) {
+  return <span className={cn('inline-block w-[22px] border-t-2', tone === 'red' ? 'border-red' : tone === 'purple' ? 'border-purple' : tone === 'blue' ? 'border-blue' : 'border-muted', dashed && 'border-dashed', dotted && 'border-dotted')} aria-hidden="true" />
 }
 
 const EMPTY_NETWORK_HINT = "Bir sohbete 'bu maddeyi neyin beklettiğini, ilişkili işleri ve baktığın dosyaları AgentShell'e linklerle yaz' diyebilirsin (blokaj için relation=blocked_by, owner ve since)."
@@ -254,6 +293,8 @@ export function NetworkSection({ network, notice }: { network: ItemNetwork; noti
         <span className="flex items-center gap-1.5"><LegendLine tone="grey" dashed />İlişkili</span>
         <span className="flex items-center gap-1.5"><LegendLine tone="grey" />Kaynak · chat</span>
         <span className="flex items-center gap-1.5"><LegendLine tone="purple" />Sonra (önkoşul)</span>
+        <span className="flex items-center gap-1.5"><LegendLine tone="blue" dotted />Alt · üst · kardeş madde</span>
+        <span className="flex items-center gap-1.5"><List className="size-3.5" />Küme (tıkla, liste açılır)</span>
       </div>
     </div>
     {network.hasRelations
@@ -265,7 +306,8 @@ export function NetworkSection({ network, notice }: { network: ItemNetwork; noti
 // ---- Yolculuk ----
 
 // link şeridin bağlantılı başlığıdır (yalnız http/https); mark '…' şeridin linklerden (olay görülmeden) kurulduğunu ya da henüz bitmediğini söyler.
-export interface JourneyLane { lines?: string[]; id: string; type: NodeType; mark: '✓' | '!' | '–' | '…'; lane: string; title: string; meta?: string; link?: { href: string; text: string } }
+// refs şeride bağlı linklerin hepsidir (Kod şeridinde MR adları olarak listelenir); event görülen son olaydır (ayrıntı panelinde gösterilir).
+export interface JourneyLane { lines?: string[]; refs?: WorkRef[]; event?: JourneyEvent; id: string; type: NodeType; mark: '✓' | '!' | '–' | '…'; lane: string; title: string; meta?: string; link?: { href: string; text: string } }
 
 const dayText = (iso: string, now: Date) => agoText(iso, now)
 
@@ -302,15 +344,17 @@ const newestLink = (ref: WorkRef): JourneyLane['link'] => {
 }
 
 // eventLane olay görüldüyse onu (olay linkten önceliklidir), görülmediyse bağlı linklerden kurulan özeti, o da yoksa "görülmedi" der.
-const eventLane = (id: string, type: NodeType, lane: string, event: JourneyEvent | undefined, none: string, now: Date, linked: WorkRef[] = [], linkedWord = ''): JourneyLane => {
+// listRefs şeridin bağlı linklerin hepsini adlarıyla listelemesini ister (Kod şeridi); tek linke "Aç" bağlanmaz, adlar ayrıntı panelini açar.
+const eventLane = (id: string, type: NodeType, lane: string, event: JourneyEvent | undefined, none: string, now: Date, linked: WorkRef[] = [], linkedWord = '', eventWord = '', listRefs = false): JourneyLane => {
+  const list = listRefs && linked.length ? { refs: linked } : {}
   if (event) {
     const href = event.url ? safeHref(event.url) : null
-    return { id, type, mark: event.ok ? '✓' : '!', lane, title: event.version ? `${event.summary} · ${event.version}` : event.summary, meta: dayText(event.at, now), ...(href ? { link: { href, text: 'Aç' } } : {}) }
+    return { id, type, mark: event.ok ? '✓' : '!', lane, title: event.version ? `${event.summary} · ${event.version}` : event.summary, meta: [dayText(event.at, now), list.refs && `${linked.length} ${linkedWord} bağlı`].filter(Boolean).join(' · '), event, ...list, ...(href ? { link: { href, text: 'Aç' } } : {}) }
   }
   if (linked.length) {
     const newest = linked[0]
-    const link = newestLink(newest)
-    return { id, type, mark: '…', lane, title: `${linked.length} ${linkedWord} bağlı`, meta: `Olay görülmedi; linklerden${link ? '' : ` · en yeni ${refName(newest)}`}`, ...(link ? { link } : {}) }
+    const link = listRefs ? undefined : newestLink(newest)
+    return { id, type, mark: '…', lane, title: `${linked.length} ${linkedWord} bağlı`, meta: `${eventWord} olayı gelmedi; durum ajanların yazdığı linklerden${link || listRefs ? '' : ` · en yeni ${refName(newest)}`}`, ...list, ...(link ? { link } : {}) }
   }
   return { id, type, mark: '–', lane, title: none, meta: 'Bu maddeye bağlı bir olay görülmedi' }
 }
@@ -349,9 +393,9 @@ export function journeyLanes(input: { item: Pick<WorkItem, 'status' | 'blocked' 
   // Build linki adında ya da adresinde "prod" geçiyorsa (stage geçmiyorsa) prod şeridine, diğerleri stage şeridine yazılır.
   const builds = refsOf(refs, ref => ref.kind === 'build')
   const isProd = (ref: WorkRef) => /prod/i.test(`${ref.label ?? ''} ${ref.url}`) && !/stage/i.test(`${ref.label ?? ''} ${ref.url}`)
-  lanes.push(eventLane('code', 'git', 'Kod · GitLab', journey?.mr, 'MR görülmedi', now, refsOf(refs, ref => ref.kind === 'mr'), 'MR'))
-  lanes.push(eventLane('stage', 'build', 'Jenkins · stage', journey?.deploy_stage, 'Deploy görülmedi', now, builds.filter(ref => !isProd(ref)), 'build'))
-  lanes.push(eventLane('prod', 'build', 'Jenkins · prod', journey?.deploy_prod, 'Deploy görülmedi', now, builds.filter(isProd), 'build'))
+  lanes.push(eventLane('code', 'git', 'Kod · GitLab', journey?.mr, 'MR görülmedi', now, refsOf(refs, ref => ref.kind === 'mr'), 'MR', 'MR', true))
+  lanes.push(eventLane('stage', 'build', 'Jenkins · stage', journey?.deploy_stage, 'Deploy görülmedi', now, builds.filter(ref => !isProd(ref)), 'build', 'Deploy'))
+  lanes.push(eventLane('prod', 'build', 'Jenkins · prod', journey?.deploy_prod, 'Deploy görülmedi', now, builds.filter(isProd), 'build', 'Deploy'))
   const envs = refsOf(refs, ref => ref.kind === 'env')
   if (envs.length) lanes.push({ id: 'env', type: 'build', mark: '…', lane: 'Ortam', title: `${envs.length} ortam bağlı`, meta: envs.slice(0, 3).map(refName).join(' · ') })
   return lanes
@@ -360,13 +404,14 @@ export function journeyLanes(input: { item: Pick<WorkItem, 'status' | 'blocked' 
 const markTone: Record<JourneyLane['mark'], string> = { '✓': 'bg-green-soft text-green-strong', '!': 'bg-red-soft text-red-text', '–': 'bg-chip text-muted', '…': 'bg-amber-soft text-amber-text' }
 
 // JourneyPanel sağ sütundaki "Yolculuk" kartıdır.
-export function JourneyPanel({ lanes, summary }: { lanes: JourneyLane[]; summary: string }): ReactNode {
+// onOpenRefs MR adına (focus) ya da "Ayrıntılar" düğmesine basınca bağlı linklerin ayrıntı panelini açar; verilmezse adlar düz metindir.
+export function JourneyPanel({ lanes, summary, onOpenRefs }: { lanes: JourneyLane[]; summary: string; onOpenRefs?: (lane: JourneyLane, focus?: string) => void }): ReactNode {
   return <section className={cn(card, 'flex flex-col gap-1 px-5 py-5')} data-testid="work-journey">
     <div className="mb-1 flex flex-wrap items-baseline justify-between gap-2"><h3 className="m-0 text-[16px] leading-6 font-bold">Yolculuk</h3><span className="text-[12px] text-muted" data-testid="work-journey-summary">{summary}</span></div>
     <ol className="m-0 flex list-none flex-col p-0">
       {lanes.map(lane => <li key={lane.id} data-testid={`journey-${lane.id}`} className="flex items-start gap-3 border-t border-line-soft py-2.5 first:border-t-0">
         <span className={cn('relative flex size-7 shrink-0 items-center justify-center rounded-lg [&_svg]:size-4', NODE_STYLES[lane.type].soft)} data-testid={`journey-type-${lane.type}`} aria-hidden="true">{typeIcon(lane.type)}<span className={cn('absolute -right-1 -bottom-1 flex size-3.5 items-center justify-center rounded-full border border-surface text-[9px] leading-none font-bold', markTone[lane.mark])}>{lane.mark}</span></span>
-        <span className="flex min-w-0 flex-col gap-0.5"><span className="text-[11px] leading-4 font-bold tracking-[.04em] text-muted uppercase">{lane.lane}</span><span className="text-[13px] leading-[18px] font-semibold text-strong [overflow-wrap:anywhere]">{lane.title}{lane.link && <> · <a href={lane.link.href} target="_blank" rel="noopener noreferrer" className="font-bold text-blue-text hover:underline" data-testid={`journey-${lane.id}-link`}>{lane.link.text}</a></>}</span>{lane.meta && <span className="text-[12px] leading-4 text-muted [overflow-wrap:anywhere]">{lane.meta}</span>}{lane.lines?.map(line => <span key={line} className="text-[12px] leading-4 text-secondary" data-testid="journey-blocked-period">{line}</span>)}</span>
+        <span className="flex min-w-0 flex-col gap-0.5"><span className="text-[11px] leading-4 font-bold tracking-[.04em] text-muted uppercase">{lane.lane}</span><span className="text-[13px] leading-[18px] font-semibold text-strong [overflow-wrap:anywhere]">{lane.title}{lane.link && <> · <a href={lane.link.href} target="_blank" rel="noopener noreferrer" className="font-bold text-blue-text hover:underline" data-testid={`journey-${lane.id}-link`}>{lane.link.text}</a></>}</span>{lane.meta && <span className="text-[12px] leading-4 text-muted [overflow-wrap:anywhere]">{lane.meta}</span>}{lane.refs && <span className="text-[12px] leading-[18px] text-secondary [overflow-wrap:anywhere]" data-testid={`journey-${lane.id}-refs`}>{lane.refs.map((entry, index) => <Fragment key={entry.ref_id ?? entry.url}>{index > 0 && ' · '}{onOpenRefs ? <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-[12px] leading-[18px] font-semibold text-blue-text hover:underline" onClick={() => onOpenRefs(lane, entry.ref_id ?? entry.url)}>{refName(entry)}</button> : refName(entry)}</Fragment>)}{onOpenRefs && <> · <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-[12px] leading-[18px] font-bold text-muted hover:text-strong hover:underline" data-testid={`journey-${lane.id}-details`} onClick={() => onOpenRefs(lane, undefined)}>Ayrıntılar</button></>}</span>}{lane.lines?.map(line => <span key={line} className="text-[12px] leading-4 text-secondary" data-testid="journey-blocked-period">{line}</span>)}</span>
       </li>)}
     </ol>
   </section>

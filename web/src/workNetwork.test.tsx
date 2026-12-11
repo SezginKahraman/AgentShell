@@ -40,9 +40,10 @@ describe('buildItemNetwork', () => {
     expect(nodes['sibling:HOT-7'].subtitle).toBe('Wingie WhatsApp')
     expect(model.hasRelations).toBe(true)
     const edge = (from: string, to: string) => model.edges.find(candidate => candidate.from === from && candidate.to === to)
-    // Bloklayan: kırmızı düz ok; ilişkili: gri kesikli, etiket notun ilk kelimeleri; kaynak ve chat: oksuz.
+    // Bloklayan: kırmızı düz ok; ilişkili: gri kesikli, etiket kısa ilişki sözcüğü (uzun not düğüm açıklamasında); kaynak ve chat: oksuz.
     expect(edge('item', 'ref:WhatsApp şablonları')).toMatchObject({ tone: 'danger', line: 'solid', label: 'bloklayan' })
-    expect(edge('item', 'ref:AIHOT-912')).toMatchObject({ tone: 'neutral', line: 'dashed', label: 'AIDLC analiz kartı onayda' })
+    expect(edge('item', 'ref:AIHOT-912')).toMatchObject({ tone: 'neutral', line: 'dashed', label: 'ilişkili' })
+    expect(nodes['ref:AIHOT-912'].description).toBe('AIDLC analiz kartı onayda')
     expect(edge('item', 'ref:HOT-9')).toMatchObject({ tone: 'danger', line: 'dashed', label: 'blokluyor' })
     expect(edge('ref:sms.tr.yaml', 'item')).toMatchObject({ arrow: false, label: 'kaynak' })
     expect(edge('chat:chat-a', 'item')).toMatchObject({ arrow: false, label: 'chat' })
@@ -71,18 +72,18 @@ describe('buildItemNetwork', () => {
     expect(model.edges).toEqual([])
   })
 
-  it('shows every related link and family member, with no +N collapse', () => {
-    const refs = Array.from({ length: 8 }, (_, i) => ref({ label: `R${i}`, url: `https://r/${i}` }))
+  it('shows every related link (up to the cluster threshold) and family member, with no +N collapse', () => {
+    const refs = Array.from({ length: 3 }, (_, i) => ref({ label: `R${i}`, url: `https://r/${i}` }))
     const model = network({ refs, children: ['A-1', 'A-2', 'A-3', 'A-4', 'A-5'], siblings: ['B-1', 'B-2', 'B-3', 'B-4'] })
-    expect(model.nodes.filter(node => node.id.startsWith('ref:R'))).toHaveLength(8)
+    expect(model.nodes.filter(node => node.id.startsWith('ref:R'))).toHaveLength(3)
     expect(model.nodes.filter(node => node.id.startsWith('child:'))).toHaveLength(5)
     expect(model.nodes.filter(node => node.id.startsWith('sibling:'))).toHaveLength(4)
     expect(model.nodes.some(node => node.id.endsWith(':more') || node.title.startsWith('+'))).toBe(false)
   })
 
-  it('treats refs without a relation as related and falls back to the kind for the edge label', () => {
+  it('treats refs without a relation as related with the short relation word on the edge', () => {
     const model = network({ refs: [{ key: 'HOT-5', url: 'https://old', label: 'eski', kind: 'mr', added_at: minutesAgo(1) }] })
-    expect(model.edges.find(edge => edge.to === 'ref:https://old')).toMatchObject({ line: 'dashed', label: 'MR' })
+    expect(model.edges.find(edge => edge.to === 'ref:https://old')).toMatchObject({ line: 'dashed', label: 'ilişkili' })
   })
 
   it('shows the latest code line from the journey: prod, then stage, then MR, else "kod yok"', () => {

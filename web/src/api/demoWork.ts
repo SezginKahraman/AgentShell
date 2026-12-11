@@ -174,7 +174,7 @@ const demoDurations = (item: DemoWorkItem): PhaseDuration[] => {
   return item.phase === 'todo' || item.phase === 'unknown' ? [] : [{ phase: item.phase, label: labels[item.phase], seconds: 6 * 3600, current: true }]
 }
 
-export interface DemoRecordState { record: WorkRecord; refs: WorkRef[]; updates: WorkUpdate[]; steps?: WorkStep[] }
+export interface DemoRecordState { record: WorkRecord; refs: WorkRef[]; updates: WorkUpdate[]; steps?: WorkStep[]; children?: string[] }
 
 export function demoDetail(item: DemoWorkItem, sessions: DemoSession[], links: Map<string, string>, board: WorkBoard, now: Date, state: DemoRecordState, mapped: (status: string) => boolean = () => true): WorkItemDetail {
   const card = board.groups.flatMap(group => group.items).find(entry => entry.key === item.key)
@@ -192,7 +192,7 @@ export function demoDetail(item: DemoWorkItem, sessions: DemoSession[], links: M
     updated_at: now.toISOString(), phase, phase_label: phaseLabel, jira_phase: item.phase, jira_phase_label: phaseLabels[item.phase], ...(item.agentshellPhase ? { agentshell_phase: item.agentshellPhase } : {}), ...(item.status && !mapped(item.status) ? { status_unmapped: true } : {}), url: `https://jira.example.com/browse/${item.key}`, ...(item.parent ? { parent_key: item.parent } : {}),
   }
   return {
-    item: work, children: [], conversations: mine, phase_durations: demoDurations(item), ...(card?.waiting_reason ? { waiting_reason: card.waiting_reason } : {}),
+    item: work, children: state.children ?? [], conversations: mine, phase_durations: demoDurations(item), ...(card?.waiting_reason ? { waiting_reason: card.waiting_reason } : {}),
     record: state.record, refs: state.refs, updates: state.updates.slice(0, 20), ...(item.journey ? { journey: item.journey } : {}),
     ...(item.startedDaysAgo !== undefined ? { started_at: daysAgo(now, item.startedDaysAgo).toISOString() } : {}), ...(item.liveDaysAgo !== undefined ? { live_at: daysAgo(now, item.liveDaysAgo).toISOString() } : {}), ...(item.doneDaysAgo !== undefined ? { done_at: daysAgo(now, item.doneDaysAgo).toISOString() } : {}),
     ...(item.explicit?.started ? { started_explicit: true } : {}), ...(item.explicit?.live ? { live_explicit: true } : {}), ...(item.explicit?.done ? { done_explicit: true } : {}),
@@ -322,9 +322,14 @@ export function demoRecords(now: Date): Map<string, DemoRecordState> {
   const sql1 = ref40093('https://jira.example.com/browse/DEV-22072', 'DEV-22072', 'jira', 'SQL Request Adım 1', 1300, { type: 'SQL Request' })
   const deployment = ref40093('', 'Deployment', 'external', 'Kod stage ve prod\'a çıkar', 1250, { type: 'Deployment', depends_on: [sql1.ref_id as string] })
   const sql2 = ref40093('https://jira.example.com/browse/DEV-22078', 'DEV-22078', 'jira', 'SQL Request Adım 2', 1200, { type: 'SQL Request', depends_on: [deployment.ref_id as string] })
+  // Alt maddeler: biri link olarak da kayıtlı (tek düğüm "alt madde" kenarını taşır), HOT-41709 hiçbir yerde yok (okunur bir düğüm olarak çizilir).
+  const childBackend = ref40093('https://jira.example.com/browse/HOT-41695', 'HOT-41695', 'jira', 'Backend işi: bölge ve tema vitrini + DS sıralaması, Done.', 1100, { type: 'BE Task' })
+  const childTest = ref40093('https://jira.example.com/browse/HOT-41708', 'HOT-41708', 'jira', 'Manuel test alt görevi: bölge ve tema vitrini stage testi, Done.', 1000, { type: 'Test', status: 'Done' })
   states.set('HOT-40093', {
     record: { ...emptyRecord(), status_note: 'SQL Request 1 koştu; deployment bekleniyor.' },
+    children: ['HOT-41695', 'HOT-41708', 'HOT-41709'],
     refs: [
+      childBackend, childTest,
       mainTicket,
       ref40093('https://jira.example.com/browse/HOT-36500', 'HOT-36500', 'jira', 'Aynı kod yolu: ortak sınıf', 2900, { parent: mainTicket.ref_id, title: 'Ortak sınıf düzeltmesi' }),
       ref40093('https://git.example.com/EnuygunCom/hotel/-/merge_requests/7861', 'hotel !7861', 'mr', 'Vitrin sıralaması', 2000),
@@ -339,14 +344,18 @@ export function demoRecords(now: Date): Map<string, DemoRecordState> {
     ],
   })
   // HOT-41171: MR ve ortam linkleri var ama hiç MR/deploy olayı görülmedi; Yolculuk şeritleri linklerden dolar.
-  const mr = (repo: string, number: number, minutes: number) => refSeed('HOT-41171', `https://git.example.com/EnuygunCom/${repo}/-/merge_requests/${number}`, `${repo} !${number}`, 'mr', `${repo} değişikliği`, at(minutes))
+  const mr = (repo: string, number: number, minutes: number, extra: Partial<WorkRef> = {}) => refSeed('HOT-41171', `https://git.example.com/EnuygunCom/${repo}/-/merge_requests/${number}`, `${repo} !${number}`, 'mr', `${repo} değişikliği`, at(minutes), '', extra)
   states.set('HOT-41171', {
     record: { ...emptyRecord(), status_note: 'Üç repoda MR açık; stage ortamında doğrulama bekleniyor.' },
     refs: [
       mr('b2b-ots-api', 8, 6 * 24 * 60), mr('b2b-ots-api', 9, 5 * 24 * 60), mr('b2b-ots-ui', 8, 4 * 24 * 60), mr('b2b-ots-ui', 9, 3 * 24 * 60),
-      mr('mcp-hub', 262, 2 * 24 * 60), mr('mcp-hub', 268, 24 * 60), mr('mcp-hub', 294, 3 * 60),
+      mr('mcp-hub', 262, 2 * 24 * 60), mr('mcp-hub', 268, 24 * 60), mr('mcp-hub', 294, 3 * 60, { status: 'Review bekliyor', owner: 'backend ekibi', title: 'Acente bildirim şablonu' }),
       refSeed('HOT-41171', 'https://hot-b2b-ots.example.com', 'hot-b2b-ots stage', 'env', 'Doğrulama ortamı', at(4 * 24 * 60)),
       refSeed('HOT-41171', 'https://mcp-hub.example.com', 'mcp-hub stage', 'env', 'MCP ortamı', at(2 * 24 * 60)),
+      // Yedi MR ve dört Jira linki aynı ilişkide kümelenir; üçer doküman ve snippet ayrı düğüm kalır (ağ yine büyüktür).
+      ...['DEV-22001', 'DEV-22002', 'WSU-1301', 'WSU-1302'].map((key, index) => refSeed('HOT-41171', `https://jira.example.com/browse/${key}`, key, 'jira', `${key} ile ilgili iş`, at((index + 1) * 600))),
+      ...[1, 2, 3].map(number => refSeed('HOT-41171', `~/projects/.claude/lessons/ots-${number}.md`, `ots-${number}.md`, 'doc', 'Ders notu', at(number * 700))),
+      ...[1, 2, 3].map(number => refSeed('HOT-41171', `https://git.example.com/snippets/${9600 + number}`, `snippet ${9600 + number}`, 'snippet', 'SQL Request', at(number * 800))),
     ],
     updates: [],
   })
