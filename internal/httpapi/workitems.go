@@ -135,6 +135,9 @@ func (s *Server) projectRoot(ctx context.Context, projectID string) (string, err
 
 // workItemsAPI /api/work-items yollarını sunar: pano, madde oluşturma, tek madde, zaman çizelgesi, elle düzenleme ve MCP köprüsünün ajan güncellemesi.
 func (s *Server) workItemsAPI(w http.ResponseWriter, r *http.Request, rest []string) {
+	if len(rest) > 0 {
+		rest[0] = domain.NormalizeWorkItemKey(rest[0]) // "hot-123" yolda da HOT-123'tür (ortak kural: domain.NormalizeWorkItemKey)
+	}
 	switch {
 	case len(rest) == 0 && r.Method == http.MethodPost:
 		s.workItemCreate(w, r)
@@ -895,7 +898,7 @@ func (s *Server) workItemCreate(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &input) {
 		return
 	}
-	key, title := strings.TrimSpace(input.Key), strings.TrimSpace(input.Title)
+	key, title := domain.NormalizeWorkItemKey(input.Key), strings.TrimSpace(input.Title)
 	if !runtimepkg.ValidWorkItemKey(key) {
 		writeError(w, http.StatusBadRequest, "madde anahtarı HOT-123 biçiminde olmalı")
 		return

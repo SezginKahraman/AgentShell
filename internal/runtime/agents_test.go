@@ -1839,6 +1839,69 @@ func TestLowerCaseJiraKeysAreNormalisedBeforeValidation(t *testing.T) {
 	}
 }
 
+// Büyük harfe çevirme yalnız ASCII'dir: Türkçe harfler (ı, İ, ş) anahtarı başka bir anahtara dönüştürmez, geçersiz bırakır.
+func TestNormalizeWorkItemKeyUpperCasesAsciiOnly(t *testing.T) {
+	for in, want := range map[string]string{"hot-123": "HOT-123", " hot-123 ": "HOT-123", "HOT-123": "HOT-123", "cnt-10156": "CNT-10156"} {
+		if got := normalizeWorkItemKey(in); got != want || !ValidWorkItemKey(got) {
+			t.Errorf("%q -> %q (beklenen %q), geçerli=%v", in, got, want, ValidWorkItemKey(got))
+		}
+	}
+	for _, in := range []string{"hoıt-1", "hİt-1", "şot-1", "hot-1ş", "HOİT-1", "ıot-5"} {
+		got := normalizeWorkItemKey(in)
+		if ValidWorkItemKey(got) {
+			t.Errorf("%q anahtar sayılmamalı, normalleşince %q oldu", in, got)
+		}
+	}
+	if got := normalizeWorkItemKey("hoıt-1"); got == "HOIT-1" {
+		t.Errorf("ı, I'ya çevrildi: %q", got)
+	}
+}
+
+// Ajanın küçük harfle yazdığı anahtar her yolda çalışır: açık bağ (SetExplicitWorkItem), link_work_item ve update_work_item sahiplenmesi.
+func TestLowerCaseKeysWorkInExplicitLinkLinkToolAndItemUpdate(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{})
+	ctx := context.Background()
+	_, _ = m.IngestAgentEvent("claude", toolHook("s1", "Read", map[string]any{"file_path": "/other/a"}, nil))
+	eventually(t, "oturum", func() bool { _, err := s.AgentSession(ctx, "s1"); return err == nil })
+	if err := m.SetExplicitWorkItem(ctx, "s1", "hot-123"); err != nil {
+		t.Fatalf("SetExplicitWorkItem küçük harfi kabul etmeli: %v", err)
+	}
+	if link, ok := currentLink(t, s, "s1"); !ok || link.Key != "HOT-123" || link.Source != domain.LinkSourceExplicit {
+		t.Fatalf("açık bağ HOT-123 olmalı: %+v ok=%v", link, ok)
+	}
+	if err := m.SetExplicitWorkItem(ctx, "s1", "hoıt-1"); !errors.Is(err, ErrInvalidWorkItemKey) {
+		t.Fatalf("Türkçe harfli anahtar reddedilmeli: %v", err)
+	}
+	_, _ = m.IngestAgentEvent("claude", linkHook("s2", "mcp__agentshell__link_work_item", " hot-77 "))
+	eventually(t, "link_work_item", func() bool { link, ok := currentLink(t, s, "s2"); return ok && link.Key == "HOT-77" })
+	_, _ = m.IngestAgentEvent("claude", linkHook("s2", "mcp__agentshell__link_work_item", "hoıt-9"))
+	// update_work_item: konuşmanın maddesi yoksa çağrının anahtarına bağlanır (küçük harf dahil), olay HOT-55'e yazılır.
+	m.agent.markTracked("s3")
+	_, _ = m.IngestAgentEvent("claude", updateHook("s3", "hot-55", 0, nil))
+	eventually(t, "update_work_item", func() bool { link, ok := currentLink(t, s, "s3"); return ok && link.Key == "HOT-55" })
+	if link, _ := currentLink(t, s, "s2"); link.Key != "HOT-77" {
+		t.Fatalf("geçersiz ikinci çağrı bağı değiştirmemeli: %+v", link)
+	}
+}
+
+// Çözücü adayları toplarken doğrular: geçersiz yüksek öncelikli anahtar atlanır, sıradaki geçerli (dal) kazanır.
+func TestResolverSkipsAnInvalidHigherPriorityKeyAndUsesTheBranch(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{})
+	title := hook("s1", "UserPromptSubmit")
+	title.SessionTitle = "HOT-" + strings.Repeat("7", 300) + " yatak"
+	_, _ = m.IngestAgentEvent("claude", title)
+	_, _ = m.IngestAgentEvent("claude", editHook("s1", "/repo/a.go")) // dal feature/HOT-38017-x
+	eventually(t, "dal bağı", func() bool { link, ok := currentLink(t, s, "s1"); return ok && link.Key == "HOT-38017" })
+	if link, _ := currentLink(t, s, "s1"); link.Source != domain.LinkSourceBranch {
+		t.Fatalf("bağ dal kaynaklı olmalı: %+v", link)
+	}
+	for key := range workItems(t, s) {
+		if len(key) > maxWorkItemKeyLength {
+			t.Errorf("uzun anahtar madde oldu: %.30s", key)
+		}
+	}
+}
+
 func TestWritingInAKeylessRepoKeepsTheBranchLink(t *testing.T) {
 	m, s, _ := agentTestManager(t, Config{})
 	_, _ = m.IngestAgentEvent("claude", editHook("s1", "/repo/a.go"))

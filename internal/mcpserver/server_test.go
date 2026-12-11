@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"sort"
 	"strings"
 	"testing"
 
@@ -525,7 +526,7 @@ func TestWorkItemReadTools(t *testing.T) {
 
 	// Geçersiz anahtar ve sınır dışı limit daemon'a gitmeden reddedilir.
 	requests = nil
-	for _, args := range []map[string]any{{"key": "hot-1"}, {"key": "HOT-1/../x"}, {"key": ""}, {"key": "HOT-1", "limit": 0}, {"key": "HOT-1", "limit": 201}} {
+	for _, args := range []map[string]any{{"key": "HOT-1/../x"}, {"key": ""}, {"key": "HOT-1", "limit": 0}, {"key": "HOT-1", "limit": 201}} {
 		if bad := callTool(t, session, "get_work_item_timeline", args); !bad.IsError {
 			t.Errorf("%v reddedilmeli", args)
 		}
@@ -1038,5 +1039,52 @@ func TestMCPRefClearFieldsAndUpsertGuidance(t *testing.T) {
 				t.Errorf("açıklamada %q yok", want)
 			}
 		}
+	}
+}
+
+// Köprü aracın anahtarını daemon'a gitmeden normalleştirir (kenar boşlukları, ASCII büyük harf) ve daemon'un 32 karakter sınırını uygular.
+func TestWorkItemToolsNormaliseKeysAndEnforceTheCap(t *testing.T) {
+	var requests []string
+	session := workItemToolSession(t, &requests, `{"key":"HOT-123","update_id":0,"record":{},"refs":[],"item":{"key":"HOT-123"}}`)
+	// Küçük harf dört araçta da çalışır; daemon'a normalleştirilmiş anahtar gider.
+	for tool, args := range map[string]map[string]any{
+		"get_work_item":          {"key": " hot-123 "},
+		"get_work_item_timeline": {"key": "hot-123"},
+		"update_work_item":       {"key": "hot-123", "status_note": "x"},
+		"link_work_item":         {"key": "hot-123"},
+	} {
+		if result := callTool(t, session, tool, args); result.IsError {
+			t.Errorf("%s küçük harfli anahtarı kabul etmeli: %#v", tool, result.Content)
+		}
+	}
+	want := []string{"GET /api/work-items/HOT-123?", "GET /api/work-items/HOT-123/timeline?milestones=1", "POST /api/work-items/HOT-123/agent-update?"}
+	sort.Strings(requests)
+	sort.Strings(want)
+	if strings.Join(requests, "\n") != strings.Join(want, "\n") {
+		t.Errorf("daemon istekleri = %q, beklenen %q (link_work_item daemon çağırmaz)", requests, want)
+	}
+	// 33 karakter, Türkçe harf ve bozuk biçim: net bir Türkçe hata (link_work_item için "Bağlantı isteği alındı" DEĞİL), daemon'a istek yok.
+	requests = nil
+	long := "HOT-" + strings.Repeat("9", 29)
+	for _, tool := range []string{"get_work_item", "get_work_item_timeline", "update_work_item", "link_work_item"} {
+		for _, key := range []string{long, "hoıt-1", "HOT-1/../x"} {
+			result := callTool(t, session, tool, map[string]any{"key": key})
+			if !result.IsError {
+				t.Errorf("%s(%q) reddedilmeli", tool, key)
+				continue
+			}
+			text := ""
+			for _, c := range result.Content {
+				if tc, ok := c.(*mcp.TextContent); ok {
+					text += tc.Text
+				}
+			}
+			if !strings.Contains(text, "Jira anahtarı") || !strings.Contains(text, "32") || strings.Contains(text, "Bağlantı isteği alındı") {
+				t.Errorf("%s(%q) hata metni Türkçe ve açık olmalı: %q", tool, key, text)
+			}
+		}
+	}
+	if len(requests) != 0 {
+		t.Errorf("geçersiz anahtar daemon'a gitti: %v", requests)
 	}
 }

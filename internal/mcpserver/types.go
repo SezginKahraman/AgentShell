@@ -139,16 +139,37 @@ type ListAgentsInput struct {
 
 func (in ListAgentsInput) validate() error { return bounded("limit", in.Limit, 1, 500) }
 
-var workItemKeyPattern = regexp.MustCompile(`^[A-Z][A-Z0-9]+-\d+$`)
-
+// workItemKey madde anahtarını doğrular (domain.ValidWorkItemKey: HOT-123 biçimi, en çok 32 karakter). Girdi doğrulamadan önce withNormalizedKey ile normalleşir
+// (addTool); buradaki değer normalleştirilmiş olmalıdır.
 func workItemKey(field, value string, allowEmpty bool) error {
 	if value == "" && allowEmpty {
 		return nil
 	}
-	if !workItemKeyPattern.MatchString(value) {
-		return fmt.Errorf("%s must be a Jira key such as HOT-123", field)
+	if !domain.ValidWorkItemKey(value) {
+		return fmt.Errorf("%s geçerli bir Jira anahtarı olmalı: HOT-123 biçiminde, büyük harf ve rakam, en çok %d karakter", field, domain.MaxWorkItemKeyLength)
 	}
 	return nil
+}
+
+// withNormalizedKey madde anahtarı alan araç girdilerinin doğrulamadan önce anahtarı normalleştirilmiş hâliyle yenilemesini sağlar ("hot-123" -> "HOT-123");
+// daemon'a normalleştirilmiş anahtar gider.
+type keyNormalizer[T any] interface{ withNormalizedKey() T }
+
+func (in WorkItemKeyInput) withNormalizedKey() WorkItemKeyInput {
+	in.Key = domain.NormalizeWorkItemKey(in.Key)
+	return in
+}
+func (in WorkItemTimelineInput) withNormalizedKey() WorkItemTimelineInput {
+	in.Key = domain.NormalizeWorkItemKey(in.Key)
+	return in
+}
+func (in UpdateWorkItemInput) withNormalizedKey() UpdateWorkItemInput {
+	in.Key = domain.NormalizeWorkItemKey(in.Key)
+	return in
+}
+func (in LinkWorkItemInput) withNormalizedKey() LinkWorkItemInput {
+	in.Key = domain.NormalizeWorkItemKey(in.Key)
+	return in
 }
 
 type WorkItemKeyInput struct {

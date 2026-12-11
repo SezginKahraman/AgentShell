@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -288,4 +289,27 @@ type WorkItemRecordPatch struct {
 	Step       *WorkItemStepMove
 	AddRefs    []WorkItemRef
 	RemoveRefs []string
+}
+
+// MaxWorkItemKeyLength bir madde anahtarının toplam en çok uzunluğudur (gerçek anahtarlar ~10 karakterdir; dev rakam dizileri anahtar sayılmaz).
+const MaxWorkItemKeyLength = 32
+
+var workItemKeyPattern = regexp.MustCompile(`^[A-Z][A-Z0-9]+-\d+$`)
+
+// NormalizeWorkItemKey bir ajanın ya da kullanıcının yazdığı madde anahtarını doğrulamadan önce düzeltir: kenar boşlukları atılır ve yalnız ASCII
+// harfler büyütülür ("hot-123" -> "HOT-123"). strings.ToUpper Türkçe ı'yı I'ya çevirip "hoıt-1"i başka bir anahtara (HOIT-1) dönüştürürdü; ı, İ, ş gibi
+// harfler olduğu gibi kalır ve anahtar geçersiz sayılır. Anahtar alan her yer (daemon, MCP köprüsü, HTTP uçları) bu kuralı kullanır.
+func NormalizeWorkItemKey(key string) string {
+	b := []byte(strings.TrimSpace(key))
+	for i, c := range b {
+		if c >= 'a' && c <= 'z' {
+			b[i] = c - 'a' + 'A'
+		}
+	}
+	return string(b)
+}
+
+// ValidWorkItemKey anahtarın Jira biçiminde (HOT-123) ve en çok MaxWorkItemKeyLength karakter olup olmadığını söyler; normalleştirilmiş anahtar beklenir.
+func ValidWorkItemKey(key string) bool {
+	return len(key) <= MaxWorkItemKeyLength && workItemKeyPattern.MatchString(key)
 }

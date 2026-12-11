@@ -651,7 +651,8 @@ func TestExplicitLinkEndpoint(t *testing.T) {
 		want         int
 	}{
 		{"PUT", "/api/agents/chat-aaaaaaaa/work-item", map[string]string{"key": "bozuk anahtar"}, http.StatusBadRequest},
-		{"PUT", "/api/agents/chat-aaaaaaaa/work-item", map[string]string{"key": "hot-1"}, http.StatusBadRequest},
+		{"PUT", "/api/agents/chat-aaaaaaaa/work-item", map[string]string{"key": "hoıt-1"}, http.StatusBadRequest}, // Türkçe harf anahtar değildir (büyük harfe çevrilmez)
+		{"PUT", "/api/agents/chat-aaaaaaaa/work-item", map[string]string{"key": "hot-1"}, http.StatusOK},          // küçük harf normalleşir
 		{"PUT", "/api/agents/ghost/work-item", map[string]string{"key": "HOT-1"}, http.StatusNotFound},
 		{"PUT", "/api/agents/untracked/work-item", map[string]string{"key": "HOT-1"}, http.StatusConflict},
 		{"PUT", "/api/agents/chat-aaaaaaaa/work-item", map[string]string{"anahtar": "HOT-1"}, http.StatusBadRequest},
@@ -894,7 +895,7 @@ func TestPostWorkItemCreates(t *testing.T) {
 	if item, _ = m.Store().WorkItem(ctx, "HOT-500"); item.Hidden || item.Title != "Yeni madde" {
 		t.Errorf("gizleme kalkmalı, başlık korunmalı: %+v", item)
 	}
-	for _, body := range []map[string]string{{"key": "hot-1", "title": "x"}, {"key": "HOT-501", "title": "  "}, {"key": "", "title": "x"}} {
+	for _, body := range []map[string]string{{"key": "hoıt-1", "title": "x"}, {"key": "HOT-501", "title": "  "}, {"key": "", "title": "x"}} {
 		if status := request(t, srv.Client(), "POST", srv.URL+"/api/work-items", body, nil); status != http.StatusBadRequest {
 			t.Errorf("%v: %d", body, status)
 		}
@@ -2017,5 +2018,41 @@ func TestRefUpsertKeepsOmittedFieldsAndResolvesJiraKeysOverHTTP(t *testing.T) {
 	bad := map[string]any{"add_refs": []map[string]any{{"url": url, "clear_fields": []string{"label"}}}}
 	if status := request(t, srv.Client(), "PUT", srv.URL+"/api/work-items/HOT-40093", bad, &out); status != http.StatusBadRequest || !strings.Contains(out.Error, "note, owner") {
 		t.Errorf("geçersiz alan: %d %q", status, out.Error)
+	}
+}
+
+// Anahtar yolda da normalleşir ("hot-1" HOT-1'dir) ve 32 karakter sınırı uygulanır; PUT, GET, zaman çizelgesi ve agent-update aynı kuralı paylaşır.
+func TestWorkItemRoutesNormaliseTheKey(t *testing.T) {
+	srv, m := testServer(t)
+	seedItem(t, m, domain.WorkItem{Key: "HOT-1", Title: "Madde", Status: "Testing", Source: domain.WorkItemSourceManual})
+	var detail struct {
+		Item struct {
+			Key string `json:"key"`
+		} `json:"item"`
+	}
+	if status := request(t, srv.Client(), "GET", srv.URL+"/api/work-items/hot-1", nil, &detail); status != http.StatusOK || detail.Item.Key != "HOT-1" {
+		t.Fatalf("GET hot-1: %d %+v", status, detail)
+	}
+	if status := request(t, srv.Client(), "GET", srv.URL+"/api/work-items/hot-1/timeline", nil, nil); status != http.StatusOK {
+		t.Errorf("timeline hot-1: %d", status)
+	}
+	var updated struct {
+		Key string `json:"key"`
+	}
+	if status := request(t, srv.Client(), "POST", srv.URL+"/api/work-items/hot-2/agent-update", map[string]any{"status_note": "x"}, &updated); status != http.StatusOK || updated.Key != "HOT-2" {
+		t.Errorf("agent-update hot-2: %d %+v", status, updated)
+	}
+	if status := request(t, srv.Client(), "POST", srv.URL+"/api/work-items", map[string]any{"key": " hot-3 ", "title": "Yeni"}, nil); status != http.StatusCreated && status != http.StatusOK {
+		t.Errorf("oluşturma hot-3: %d", status)
+	}
+	if _, err := m.Store().WorkItem(context.Background(), "HOT-3"); err != nil {
+		t.Errorf("HOT-3 oluşmalı: %v", err)
+	}
+	long := "HOT-" + strings.Repeat("9", 29)
+	if status := request(t, srv.Client(), "POST", srv.URL+"/api/work-items/"+long+"/agent-update", map[string]any{}, nil); status != http.StatusBadRequest {
+		t.Errorf("33 karakterli anahtar agent-update: %d, want 400", status)
+	}
+	if status := request(t, srv.Client(), "POST", srv.URL+"/api/work-items/hoıt-1/agent-update", map[string]any{}, nil); status != http.StatusBadRequest {
+		t.Errorf("Türkçe harfli anahtar agent-update: %d, want 400", status)
 	}
 }

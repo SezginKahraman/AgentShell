@@ -1,6 +1,7 @@
 package workitems
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -98,5 +99,33 @@ func TestResolveMentionTiesBreakByMostRecentRead(t *testing.T) {
 	// Sıfır ya da negatif sayılar sayılmaz.
 	if key, _ := Resolve(ResolveInput{JiraReads: map[string]int{"HOT-1": 0}}); key != "" {
 		t.Fatalf("sıfır okuma: %q", key)
+	}
+}
+
+func TestResolveSkipsInvalidCandidatesAndTakesTheNextValidOne(t *testing.T) {
+	valid := func(key string) bool { return len(key) <= 32 }
+	long := "HOT-" + strings.Repeat("9", 40)
+	// Başlıktaki anahtar geçersiz: dal kazanır. Aynı metinde sonraki geçerli anahtar da kullanılabilir.
+	key, source := Resolve(ResolveInput{Title: long + " yatak", Repos: []RepoFact{repo("/r", "feature/HOT-5-x", false, time.Hour, time.Hour)}, Valid: valid})
+	if key != "HOT-5" || source != "branch" {
+		t.Fatalf("dal kazanmalı: %q %q", key, source)
+	}
+	key, source = Resolve(ResolveInput{Title: long + " ve HOT-6", Valid: valid})
+	if key != "HOT-6" || source != "title" {
+		t.Fatalf("başlıktaki sıradaki geçerli anahtar: %q %q", key, source)
+	}
+	key, source = Resolve(ResolveInput{LastCommitMessage: long, JiraReads: map[string]int{"HOT-7": 1}, Valid: valid})
+	if key != "HOT-7" || source != "mention" {
+		t.Fatalf("geçersiz commit anahtarı atlanmalı: %q %q", key, source)
+	}
+	if key, _ = Resolve(ResolveInput{Title: long, Valid: valid}); key != "" {
+		t.Fatalf("hiç geçerli aday yok: %q", key)
+	}
+	// Valid verilmezse varsayılan domain.ValidWorkItemKey'dir (32 karakter sınırı dahil): doğrulama sessizce kapanmaz.
+	if key, _ = Resolve(ResolveInput{Title: long}); key != "" {
+		t.Fatalf("Valid nil iken varsayılan doğrulama uygulanmalı: %q", key)
+	}
+	if key, source = Resolve(ResolveInput{Title: long + " HOT-8"}); key != "HOT-8" || source != "title" {
+		t.Fatalf("varsayılan doğrulama sıradaki geçerli anahtarı almalı: %q %q", key, source)
 	}
 }

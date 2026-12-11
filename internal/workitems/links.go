@@ -27,6 +27,8 @@ type ResolveInput struct {
 	LastCommitMessage string
 	JiraReads         map[string]int
 	JiraLastRead      map[string]time.Time
+	// Valid aday anahtarların toplanırken doğrulanmasını sağlar: geçersiz yüksek öncelikli anahtar atlanır, sıradaki geçerli kaynak kazanır. nil ise domain.ValidWorkItemKey kullanılır.
+	Valid func(key string) bool
 }
 
 // Resolve bir konuşmanın hangi iş maddesine bağlı olduğunu saf biçimde hesaplar. Öncelik: açık (explicit) bağ, başlıktaki anahtar,
@@ -34,24 +36,27 @@ type ResolveInput struct {
 // son saatte Jira'da en çok okunan anahtar (zayıf, "tahmini"). Yalnız okunan repo (WroteAt sıfır) dalı başka birinin maddesi
 // olsa bile bağ üretmez: paylaşılan bir checkout'a bakmak o maddeye çalışmak değildir. Hiçbiri uymazsa ("", "") döner.
 func Resolve(in ResolveInput) (key, source string) {
-	if in.Explicit != "" {
+	if in.Valid == nil {
+		in.Valid = domain.ValidWorkItemKey // doğrulayıcı unutulursa doğrulama sessizce kapanmaz
+	}
+	if in.Explicit != "" && (in.Valid == nil || in.Valid(in.Explicit)) {
 		return in.Explicit, domain.LinkSourceExplicit
 	}
-	if k := agents.ExtractKey(in.Title, nil); k != "" {
+	if k := agents.ExtractValidKey(in.Title, in.Valid); k != "" {
 		return k, domain.LinkSourceTitle
 	}
 	for _, repo := range writtenNewestFirst(in.Repos) {
-		if k := agents.ExtractKey(repo.Branch, nil); k != "" {
+		if k := agents.ExtractValidKey(repo.Branch, in.Valid); k != "" {
 			return k, domain.LinkSourceBranch
 		}
-		if k := agents.ExtractKey(repo.WorktreeFolder, nil); k != "" {
+		if k := agents.ExtractValidKey(repo.WorktreeFolder, in.Valid); k != "" {
 			return k, domain.LinkSourceWorktree
 		}
 	}
-	if k := agents.ExtractKey(in.LastCommitMessage, nil); k != "" {
+	if k := agents.ExtractValidKey(in.LastCommitMessage, in.Valid); k != "" {
 		return k, domain.LinkSourceCommit
 	}
-	if k := mostRead(in.JiraReads, in.JiraLastRead); k != "" {
+	if k := mostRead(validReads(in.JiraReads, in.Valid), in.JiraLastRead); k != "" {
 		return k, domain.LinkSourceMention
 	}
 	return "", ""
@@ -77,6 +82,20 @@ func writtenNewestFirst(repos []RepoFact) []RepoFact {
 		}
 		return a.Root < b.Root
 	})
+	return out
+}
+
+// validReads Valid verildiyse yalnız geçerli anahtarların okuma sayılarını döner.
+func validReads(counts map[string]int, valid func(string) bool) map[string]int {
+	if valid == nil {
+		return counts
+	}
+	out := make(map[string]int, len(counts))
+	for k, n := range counts {
+		if valid(k) {
+			out[k] = n
+		}
+	}
 	return out
 }
 

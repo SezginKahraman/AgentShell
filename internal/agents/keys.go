@@ -12,3 +12,13 @@ func ExtractKey(text string, pattern *regexp.Regexp) string {
 	}
 	return pattern.FindString(text)
 }
+
+// ExtractValidKey metindeki anahtarlar arasında valid'den geçen ilkini döner (valid nil ise ilk anahtar); geçersiz adaylar atlanır, yoksa boş.
+func ExtractValidKey(text string, valid func(string) bool) string {
+	for _, key := range DefaultKeyPattern.FindAllString(text, -1) {
+		if valid == nil || valid(key) {
+			return key
+		}
+	}
+	return ""
+}

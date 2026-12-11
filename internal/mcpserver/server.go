@@ -239,6 +239,9 @@ func addTool[T any](server *mcp.Server, name, title, description string, annotat
 		Annotations: annotations,
 	}, func(ctx context.Context, request *mcp.CallToolRequest, input T) (*mcp.CallToolResult, any, error) {
 		ctx = withToolClientSource(ctx, request)
+		if normalizer, ok := any(input).(keyNormalizer[T]); ok {
+			input = normalizer.withNormalizedKey()
+		}
 		if validate != nil {
 			if err := validate(input); err != nil {
 				return nil, nil, fmt.Errorf("invalid %s arguments: %w", name, err)

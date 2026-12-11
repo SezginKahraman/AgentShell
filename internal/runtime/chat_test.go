@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -228,4 +229,20 @@ func TestHookStateIsReadAtWriteTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventually(t, "Stop uygulandı", func() bool { cur, _ = s.AgentSession(ctx, id); return cur.State == domain.AgentYourTurn })
+}
+
+// Yeni sohbetin maddesi küçük harfle yazılsa da açık bağ HOT-5 olur; 32 karakteri aşan anahtar satır yazılmadan reddedilir.
+func TestRegisterChatNormalisesTheWorkItemKey(t *testing.T) {
+	m, s, _ := agentGateManager(t, Config{})
+	ctx := context.Background()
+	id := "22222222-2222-4222-8222-222222222222"
+	if err := m.RegisterChat(ctx, id, "t", os.TempDir(), " hot-5 "); err != nil {
+		t.Fatal(err)
+	}
+	if link, ok := currentLink(t, s, id); !ok || link.Key != "HOT-5" {
+		t.Fatalf("bağ HOT-5 olmalı: %+v ok=%v", link, ok)
+	}
+	if err := m.RegisterChat(ctx, "33333333-3333-4333-8333-333333333333", "t", os.TempDir(), "HOT-"+strings.Repeat("9", 29)); !errors.Is(err, ErrInvalidWorkItemKey) {
+		t.Fatalf("uzun anahtar reddedilmeli: %v", err)
+	}
 }

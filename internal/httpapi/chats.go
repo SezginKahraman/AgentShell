@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/agentshell/agentshell/internal/chat"
+	"github.com/agentshell/agentshell/internal/domain"
 	runtimepkg "github.com/agentshell/agentshell/internal/runtime"
 	"github.com/agentshell/agentshell/internal/store"
 )
@@ -135,7 +136,7 @@ func (s *Server) chatStart(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
-	workItem := strings.TrimSpace(in.WorkItem)
+	workItem := domain.NormalizeWorkItemKey(in.WorkItem)
 	if workItem != "" && !runtimepkg.ValidWorkItemKey(workItem) {
 		writeError(w, http.StatusBadRequest, runtimepkg.ErrInvalidWorkItemKey.Error())
 		return

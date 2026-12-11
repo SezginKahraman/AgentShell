@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -19,18 +18,14 @@ import (
 // ErrInvalidWorkItemKey açık bağ için verilen anahtar Jira anahtarı biçiminde değilse döner.
 var ErrInvalidWorkItemKey = errors.New("work item key must look like HOT-123")
 
-var explicitKeyPattern = regexp.MustCompile(`^[A-Z][A-Z0-9]+-\d+$`)
+// maxWorkItemKeyLength ortak sınırın (domain.MaxWorkItemKeyLength) takma adıdır.
+const maxWorkItemKeyLength = domain.MaxWorkItemKeyLength
 
-// normalizeWorkItemKey ajanın yazdığı anahtarı doğrulamadan önce düzeltir: kenar boşlukları atılır, harfler büyütülür ("hot-123" -> "HOT-123").
-func normalizeWorkItemKey(key string) string { return strings.ToUpper(strings.TrimSpace(key)) }
+// normalizeWorkItemKey ve ValidWorkItemKey ortak kuralın (domain.NormalizeWorkItemKey, domain.ValidWorkItemKey) ince sarmalayıcılarıdır.
+func normalizeWorkItemKey(key string) string { return domain.NormalizeWorkItemKey(key) }
 
-// maxWorkItemKeyLength bir madde anahtarının toplam en çok uzunluğudur (gerçek anahtarlar ~10 karakterdir; dev rakam dizileri anahtar sayılmasın).
-const maxWorkItemKeyLength = 32
-
-// ValidWorkItemKey anahtarın Jira biçiminde (HOT-123) ve en çok 32 karakter olup olmadığını söyler; API, MCP aracı ve ajan girdisini doğrulayan her yer aynı kuralı kullanır.
-func ValidWorkItemKey(key string) bool {
-	return len(key) <= maxWorkItemKeyLength && explicitKeyPattern.MatchString(key)
-}
+// ValidWorkItemKey anahtarın Jira biçiminde (HOT-123) ve en çok 32 karakter olup olmadığını söyler; API, MCP köprüsü ve ajan girdisini doğrulayan her yer aynı kuralı kullanır.
+func ValidWorkItemKey(key string) bool { return domain.ValidWorkItemKey(key) }
 
 // mentionWindow Jira okumalarının "mention" bağı için sayıldığı süredir.
 const mentionWindow = time.Hour
@@ -203,7 +198,7 @@ func (a *agentIngest) recomputeLocked(ctx context.Context, session *domain.Agent
 	}
 	counts, last := a.mentionsFor(session.ID, at)
 	key, source := workitems.Resolve(workitems.ResolveInput{
-		Explicit: explicit, Title: session.Title, Repos: repoFacts(full.Repos), LastCommitMessage: a.commitMsg[session.ID], JiraReads: counts, JiraLastRead: last,
+		Explicit: explicit, Title: session.Title, Repos: repoFacts(full.Repos), LastCommitMessage: a.commitMsg[session.ID], JiraReads: counts, JiraLastRead: last, Valid: ValidWorkItemKey,
 	})
 	// Çözücünün başlık, dal, worktree ve commit iletisinden çıkardığı anahtar da madde ya da bağ yaratmadan önce doğrulanır (dev rakam dizileri anahtar sayılmaz).
 	if key != "" && !ValidWorkItemKey(key) {
@@ -276,7 +271,7 @@ func (a *agentIngest) linkFromTool(ctx context.Context, session *domain.AgentSes
 	if json.Unmarshal(h.ToolInput, &input) != nil {
 		return
 	}
-	key := strings.TrimSpace(input.Key)
+	key := normalizeWorkItemKey(input.Key)
 	if key != "" && !ValidWorkItemKey(key) {
 		return
 	}
@@ -312,6 +307,7 @@ func (a *agentIngest) attributeItemUpdate(ctx context.Context, session *domain.A
 	if transitionID := agents.ItemUpdateTransitionID(h); transitionID > 0 {
 		_ = a.m.store.SetWorkItemTransitionActor(ctx, transitionID, shortSessionID(session.ID))
 	}
+	key = normalizeWorkItemKey(key)
 	if !ValidWorkItemKey(key) {
 		return ""
 	}
@@ -331,6 +327,7 @@ func (a *agentIngest) attributeItemUpdate(ctx context.Context, session *domain.A
 // taşınır (başka maddeli olaylar kalır). key boşsa açık bağ temizlenir ve çözücüye (başlık, repo, commit, mention) geri dönülür.
 // Geçersiz anahtar ErrInvalidWorkItemKey, bilinmeyen oturum store.ErrNotFound döner.
 func (m *Manager) SetExplicitWorkItem(ctx context.Context, sessionID, key string) error {
+	key = normalizeWorkItemKey(key)
 	if key != "" && !ValidWorkItemKey(key) {
 		return ErrInvalidWorkItemKey
 	}

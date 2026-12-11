@@ -22,6 +22,7 @@ const chatRunKind = "chat"
 // çalışır ve aynı oturum kimliğiyle aynı satıra birleşir: kanca işleme takibi ve başlığı sıfırlamaz (UpsertAgentSession bu sütunlara dokunmaz).
 // workItem doluysa konuşma o maddeye açıkça bağlanır; geçersiz anahtar ErrInvalidWorkItemKey döner ve satır yazılmaz.
 func (m *Manager) RegisterChat(ctx context.Context, id, title, cwd, workItem string) error {
+	workItem = normalizeWorkItemKey(workItem)
 	if workItem != "" && !ValidWorkItemKey(workItem) {
 		return ErrInvalidWorkItemKey
 	}
