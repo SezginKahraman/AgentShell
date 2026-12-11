@@ -68,6 +68,8 @@ type Parameter struct {
 	// Generate secret türünde kurulumda AgentShell'in rastgele bir değer üretip gizli olarak saklamasını ister (Length uzunluk; boşsa 24). Kullanıcı panelde değeri yine de kendisi girebilir.
 	Generate bool `json:"generate,omitempty"`
 	Length   int  `json:"length,omitempty"`
+	// Pattern string/path türünde değerin TAMAMININ uyması gereken düzenli ifadedir (Go RE2; ^ ve $ kendiliğinden eklenir). Varsayılan da desene uymalıdır.
+	Pattern string `json:"pattern,omitempty"`
 }
 
 // IsRequired parametrenin kurulumda zorunlu olup olmadığını söyler: açıkça belirtilmediyse varsayılanı olmayan parametre zorunludur.
@@ -132,6 +134,18 @@ type AppCapability struct {
 // CatalogCapability var olan apply_catalog paket biçimindeki bir katalog demetidir.
 type CatalogCapability struct {
 	Bundle string `json:"bundle"`
+}
+
+// SelfCommand bir mcp yeteneğinin komutu olarak "bu agentshell ikilisi" anlamına gelen ayrılmış değerdir. Kurulumda os.Executable() mutlak yoluna çözülür. Yalnız selfSubcommands
+// içindeki gizli alt komutlarla kullanılabilir (komut tek argüman alır); başka hiçbir şey bu yolla çalıştırılamaz.
+const SelfCommand = "agentshell"
+
+// selfSubcommands SelfCommand ile çalıştırılabilen gizli alt komutlardır.
+var selfSubcommands = []string{"connector-notes"}
+
+// selfArgsAllowed SelfCommand için argümanların izinli olup olmadığını söyler: tam olarak bir argüman, o da izinli alt komutlardan biri.
+func selfArgsAllowed(args []string) bool {
+	return len(args) == 1 && contains(selfSubcommands, args[0])
 }
 
 // MCPTools bağlayıcının araç süzgeçleridir: allow glob listesi (boşsa hepsi), writes onay isteyebilen yazan araçlar.

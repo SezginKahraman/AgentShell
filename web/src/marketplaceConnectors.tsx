@@ -1,7 +1,7 @@
 import { Check, ShieldAlert, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AgentShellApi } from './api/client'
-import { callStatusText, callTone, connectorStatusLabel, connectorStatusTone, countdownLabel, exposureLabel, mergeCalls, parseCallSummary, requesterLabel, secondsLeft } from './marketplaceKit'
+import { EVENT_DEBOUNCE_MS, callStatusText, callTone, connectorStatusLabel, connectorStatusTone, countdownLabel, createDebounced, exposureLabel, mergeCalls, parseCallSummary, requesterLabel, secondsLeft } from './marketplaceKit'
 import type { Connector, ConnectorApproval, ConnectorCall, ConnectorTool } from './types'
 import { button, buttonDanger, buttonPrimary, buttonSmall, card, chip, cn, field, fieldSmall, tableWrap } from './ui'
 
@@ -10,6 +10,8 @@ import { button, buttonDanger, buttonPrimary, buttonSmall, card, chip, cn, field
 
 const REFRESH_MS = 15000
 const CALLS_PAGE = 20
+// APPROVE_LOCK_MS 409 sonrası Onayla'nın kapalı kaldığı süredir.
+const APPROVE_LOCK_MS = 2000
 
 const timeLabel = (iso: string) => {
   const date = new Date(iso)
@@ -156,7 +158,10 @@ function CallsSection({ api, connector }: { api: AgentShellApi; connector: Conne
   }, [api, alias])
   useEffect(() => {
     void refresh()
-    return api.subscribe(event => { if (event === 'connector_call' || event === 'connector_approval' || event === 'reconnect' || event === undefined) void refresh() })
+    // Olaylar ~300 ms toplanır (art arda çağrılar tek okuma); okuma yine tek uçuşlu.
+    const soon = createDebounced(() => void refresh(), EVENT_DEBOUNCE_MS)
+    const off = api.subscribe(event => { if (event === 'connector_call' || event === 'connector_approval' || event === 'reconnect' || event === undefined) soon.call() })
+    return () => { soon.cancel(); off() }
   }, [api, refresh])
   const loadMore = async () => {
     setLoadingMore(true)
@@ -201,12 +206,14 @@ function CallRow({ call }: { call: ConnectorCall }) {
   </tr>
 }
 
-// ApprovalsSection bağlayıcının bekleyen yazma onaylarını kart olarak gösterir. Sunucu süresi dolan onayı listeden düşürür; kullanıcı kararını görmeden kaybolmasın diye süresi dolan kart,
-// kapatılana kadar "Süre doldu" notuyla kalır.
+// ApprovalsSection bağlayıcının bekleyen yazma onaylarını kart olarak gösterir. Sunucu süresi dolan ya da çağıranı ayrılan onayı listeden düşürür; kullanıcı görmeden kaybolmasın diye
+// böyle bir kart, kapatılana kadar "Süre doldu" ya da "Artık beklemiyor (çağıran ayrıldı)" notuyla kalır.
+type Ghost = 'expired' | 'cancelled'
+
 function ApprovalsSection({ api, connector, focusApproval }: { api: AgentShellApi; connector: Connector; focusApproval?: string }) {
   const alias = connector.alias
   const [pending, setPending] = useState<ConnectorApproval[]>([])
-  const [expired, setExpired] = useState<ConnectorApproval[]>([])
+  const [ghosts, setGhosts] = useState<{ approval: ConnectorApproval; kind: Ghost }[]>([])
   const [notice, setNotice] = useState('')
   const known = useRef<ConnectorApproval[]>([])
   const decided = useRef(new Set<string>())
@@ -214,17 +221,19 @@ function ApprovalsSection({ api, connector, focusApproval }: { api: AgentShellAp
     try {
       const list = (await api.connectorApprovals()).filter(item => item.alias === alias && item.status === 'pending')
       const ids = new Set(list.map(item => item.id))
-      const lapsed = known.current.filter(item => !ids.has(item.id) && !decided.current.has(item.id) && secondsLeft(item.expires_at, Date.now()) === 0)
+      // Listeden düşen ve bizim karara bağlamadığımız onay: süresi dolduysa "süre doldu", değilse çağıran ayrıldı (ya da başka yerden karara bağlandı).
+      const gone = known.current.filter(item => !ids.has(item.id) && !decided.current.has(item.id))
       known.current = list
       setPending(list)
-      if (lapsed.length) setExpired(current => [...current, ...lapsed.filter(item => !current.some(old => old.id === item.id))])
+      if (gone.length) setGhosts(current => [...current, ...gone.filter(item => !current.some(old => old.approval.id === item.id)).map(item => ({ approval: item, kind: (secondsLeft(item.expires_at, Date.now()) === 0 ? 'expired' : 'cancelled') as Ghost }))])
     } catch { /* liste alınamazsa eskisi kalır */ }
   }, [api, alias])
   useEffect(() => {
     void refresh()
     const timer = window.setInterval(() => void refresh(), REFRESH_MS)
-    const off = api.subscribe(event => { if (event === 'connector_approval' || event === 'reconnect' || event === undefined) void refresh() })
-    return () => { window.clearInterval(timer); off() }
+    const soon = createDebounced(() => void refresh(), EVENT_DEBOUNCE_MS)
+    const off = api.subscribe(event => { if (event === 'connector_approval' || event === 'reconnect' || event === undefined) soon.call() })
+    return () => { window.clearInterval(timer); soon.cancel(); off() }
   }, [api, refresh])
   const done = (approval: ConnectorApproval, verdict: 'approved' | 'denied') => {
     decided.current.add(approval.id)
@@ -236,26 +245,32 @@ function ApprovalsSection({ api, connector, focusApproval }: { api: AgentShellAp
     const timer = window.setTimeout(() => setNotice(''), 6000)
     return () => window.clearTimeout(timer)
   }, [notice])
-  if (pending.length === 0 && expired.length === 0) return notice ? <span className="text-[13px] text-green-strong" role="status" data-testid="connector-approvals-notice">{notice}</span> : null
+  if (pending.length === 0 && ghosts.length === 0) return notice ? <span className="text-[13px] text-green-strong" role="status" data-testid="connector-approvals-notice">{notice}</span> : null
   return <section className={cn(card, 'flex flex-col gap-3 border-amber-border p-4')} data-testid="connector-approvals" aria-label="Onay bekleyen çağrılar">
     <h3 className="m-0 flex items-center gap-2 text-[14px] font-bold"><ShieldAlert className="size-4 text-amber-text" />Onay bekleyen çağrılar · {pending.length}</h3>
     {notice && <span className="text-[13px] text-green-strong" role="status" data-testid="connector-approvals-notice">{notice}</span>}
     {pending.map(approval => <ApprovalCard key={approval.id} api={api} approval={approval} focused={focusApproval === approval.id} onDecided={done} onGone={() => void refresh()} />)}
-    {expired.map(approval => <ApprovalCard key={approval.id} api={api} approval={approval} expiredOnly onDismiss={() => setExpired(current => current.filter(item => item.id !== approval.id))} />)}
+    {ghosts.map(({ approval, kind }) => <ApprovalCard key={approval.id} api={api} approval={approval} ghost={kind} onDismiss={() => setGhosts(current => current.filter(item => item.approval.id !== approval.id))} />)}
   </section>
 }
 
 // ApprovalCard tek bir bekleyen onaydır: bağlayıcı, araç, çağıran, kalan süre ve TAM argümanlar (yalnız panele açık uçtan). Onayla, bu uçtan gelen args_digest'i AYNEN geri yollar; tarayıcı özet hesaplamaz.
 // Tam argümanlar yüklenmeden Onayla açılmaz: kullanıcı görmediği şeyi onaylayamaz.
-export function ApprovalCard({ api, approval, focused, expiredOnly, onDecided, onGone, onDismiss }: { api: AgentShellApi; approval: ConnectorApproval; focused?: boolean; expiredOnly?: boolean; onDecided?: (approval: ConnectorApproval, verdict: 'approved' | 'denied') => void; onGone?: () => void; onDismiss?: () => void }) {
+export function ApprovalCard({ api, approval, focused, ghost, onDecided, onGone, onDismiss }: { api: AgentShellApi; approval: ConnectorApproval; focused?: boolean; ghost?: Ghost; onDecided?: (approval: ConnectorApproval, verdict: 'approved' | 'denied') => void; onGone?: () => void; onDismiss?: () => void }) {
   const now = useNow()
   const left = secondsLeft(approval.expires_at, now)
-  const lapsed = expiredOnly || left === 0
+  const expiredOnly = ghost !== undefined
+  const lapsed = ghost === 'expired' || (ghost === undefined && left === 0)
+  const cancelled = ghost === 'cancelled'
   const [full, setFull] = useState<unknown>(undefined)
   const [digest, setDigest] = useState('')
   const [loadError, setLoadError] = useState('')
   const [busy, setBusy] = useState<'approve' | 'deny' | ''>('')
   const [error, setError] = useState('')
+  // 409'dan sonra Onayla 2 sn kapalı kalır: kullanıcı güncel argümanları okumadan körlemesine tıklamasın.
+  const [locked, setLocked] = useState(false)
+  const lockTimer = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(lockTimer.current), [])
   const cardRef = useRef<HTMLDivElement>(null)
   const loadFull = useCallback(async () => {
     try {
@@ -283,7 +298,10 @@ export function ApprovalCard({ api, approval, focused, expiredOnly, onDecided, o
     } catch (e) {
       const status = (e as { status?: number } | undefined)?.status
       if (status === 409) {
-        setError('Argümanlar değişti: onay, gösterilen argümanlara bağlıdır ve eşleşmedi. Güncel argümanlar yeniden yüklendi; incele ve tekrar onayla.')
+        setError('Argümanlar değişti, yeniden incele. Onay gösterilen argümanlara bağlıdır ve eşleşmedi; güncel argümanlar yüklendi.')
+        setLocked(true)
+        window.clearTimeout(lockTimer.current)
+        lockTimer.current = window.setTimeout(() => setLocked(false), APPROVE_LOCK_MS)
         void loadFull()
       } else if (status === 404) {
         setError('Bu onay artık beklemiyor: süresi doldu ya da başka yerden karara bağlandı.')
@@ -292,15 +310,17 @@ export function ApprovalCard({ api, approval, focused, expiredOnly, onDecided, o
     } finally { setBusy('') }
   }
   const text = full === undefined ? '' : JSON.stringify(full, null, 2)
-  return <div ref={cardRef} className={cn('flex flex-col gap-3 rounded-xl border bg-amber-soft p-4', focused ? 'border-amber ring-2 ring-amber-border' : 'border-amber-border')} data-testid={`approval-${approval.id}`} data-state={lapsed ? 'expired' : 'pending'}>
+  return <div ref={cardRef} className={cn('flex flex-col gap-3 rounded-xl border bg-amber-soft p-4', focused ? 'border-amber ring-2 ring-amber-border' : 'border-amber-border')} data-testid={`approval-${approval.id}`} data-state={cancelled ? 'cancelled' : lapsed ? 'expired' : 'pending'}>
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px]">
       <strong className="font-mono text-strong" data-testid={`approval-tool-${approval.id}`}>{approval.tool}</strong>
       <span className="text-secondary">Bağlayıcı: <code className="font-mono">{approval.alias}</code></span>
       <span className="text-secondary">Çağıran: {requesterLabel(approval.caller)}</span>
       <span className="text-secondary">{timeLabel(approval.created_at)}</span>
-      <span className={cn('ml-auto rounded-full border px-2 py-0.5 text-[11px] font-bold', lapsed ? 'border-red-border bg-red-soft text-red-text' : 'border-amber-border bg-surface text-amber-text')} data-testid={`approval-countdown-${approval.id}`}>{lapsed ? 'Süre doldu' : `Kalan süre ${countdownLabel(left)}`}</span>
+      <span className={cn('ml-auto rounded-full border px-2 py-0.5 text-[11px] font-bold', cancelled ? 'border-line bg-chip text-secondary' : lapsed ? 'border-red-border bg-red-soft text-red-text' : 'border-amber-border bg-surface text-amber-text')} data-testid={`approval-countdown-${approval.id}`}>{cancelled ? 'Artık beklemiyor' : lapsed ? 'Süre doldu' : `Kalan süre ${countdownLabel(left)}`}</span>
     </div>
-    {lapsed
+    {cancelled
+      ? <p className="m-0 text-[13px] text-secondary" role="status" data-testid={`approval-cancelled-${approval.id}`}>Artık beklemiyor (çağıran ayrıldı): çağıran bağlantıyı kapattı ya da onay başka yerden karara bağlandı; bu kartla işlem yapılamaz.</p>
+      : lapsed
       ? <p className="m-0 text-[13px] text-red-text" role="status" data-testid={`approval-expired-${approval.id}`}>Süre doldu: çağrı onaylanmadan zaman aşımıyla reddedildi, araç çalışmadı.</p>
       : <>
         <div className="flex flex-col gap-1"><span className="text-[12px] font-bold text-muted">Tam argümanlar</span>
@@ -315,7 +335,7 @@ export function ApprovalCard({ api, approval, focused, expiredOnly, onDecided, o
         ? <button type="button" className={cn(button, buttonSmall)} data-testid={`approval-dismiss-${approval.id}`} onClick={onDismiss}>Kapat</button>
         : <>
           <button type="button" className={cn(button, buttonSmall, buttonDanger)} disabled={lapsed || busy !== ''} data-testid={`approval-deny-${approval.id}`} onClick={() => void decide('deny')}><X />Reddet</button>
-          <button type="button" className={cn(button, buttonSmall, buttonPrimary)} disabled={lapsed || busy !== '' || !digest || full === undefined} data-testid={`approval-approve-${approval.id}`} onClick={() => void decide('approve')}><Check />Onayla</button>
+          <button type="button" className={cn(button, buttonSmall, buttonPrimary)} disabled={lapsed || locked || busy !== '' || !digest || full === undefined} data-testid={`approval-approve-${approval.id}`} onClick={() => void decide('approve')}><Check />Onayla</button>
         </>}
     </div>
   </div>

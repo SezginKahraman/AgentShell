@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/big"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -28,6 +29,11 @@ func generateSecret(length int) (string, error) {
 	return string(out), nil
 }
 
+// compilePattern bir parametre desenini tüm değere uygulanacak biçimde derler.
+func compilePattern(pattern string) (*regexp.Regexp, error) {
+	return regexp.Compile("^(?:" + pattern + ")$")
+}
+
 // validateParamValue bir parametre değerini türüne göre denetler.
 func validateParamValue(p Parameter, value string) error {
 	if len(value) > maxParamValueLen {
@@ -35,6 +41,11 @@ func validateParamValue(p Parameter, value string) error {
 	}
 	if strings.ContainsAny(value, "\n\r\x00") {
 		return fmt.Errorf("%w: %s satır sonu ya da NUL içeremez", ErrBadParameter, p.Name)
+	}
+	if p.Pattern != "" && (p.Type == ParamString || p.Type == ParamPath) {
+		if compiled, err := compilePattern(p.Pattern); err == nil && !compiled.MatchString(value) {
+			return fmt.Errorf("%w: %s beklenen biçime uymuyor (desen: %s)", ErrBadParameter, p.Name, p.Pattern)
+		}
 	}
 	switch p.Type {
 	case ParamInt:

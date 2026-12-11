@@ -226,3 +226,15 @@ export const countdownLabel = (seconds: number) => `${Math.floor(seconds / 60)}:
 
 // approvalPath bir onay kartına giden pazar yeri alt yoludur (kurulu örnek sayfası, kart öne alınır).
 export const approvalPath = (instanceID: string, approvalID: string) => `installed/${encodeURIComponent(instanceID)}/approvals/${encodeURIComponent(approvalID)}`
+
+// createDebounced art arda gelen olayları tek bir çağrıya indirir: ilk olaydan ms sonra fn bir kez çalışır (araya giren olaylar aynı çağrıya katılır). cancel bekleyeni iptal eder.
+export function createDebounced(fn: () => void, ms: number): { call: () => void; cancel: () => void } {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  return {
+    call: () => { if (timer === undefined) timer = setTimeout(() => { timer = undefined; fn() }, ms) },
+    cancel: () => { if (timer !== undefined) { clearTimeout(timer); timer = undefined } },
+  }
+}
+
+// EVENT_DEBOUNCE_MS canlı olayların liste yenilemesini toplama süresidir.
+export const EVENT_DEBOUNCE_MS = 300

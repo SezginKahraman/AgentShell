@@ -299,7 +299,7 @@ func TestMarketplaceUIEndpoints(t *testing.T) {
 		Warnings []string `json:"warnings"`
 	}
 	_ = json.Unmarshal([]byte(body), &sources)
-	if status != http.StatusOK || len(sources.Sources) != 2 || sources.Sources[0].ID != "builtin" || sources.Sources[0].PackageCount != 3 || sources.Sources[1].ID != "local" || len(sources.Sources[1].Roots) != 1 || sources.Warnings == nil {
+	if status != http.StatusOK || len(sources.Sources) != 2 || sources.Sources[0].ID != "builtin" || sources.Sources[0].PackageCount != 5 || sources.Sources[1].ID != "local" || len(sources.Sources[1].Roots) != 1 || sources.Warnings == nil {
 		t.Fatalf("%d %s", status, body)
 	}
 	// Kurulum özeti: servisler, imajlar ve gereksinim durumu (ajanlara da açık).

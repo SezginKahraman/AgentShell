@@ -611,6 +611,9 @@ func TestSensitiveKeyRule(t *testing.T) {
 		"token_value", "passwordHash", "authorizationHeader", "secret_text", "bearer_string", "jwt_data", "api_key_value", "client_secret_hash", "token_value_2",
 		// bitişik küçük harfli adlar
 		"accesstoken", "clientsecret", "mypassword", "xapikey", "refreshtoken", "csrftokens",
+		"userpass", "dbpwd", "accessjwt", "authbearer", "UserPass", "adminPwd",
+		// art arda sarmalayıcılar
+		"token_value_hash", "passwordValueText", "secret_data_header",
 	} {
 		if !sensitiveKey(key) {
 			t.Errorf("%q hassas olmalı (belirteçler %v)", key, keyTokens(key))
@@ -623,7 +626,7 @@ func TestSensitiveKeyRule(t *testing.T) {
 		// sarmalayıcı tek başına ya da hassas olmayan sözcükle
 		"value", "key_value", "header", "hash", "data", "text", "string", "file_hash", "content_data", "policy_text", "request_header",
 		// benzer ama hassas olmayanlar
-		"compass", "bypass", "passenger", "author", "authority", "tokenizer_name", "keyboard", "secretary", "session_ids", "oauth", "public_keys",
+		"compass", "bypass", "trespass", "underpass", "passenger", "key_value_hash", "file_data_text", "author", "authority", "tokenizer_name", "keyboard", "secretary", "session_ids", "oauth", "public_keys",
 	} {
 		if sensitiveKey(key) {
 			t.Errorf("%q okunur kalmalı (belirteçler %v)", key, keyTokens(key))

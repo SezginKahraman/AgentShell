@@ -4,12 +4,15 @@ import { AgentsPage } from './agentsPage'
 import type { AgentShellApi } from './api/client'
 import { DemoApi } from './api/demo'
 import { HttpApi } from './api/client'
+import { resolveApi } from './api'
 import { ApprovalCard, ConnectorSections } from './marketplaceConnectors'
 import { InstanceView } from './marketplaceInstalled'
 import { approvalPath, countdownLabel, mergeCalls, parseCallSummary, parseMarketplaceRest, secondsLeft } from './marketplaceKit'
 import type { Connector, ConnectorApproval, ConnectorCall, ConnectorTool, PendingApproval } from './types'
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers() })
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers(); delete (window as unknown as { __agentshellDemo?: unknown }).__agentshellDemo })
+
+const sleep = (ms: number) => act(async () => { await new Promise(resolve => setTimeout(resolve, ms)) })
 
 const connector = (patch: Partial<Connector> = {}): Connector => ({
   alias: 'issues', instance_id: 'pk_1', capability_id: 'issues', transport: 'stdio', status: 'ready', exposure: 'on_demand', tool_count: 3, created_at: '2026-12-11T10:00:00Z',
@@ -191,6 +194,7 @@ describe('connector sections on the instance page', () => {
 
   it('builds the full instance page from the demo platform: install an mcp package, see tools, call a write tool, approve it and see the call row', async () => {
     const api = new DemoApi()
+    api.installDemoHook()
     const install = await api.marketplaceRequestInstall({ name: 'acme/issue-tracker', source: 'local' })
     const instance = await api.marketplaceApprove(install.id, {})
     render(<InstanceView api={api} id={instance.id} go={() => undefined} pollMs={50} />)
@@ -319,5 +323,77 @@ describe('pending approvals on the Agents page', () => {
     rerender(<AgentsPage agents={[]} onOpen={() => undefined} pendingApprovals={[]} />)
     expect(screen.getByTestId('agents-subline')).toHaveTextContent('hiçbiri seni beklemiyor')
     expect(screen.queryByTestId('agents-pending-approvals')).toBeNull()
+  })
+})
+
+describe('M2.5 carry-overs', () => {
+  const hookOf = () => (window as unknown as { __agentshellDemo?: unknown }).__agentshellDemo
+
+  it('installs the window.__agentshellDemo hook only when the demo API is selected', async () => {
+    expect(hookOf()).toBeUndefined()
+    new DemoApi()
+    expect(hookOf()).toBeUndefined() // demo API'yi kurmak tek başına kanca koymaz
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ status: 'ok' }), { status: 200, headers: { 'Content-Type': 'application/json' } })))
+    try {
+      const live = await resolveApi()
+      expect(live.api.mode).not.toBe('demo')
+      expect(hookOf()).toBeUndefined() // gerçek sunucuya bağlı panelde kanca yok
+      vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('bağlanılamadı') }))
+      const fallback = await resolveApi()
+      expect(fallback.api.mode).toBe('demo')
+      expect(hookOf()).toBeDefined()
+    } finally { vi.unstubAllGlobals() }
+  })
+
+  it('collects a burst of connector_call events into one refresh about 300 ms later', async () => {
+    const { api, emit } = fakeApi()
+    render(<ConnectorSections api={api} instanceID="pk_1" />)
+    await screen.findByTestId('call-row-2')
+    const mocks = api as unknown as Record<string, ReturnType<typeof vi.fn>>
+    const before = mocks.connectorCalls.mock.calls.length
+    for (let i = 0; i < 6; i++) await emit('connector_call')
+    expect(mocks.connectorCalls.mock.calls.length).toBe(before) // 300 ms dolmadan okuma yok
+    await sleep(500)
+    expect(mocks.connectorCalls.mock.calls.length).toBe(before + 1)
+  })
+
+  it('collects approval events the same way', async () => {
+    const { api, emit, mocks } = fakeApi()
+    render(<ConnectorSections api={api} instanceID="pk_1" />)
+    await waitFor(() => expect(mocks.connectorApprovals).toHaveBeenCalled())
+    const before = mocks.connectorApprovals.mock.calls.length
+    for (let i = 0; i < 5; i++) await emit('connector_approval')
+    expect(mocks.connectorApprovals.mock.calls.length).toBe(before)
+    await sleep(500)
+    expect(mocks.connectorApprovals.mock.calls.length).toBe(before + 1)
+  })
+
+  it('keeps an approval cancelled on the server (the caller left) as "Artık beklemiyor (çağıran ayrıldı)" until it is closed', async () => {
+    const live = approval({ id: 'ca_left' })
+    const { api, emit } = fakeApi({ connectorApprovals: vi.fn().mockResolvedValueOnce([live]).mockResolvedValue([]) })
+    render(<ConnectorSections api={api} instanceID="pk_1" />)
+    expect(await screen.findByTestId('approval-ca_left')).toHaveAttribute('data-state', 'pending')
+    await emit('connector_approval')
+    await waitFor(() => expect(screen.getByTestId('approval-ca_left')).toHaveAttribute('data-state', 'cancelled'), { timeout: 2000 })
+    expect(screen.getByTestId('approval-cancelled-ca_left')).toHaveTextContent('Artık beklemiyor (çağıran ayrıldı)')
+    expect(screen.queryByTestId('approval-approve-ca_left')).toBeNull()
+    fireEvent.click(screen.getByTestId('approval-dismiss-ca_left'))
+    await waitFor(() => expect(screen.queryByTestId('approval-ca_left')).toBeNull())
+  })
+
+  it('shows "Argümanlar değişti, yeniden incele" after a 409 and keeps Onayla disabled for 2 seconds', async () => {
+    const { api } = fakeApi({ connectorApprove: vi.fn().mockRejectedValue(Object.assign(new Error('özet uyuşmuyor'), { status: 409 })) })
+    render(<ApprovalCard api={api} approval={approval()} />)
+    await screen.findByTestId('approval-args-ca_1')
+    const approve = screen.getByTestId('approval-approve-ca_1')
+    expect(approve).not.toBeDisabled()
+    fireEvent.click(approve)
+    expect(await screen.findByTestId('approval-error-ca_1')).toHaveTextContent('Argümanlar değişti, yeniden incele')
+    const lockedAt = Date.now()
+    expect(screen.getByTestId('approval-approve-ca_1')).toBeDisabled()
+    await sleep(1500)
+    expect(screen.getByTestId('approval-approve-ca_1')).toBeDisabled()
+    await waitFor(() => expect(screen.getByTestId('approval-approve-ca_1')).not.toBeDisabled(), { timeout: 2000 })
+    expect(Date.now() - lockedAt).toBeGreaterThanOrEqual(1800)
   })
 })

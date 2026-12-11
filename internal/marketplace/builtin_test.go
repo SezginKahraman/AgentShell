@@ -163,3 +163,33 @@ func TestRegistryNeedsAnAbsoluteCacheDir(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+// İki yerleşik bağlayıcı paketi başkalarının kopyalayacağı örneklerdir: sıfır sorunla doğrulanmalı, ayrılmış komut yalnız notes'ta kullanılmalı.
+func TestBuiltinReferenceConnectorsValidateWithZeroProblems(t *testing.T) {
+	reg, _, _ := newRegistry(t)
+	for name, wantID := range map[string]string{"agentshell/http-mcp": "remote", "agentshell/notes": "notes"} {
+		detail, err := reg.Describe(context.Background(), name, SourceBuiltin, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !detail.Valid || len(detail.Problems) != 0 || !detail.Installable || detail.Manifest == nil {
+			t.Fatalf("%s: %+v", name, detail.Problems)
+		}
+		if problems := Validate(detail.Dir); len(problems) != 0 {
+			t.Errorf("%s: %v", name, problems)
+		}
+		if got := detail.Manifest.Provides[0]; got.Type != CapMCP || got.ID != wantID {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+	notes, _ := reg.Describe(context.Background(), "agentshell/notes", SourceBuiltin, "")
+	mcp := notes.Manifest.Provides[0].MCP
+	if mcp.Transport != "stdio" || mcp.Command != SelfCommand || strings.Join(mcp.Args, " ") != "connector-notes" || mcp.Expose != "direct" || strings.Join(mcp.Tools.Writes, ",") != "notes_add,notes_delete" || len(mcp.Checks) != 1 || mcp.Checks[0].Tool != "notes_list" {
+		t.Errorf("%+v", mcp)
+	}
+	remote, _ := reg.Describe(context.Background(), "agentshell/http-mcp", SourceBuiltin, "")
+	mcp = remote.Manifest.Provides[0].MCP
+	if mcp.Transport != "http" || mcp.URL != "${MCP_URL}" || mcp.Headers["Authorization"] != "${AUTH_SCHEME} ${TOKEN}" || mcp.Expose != "on_demand" || len(mcp.Tools.Allow) != 1 || mcp.Tools.Allow[0] != "*" || len(mcp.Tools.Writes) != 0 {
+		t.Errorf("%+v", mcp)
+	}
+}

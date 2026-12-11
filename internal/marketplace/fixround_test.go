@@ -38,8 +38,8 @@ func TestBuiltinListsOnlyEmbeddedPackagesAndIgnoresCacheExtras(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(results) != 3 {
-		t.Fatalf("yalnız gömülü 3 tarif listelenmeli: %d", len(results))
+	if len(results) != 5 {
+		t.Fatalf("yalnız gömülü 5 tarif listelenmeli: %d", len(results))
 	}
 	for _, r := range results {
 		if r.Name == "agentshell/evil" {

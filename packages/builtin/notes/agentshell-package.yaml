@@ -1,0 +1,35 @@
+# Örnek paket 2/2: bu agentshell ikilisinin içindeki küçük bir yerel (stdio) MCP sunucusu; ek kurulum gerektirmez.
+# Kendi stdio bağlayıcını yazarken bu dosyayı kopyala; "command" yerine kendi komutunu yaz (ör. npx, uvx ya da mutlak yol) ve
+# permissions.exec listesine AYNI komutu ekle (onay ekranında kullanıcı çalışacak komutu görür).
+apiVersion: agentshell.dev/v1
+kind: Package
+name: agentshell/notes
+version: 1.0.0
+title: Notlar
+description: Ajanların not alıp okuyabildiği yerel bir not defteri (en çok 1000 not, her biri en çok 16 KiB). Notlar bu paketin klasöründeki notes.json dosyasında durur. Not eklemek ve silmek onayına bağlıdır.
+publisher: AgentShell
+tags: [mcp, notes, demo]
+icon: package
+
+permissions:
+  # Çalıştırılan komutlar tam olarak (ad ya da yol) listelenir; "agentshell" ayrılmış bir değerdir: bu agentshell ikilisi (kurulumda mutlak yoluna çözülür).
+  exec: [agentshell]
+
+provides:
+  # Araçlar notes__<araç> adıyla görünür (ör. notes__notes_add).
+  - type: mcp
+    id: notes
+    transport: stdio
+    # "agentshell" yalnız izinli gizli alt komutlarla kullanılabilir; bu paketin sunucusu "connector-notes"dur.
+    command: agentshell
+    args: [connector-notes]
+    # direct: 4 araç doğrudan ajanın araç listesinde görünür (connector_search gerekmez).
+    expose: direct
+    tools:
+      allow: ["notes_*"]
+      # Yazan araçlar: kullanıcı panelde onaylayana kadar çalışmaz (120 sn).
+      writes: [notes_add, notes_delete]
+    # Kurulumdan sonra bağlayıcı hazır sayılmadan önce çalışan denetim: yazmayan bir aracı çağırır (yan etkisiz olmalı).
+    checks:
+      - tool: notes_list
+        expect: ok

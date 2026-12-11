@@ -64,7 +64,7 @@ func TestSearchEmptyQueryListsVerifiedSourcesFirstThenByName(t *testing.T) {
 	localPackage(t, local, "z", "acme/aaa", "1.0.0", "A", "")
 	results, _ := reg.Search(context.Background(), "", Filters{})
 	got := names(results)
-	want := []string{"builtin:agentshell/mailpit", "builtin:agentshell/postgres", "builtin:agentshell/redis", "local:acme/aaa"}
+	want := []string{"builtin:agentshell/http-mcp", "builtin:agentshell/mailpit", "builtin:agentshell/notes", "builtin:agentshell/postgres", "builtin:agentshell/redis", "local:acme/aaa"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("%v", got)
 	}
@@ -192,9 +192,10 @@ func TestSearchFiltersByTypeAndSource(t *testing.T) {
 		t.Fatalf("catalog: %v", got)
 	}
 	conns, _ := reg.Search(context.Background(), "", Filters{Type: CapMCP})
-	if len(conns) != 1 || conns[0].Name != "acme/conn" {
+	if len(conns) != 3 || conns[2].Name != "acme/conn" {
 		t.Fatalf("mcp: %v", names(conns))
 	}
+	conns = conns[2:]
 	// mcp ayrıştırılır, doğrulanır ve (M2) kurulabilir.
 	if !conns[0].Installable || !conns[0].Valid {
 		t.Fatalf("mcp: %+v", conns[0])
@@ -204,7 +205,7 @@ func TestSearchFiltersByTypeAndSource(t *testing.T) {
 		t.Fatalf("yetenek: %+v", d.Capabilities)
 	}
 	builtinOnly, _ := reg.Search(context.Background(), "", Filters{Source: SourceBuiltin})
-	if len(builtinOnly) != 3 {
+	if len(builtinOnly) != 5 {
 		t.Fatalf("builtin: %v", names(builtinOnly))
 	}
 	localOnly, _ := reg.Search(context.Background(), "", Filters{Source: SourceLocal})

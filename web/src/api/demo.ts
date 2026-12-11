@@ -853,6 +853,8 @@ export class DemoApi implements AgentShellApi {
   marketplaceReveal(id: string) { return this.market.reveal(id) }
   marketplaceSetParameters(id: string, input: MarketplaceApproveInput) { return this.market.setParameters(id, input) }
   marketplaceUninstall(id: string, removeVolumes: boolean) { return this.market.uninstall(id, removeVolumes) }
+  // installDemoHook demo ajan kancasını (window.__agentshellDemo) kurar; api/index.ts demo API'yi seçtiğinde çağırır.
+  installDemoHook() { if (typeof window !== 'undefined') this.market.installHook(window) }
   connectors() { return this.market.connectors.listConnectors() }
   connectorTools(alias: string, query?: string) { return this.market.connectors.tools(alias, query) }
   connectorCalls(alias: string, before?: number, limit?: number) { return this.market.connectors.callPage(alias, before, limit) }

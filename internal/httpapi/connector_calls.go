@@ -35,8 +35,8 @@ const (
 // Son belirteçten önce sondaki rakamlar (token2, secret_1) ve tek bir çoğul `s` atılır (secrets, apiKeys). Anahtar şu durumlarda hassastır:
 //   - SON belirteç token, password, passwd, pwd, pass, secret, authorization, auth, bearer, credential, cookie, jwt ya da apikey ise;
 //   - SON İKİ belirteç api key, private key, secret key, access key, signing key, encryption key ya da client secret ise;
-//   - son belirteç value, string, text, data, header ya da hash ise ve ondan ÖNCEKİ belirteçler yukarıdaki iki kuraldan birine uyuyorsa (token_value, passwordHash, authorizationHeader);
-//   - ayırıcılar atılıp küçük harfe çevrilmiş bitişik ad token, secret, password ya da apikey ile bitiyorsa (accesstoken, clientsecret).
+//   - son belirteç value, string, text, data, header ya da hash ise ve ondan ÖNCEKİ belirteçler yukarıdaki iki kuraldan birine uyuyorsa (token_value, passwordHash, authorizationHeader; sarmalayıcı sözcükler art arda olabilir: token_value_hash);
+//   - ayırıcılar atılıp küçük harfe çevrilmiş bitişik ad token, secret, password, apikey, pass, pwd, jwt ya da bearer ile bitiyorsa (accesstoken, clientsecret, userpass, dbpwd, accessjwt, authbearer).
 //
 // Tüm ad izin listesindeyse (maxtokens, tokencount, secretname) kural hiç çalışmaz. Böylece issue_key, project_key, max_tokens, secret_name, session_id, cookie_policy okunur kalır;
 // accessToken, clientSecret, authToken, privateKey, x-api-key, refresh_token, API_KEY gizlenir.
@@ -49,11 +49,13 @@ var (
 	// sensitiveWrapper hassas bir sözcüğün değerini ya da biçimini anlatan son belirteçlerdir.
 	sensitiveWrapper = map[string]bool{"value": true, "string": true, "text": true, "data": true, "header": true, "hash": true}
 	// sensitiveGlued bitişik yazılmış adların hassas sayıldığı son ekleridir.
-	sensitiveGlued = []string{"token", "secret", "password", "apikey"}
+	sensitiveGlued = []string{"token", "secret", "password", "apikey", "pass", "pwd", "jwt", "bearer"}
 	// readableKeys hassas sözcükle bitse de sayaç/ad olan, bu yüzden okunur kalan adlardır (ayırıcısız, küçük harf).
 	readableKeys = map[string]bool{
 		"maxtokens": true, "maxoutputtokens": true, "inputtokens": true, "outputtokens": true, "totaltokens": true, "prompttokens": true, "completiontokens": true,
 		"tokencount": true, "tokenlimit": true, "secretname": true,
+		// "pass" ile biten sıradan sözcükler (bitişik "pass" kuralı userpass'i yakalar, bunları değil).
+		"compass": true, "bypass": true, "trespass": true, "surpass": true, "overpass": true, "underpass": true, "encompass": true,
 	}
 )
 
@@ -145,13 +147,16 @@ func sensitiveKey(key string) bool {
 	if sensitiveTokens(tokens) {
 		return true
 	}
-	// token_value, passwordHash: sondaki sarmalayıcı atılıp kalan yeniden denenir.
+	// token_value, passwordHash, token_value_hash: sondaki sarmalayıcı sözcükler tek tek atılıp kalan yeniden denenir.
 	trimmed := tokens
 	for len(trimmed) > 0 && trimDigits(trimmed[len(trimmed)-1]) == "" {
 		trimmed = trimmed[:len(trimmed)-1]
 	}
-	if len(trimmed) >= 2 && sensitiveWrapper[trimmed[len(trimmed)-1]] && sensitiveTokens(trimmed[:len(trimmed)-1]) {
-		return true
+	for len(trimmed) >= 2 && sensitiveWrapper[trimmed[len(trimmed)-1]] {
+		trimmed = trimmed[:len(trimmed)-1]
+		if sensitiveTokens(trimmed) {
+			return true
+		}
 	}
 	// Bitişik küçük harfli adlar: accesstoken, clientsecret.
 	glued = trimDigits(glued)

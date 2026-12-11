@@ -1,0 +1,50 @@
+# Örnek paket 1/2: uzak (HTTP) bir MCP sunucusuna bağlanan genel bağlayıcı.
+# Kendi bağlayıcını yazarken bu dosyayı kopyala: adı, başlığı, parametreleri ve (gerekiyorsa) başlıkları değiştirmen yeter.
+# Doğrulama: agentshell-package.yaml şemaya uymalı; kurulum sayfası "sorun yok" demeden onaylanamaz.
+apiVersion: agentshell.dev/v1
+kind: Package
+name: agentshell/http-mcp
+version: 1.0.0
+title: Uzak MCP sunucusu
+description: Bir streamable HTTP MCP sunucusuna (adres ve erişim anahtarıyla) bağlanır. Anahtar yalnız bu makinede, kurulu örneğin .env dosyasında durur; ajanlara ve günlüklere hiç görünmez.
+publisher: AgentShell
+tags: [mcp, http, remote]
+icon: cloud
+
+parameters:
+  # Sunucu adresi. Desen tüm değere uygulanır: https:// herhangi bir adres, düz http:// yalnız bu makine (127.0.0.1 ya da localhost).
+  - name: MCP_URL
+    type: string
+    pattern: 'https://\S+|http://(127\.0\.0\.1|localhost)(:[0-9]+)?(/\S*)?'
+    description: MCP sunucusunun adresi (https://... ya da yerel için http://127.0.0.1:PORT/...).
+  # Authorization başlığının şeması. Sunucu çıplak anahtar istiyorsa kurulumda boş bırak.
+  - name: AUTH_SCHEME
+    type: string
+    default: Bearer
+    description: "Authorization başlığının şeması (ör. Bearer). Boş bırakılırsa başlık yalnız anahtarı taşır."
+  # Erişim anahtarı: gizli parametre yalnız panelde girilir, sohbetten ya da istekten verilmez.
+  - name: TOKEN
+    type: secret
+    description: Sunucunun erişim anahtarı. Kurulumu onaylarken sen girersin.
+
+permissions:
+  network: ["MCP_URL ile verilen adres"]
+
+provides:
+  # Yetenek kimliği bağlayıcı takma adıdır: araçlar remote__<araç> adıyla görünür. İkinci kurulum otomatik bir sonek alır.
+  - type: mcp
+    id: remote
+    transport: http
+    # Adres bir parametreden gelebilir; çözülen adres yine http(s) olmak zorundadır.
+    url: "${MCP_URL}"
+    # Başlık ADI sabittir (şablon alamaz). Değerde gizli parametre kullanılabilir; şema boşsa baştaki boşluk atılır.
+    headers:
+      Authorization: "${AUTH_SCHEME} ${TOKEN}"
+    # on_demand: araçlar connector_search ile bulunur ve connector_call ile çağrılır (liste şişmez). Az sayıda araç için direct.
+    expose: on_demand
+    tools:
+      # "*" sunucunun bütün araçlarına izin verir; daraltmak için ["jira_*"] gibi desen yaz.
+      allow: ["*"]
+      # YAZAN (veri değiştiren) araçların adlarını ya da desenlerini buraya listele (ör. ["create_*", "delete_issue"]):
+      # listelenen araç, kullanıcı panelde onaylayana kadar çalışmaz. Boş bırakırsan hiçbir araç onay istemez.
+      writes: []

@@ -625,7 +625,7 @@ func (e *entry) dial(ctx context.Context) (*conn, error) {
 		}
 		transport = &mcp.IOTransport{Reader: &valueLimitReader{ReadCloser: proc.Stdout, max: e.m.cfg.Limits.MessageBytes}, Writer: proc.Stdin}
 	case "http":
-		headers, hdrErr := resolveMap(e.rec.Headers, values)
+		headers, hdrErr := resolveHeaders(e.rec.Headers, values)
 		if hdrErr != nil {
 			return nil, hdrErr
 		}
@@ -744,6 +744,15 @@ func resolveMap(templates map[string]string, values map[string]string) (map[stri
 		out[name] = resolved
 	}
 	return out, nil
+}
+
+// resolveHeaders başlık değerlerini çözer ve baştaki/sondaki boşlukları atar: "${AUTH_SCHEME} ${TOKEN}" gibi bir şablon şema boşken " <gizli>" üretir; HTTP başlık değeri boşlukla başlamaz.
+func resolveHeaders(templates map[string]string, values map[string]string) (map[string]string, error) {
+	out, err := resolveMap(templates, values)
+	for name, value := range out {
+		out[name] = strings.TrimSpace(value)
+	}
+	return out, err
 }
 
 func validHeaderName(name string) bool {

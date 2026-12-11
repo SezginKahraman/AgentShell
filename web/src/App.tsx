@@ -12,7 +12,7 @@ import { ChatPage, NewChatDialog } from './chat'
 import { activeAgentCount, AgentDetail, AgentHeading, agentTitle, ClaudeCodeSettings, demoScreenshotHref } from './agents'
 import { AgentsPage } from './agentsPage'
 import { MarketplacePage } from './marketplacePage'
-import { approvalPath, pendingOf, sidebarSection } from './marketplaceKit'
+import { EVENT_DEBOUNCE_MS, approvalPath, createDebounced, pendingOf, sidebarSection } from './marketplaceKit'
 import { UndoToast } from './untrack'
 import type { UndoState, UntrackFn } from './untrack'
 import { CreateWorkItemDialog, createTrailingThrottle, LinkWorkItemDialog, PhaseMapSetting, readWorkSprint, requestJiraRead, savedBoardQuery, SprintSettings, writeWorkSprint, workItemSuggestions, WorkBoardPage, WorkItemPage } from './workitems'
@@ -1995,13 +1995,14 @@ export default function App() {
     workThrottle.current = throttle
     return () => { throttle.cancel(); workThrottle.current = null }
   }, [reloadBoard])
-  useEffect(() => { if (!api || runtime?.status === 'stopped') return; reload(); return api.subscribe(event => {
+  useEffect(() => { if (!api || runtime?.status === 'stopped') return; reload(); const soonPending = createDebounced(() => void reloadPending(), EVENT_DEBOUNCE_MS); const off = api.subscribe(event => {
     if (event === 'agent' || event === 'reconnect') { void reloadAgents(); workThrottle.current?.call() }
-    if (event === 'marketplace' || event === 'connector_approval' || event === 'reconnect' || event === undefined) void reloadPending()
+    if (event === 'connector_approval') soonPending.call()
+    if (event === 'marketplace' || event === 'reconnect' || event === undefined) void reloadPending()
     if (event === 'agent' || event === 'connector_call' || event === 'connector_approval' || event === 'connectors_changed') return
     if (Date.now() < quietCatalogUntil.current && event !== 'run' && event !== 'runtime') return
     reload()
-  }) }, [api, reload, reloadAgents, reloadPending, runtime?.status])
+  }); return () => { soonPending.cancel(); off() } }, [api, reload, reloadAgents, reloadPending, runtime?.status])
   // Bekleyen kurulum istekleri: açılışta ve her 15 sn'de bir okunur (ajan istek açınca 'marketplace' olayı da yeniler).
   useEffect(() => {
     if (!api || runtime?.status === 'stopped') return

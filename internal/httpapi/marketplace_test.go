@@ -91,7 +91,7 @@ func TestMarketplaceSearchEndpoint(t *testing.T) {
 	status, body := getWith(t, srv.URL+"/api/marketplace/packages", nil)
 	var all packagesResponse
 	_ = json.Unmarshal([]byte(body), &all)
-	if status != http.StatusOK || len(all.Packages) != 4 {
+	if status != http.StatusOK || len(all.Packages) != 6 {
 		t.Fatalf("%d %s", status, body)
 	}
 	if first := all.Packages[0]; first.Source != "builtin" || first.SourceLabel != "Yerleşik" || !first.Verified || !first.Valid || !first.Installable || first.Digest == "" {
@@ -100,7 +100,7 @@ func TestMarketplaceSearchEndpoint(t *testing.T) {
 	if strings.Contains(body, srv.URL) || strings.Contains(body, local) || strings.Contains(body, `"Dir"`) {
 		t.Fatalf("sunucu yolları sızmamalı: %s", body)
 	}
-	last := all.Packages[3]
+	last := all.Packages[len(all.Packages)-1]
 	if last.Source != "local" || last.Valid || last.Installable || !strings.Contains(body, "YAML okunamadı") {
 		t.Fatalf("geçersiz yerel paket listelenmeli: %+v", last)
 	}
@@ -217,7 +217,7 @@ func TestMarketplaceSearchWarnsWhenBuiltinsCannotBeLoadedAndRecovers(t *testing.
 	}
 	_, body = getWith(t, srv.URL+"/api/marketplace/packages", nil)
 	resp.Packages, resp.Warnings = nil, nil
-	if err = json.Unmarshal([]byte(body), &resp); err != nil || len(resp.Packages) != 3 || len(resp.Warnings) != 0 {
+	if err = json.Unmarshal([]byte(body), &resp); err != nil || len(resp.Packages) != 5 || len(resp.Warnings) != 0 {
 		t.Fatalf("toparlanma: %s", body)
 	}
 }

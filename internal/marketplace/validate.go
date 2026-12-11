@@ -9,6 +9,7 @@ import (
 	"os"
 	pathpkg "path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -91,6 +92,16 @@ func (v *validator) parameters() {
 		if parameter.Length != 0 && !parameter.Generate {
 			v.fail(path+".length", "length yalnız generate: true ile birlikte olur")
 		}
+		var pattern *regexp.Regexp
+		if parameter.Pattern != "" {
+			if parameter.Type != ParamString && parameter.Type != ParamPath {
+				v.fail(path+".pattern", "desen yalnız string ve path türünde olur")
+			} else if compiled, err := compilePattern(parameter.Pattern); err != nil {
+				v.fail(path+".pattern", "geçersiz düzenli ifade: %v", err)
+			} else {
+				pattern = compiled
+			}
+		}
 		if parameter.Type != ParamChoice && len(parameter.Choices) > 0 {
 			v.fail(path+".choices", "seçenek listesi yalnız choice türünde olur")
 		}
@@ -119,6 +130,8 @@ func (v *validator) parameters() {
 				v.fail(path+".default", "metin olmalı (şu an: %s)", name)
 			} else if parameter.Type == ParamChoice && !contains(parameter.Choices, text) {
 				v.fail(path+".default", "varsayılan %q seçenekler arasında değil (%s)", text, strings.Join(parameter.Choices, ", "))
+			} else if pattern != nil && text != "" && !pattern.MatchString(text) {
+				v.fail(path+".default", "varsayılan %q desene uymuyor: %s", text, parameter.Pattern)
 			}
 		}
 	}
@@ -411,6 +424,9 @@ func (v *validator) mcp(path string, mcp *MCPCapability) {
 		if mcp.Command != "" {
 			v.fail(path+".command", "http taşımasında komut olmaz")
 		}
+	}
+	if mcp.Command == SelfCommand && (mcp.Transport != "stdio" || !selfArgsAllowed(mcp.Args)) {
+		v.fail(path+".command", "%q ayrılmış bir değerdir (bu agentshell ikilisi): yalnız stdio taşımasında ve tek argüman olarak şu yerleşik alt komutlardan biriyle kullanılır: %s", SelfCommand, strings.Join(selfSubcommands, ", "))
 	}
 	if mcp.Command != "" {
 		v.refs(path+".command", mcp.Command, nil, false)

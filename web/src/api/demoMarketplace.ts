@@ -88,11 +88,15 @@ export class DemoMarketplace {
   readonly connectors: DemoConnectors
   constructor(private emit: (event?: string) => void, seedAgentInstall = '') {
     this.connectors = new DemoConnectors(event => this.emit(event))
-    // Demo kancası: panelin kendi arayüzü olmayan ajan çağrısını tarayıcıdan taklit eder (Playwright ve elle deneme).
-    if (typeof window !== 'undefined') (window as unknown as { __agentshellDemo?: unknown }).__agentshellDemo = { callConnector: (tool: string, args?: Record<string, unknown>, caller?: string) => this.connectors.call(tool, args, caller), disableConnector: (alias: string) => this.connectors.disable(alias) }
     this.installs = []
     const seeded = seedAgentInstall ? packages.find(item => item.name === seedAgentInstall && item.valid) : undefined
     if (seeded) this.installs.push({ id: 'pi_demo_agent', name: seeded.name, version: seeded.version, source: seeded.source, digest: seeded.digest ?? '', params: seeded.name === 'agentshell/postgres' ? { DB_NAME: 'orders' } : undefined, requested_by: 'ajan:Claude Code', status: 'pending', created_at: new Date(Date.now() - 4 * 60_000).toISOString() })
+  }
+
+  // installHook demo kancasını verilen pencereye kurar: panelin kendi arayüzü olmayan ajan çağrısını tarayıcıdan taklit eder (Playwright ve elle deneme). Yalnız demo API seçildiğinde çağrılır;
+  // gerçek sunucuya bağlı panelde kanca bulunmaz.
+  installHook(target: object) {
+    (target as { __agentshellDemo?: unknown }).__agentshellDemo = { callConnector: (tool: string, args?: Record<string, unknown>, caller?: string) => this.connectors.call(tool, args, caller), disableConnector: (alias: string) => this.connectors.disable(alias) }
   }
 
   private find(source: string, name: string, version?: string) {

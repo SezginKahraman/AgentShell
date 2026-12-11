@@ -600,7 +600,7 @@ export interface MarketplacePackage {
   capabilities?: MarketplaceCapability[]
   installable: boolean
 }
-export interface MarketplaceParameter { name: string; type: 'string' | 'secret' | 'int' | 'bool' | 'choice' | 'path'; default?: string | number | boolean; description?: string; required?: boolean; choices?: string[]; generate?: boolean; length?: number }
+export interface MarketplaceParameter { name: string; type: 'string' | 'secret' | 'int' | 'bool' | 'choice' | 'path'; default?: string | number | boolean; description?: string; required?: boolean; choices?: string[]; generate?: boolean; length?: number; pattern?: string }
 export interface MarketplaceManifest {
   name: string
   version: string

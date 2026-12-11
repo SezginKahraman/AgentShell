@@ -21,6 +21,7 @@ import (
 	"github.com/agentshell/agentshell/internal/events"
 	"github.com/agentshell/agentshell/internal/marketplace"
 	"github.com/agentshell/agentshell/internal/mcpserver"
+	"github.com/agentshell/agentshell/internal/notesconnector"
 	runtimepkg "github.com/agentshell/agentshell/internal/runtime"
 	"github.com/agentshell/agentshell/internal/store"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -29,6 +30,14 @@ import (
 // Test ikilisi kendini yeniden çalıştırarak sahte stdio MCP sunucusu olur (bağlayıcı testleri bu süreçleri gerçek Run olarak başlatır).
 func TestMain(m *testing.M) {
 	connectortest.MaybeServeStdio()
+	// agentshell/notes paketi bu ikiliyi `connector-notes` alt komutuyla çalıştırır (os.Executable test ikilisidir): gerçek not sunucusu burada koşar.
+	if len(os.Args) > 1 && os.Args[1] == "connector-notes" {
+		if err := notesconnector.Run(context.Background()); err != nil {
+			fmt.Fprintln(os.Stderr, "notlar:", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	os.Exit(m.Run())
 }
 

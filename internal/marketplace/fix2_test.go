@@ -249,7 +249,7 @@ func TestBuiltinRootMustBeARealDirectoryAndTheErrorRecovers(t *testing.T) {
 		t.Fatal(err)
 	}
 	results, err := reg.Search(context.Background(), "", Filters{Source: SourceBuiltin})
-	if err != nil || len(results) != 3 || reg.BuiltinError() != nil {
+	if err != nil || len(results) != 5 || reg.BuiltinError() != nil {
 		t.Fatalf("toparlanma: %v %d %v", err, len(results), reg.BuiltinError())
 	}
 }

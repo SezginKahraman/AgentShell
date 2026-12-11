@@ -2,6 +2,7 @@ package marketplace
 
 import (
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/agentshell/agentshell/internal/domain"
@@ -97,6 +98,15 @@ func renderConnector(instance domain.PackageInstance, dir string, capability Cap
 	if rec.Command, err = renderPlain(mcp.Command, params.Values, secret); err != nil {
 		return rec, fmt.Errorf("komut: %v", err)
 	}
+	// Ayrılmış komut: bu agentshell ikilisinin kurulum anındaki mutlak yolu; yalnız izinli gizli alt komutlarla.
+	if mcp.Command == SelfCommand {
+		if !selfArgsAllowed(mcp.Args) {
+			return rec, fmt.Errorf("komut: %q yalnız %s alt komutlarıyla kullanılabilir", SelfCommand, strings.Join(selfSubcommands, ", "))
+		}
+		if rec.Command, err = os.Executable(); err != nil {
+			return rec, fmt.Errorf("komut: agentshell ikilisinin yolu bulunamadı: %v", err)
+		}
+	}
 	for i, arg := range mcp.Args {
 		rendered, argErr := renderPlain(arg, params.Values, secret)
 		if argErr != nil {
@@ -106,6 +116,10 @@ func renderConnector(instance domain.PackageInstance, dir string, capability Cap
 	}
 	if rec.URL, err = renderPlain(mcp.URL, params.Values, secret); err != nil {
 		return rec, fmt.Errorf("adres: %v", err)
+	}
+	// Adres bir parametreden gelebilir (url: "${MCP_URL}"); çözülmüş adres her zaman http(s) olmalı (manifest deseni parametreyi sınırlamayı unutsa bile).
+	if rec.URL != "" && !strings.HasPrefix(rec.URL, "http://") && !strings.HasPrefix(rec.URL, "https://") {
+		return rec, fmt.Errorf("adres: http:// ya da https:// ile başlamalı")
 	}
 	if len(mcp.Headers) > 0 {
 		rec.Headers = map[string]string{}
@@ -235,6 +249,11 @@ func connectorSummary(pkg *Package, capability Capability, params map[string]str
 	}
 	if mcp.Command != "" {
 		out.Command = previewText(mcp.Command, values, secret)
+		if mcp.Command == SelfCommand {
+			if path, err := os.Executable(); err == nil {
+				out.Command = path
+			}
+		}
 	}
 	for _, arg := range mcp.Args {
 		out.Args = append(out.Args, previewText(arg, values, secret))

@@ -28,6 +28,7 @@ import (
 	"github.com/agentshell/agentshell/internal/lifecycle"
 	"github.com/agentshell/agentshell/internal/marketplace"
 	"github.com/agentshell/agentshell/internal/mcpserver"
+	"github.com/agentshell/agentshell/internal/notesconnector"
 	runtimepkg "github.com/agentshell/agentshell/internal/runtime"
 	"github.com/agentshell/agentshell/internal/runtimeinstance"
 	"github.com/agentshell/agentshell/internal/store"
@@ -55,6 +56,11 @@ func run(args []string) error {
 		return serverCommand(args[1:])
 	case "mcp":
 		return mcpCommand(args[1:])
+	case "connector-notes":
+		// Gizli alt komut: yerleşik agentshell/notes paketinin stdio MCP sunucusu (usage'da yok; paket bildirimi bu ikiliyi SelfCommand ile çalıştırır).
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return notesconnector.Run(ctx)
 	case "run":
 		return runCommand(args[1:])
 	case "list":
