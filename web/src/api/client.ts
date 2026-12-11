@@ -1,4 +1,4 @@
-import type { MarketplaceApproveInput, MarketplaceDetail, MarketplaceErrorBody, MarketplaceInstall, MarketplaceInstance, MarketplaceObject, MarketplaceRequestInput, MarketplaceSearch, MarketplaceSheet, MarketplaceSource, ChatCapabilities, ChatMode, ChatDecision, ChatEvent, ChatFolders, ChatMessagePage, ChatStartInput, ChatState, AgentEventPage, AgentSession, CheckDefinition, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckInput, Collection, CollectionInput, CommandInput, CommandSource, ComposeInspectInput, ComposeProject, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPFolder, HTTPCompareResult, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, LogResponse, NeededStack, Project, ProjectInput, PromoteRunInput, PromoteRunResult, Run, RuntimeInfo, SavedCommand, ShutdownResult, Snapshot, Stack, StackInput, Summary, Listener, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, WorkItemPatch, WorkSprint, WorkspaceSettings } from '../types'
+import type { Connector, ConnectorApproval, ConnectorApprovalView, ConnectorCall, ConnectorCallPage, ConnectorTool, MarketplaceApproveInput, MarketplaceDetail, MarketplaceErrorBody, MarketplaceInstall, MarketplaceInstance, MarketplaceObject, MarketplaceRequestInput, MarketplaceSearch, MarketplaceSheet, MarketplaceSource, ChatCapabilities, ChatMode, ChatDecision, ChatEvent, ChatFolders, ChatMessagePage, ChatStartInput, ChatState, AgentEventPage, AgentSession, CheckDefinition, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckInput, Collection, CollectionInput, CommandInput, CommandSource, ComposeInspectInput, ComposeProject, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPFolder, HTTPCompareResult, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, LogResponse, NeededStack, Project, ProjectInput, PromoteRunInput, PromoteRunResult, Run, RuntimeInfo, SavedCommand, ShutdownResult, Snapshot, Stack, StackInput, Summary, Listener, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, WorkItemPatch, WorkSprint, WorkspaceSettings } from '../types'
 import type { PostmanCollectionDocument } from '../httpCollectionTransfer'
 import type { PostmanEnvironmentDocument } from '../environmentTransfer'
 
@@ -106,6 +106,15 @@ export interface AgentShellApi {
   marketplaceReveal(id: string): Promise<{ name: string; value: string; secret?: boolean }[]>
   marketplaceSetParameters(id: string, input: MarketplaceApproveInput): Promise<MarketplaceInstance>
   marketplaceUninstall(id: string, removeVolumes: boolean): Promise<{ kept_volumes: string[] }>
+  connectors(): Promise<Connector[]>
+  connectorTools(alias: string, query?: string): Promise<{ tools: ConnectorTool[]; truncated: boolean }>
+  connectorCalls(alias: string, before?: number, limit?: number): Promise<ConnectorCallPage>
+  connectorEnable(alias: string): Promise<void>
+  connectorSettings(alias: string, input: { write_approval: boolean }): Promise<void>
+  connectorApprovals(): Promise<ConnectorApproval[]>
+  connectorApproval(id: string): Promise<ConnectorApprovalView>
+  connectorApprove(id: string, argsDigest: string): Promise<ConnectorApproval>
+  connectorDeny(id: string): Promise<ConnectorApproval>
 }
 
 const request = async <T>(path: string, init?: RequestInit): Promise<T> => {
@@ -316,6 +325,27 @@ export class HttpApi implements AgentShellApi {
   async marketplaceReveal(id: string) { return (await request<{ connection?: { name: string; value: string; secret?: boolean }[] }>(`/api/marketplace/instances/${encodeURIComponent(id)}/reveal`, { method: 'POST' })).connection ?? [] }
   marketplaceSetParameters(id: string, input: MarketplaceApproveInput) { return request<MarketplaceInstance>(`/api/marketplace/instances/${encodeURIComponent(id)}/parameters`, { method: 'PUT', body: JSON.stringify(input) }) }
   async marketplaceUninstall(id: string, removeVolumes: boolean) { const result = await request<{ kept_volumes?: string[] }>(`/api/marketplace/instances/${encodeURIComponent(id)}?remove_volumes=${removeVolumes}`, { method: 'DELETE' }); return { kept_volumes: result?.kept_volumes ?? [] } }
+  async connectors() { return (await request<{ connectors?: Connector[] }>('/api/connectors')).connectors ?? [] }
+  async connectorTools(alias: string, query = '') {
+    const params = new URLSearchParams({ alias })
+    if (query.trim()) params.set('query', query.trim())
+    const result = await request<{ tools?: ConnectorTool[]; truncated?: boolean }>(`/api/connectors/tools?${params}`)
+    return { tools: result?.tools ?? [], truncated: Boolean(result?.truncated) }
+  }
+  // Çağrı kaydı yalnız sayfa imleciyle okunur; sonuç içeriği için hiçbir parametre yoktur (sunucu da döndürmez).
+  async connectorCalls(alias: string, before?: number, limit = 20) {
+    const params = new URLSearchParams({ limit: String(limit) })
+    if (before) params.set('before', String(before))
+    const result = await request<{ calls?: ConnectorCall[]; next_before?: number }>(`/api/connectors/${encodeURIComponent(alias)}/calls?${params}`)
+    return { calls: result?.calls ?? [], next_before: result?.next_before ?? 0 }
+  }
+  async connectorEnable(alias: string) { await request<unknown>(`/api/connectors/${encodeURIComponent(alias)}/enable`, { method: 'POST' }) }
+  async connectorSettings(alias: string, input: { write_approval: boolean }) { await request<unknown>(`/api/connectors/${encodeURIComponent(alias)}/settings`, { method: 'PUT', body: JSON.stringify(input) }) }
+  async connectorApprovals() { return (await request<{ approvals?: ConnectorApproval[] }>('/api/connector-approvals?status=pending')).approvals ?? [] }
+  connectorApproval(id: string) { return request<ConnectorApprovalView>(`/api/connector-approvals/${encodeURIComponent(id)}`) }
+  // Onay, panelin sunucudan aldığı args_digest'i AYNEN geri yollar; tarayıcı özet hesaplamaz.
+  connectorApprove(id: string, argsDigest: string) { return request<ConnectorApproval>(`/api/connector-approvals/${encodeURIComponent(id)}/approve`, { method: 'POST', body: JSON.stringify({ args_digest: argsDigest }) }) }
+  connectorDeny(id: string) { return request<ConnectorApproval>(`/api/connector-approvals/${encodeURIComponent(id)}/deny`, { method: 'POST' }) }
   subscribe(onChange: (event?: string) => void) {
     const source = new EventSource('/api/events')
     const handler = (event: Event) => onChange(event.type)
@@ -324,6 +354,9 @@ export class HttpApi implements AgentShellApi {
     source.addEventListener('runtime', handler)
     source.addEventListener('agent', handler)
     source.addEventListener('marketplace', handler)
+    source.addEventListener('connectors_changed', handler)
+    source.addEventListener('connector_call', handler)
+    source.addEventListener('connector_approval', handler)
     source.onmessage = handler
     // Sunucu yeniden başlayınca EventSource kendiliğinden yeniden bağlanır; aradaki olaylar kaçtığı için yeniden yükle.
     let opened = false

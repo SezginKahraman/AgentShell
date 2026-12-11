@@ -31,13 +31,30 @@ const (
 	hiddenValue = "••• (hassas alan)"
 )
 
-// Hassas alan adı kuralı: anahtar önce belirteçlere bölünür (`_`, `-`, `.`, boşluk ve camelCase sınırlarında; APIKey -> api, key) ve her belirteç küçük harfe çevrilir. Anahtar şu durumlarda
-// hassastır: SON belirteç token, password, passwd, secret, authorization, cookie ya da apikey ise; ya da SON İKİ belirteç api key, private key, secret key, access key, signing key,
-// encryption key ya da client secret ise. Böylece issue_key, project_key, max_tokens, secret_name, session_id, cookie_policy okunur kalır; accessToken, clientSecret, authToken, privateKey,
-// x-api-key, refresh_token, API_KEY gizlenir.
+// Hassas alan adı kuralı: anahtar önce belirteçlere bölünür (`_`, `-`, `.`, boşluk ve camelCase sınırlarında; APIKey -> api, key; XAPIKey -> x, api, key) ve her belirteç küçük harfe çevrilir.
+// Son belirteçten önce sondaki rakamlar (token2, secret_1) ve tek bir çoğul `s` atılır (secrets, apiKeys). Anahtar şu durumlarda hassastır:
+//   - SON belirteç token, password, passwd, pwd, pass, secret, authorization, auth, bearer, credential, cookie, jwt ya da apikey ise;
+//   - SON İKİ belirteç api key, private key, secret key, access key, signing key, encryption key ya da client secret ise;
+//   - son belirteç value, string, text, data, header ya da hash ise ve ondan ÖNCEKİ belirteçler yukarıdaki iki kuraldan birine uyuyorsa (token_value, passwordHash, authorizationHeader);
+//   - ayırıcılar atılıp küçük harfe çevrilmiş bitişik ad token, secret, password ya da apikey ile bitiyorsa (accesstoken, clientsecret).
+//
+// Tüm ad izin listesindeyse (maxtokens, tokencount, secretname) kural hiç çalışmaz. Böylece issue_key, project_key, max_tokens, secret_name, session_id, cookie_policy okunur kalır;
+// accessToken, clientSecret, authToken, privateKey, x-api-key, refresh_token, API_KEY gizlenir.
 var (
-	sensitiveLast = map[string]bool{"token": true, "password": true, "passwd": true, "secret": true, "authorization": true, "cookie": true, "apikey": true}
+	sensitiveLast = map[string]bool{
+		"token": true, "password": true, "passwd": true, "pwd": true, "pass": true, "secret": true, "authorization": true, "auth": true, "bearer": true,
+		"credential": true, "credentials": true, "cookie": true, "jwt": true, "apikey": true,
+	}
 	sensitivePair = map[string]bool{"api key": true, "private key": true, "secret key": true, "access key": true, "signing key": true, "encryption key": true, "client secret": true}
+	// sensitiveWrapper hassas bir sözcüğün değerini ya da biçimini anlatan son belirteçlerdir.
+	sensitiveWrapper = map[string]bool{"value": true, "string": true, "text": true, "data": true, "header": true, "hash": true}
+	// sensitiveGlued bitişik yazılmış adların hassas sayıldığı son ekleridir.
+	sensitiveGlued = []string{"token", "secret", "password", "apikey"}
+	// readableKeys hassas sözcükle bitse de sayaç/ad olan, bu yüzden okunur kalan adlardır (ayırıcısız, küçük harf).
+	readableKeys = map[string]bool{
+		"maxtokens": true, "maxoutputtokens": true, "inputtokens": true, "outputtokens": true, "totaltokens": true, "prompttokens": true, "completiontokens": true,
+		"tokencount": true, "tokenlimit": true, "secretname": true,
+	}
 )
 
 // keyTokens bir alan adını küçük harfli belirteçlere böler.
@@ -66,7 +83,54 @@ func keyTokens(key string) []string {
 		current = append(current, unicode.ToLower(r))
 	}
 	flush()
-	return tokens
+	return splitAcronymBeforeKey(tokens)
+}
+
+// splitAcronymBeforeKey büyük harf dizisinin sonundaki `api` ile başındaki harfleri ayırır: XAPIKey -> xapi, key -> x, api, key. Yalnız `key` belirteci izlediğinde bölünür.
+func splitAcronymBeforeKey(tokens []string) []string {
+	out := make([]string, 0, len(tokens)+1)
+	for i, token := range tokens {
+		if len(token) > 3 && strings.HasSuffix(token, "api") && i+1 < len(tokens) && tokens[i+1] == "key" {
+			out = append(out, token[:len(token)-3], "api")
+			continue
+		}
+		out = append(out, token)
+	}
+	return out
+}
+
+// trimDigits sondaki rakamları atar (token2 -> token).
+func trimDigits(token string) string {
+	return strings.TrimRight(token, "0123456789")
+}
+
+// lastForms bir belirtecin eşleşmeye giren biçimleridir: olduğu gibi, rakamsız ve çoğul eki atılmış.
+func lastForms(token string) []string {
+	base := trimDigits(token)
+	forms := []string{token, base}
+	if strings.HasSuffix(base, "s") {
+		forms = append(forms, strings.TrimSuffix(base, "s"))
+	}
+	return forms
+}
+
+// sensitiveTokens belirteç listesinin sonundaki sözcük ya da çift hassas mı diye bakar.
+func sensitiveTokens(tokens []string) bool {
+	for len(tokens) > 0 && trimDigits(tokens[len(tokens)-1]) == "" {
+		tokens = tokens[:len(tokens)-1]
+	}
+	if len(tokens) == 0 {
+		return false
+	}
+	for _, last := range lastForms(tokens[len(tokens)-1]) {
+		if sensitiveLast[last] {
+			return true
+		}
+		if len(tokens) >= 2 && sensitivePair[tokens[len(tokens)-2]+" "+last] {
+			return true
+		}
+	}
+	return false
 }
 
 func sensitiveKey(key string) bool {
@@ -74,10 +138,31 @@ func sensitiveKey(key string) bool {
 	if len(tokens) == 0 {
 		return false
 	}
-	if sensitiveLast[tokens[len(tokens)-1]] {
+	glued := strings.Join(tokens, "")
+	if readableKeys[glued] {
+		return false
+	}
+	if sensitiveTokens(tokens) {
 		return true
 	}
-	return len(tokens) >= 2 && sensitivePair[tokens[len(tokens)-2]+" "+tokens[len(tokens)-1]]
+	// token_value, passwordHash: sondaki sarmalayıcı atılıp kalan yeniden denenir.
+	trimmed := tokens
+	for len(trimmed) > 0 && trimDigits(trimmed[len(trimmed)-1]) == "" {
+		trimmed = trimmed[:len(trimmed)-1]
+	}
+	if len(trimmed) >= 2 && sensitiveWrapper[trimmed[len(trimmed)-1]] && sensitiveTokens(trimmed[:len(trimmed)-1]) {
+		return true
+	}
+	// Bitişik küçük harfli adlar: accesstoken, clientsecret.
+	glued = trimDigits(glued)
+	for _, form := range []string{glued, strings.TrimSuffix(glued, "s")} {
+		for _, suffix := range sensitiveGlued {
+			if strings.HasSuffix(form, suffix) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // secretForms bir örneğin gizli değerlerinin (en az 4 bayt) maskelenecek biçimleridir: ham, base64 (std ve url, dolgulu ve dolgusuz) ve hex (küçük ve büyük harf). URL/JSON/HTML kodlu

@@ -12,7 +12,7 @@ import { ChatPage, NewChatDialog } from './chat'
 import { activeAgentCount, AgentDetail, AgentHeading, agentTitle, ClaudeCodeSettings, demoScreenshotHref } from './agents'
 import { AgentsPage } from './agentsPage'
 import { MarketplacePage } from './marketplacePage'
-import { pendingOf, sidebarSection } from './marketplaceKit'
+import { approvalPath, pendingOf, sidebarSection } from './marketplaceKit'
 import { UndoToast } from './untrack'
 import type { UndoState, UntrackFn } from './untrack'
 import { CreateWorkItemDialog, createTrailingThrottle, LinkWorkItemDialog, PhaseMapSetting, readWorkSprint, requestJiraRead, savedBoardQuery, SprintSettings, writeWorkSprint, workItemSuggestions, WorkBoardPage, WorkItemPage } from './workitems'
@@ -33,7 +33,7 @@ import { ModalClose } from './modalClose'
 import { ComposeImportDialog, ConvertDockerButton, DockerBanner, DockerContainerRows, DockerHealthBadge, DockerContainersSection, DockerNote, dockerDisplayState, dockerOverviewRows } from './dockerLauncher'
 import { HTTPCollectionsPage, methodTone, StackHTTPPanel } from './httpCollections'
 import { collectTags, hasAllTags, TagFilter, toggleTag } from './tags'
-import type { MarketplaceInstall, MarketplaceObject, AgentEvent, AgentSession, BoardItem, CheckAssertion, CheckDefinition, CheckInput, Collection, CollectionInput, CommandParameter, EnvironmentLibrary, ExpectedPort, HTTPCollection, HTTPRequest, Listener, NeededStack, PortVerification, Project, ProjectInput, PromoteRunInput, PromoteRunResult, DockerStatus, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, StackMember, StackPrerequisite, WorkAgent, WorkBoard } from './types'
+import type { MarketplaceInstall, MarketplaceObject, PendingApproval, AgentEvent, AgentSession, BoardItem, CheckAssertion, CheckDefinition, CheckInput, Collection, CollectionInput, CommandParameter, EnvironmentLibrary, ExpectedPort, HTTPCollection, HTTPRequest, Listener, NeededStack, PortVerification, Project, ProjectInput, PromoteRunInput, PromoteRunResult, DockerStatus, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, StackMember, StackPrerequisite, WorkAgent, WorkBoard } from './types'
 import { type AppPage, buildPath, parseLocation, projectForSlug, projectSlug, scopeSnapshot } from './workspace'
 import { WorkspaceCreateDialog, WorkspaceManageDialog, WorkspacePicker } from './workspacePicker'
 import { button, buttonCopied, buttonDanger, buttonDangerSubtle, buttonPrimary, buttonSmall, card, chip, cn, iconButton, iconButtonGhost, modalControl, modalCopy, modalFoot, modalIcon, modalIconDanger, modalIconSafe, modalLabel, modalScrim, modalShell, modalTitle } from './ui'
@@ -322,7 +322,7 @@ function writeSidebarPinned(pinned: boolean) {
   try { localStorage.setItem(SIDEBAR_PIN_KEY, String(pinned)) } catch { /* ignore quota / private mode */ }
 }
 
-function Sidebar({ page, setPage, open, close, runtime, mode, pinned, onTogglePin, data, agentCount, workCount, workspaceID, onWorkspace, onNewWorkspace, onManageWorkspaces, marketRest, pendingInstalls, onMarketplace }: { marketRest: string; pendingInstalls: number; onMarketplace: (rest: string) => void; agentCount: number; workCount: number; page: Page; setPage: (p: Page) => void; open: boolean; close: () => void; runtime?: RuntimeInfo; mode: AgentShellApi['mode']; pinned: boolean; onTogglePin: () => void; data: Snapshot; workspaceID: string | null; onWorkspace: (id: string | null) => void; onNewWorkspace: () => void; onManageWorkspaces: () => void }) {
+function Sidebar({ page, setPage, open, close, runtime, mode, pinned, onTogglePin, data, agentCount, workCount, workspaceID, onWorkspace, onNewWorkspace, onManageWorkspaces, marketRest, pendingInstalls, pendingApprovals, onMarketplace }: { marketRest: string; pendingInstalls: number; pendingApprovals: number; onMarketplace: (rest: string) => void; agentCount: number; workCount: number; page: Page; setPage: (p: Page) => void; open: boolean; close: () => void; runtime?: RuntimeInfo; mode: AgentShellApi['mode']; pinned: boolean; onTogglePin: () => void; data: Snapshot; workspaceID: string | null; onWorkspace: (id: string | null) => void; onNewWorkspace: () => void; onManageWorkspaces: () => void }) {
   const groups: { label: string; links: [Page, string, React.ReactNode][] }[] = [
     { label: 'Overview', links: [['dashboard', 'Dashboard', <LayoutDashboard />], ['work-items', 'Work items', <ClipboardList />], ['agents', 'Agents', <Bot />], ['http', 'HTTP', <Globe2 />], ['runs', 'Active Runs', <Activity />], ['ports', 'Ports', <Network />], ['logs', 'Logs', <ScrollText />], ['history', 'History', <History />]] },
     { label: 'Library', links: [['services', 'Services', <Server />], ['tasks', 'Tasks', <ListChecks />], ['tests', 'Tests', <TestTube2 />], ['stacks', 'Stacks', <Boxes />]] },
@@ -386,7 +386,7 @@ function Sidebar({ page, setPage, open, close, runtime, mode, pinned, onTogglePi
           <div className={navLabel}>Marketplace</div>
           {([['', 'Keşfet', <Compass />, 'discover'], ['installed', 'Kurulu', <PackageCheck />, 'installed'], ['sources', 'Kaynaklar', <Library />, 'sources']] as [string, string, React.ReactNode, string][]).map(([rest, label, icon, section]) => {
             const active = page === 'marketplace' && sidebarSection(marketRest) === section
-            return <button key={section} type="button" aria-label={label} title={label} data-testid={`marketplace-nav-${section}`} aria-current={active ? 'page' : undefined} className={cn(navButton, 'min-[881px]:group-data-[collapsed=true]/side:justify-center min-[881px]:group-data-[collapsed=true]/side:px-0', active && 'bg-nav font-bold text-green-strong')} onClick={() => { onMarketplace(rest); close() }}>{icon}<span className={cn('min-w-0 truncate', railHidden)}>{label}</span>{section === 'discover' && pendingInstalls > 0 && <em data-testid="marketplace-pending-count" className={cn('ml-auto rounded-full bg-amber px-1.5 text-[11px] leading-[18px] font-semibold text-on-accent not-italic', railHidden)}>{pendingInstalls}</em>}{active && <i className={cn('absolute top-[9px] -left-3 bottom-[9px] w-[3px] rounded-sm bg-green', railHidden)} />}</button>
+            return <button key={section} type="button" aria-label={label} title={label} data-testid={`marketplace-nav-${section}`} aria-current={active ? 'page' : undefined} className={cn(navButton, 'min-[881px]:group-data-[collapsed=true]/side:justify-center min-[881px]:group-data-[collapsed=true]/side:px-0', active && 'bg-nav font-bold text-green-strong')} onClick={() => { onMarketplace(rest); close() }}>{icon}<span className={cn('min-w-0 truncate', railHidden)}>{label}</span>{section === 'discover' && pendingInstalls > 0 && <em data-testid="marketplace-pending-count" className={cn('ml-auto rounded-full bg-amber px-1.5 text-[11px] leading-[18px] font-semibold text-on-accent not-italic', railHidden)}>{pendingInstalls}</em>}{section === 'installed' && pendingApprovals > 0 && <em data-testid="marketplace-approval-count" className={cn('ml-auto rounded-full bg-amber px-1.5 text-[11px] leading-[18px] font-semibold text-on-accent not-italic', railHidden)}>{pendingApprovals}</em>}{active && <i className={cn('absolute top-[9px] -left-3 bottom-[9px] w-[3px] rounded-sm bg-green', railHidden)} />}</button>
           })}
         </div>
         <div className="nav-group mb-[22px] min-[881px]:group-data-[collapsed=true]/side:mb-2.5"><div className={navLabel}>Resources</div><button type="button" disabled title="Databases" className={cn(navButton, 'min-[881px]:group-data-[collapsed=true]/side:justify-center min-[881px]:group-data-[collapsed=true]/side:px-0')}><Database /><span className={cn('min-w-0 truncate', railHidden)}>Databases</span><em className={cn('ml-auto rounded-[5px] bg-inset px-1.5 py-1 text-[12px] text-muted not-italic uppercase', railHidden)}>Soon</em></button><button type="button" disabled title="Containers" className={cn(navButton, 'min-[881px]:group-data-[collapsed=true]/side:justify-center min-[881px]:group-data-[collapsed=true]/side:px-0')}><Archive /><span className={cn('min-w-0 truncate', railHidden)}>Containers</span><em className={cn('ml-auto rounded-[5px] bg-inset px-1.5 py-1 text-[12px] text-muted not-italic uppercase', railHidden)}>Soon</em></button></div>
@@ -1759,6 +1759,7 @@ export default function App() {
   // Pazar yeri (/marketplace/...): alt yol ve bekleyen kurulum istekleri (kenar çubuğu rozeti ve Agents sayfasındaki "senden bekleyen" sayısı).
   const [marketRest, setMarketRest] = useState(() => parseLocation(window.location.pathname).marketplaceRest ?? '')
   const [pendingInstalls, setPendingInstalls] = useState<MarketplaceInstall[]>([])
+  const [pendingApprovals, setPendingApprovals] = useState<PendingApproval[]>([])
   const [newChat, setNewChat] = useState<{ workItem?: string; from: Page } | null>(null)
   const [board, setBoard] = useState<WorkBoard | null>(null)
   // Madde sayfası (/work-items/{ANAHTAR}): açık maddenin anahtarı; chatReturnItem sohbetin geri düğmesinin döneceği maddedir.
@@ -1967,7 +1968,16 @@ export default function App() {
   }, [])
   const reload = useCallback(async () => { if (!api) return; try { const [snapshot, runtimeInfo, docker] = await Promise.all([api.getSnapshot(), api.getRuntime(), api.getDockerStatus().catch(() => undefined)]); setData(snapshot); setRuntime(runtimeInfo); setDockerStatus(docker); setLoaded(true); setError(undefined) } catch (e) { if (!shutdownRequested) setError(e instanceof Error ? e.message : 'Unable to load data') } }, [api, shutdownRequested])
   // Ajan listesi anlık görüntüden ayrı yüklenir: hook olayları sık gelir ve yalnız bu liste yenilenmelidir.
-  const reloadPending = useCallback(async () => { if (!api) return; try { setPendingInstalls(pendingOf(await api.marketplaceInstalls('pending'))) } catch { /* istek listesi alınamazsa eskisi kalır */ } }, [api])
+  const reloadPending = useCallback(async () => {
+    if (!api) return
+    try { setPendingInstalls(pendingOf(await api.marketplaceInstalls('pending'))) } catch { /* istek listesi alınamazsa eskisi kalır */ }
+    // Bekleyen bağlayıcı onayları (yazan araç çağrıları): kartın açılacağı kurulu örnek bağlayıcı listesinden bulunur.
+    try {
+      const approvals = await api.connectorApprovals()
+      const owners = approvals.length > 0 ? new Map((await api.connectors().catch(() => [])).map(item => [item.alias, item.instance_id])) : new Map<string, string>()
+      setPendingApprovals(approvals.filter(item => item.status === 'pending').map(item => ({ ...item, instance_id: owners.get(item.alias) })))
+    } catch { /* onay listesi alınamazsa eskisi kalır */ }
+  }, [api])
   const reloadAgents = useCallback(async () => { if (!api) return; try { setAgents(await api.listAgents(true, workspaceIDRef.current ?? undefined)) } catch { /* ajan listesi alınamazsa eskisi kalır */ } finally { setAgentsLoaded(true) } }, [api])
   // Pano ve madde sayfası agent olaylarında yenilenir; olaylar sık geldiği için 1 sn'lik geç bir kısıtlamayla toplanır.
   const reloadBoard = useCallback(async () => {
@@ -1987,8 +1997,8 @@ export default function App() {
   }, [reloadBoard])
   useEffect(() => { if (!api || runtime?.status === 'stopped') return; reload(); return api.subscribe(event => {
     if (event === 'agent' || event === 'reconnect') { void reloadAgents(); workThrottle.current?.call() }
-    if (event === 'marketplace' || event === 'reconnect' || event === undefined) void reloadPending()
-    if (event === 'agent') return
+    if (event === 'marketplace' || event === 'connector_approval' || event === 'reconnect' || event === undefined) void reloadPending()
+    if (event === 'agent' || event === 'connector_call' || event === 'connector_approval' || event === 'connectors_changed') return
     if (Date.now() < quietCatalogUntil.current && event !== 'run' && event !== 'runtime') return
     reload()
   }) }, [api, reload, reloadAgents, reloadPending, runtime?.status])
@@ -2298,7 +2308,7 @@ export default function App() {
   })
 
   return <div className={cn('app-shell group/shell min-h-screen', `runtime-${runtime?.status ?? 'loading'}`, sidebarOpen ? 'sidebar-pinned' : 'sidebar-collapsed')} data-testid="app-shell">
-    <Sidebar agentCount={activeAgentCount(agents)} workCount={board?.waiting_count ?? 0} page={page} setPage={setPage} open={sidebar} close={() => setSidebar(false)} runtime={runtime} mode={api?.mode ?? 'live'} pinned={sidebarOpen} onTogglePin={toggleSidebarPin} data={data} workspaceID={workspaceID} onWorkspace={id => setWorkspace(id)} onNewWorkspace={() => setWorkspaceCreateOpen(true)} onManageWorkspaces={() => setWorkspaceManageOpen(true)} marketRest={marketRest} pendingInstalls={pendingInstalls.length} onMarketplace={openMarketplace} />
+    <Sidebar agentCount={activeAgentCount(agents)} workCount={board?.waiting_count ?? 0} page={page} setPage={setPage} open={sidebar} close={() => setSidebar(false)} runtime={runtime} mode={api?.mode ?? 'live'} pinned={sidebarOpen} onTogglePin={toggleSidebarPin} data={data} workspaceID={workspaceID} onWorkspace={id => setWorkspace(id)} onNewWorkspace={() => setWorkspaceCreateOpen(true)} onManageWorkspaces={() => setWorkspaceManageOpen(true)} marketRest={marketRest} pendingInstalls={pendingInstalls.length} pendingApprovals={pendingApprovals.length} onMarketplace={openMarketplace} />
     <main className={cn('main ml-0 min-h-screen min-[881px]:group-[.sidebar-pinned]/shell:ml-60 min-[881px]:group-[.sidebar-collapsed]/shell:ml-16', chatFull && 'flex h-screen flex-col')}>
       {!chatFull && <PageHeader
         hideTitle={page === 'agents'}
@@ -2329,7 +2339,7 @@ export default function App() {
           ? chatAgent
             ? <ChatPage api={api!} agent={chatAgent} agents={agents} onUntrack={untrackAgents} theme={theme} onToggleTheme={() => setTheme(current => current === 'light' ? 'dark' : 'light')} onSwitch={switchChat} onNewChat={() => setNewChat({ from: 'agents' })} itemStatus={chatAgent.work_item ? (board?.groups.flatMap(group => group.items).find(item => item.key === chatAgent.work_item)?.status || undefined) : undefined} leading={<IconButton className="!hidden !size-9 max-[880px]:!inline-flex" label="Open navigation" onClick={() => setSidebar(true)}><Menu /></IconButton>} backLabel={chatFrom === 'work-items' ? (chatReturnItem || 'Work items') : 'Agents'} onBack={() => chatFrom === 'work-items' && chatReturnItem ? openWorkItem(chatReturnItem) : setPage(chatFrom)} onOpenItem={chatAgent.work_item ? () => openWorkItem(chatAgent.work_item as string) : undefined} onDetails={() => setSelectedAgentID(chatAgent.id)} />
             : <section className="rounded-[7px] border border-line bg-glass p-6 text-center text-[12px] text-muted shadow-card" data-testid="chat-missing">{agentsLoaded ? 'Sohbet bulunamadı ya da takipte değil.' : 'Yükleniyor…'}<div className="mt-3"><button type="button" className={button} onClick={() => setPage('agents')}>Agents</button></div></section>
-          : <AgentsPage agents={agents} onOpen={agent => openChat(agent.id)} onNewChat={() => setNewChat({ from: 'agents' })} onDetails={agent => setSelectedAgentID(agent.id)} onLink={agent => setLinkTarget({ agent })} onUntrack={untrackAgents} loadLastMessage={id => api!.agentLastMessage(id)} pendingInstalls={pendingInstalls} onOpenInstall={install => openMarketplace(`installs/${encodeURIComponent(install.id)}`)} installHref={install => buildPath(workspaceSlug, 'marketplace', undefined, undefined, undefined, `installs/${encodeURIComponent(install.id)}`)} />)}
+          : <AgentsPage agents={agents} onOpen={agent => openChat(agent.id)} onNewChat={() => setNewChat({ from: 'agents' })} onDetails={agent => setSelectedAgentID(agent.id)} onLink={agent => setLinkTarget({ agent })} onUntrack={untrackAgents} loadLastMessage={id => api!.agentLastMessage(id)} pendingInstalls={pendingInstalls} pendingApprovals={pendingApprovals} onOpenApproval={approval => approval.instance_id && openMarketplace(approvalPath(approval.instance_id, approval.id))} approvalHref={approval => buildPath(workspaceSlug, 'marketplace', undefined, undefined, undefined, approval.instance_id ? approvalPath(approval.instance_id, approval.id) : 'installed')} onOpenInstall={install => openMarketplace(`installs/${encodeURIComponent(install.id)}`)} installHref={install => buildPath(workspaceSlug, 'marketplace', undefined, undefined, undefined, `installs/${encodeURIComponent(install.id)}`)} />)}
         {page === 'runs' && <Panel title={`${filter(view.runs).filter(r => running(r.status)).length} active runs`}><div>{filter(view.runs).filter(r => running(r.status)).map(r => <RunCard key={r.id} run={r} select={tab => select(r, tab)} act={a => runAction(r, a)} busy={busy === r.id} accepting={accepting} />)}</div></Panel>}
         {page === 'ports' && <Panel title={`${view.ports.length} listening ports`}><PortsTable ports={view.ports} full /></Panel>}
         {page === 'logs' && api && <LogsPage data={view} api={api} workspaceLocked={!!workspaceID} />}

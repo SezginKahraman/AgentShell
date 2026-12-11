@@ -1,3 +1,4 @@
+import { DemoConnectors } from './demoConnectors'
 import type { MarketplaceApproveInput, MarketplaceDetail, MarketplaceInstall, MarketplaceInstance, MarketplaceObject, MarketplaceOutput, MarketplaceParameter, MarketplaceRequestInput, MarketplaceSearch, MarketplaceSheet, MarketplaceSource } from '../types'
 
 // Demo pazar yeri: sunucusuz çalışır (Playwright ve demo kipi). Kurulum "installing" durumuna girer ve kısa süre sonra "ready" olur; gizli değerler yalnız bu sınıfta tutulur,
@@ -15,15 +16,15 @@ const postgresParams: MarketplaceParameter[] = [
 const redisParams: MarketplaceParameter[] = [{ name: 'REDIS_MAXMEMORY', type: 'string', default: '256mb', description: 'Bellek sınırı (ör. 256mb).' }]
 const tokenParams: MarketplaceParameter[] = [{ name: 'API_TOKEN', type: 'secret', description: 'Servisin erişim anahtarı; kurulumu onaylarken sen girersin.' }, { name: 'REGION', type: 'choice', choices: ['eu', 'us'], default: 'eu', description: 'Bölge.' }]
 
-function pkg(name: string, title: string, description: string, tags: string[], icon: string, parameters: MarketplaceParameter[], type: 'app' | 'catalog', extra: Partial<MarketplaceDetail> = {}): MarketplaceDetail {
+function pkg(name: string, title: string, description: string, tags: string[], icon: string, parameters: MarketplaceParameter[], type: 'app' | 'catalog' | 'mcp', extra: Partial<MarketplaceDetail> = {}): MarketplaceDetail {
   return {
     ...base, name, version: '1.0.0', title, description, publisher: name.split('/')[0], tags, icon, types: [type], digest: `sha256:${name.length.toString(16).padStart(2, '0')}${'ab12cd34'.repeat(7)}${'0'.repeat(6)}`.slice(0, 71),
     capabilities: [{ type, id: name.split('/')[1], installable: true }],
     manifest: {
       name, version: '1.0.0', title, description, parameters,
       requires: type === 'app' ? { docker: true } : undefined,
-      permissions: type === 'app' ? { network: ['127.0.0.1'] } : { exec: [] },
-      provides: [{ type, id: name.split('/')[1], ...(type === 'app' ? { compose: 'compose.yaml', services: [name.split('/')[1] === 'redis' ? 'cache' : name.split('/')[1] === 'mailpit' ? 'mail' : 'db'] } : { bundle: 'catalog.json' }) }],
+      permissions: type === 'app' ? { network: ['127.0.0.1'] } : type === 'mcp' ? { exec: ['node'], network: ['issues.example.test'] } : { exec: [] },
+      provides: [{ type, id: name.split('/')[1], ...(type === 'app' ? { compose: 'compose.yaml', services: [name.split('/')[1] === 'redis' ? 'cache' : name.split('/')[1] === 'mailpit' ? 'mail' : 'db'] } : type === 'mcp' ? { transport: 'stdio' } : { bundle: 'catalog.json' }) }],
     },
     ...extra,
   }
@@ -35,6 +36,7 @@ const packages: MarketplaceDetail[] = [
   pkg('agentshell/mailpit', 'Mailpit', 'Yerel e-posta sunucusu ve web arayüzü. Uygulamanın gönderdiği postalar dışarı çıkmaz, arayüzde görünür.', ['mail', 'smtp', 'testing'], 'mail', [], 'app', { publisher: 'AgentShell' }),
   pkg('acme/echo-api', 'Echo API', 'Yerel klasörden gelen örnek servis: erişim anahtarı ister (gizli parametre).', ['api', 'demo'], 'server', tokenParams, 'app', { source: 'local', source_label: 'Yerel', publisher: 'acme' }),
   pkg('acme/takim-araclari', 'Takım araçları', 'Takımın ortak komutlarını katalog olarak ekler.', ['catalog', 'team'], 'terminal', [], 'catalog', { source: 'local', source_label: 'Yerel', publisher: 'acme' }),
+  pkg('acme/issue-tracker', 'Issue takibi', 'Takımın issue kayıtlarını arayan ve açıp kapatan MCP bağlayıcısı. Yazan araçlar sen onaylayana kadar bekler.', ['mcp', 'issues', 'demo'], 'issues', [], 'mcp', { source: 'local', source_label: 'Yerel', publisher: 'acme' }),
   pkg('acme/changed', 'Değişen paket', 'Onay anında içeriği değişmiş bir paket (hata gösterimi için).', ['demo'], 'package', [], 'app', { source: 'local', source_label: 'Yerel', publisher: 'acme' }),
   {
     ...base, source: 'local', source_label: 'Yerel', name: 'acme/kirik', version: '', title: 'acme/kirik', types: [], valid: false, installable: false, description: undefined, capabilities: undefined,
@@ -52,6 +54,7 @@ const services: Record<string, MarketplaceSheet['services']> = {
 
 const objectsFor = (short: string, name: string): MarketplaceObject[] => {
   const title = name.split('/')[1]
+  if (name === 'acme/issue-tracker') return []
   if (name === 'acme/takim-araclari') return [{ kind: 'collection', id: `col_${short}`, name: `Takım araçları · ${short}` }, { kind: 'command', id: `cmd_${short}`, name: 'Temizle' }]
   return [{ kind: 'launcher', id: `cmd_${short}`, name: `${title} · ${short}` }]
 }
@@ -81,7 +84,12 @@ export class DemoMarketplace {
 
   // seedAgentInstall doluysa o paket için bir ajanın açtığı bekleyen istek (pi_demo_agent) hazır gelir: Agents sayfasında "senden bekleyen" olarak görünür.
   // Demo kipi adresteki ?agent_install=<paket> ile verir (varsayılan demo Agents sayısını değiştirmez).
-  constructor(private emit: () => void, seedAgentInstall = '') {
+  // connectors demo MCP bağlayıcılarıdır (kurulu mcp örneklerinin araçları, çağrı kaydı, yazma onayları).
+  readonly connectors: DemoConnectors
+  constructor(private emit: (event?: string) => void, seedAgentInstall = '') {
+    this.connectors = new DemoConnectors(event => this.emit(event))
+    // Demo kancası: panelin kendi arayüzü olmayan ajan çağrısını tarayıcıdan taklit eder (Playwright ve elle deneme).
+    if (typeof window !== 'undefined') (window as unknown as { __agentshellDemo?: unknown }).__agentshellDemo = { callConnector: (tool: string, args?: Record<string, unknown>, caller?: string) => this.connectors.call(tool, args, caller), disableConnector: (alias: string) => this.connectors.disable(alias) }
     this.installs = []
     const seeded = seedAgentInstall ? packages.find(item => item.name === seedAgentInstall && item.valid) : undefined
     if (seeded) this.installs.push({ id: 'pi_demo_agent', name: seeded.name, version: seeded.version, source: seeded.source, digest: seeded.digest ?? '', params: seeded.name === 'agentshell/postgres' ? { DB_NAME: 'orders' } : undefined, requested_by: 'ajan:Claude Code', status: 'pending', created_at: new Date(Date.now() - 4 * 60_000).toISOString() })
@@ -104,6 +112,7 @@ export class DemoMarketplace {
     return {
       requirements: found.manifest?.requires?.docker ? [{ label: 'Docker', met: true }] : [],
       services: structuredClone(services[name] ?? []),
+      connectors: name === 'acme/issue-tracker' ? [{ capability: 'issues', transport: 'stdio', command: 'node', args: ['server.js'], env_names: [], allow: ['search_issues', 'get_issue', 'create_issue', 'close_issue'], writes: ['create_issue', 'close_issue'], expose: 'on_demand' }] : undefined,
       commands: name === 'acme/takim-araclari' ? [{ capability: 'takim-araclari', name: 'Temizle', command: 'rm -rf build dist' }, { capability: 'takim-araclari', name: 'Lint', command: 'npm run lint' }] : [],
     }
   }
@@ -178,6 +187,7 @@ export class DemoMarketplace {
     instance.ports = fixed[instance.name] ?? {}
     instance.status = 'ready'
     instance.updated_at = new Date().toISOString()
+    if (instance.name === 'acme/issue-tracker') this.connectors.attach(this.view(instance), 'issues')
     this.emit()
   }
 
@@ -244,6 +254,7 @@ export class DemoMarketplace {
     const index = this.instances.findIndex(item => item.id === id || item.short_id === id)
     if (index < 0) throw demoError('kurulu paket bulunamadı', 404)
     const [removed] = this.instances.splice(index, 1)
+    this.connectors.detach(removed.id)
     this.emit()
     return { kept_volumes: !removeVolumes && removed.name === 'agentshell/postgres' ? [`as-${removed.short_id}_pgdata`] : [] }
   }

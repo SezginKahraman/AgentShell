@@ -30,7 +30,7 @@ function MarketplaceView({ api, rest, go, onOpenObject, onOpenLogs }: { api: Age
     case 'package': return <PackageDetail key={`${view.source}/${view.name}`} api={api} source={view.source} name={view.name} go={go} />
     case 'install': return <InstallSheet key={view.id} api={api} installID={view.id} go={go} />
     case 'installed': return <Installed api={api} go={go} />
-    case 'instance': return <InstanceView key={view.id} api={api} id={view.id} go={go} onOpenObject={onOpenObject} onOpenLogs={onOpenLogs} />
+    case 'instance': return <InstanceView key={view.id} api={api} id={view.id} go={go} onOpenObject={onOpenObject} onOpenLogs={onOpenLogs} focusApproval={view.approval} />
     case 'sources': return <Sources api={api} />
     default: return <Discover api={api} go={go} />
   }

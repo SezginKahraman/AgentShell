@@ -185,7 +185,7 @@ export class DemoApi implements AgentShellApi {
   private untrackedAgents = new Set<string>()
   private claudeCLIPath = ''
   private chats = new DemoChats(() => this.emit())
-  private market = new DemoMarketplace(() => this.emit(), typeof window === 'undefined' ? '' : new URLSearchParams(window.location.search).get('agent_install') ?? '')
+  private market = new DemoMarketplace(event => this.emit(event), typeof window === 'undefined' ? '' : new URLSearchParams(window.location.search).get('agent_install') ?? '')
   // Konuşma -> madde anahtarı bağları ve elle bağlanan, tanımı olmayan anahtarlar için üretilen boş maddeler.
   private workLinks = demoWorkLinks()
   private stubItems: DemoWorkItem[] = []
@@ -194,9 +194,9 @@ export class DemoApi implements AgentShellApi {
   private records = demoRecords(new Date())
   private nextUpdateID = 100
   mode = 'demo' as const
-  private listeners = new Set<() => void>()
+  private listeners = new Set<(event?: string) => void>()
   private runtimeStatus: RuntimeInfo['status'] = 'running'
-  private emit() { this.listeners.forEach(fn => fn()) }
+  private emit(event?: string) { this.listeners.forEach(fn => fn(event)) }
   async getSnapshot(): Promise<Snapshot> {
     const ports = runs.flatMap(run => (run.listeners ?? []).map(port => ({ ...port, run_id: run.id, run_label: run.label })))
     const listedHTTP = structuredClone(httpCollections)
@@ -853,7 +853,16 @@ export class DemoApi implements AgentShellApi {
   marketplaceReveal(id: string) { return this.market.reveal(id) }
   marketplaceSetParameters(id: string, input: MarketplaceApproveInput) { return this.market.setParameters(id, input) }
   marketplaceUninstall(id: string, removeVolumes: boolean) { return this.market.uninstall(id, removeVolumes) }
-  subscribe(onChange: () => void) { this.listeners.add(onChange); return () => this.listeners.delete(onChange) }
+  connectors() { return this.market.connectors.listConnectors() }
+  connectorTools(alias: string, query?: string) { return this.market.connectors.tools(alias, query) }
+  connectorCalls(alias: string, before?: number, limit?: number) { return this.market.connectors.callPage(alias, before, limit) }
+  connectorEnable(alias: string) { return this.market.connectors.enable(alias) }
+  connectorSettings(alias: string, input: { write_approval: boolean }) { return this.market.connectors.settings(alias, input) }
+  connectorApprovals() { return this.market.connectors.pending() }
+  connectorApproval(id: string) { return this.market.connectors.approval(id) }
+  connectorApprove(id: string, argsDigest: string) { return this.market.connectors.resolve(id, true, argsDigest) }
+  connectorDeny(id: string) { return this.market.connectors.resolve(id, false) }
+  subscribe(onChange: (event?: string) => void) { this.listeners.add(onChange); return () => this.listeners.delete(onChange) }
 }
 
 const runningStatus = (status?: string) => status === 'running' || status === 'starting'

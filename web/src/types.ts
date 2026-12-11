@@ -672,3 +672,52 @@ export interface MarketplaceRequestInput { name: string; source?: string; versio
 export interface MarketplaceApproveInput { params?: Record<string, string>; secrets?: Record<string, string> }
 // MarketplaceError sunucunun ayrıntılı hata gövdesini taşır: 409 (paket değişti), 422 (sorunlar, eksik parametre, karşılanmayan gereksinim).
 export interface MarketplaceErrorBody { error?: string; problems?: MarketplaceProblem[]; missing?: string[]; unmet?: string[] }
+
+// MCP bağlayıcıları (M2): kurulu bir mcp paketinin canlı bağlantısı, araçları, çağrı kaydı ve yazma onayları.
+export interface Connector {
+  alias: string
+  instance_id: string
+  capability_id: string
+  transport: 'stdio' | 'http' | string
+  status: string
+  reason?: string
+  exposure: 'direct' | 'on_demand' | string
+  tool_count: number
+  run_id?: string
+  created_at: string
+  package?: string
+  instance_short_id?: string
+  write_approval: boolean
+  has_writes: boolean
+}
+export interface ConnectorTool { name: string; alias: string; tool: string; description?: string; writes: boolean; exposure: string; status: string }
+// ConnectorCall bir çağrının kaydıdır. Sonuç İÇERİĞİ yoktur (yalnız boyutu); args gizlenmiş özet belgesinin JSON metnidir.
+export interface ConnectorCall {
+  id: number
+  at: string
+  alias: string
+  tool: string
+  real_tool?: string
+  caller: string
+  duration_ms: number
+  status: string
+  is_error: boolean
+  result_bytes?: number
+  args?: string
+}
+export interface ConnectorCallPage { calls: ConnectorCall[]; next_before: number }
+export interface ConnectorApproval {
+  id: string
+  alias: string
+  tool: string
+  caller: string
+  args: string
+  args_digest: string
+  status: string
+  created_at: string
+  expires_at: string
+}
+// ConnectorApprovalView tek onayın tam görünümüdür (yalnız panel): gerçek argümanlar, yalnız örnek gizlileri maskeli.
+export interface ConnectorApprovalView { approval: ConnectorApproval; full_args: unknown }
+// PendingApproval bekleyen bir onayın hangi kurulu örneğe ait olduğunu da taşır (Agents şeridi ve kenar çubuğu sayısı için).
+export interface PendingApproval extends ConnectorApproval { instance_id?: string }

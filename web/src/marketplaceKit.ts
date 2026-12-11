@@ -1,4 +1,4 @@
-import type { MarketplaceErrorBody, MarketplaceInstanceStatus, MarketplaceInstall, MarketplaceInstallStatus, MarketplaceManifest, MarketplaceOutput, MarketplaceParameter, MarketplacePackage } from './types'
+import type { ConnectorCall, MarketplaceErrorBody, MarketplaceInstanceStatus, MarketplaceInstall, MarketplaceInstallStatus, MarketplaceManifest, MarketplaceOutput, MarketplaceParameter, MarketplacePackage } from './types'
 
 // Pazar yeri sayfalarının saf yardımcıları: süzgeçler, durum etiketleri, parametre formunun istek gövdesine çevrilmesi ve sunucu hatalarının okunur hâle getirilmesi.
 
@@ -60,7 +60,7 @@ export type MarketplaceView =
   | { view: 'discover' }
   | { view: 'package'; source: string; name: string }
   | { view: 'installed' }
-  | { view: 'instance'; id: string }
+  | { view: 'instance'; id: string; approval?: string }
   | { view: 'sources' }
   | { view: 'install'; id: string }
 
@@ -69,8 +69,8 @@ export function parseMarketplaceRest(rest: string): MarketplaceView {
   const clean = rest.replace(/^\/+|\/+$/g, '')
   if (clean === 'installed') return { view: 'installed' }
   if (clean === 'sources') return { view: 'sources' }
-  const instance = clean.match(/^installed\/([^/]+)$/)
-  if (instance) return { view: 'instance', id: safeDecode(instance[1]) }
+  const instance = clean.match(/^installed\/([^/]+)(?:\/approvals\/([^/]+))?$/)
+  if (instance) return { view: 'instance', id: safeDecode(instance[1]), ...(instance[2] ? { approval: safeDecode(instance[2]) } : {}) }
   const install = clean.match(/^installs\/([^/]+)$/)
   if (install) return { view: 'install', id: safeDecode(install[1]) }
   const pack = parsePackagePath(clean)
@@ -173,3 +173,56 @@ export function permissionRows(manifest: MarketplaceManifest | undefined): { lab
     { label: 'Ağ', items: permissions?.network ?? [] },
   ]
 }
+
+// MCP bağlayıcısı durumu (sunucu sözcükleri) ve görünümü: kurulu örnek rozetiyle aynı tonlar.
+export const connectorStatusLabel: Record<string, string> = { connecting: 'Bağlanıyor', checking: 'Denetleniyor', ready: 'Hazır', not_ready: 'Hazır değil', restarting: 'Yeniden başlatılıyor', disabled: 'Devre dışı', stopped: 'Durduruldu' }
+export const connectorStatusTone = (status: string): string => {
+  if (status === 'ready') return statusTone.ready
+  if (status === 'disabled') return statusTone.disabled
+  if (status === 'stopped') return statusTone.failed
+  if (status === 'not_ready' || status === 'restarting') return statusTone.not_ready
+  return statusTone.installing
+}
+export const exposureLabel: Record<string, string> = { direct: 'Doğrudan', on_demand: 'İsteğe bağlı' }
+
+// Çağrı durumları (sunucu sözcükleri) ve tonları.
+export const callStatusLabel: Record<string, string> = { ok: 'Tamam', error: 'Hata', timeout: 'Zaman aşımı', denied: 'Reddedildi', approval_timeout: 'Onay süresi doldu', unavailable: 'Kullanılamadı' }
+export const callTone = (call: Pick<ConnectorCall, 'status' | 'is_error'>): string => {
+  if (call.status === 'ok' && !call.is_error) return statusTone.ready
+  if (call.status === 'denied' || call.status === 'approval_timeout') return statusTone.not_ready
+  return statusTone.failed
+}
+export const callStatusText = (call: Pick<ConnectorCall, 'status' | 'is_error'>): string => (call.status === 'ok' && call.is_error ? 'Hata döndü' : callStatusLabel[call.status] ?? call.status)
+
+// CallSummary çağrı kaydındaki gizlenmiş argüman özetidir: metin, gizlenen alan sayısı, kısaltılan metin sayısı, özetin kendisinin kısaltılıp kısaltılmadığı.
+export interface CallSummary { text: string; hidden: number; truncatedStrings: number; clipped: boolean }
+export function parseCallSummary(raw: string | undefined): CallSummary {
+  const empty: CallSummary = { text: '', hidden: 0, truncatedStrings: 0, clipped: false }
+  if (!raw) return empty
+  try {
+    const doc = JSON.parse(raw) as { args?: unknown; preview?: unknown; truncated?: boolean; hidden_fields?: number; truncated_strings?: number }
+    if (!doc || typeof doc !== 'object') return { ...empty, text: raw }
+    const hidden = Number(doc.hidden_fields) || 0
+    const truncatedStrings = Number(doc.truncated_strings) || 0
+    if (doc.truncated) return { text: typeof doc.preview === 'string' ? doc.preview : JSON.stringify(doc.preview ?? ''), hidden, truncatedStrings, clipped: true }
+    const args = doc.args
+    const noArgs = args === undefined || args === null || (typeof args === 'object' && Object.keys(args as object).length === 0)
+    return { text: noArgs ? '' : JSON.stringify(args), hidden, truncatedStrings, clipped: false }
+  } catch { return { ...empty, text: raw.slice(0, 200) } }
+}
+
+// mergeCalls canlı gelen ilk sayfayı mevcut listeyle birleştirir: kimliğe göre tekilleştirir, en yeni üstte.
+export function mergeCalls(existing: ConnectorCall[], fresh: ConnectorCall[]): ConnectorCall[] {
+  const seen = new Set(fresh.map(call => call.id))
+  return [...fresh, ...existing.filter(call => !seen.has(call.id))].sort((a, b) => b.id - a.id)
+}
+
+// secondsLeft bir onayın kalan saniyesidir (süresi geçmişse 0); countdownLabel "d:ss" yazar.
+export function secondsLeft(expiresAt: string, now: number): number {
+  const end = new Date(expiresAt).getTime()
+  return Number.isNaN(end) ? 0 : Math.max(0, Math.ceil((end - now) / 1000))
+}
+export const countdownLabel = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+
+// approvalPath bir onay kartına giden pazar yeri alt yoludur (kurulu örnek sayfası, kart öne alınır).
+export const approvalPath = (instanceID: string, approvalID: string) => `installed/${encodeURIComponent(instanceID)}/approvals/${encodeURIComponent(approvalID)}`

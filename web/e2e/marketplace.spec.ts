@@ -105,3 +105,91 @@ test('the HTTP editor treats package outputs as known variables and keeps {{NAME
   await expect(page.getByTestId('http-url-preview')).toHaveText('{{REDIS_URL}}/ping')
   await expect(page.getByTestId('http-package-env')).toContainText('{{REDIS_URL}}')
 })
+
+// Ajan çağrısını taklit eden demo kancası (yalnız demo kipinde bulunur).
+type DemoWindow = Window & { __agentshellDemo: { callConnector: (tool: string, args?: Record<string, unknown>) => Promise<unknown>; disableConnector: (alias: string) => void } }
+const agentCall = (page: import('@playwright/test').Page, tool: string, args: Record<string, unknown>) => page.evaluate(([name, input]) => { void (window as unknown as DemoWindow).__agentshellDemo.callConnector(name as string, input as Record<string, unknown>) }, [tool, args] as const)
+
+test('installs a demo MCP connector, approves one write call and denies another, and the Agents page waits on the approval', async ({ page }) => {
+  await page.goto('/marketplace')
+  await page.getByTestId('package-card-acme/issue-tracker').click()
+  await page.getByTestId('package-install').click()
+  await expect(page.getByTestId('install-connector-command')).toHaveText('node server.js')
+  await page.getByTestId('install-approve').click()
+  await expect(page.getByTestId('install-result')).toHaveAttribute('data-status', 'ready', { timeout: 6000 })
+  await page.getByTestId('install-open-instance').click()
+
+  // Bağlayıcı bölümleri: başlık, araçlar (yazan araç rozetli), ayarlar ve boş çağrı kaydı.
+  await expect(page.getByTestId('connector-alias')).toHaveText('issues')
+  await expect(page.getByTestId('connector-transport')).toHaveText('stdio')
+  await expect(page.getByTestId('connector-status')).toHaveText('Hazır')
+  await expect(page.getByTestId('connector-note')).toContainText('izin listesi dışında')
+  await expect(page.locator('[data-testid^="tool-issues__"]')).toHaveCount(4)
+  await expect(page.getByTestId('tool-writes-issues__create_issue')).toHaveText('Yazar')
+  await page.getByTestId('connector-tools-search').fill('close')
+  await expect(page.getByTestId('tool-issues__close_issue')).toBeVisible()
+  await expect(page.getByTestId('tool-issues__get_issue')).toHaveCount(0)
+  await page.getByTestId('connector-tools-search').fill('')
+  await expect(page.getByTestId('connector-write-approval')).toBeChecked()
+  await expect(page.getByTestId('connector-calls-empty')).toBeVisible()
+
+  // Okuma çağrısı onay istemez: kayıt doğrudan eklenir.
+  await agentCall(page, 'issues__search_issues', { q: 'açık' })
+  await expect(page.locator('[data-testid^="call-row-"]')).toHaveCount(1)
+  await expect(page.getByTestId('connector-approvals')).toHaveCount(0)
+
+  // Yazan çağrı onay açar; kenar çubuğu ve Agents sayfası bekleyeni sayar.
+  await agentCall(page, 'issues__create_issue', { title: 'E2E kaydı', api_token: 'e2e-gizli-deger' })
+  const card = page.locator('[data-testid^="approval-ca_demo_"][data-state="pending"]')
+  await expect(card).toHaveCount(1)
+  await expect(card.locator('pre')).toContainText('E2E kaydı')
+  await expect(card.locator('[data-testid^="approval-countdown-"]')).toContainText('Kalan süre 1:')
+  await expect(page.getByTestId('marketplace-approval-count')).toHaveText('1')
+  await nav(page).getByRole('button', { name: 'Agents', exact: true }).click()
+  // Demoda bir ajan zaten seni bekliyor; bağlayıcı onayı onu 2'ye çıkarır.
+  await expect(page.getByTestId('agents-subline')).toContainText("2'yi seni bekliyor")
+  await expect(page.getByTestId('agents-pending-approvals')).toContainText('Onay bekleyen bağlayıcı çağrıları · 1')
+  await page.locator('[data-testid^="pending-approval-"]').click()
+  await expect(page).toHaveURL(/\/marketplace\/installed\/pk_demo_\d+\/approvals\/ca_demo_1$/)
+  await expect(page.getByTestId('approval-ca_demo_1')).toBeVisible()
+
+  // Onayla: kart kapanır ve çağrı satırı eklenir; gizli alan kayıtta gizlidir.
+  await page.getByTestId('approval-approve-ca_demo_1').click()
+  await expect(page.getByTestId('approval-ca_demo_1')).toHaveCount(0)
+  const created = page.locator('[data-testid^="call-row-"]').filter({ hasText: 'issues__create_issue' })
+  await expect(created).toHaveCount(1)
+  await expect(created).toContainText('Tamam')
+  await expect(created.locator('[data-testid^="call-hidden-"]')).toHaveText('1 alan gizli')
+  await expect(page.locator('body')).not.toContainText('e2e-gizli-deger')
+  await expect(page.getByTestId('marketplace-approval-count')).toHaveCount(0)
+
+  // Reddet: çağrı Reddedildi olarak kaydedilir.
+  await agentCall(page, 'issues__close_issue', { id: 7 })
+  await expect(page.getByTestId('approval-ca_demo_2')).toBeVisible()
+  await page.getByTestId('approval-deny-ca_demo_2').click()
+  await expect(page.getByTestId('approval-ca_demo_2')).toHaveCount(0)
+  await expect(page.locator('[data-testid^="call-row-"]').filter({ hasText: 'issues__close_issue' })).toContainText('Reddedildi')
+
+  // Onay ayarı kapanınca yazan araç sormadan çalışır.
+  await page.getByTestId('connector-write-approval').uncheck()
+  await expect(page.getByTestId('connector-write-approval-off')).toBeVisible()
+  await agentCall(page, 'issues__close_issue', { id: 8 })
+  await expect(page.locator('[data-testid^="call-row-"]').filter({ hasText: 'issues__close_issue' })).toHaveCount(2)
+  await expect(page.getByTestId('connector-approvals')).toHaveCount(0)
+})
+
+test('a crashed connector shows its reason and the enable button brings it back', async ({ page }) => {
+  await page.goto('/marketplace')
+  await page.getByTestId('package-card-acme/issue-tracker').click()
+  await page.getByTestId('package-install').click()
+  await page.getByTestId('install-approve').click()
+  await expect(page.getByTestId('install-result')).toHaveAttribute('data-status', 'ready', { timeout: 6000 })
+  await page.getByTestId('install-open-instance').click()
+  await expect(page.getByTestId('connector-status')).toHaveText('Hazır')
+  await page.evaluate(() => (window as unknown as DemoWindow).__agentshellDemo.disableConnector('issues'))
+  await expect(page.getByTestId('connector-status')).toHaveText('Devre dışı')
+  await expect(page.getByTestId('connector-reason')).toContainText('art arda çöktü')
+  await page.getByTestId('connector-enable').click()
+  await expect(page.getByTestId('connector-status')).toHaveText('Hazır', { timeout: 4000 })
+  await expect(page.getByTestId('connector-enable')).toHaveCount(0)
+})

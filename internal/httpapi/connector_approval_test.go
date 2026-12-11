@@ -344,6 +344,21 @@ func TestScrubSummaryRules(t *testing.T) {
 			t.Errorf("özette %q olmalı: %s", visible, got)
 		}
 	}
+	// Genişletilmiş anahtar kuralı özet düzeyinde de işler: rakamlı, çoğul, sarmalayıcılı ve bitişik adlar gizlenir; sayaç ve ad alanları okunur kalır.
+	extended := scrubSummary(map[string]any{
+		"XAPIKey": "v1", "token2": "v2", "apiKeys": "v3", "passwordHash": "v4", "authorizationHeader": "v5", "accesstoken": "v6", "jwt": "v7", "pwd": "v8",
+		"maxtokens": 10, "tokencount": 3, "secretname": "db", "issue_key": "A-1", "publicKey": "pub",
+	}, nil, 100)
+	for _, forbidden := range []string{`"v1"`, `"v2"`, `"v3"`, `"v4"`, `"v5"`, `"v6"`, `"v7"`, `"v8"`} {
+		if strings.Contains(extended, forbidden) {
+			t.Errorf("%s özette kalmamalı: %s", forbidden, extended)
+		}
+	}
+	for _, visible := range []string{`"maxtokens":10`, `"tokencount":3`, `"secretname":"db"`, `"issue_key":"A-1"`, `"publicKey":"pub"`, `"hidden_fields":8`} {
+		if !strings.Contains(extended, visible) {
+			t.Errorf("özette %q olmalı: %s", visible, extended)
+		}
+	}
 	// 4 bayttan kısa gizli değer maskelenmez (ve biçimleri de üretilmez).
 	if out := scrubSummary(map[string]any{"v": "abc ve ayrıca YWJj"}, []string{"abc"}, 1); !strings.Contains(out, "abc ve ayrıca YWJj") {
 		t.Errorf("kısa gizli maskelenmemeli: %s", out)
@@ -584,18 +599,48 @@ func TestIdenticalRequestsCreateTwoApprovalsAndOneApprovalRunsOneCall(t *testing
 }
 
 func TestSensitiveKeyRule(t *testing.T) {
-	for _, key := range []string{"accessToken", "clientSecret", "authToken", "privateKey", "x-api-key", "refresh_token", "API_KEY", "apiKey", "APIKey", "Authorization", "user.password", "my cookie", "signing_key", "encryptionKey", "secret-key", "passwd", "token"} {
+	for _, key := range []string{
+		"accessToken", "clientSecret", "authToken", "privateKey", "x-api-key", "refresh_token", "API_KEY", "apiKey", "APIKey", "Authorization", "user.password", "my cookie", "signing_key", "encryptionKey", "secret-key", "passwd", "token",
+		// büyük harf dizisi + büyük harfle başlayan sözcük
+		"XAPIKey", "OpenAIAPIKey", "AWSSecretAccessKey",
+		// sondaki rakam ve çoğul eki
+		"token2", "secret_1", "secrets", "apiKeys", "api_keys", "tokens", "access_token_2", "clientSecrets",
+		// yeni hassas son belirteçler
+		"pwd", "pass", "auth", "bearer", "credential", "credentials", "jwt", "db_pwd", "userCredentials", "idJwt",
+		// hassas sözcük + değer/biçim sarmalayıcısı
+		"token_value", "passwordHash", "authorizationHeader", "secret_text", "bearer_string", "jwt_data", "api_key_value", "client_secret_hash", "token_value_2",
+		// bitişik küçük harfli adlar
+		"accesstoken", "clientsecret", "mypassword", "xapikey", "refreshtoken", "csrftokens",
+	} {
 		if !sensitiveKey(key) {
 			t.Errorf("%q hassas olmalı (belirteçler %v)", key, keyTokens(key))
 		}
 	}
-	for _, key := range []string{"issue_key", "project_key", "max_tokens", "secret_name", "session_id", "cookie_policy", "sort_key", "publicKey", "tokenizer", "keyword", "note", "", "key", "a"} {
+	for _, key := range []string{
+		"issue_key", "project_key", "max_tokens", "secret_name", "session_id", "cookie_policy", "sort_key", "publicKey", "tokenizer", "keyword", "note", "", "key", "a",
+		// izin listesi
+		"maxtokens", "maxTokens", "MAX_TOKENS", "tokencount", "tokenCount", "secretname", "secretName", "input_tokens", "completion_tokens",
+		// sarmalayıcı tek başına ya da hassas olmayan sözcükle
+		"value", "key_value", "header", "hash", "data", "text", "string", "file_hash", "content_data", "policy_text", "request_header",
+		// benzer ama hassas olmayanlar
+		"compass", "bypass", "passenger", "author", "authority", "tokenizer_name", "keyboard", "secretary", "session_ids", "oauth", "public_keys",
+	} {
 		if sensitiveKey(key) {
 			t.Errorf("%q okunur kalmalı (belirteçler %v)", key, keyTokens(key))
 		}
 	}
-	if got := strings.Join(keyTokens("APIKeyV2Token"), ","); got != "api,key,v2,token" {
-		t.Errorf("%s", got)
+	for key, want := range map[string]string{
+		"APIKeyV2Token": "api,key,v2,token",
+		"XAPIKey":       "x,api,key",
+		"OpenAIAPIKey":  "open,ai,api,key",
+		"apiKeys":       "api,keys",
+		"token2":        "token2",
+		"secret_1":      "secret,1",
+		"passwordHash":  "password,hash",
+	} {
+		if got := strings.Join(keyTokens(key), ","); got != want {
+			t.Errorf("%s: %s, beklenen %s", key, got, want)
+		}
 	}
 }
 

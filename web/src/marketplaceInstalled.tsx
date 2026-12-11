@@ -1,6 +1,7 @@
 import { Copy, Eye, EyeOff, Package } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import type { AgentShellApi } from './api/client'
+import { ConnectorSections } from './marketplaceConnectors'
 import { ErrorBox } from './marketplaceDiscover'
 import { ParamFields, useInstancePolling } from './marketplaceInstall'
 import { buildApproveBody, describeError, initialForm, instanceStatusLabel, missingRequired, outputValue, shortDigest, statusTone } from './marketplaceKit'
@@ -68,8 +69,8 @@ function UninstallDialog({ instance, busy, error, onCancel, onConfirm }: { insta
   </>
 }
 
-// InstanceView bir kurulu örneğin sayfasıdır: durum, bağlantı çıktıları (gizliler maskeli; "göster" sunucudan açar), oluşturulan nesneler, parametre düzenleme ve kaldırma.
-export function InstanceView({ api, id, go, onOpenObject, onOpenLogs, pollMs = 1000 }: { api: AgentShellApi; id: string; go: (rest: string) => void; onOpenObject?: ObjectTarget; onOpenLogs?: ObjectTarget; pollMs?: number }) {
+// InstanceView bir kurulu örneğin sayfasıdır: durum, (mcp paketinde) bağlayıcı bölümleri, bağlantı çıktıları (gizliler maskeli; "göster" sunucudan açar), oluşturulan nesneler, parametre düzenleme ve kaldırma.
+export function InstanceView({ api, id, go, onOpenObject, onOpenLogs, pollMs = 1000, focusApproval }: { api: AgentShellApi; id: string; go: (rest: string) => void; onOpenObject?: ObjectTarget; onOpenLogs?: ObjectTarget; pollMs?: number; focusApproval?: string }) {
   const { instance: polled, error: pollError } = useInstancePolling(api, id, pollMs)
   const [instance, setInstance] = useState<MarketplaceInstance | null>(null)
   const [detail, setDetail] = useState<MarketplaceDetail | null>(null)
@@ -181,7 +182,7 @@ export function InstanceView({ api, id, go, onOpenObject, onOpenLogs, pollMs = 1
 
   const parameters = detail?.manifest?.parameters ?? []
   const missing = missingRequired(parameters, form, instance.secret_names)
-  return <section className="mx-auto flex w-full max-w-[860px] flex-col gap-4 pb-6" data-testid="marketplace-instance" data-status={instance.status}>
+  return <section className="mx-auto flex w-full max-w-[960px] flex-col gap-4 pb-6" data-testid="marketplace-instance" data-status={instance.status}>
     <button type="button" className="w-fit cursor-pointer border-0 bg-transparent p-0 text-[13px] font-semibold text-blue-text hover:underline" onClick={() => go('installed')}>← Kurulu</button>
     <div className={cn(card, 'flex flex-wrap items-center gap-4 p-5')}>
       <div className="flex min-w-0 flex-[1_1_320px] flex-col gap-1">
@@ -192,6 +193,7 @@ export function InstanceView({ api, id, go, onOpenObject, onOpenLogs, pollMs = 1
       <button type="button" className={cn(button, buttonDanger)} data-testid="uninstall-open" onClick={() => { setUninstallError(null); setConfirming(true) }}>Kaldır</button>
     </div>
     {error && <ErrorBox error={error} />}
+    <ConnectorSections api={api} instanceID={instance.id} focusApproval={focusApproval} />
     <section className={cn(card, 'flex flex-col gap-3 p-4')} data-testid="instance-connection">
       <div className="flex items-center justify-between gap-3"><h3 className="m-0 text-[14px] font-bold">Bağlantı bilgileri</h3>
         {instance.connection.some(item => item.secret) && (revealed
