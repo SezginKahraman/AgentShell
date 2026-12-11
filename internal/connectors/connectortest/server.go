@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -36,6 +37,9 @@ type slowIn struct {
 type sizeIn struct {
 	Kb int `json:"kb"`
 }
+
+// addCalls "add" aracının bu süreçte kaç kez çalıştığıdır (yazma onayı testleri çağrının bağlayıcıya ulaşıp ulaşmadığını bundan okur).
+var addCalls atomic.Int32
 
 type none struct{}
 
@@ -113,7 +117,19 @@ func NewServer(opts Options) *mcp.Server {
 		return text(in.Text), none{}, nil
 	})
 	mcp.AddTool(server, &mcp.Tool{Name: "add", Description: "iki sayıyı toplar", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, req *mcp.CallToolRequest, in addIn) (*mcp.CallToolResult, none, error) {
+		addCalls.Add(1)
 		return text(fmt.Sprint(in.A + in.B)), none{}, nil
+	})
+	mcp.AddTool(server, &mcp.Tool{Name: "add_calls", Description: "add aracının kaç kez çalıştığını söyler"}, func(ctx context.Context, req *mcp.CallToolRequest, in none) (*mcp.CallToolResult, none, error) {
+		return text(fmt.Sprint(addCalls.Load())), none{}, nil
+	})
+	// "any" herhangi bir nesne argümanı kabul eder ve ALDIĞI argümanların SHA-256 özetini döner (gerçek argümanların bağlayıcıya ulaştığını değeri göstermeden kanıtlar).
+	server.AddTool(&mcp.Tool{Name: "any", Description: "her nesne argümanını kabul eder", InputSchema: map[string]any{"type": "object"}}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		var args map[string]any
+		_ = json.Unmarshal(req.Params.Arguments, &args)
+		encoded, _ := json.Marshal(args)
+		sum := sha256.Sum256(encoded)
+		return text(hex.EncodeToString(sum[:])), nil
 	})
 	mcp.AddTool(server, &mcp.Tool{Name: "slow", Description: "bekleyip döner"}, func(ctx context.Context, req *mcp.CallToolRequest, in slowIn) (*mcp.CallToolResult, none, error) {
 		select {

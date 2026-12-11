@@ -284,3 +284,26 @@ func TestValidatorRejectsReservedConnectorIDs(t *testing.T) {
 		t.Errorf("ayrılmamış ad reddedilmemeli: %v", problems)
 	}
 }
+
+func TestValidatorRejectsAChecksOnAWritesToolAndReservedIDPrefixes(t *testing.T) {
+	manifest := strings.Replace(mcpManifest, "writes: [jira_add_comment]", "writes: [jira_get_issue]", 1)
+	problems := Validate(writePackage(t, map[string]string{"agentshell-package.yaml": manifest}))
+	if !has(problems, "provides[0].checks[0].tool", "tools.writes içinde") {
+		t.Errorf("yazan araca denetim reddedilmeli: %v", problems)
+	}
+	// Glob ile eşleşen yazan araç da.
+	globbed := strings.Replace(mcpManifest, "writes: [jira_add_comment]", `writes: ["jira_get_*"]`, 1)
+	if !has(Validate(writePackage(t, map[string]string{"agentshell-package.yaml": globbed})), "provides[0].checks[0].tool", "tools.writes içinde") {
+		t.Error("glob ile eşleşen yazan araç da reddedilmeli")
+	}
+	// Yazmayan araca denetim serbest.
+	if has(Validate(writePackage(t, map[string]string{"agentshell-package.yaml": mcpManifest})), "provides[0].checks[0].tool", "tools.writes içinde") {
+		t.Error("yazmayan araca denetim reddedilmemeli")
+	}
+	for _, id := range []string{"agentshell-tools", "agentshellx", "marketplace-extras", "marketplace2"} {
+		m := strings.Replace(mcpManifest, "    id: jira\n", "    id: "+id+"\n", 1)
+		if !has(Validate(writePackage(t, map[string]string{"agentshell-package.yaml": m})), "provides[0].id", "kullanılamaz") {
+			t.Errorf("%s ön ek nedeniyle reddedilmeli", id)
+		}
+	}
+}

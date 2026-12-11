@@ -109,3 +109,20 @@ type ConnectorCheck struct {
 	Args   map[string]any `json:"args,omitempty"`
 	Expect string         `json:"expect,omitempty"`
 }
+
+// ConnectorCall bir bağlayıcı çağrısının kaydıdır. Sonuç İÇERİĞİ tutulmaz (yalnız boyutu); Args maskelenmiş ve kısaltılmış özettir, gerçek argüman değil.
+type ConnectorCall struct {
+	ID          int64     `json:"id"`
+	At          time.Time `json:"at"`
+	Alias       string    `json:"alias"`
+	ConnectorID string    `json:"connector_id"`
+	InstanceID  string    `json:"instance_id"`
+	Tool        string    `json:"tool"`
+	RealTool    string    `json:"real_tool"`
+	Caller      string    `json:"caller"`
+	DurationMS  int64     `json:"duration_ms"`
+	Status      string    `json:"status"`
+	IsError     bool      `json:"is_error"`
+	ResultBytes int       `json:"result_bytes"`
+	Args        string    `json:"args"`
+}

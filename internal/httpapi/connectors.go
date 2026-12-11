@@ -105,6 +105,14 @@ func attachConnectors(server *Server, service *marketplace.Service) {
 			return instance.Status, instance.StatusReason, true
 		},
 	})
+	// Yazma onayı (kanca, çağrıdan önce bekler), çağrı kaydı ve olayı (gözlemci, çağrıdan sonra): bağlayıcı yöneticisinin tek çağrı yoluna bağlanır.
+	server.approvals = connectors.NewApprovals(0, func(a connectors.Approval) {
+		server.bus.Publish(events.Event{Type: "connector_approval", Data: map[string]any{"id": a.ID, "alias": a.Alias, "tool": a.Tool, "status": a.Status}})
+	})
+	server.connectors.SetHook(server.connectorHook)
+	server.connectors.SetObserver(server.connectorObserver)
+	// Kapanışta bekleyen onaylar unavailable çözülür (çağrılar isError döner), sonra bağlayıcılar durur.
+	server.manager.OnClose(server.approvals.Shutdown)
 	server.manager.OnClose(server.connectors.Close)
 	_ = server.connectors.Resume(context.Background())
 }
@@ -120,6 +128,9 @@ type connectorView struct {
 	connectors.Info
 	Package    string `json:"package"`
 	InstanceNo string `json:"instance_short_id,omitempty"`
+	// WriteApproval yazan araçların onay isteyip istemediğidir; HasWrites bildirimde writes olup olmadığıdır.
+	WriteApproval bool `json:"write_approval"`
+	HasWrites     bool `json:"has_writes"`
 }
 
 // connectorsAPI /api/connectors: listeleme, araç arama ve çağrı ajanlara da açıktır (ajanın gördüğü tek yüzeydir); etkinleştirme yalnız panelden.
@@ -137,6 +148,10 @@ func (s *Server) connectorsAPI(w http.ResponseWriter, r *http.Request, rest []st
 			if instance, err := s.store.PackageInstance(r.Context(), info.InstanceID); err == nil {
 				views[i].Package, views[i].InstanceNo = instance.Name, instance.ShortID
 			}
+			if rec, ok := s.connectorRecord(r.Context(), info.Alias); ok {
+				views[i].HasWrites = len(rec.Writes) > 0
+			}
+			views[i].WriteApproval = s.writeApprovalEnabled(r.Context(), info.Alias)
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"connectors": views, "version": s.connectors.Version()})
 	case len(rest) == 1 && rest[0] == "tools" && r.Method == http.MethodGet:
@@ -159,6 +174,10 @@ func (s *Server) connectorsAPI(w http.ResponseWriter, r *http.Request, rest []st
 		writeJSON(w, http.StatusOK, map[string]any{"tools": tools, "truncated": truncated})
 	case len(rest) == 1 && rest[0] == "call" && r.Method == http.MethodPost:
 		s.connectorCall(w, r)
+	case len(rest) == 2 && rest[1] == "calls" && r.Method == http.MethodGet:
+		s.connectorCallsAPI(w, r, rest[0])
+	case len(rest) == 2 && rest[1] == "settings" && r.Method == http.MethodPut:
+		s.connectorSettingsAPI(w, r, rest[0])
 	case len(rest) == 2 && rest[1] == "enable" && r.Method == http.MethodPost:
 		if !s.dashboardOnly(w, r) {
 			return
@@ -194,13 +213,19 @@ func (s *Server) connectorCall(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "tool ve arguments gövdesi gerekli")
 		return
 	}
-	result, err := s.connectors.Call(r.Context(), body.Tool, body.Arguments)
+	// Çağıran sunucu tarafında türetilir (M1.3 ile aynı): panel korumasından geçen "panel", MCP istemcisi başlığı "ajan:<istemci>", başlıksız "ajan".
+	ctx := connectors.WithBridge(connectors.WithCaller(r.Context(), s.requestedBy(r)), bridgeIDOf(r))
+	result, err := s.connectors.Call(ctx, body.Tool, body.Arguments)
 	var notReady *connectors.NotReadyError
 	var timeout *connectors.TimeoutError
 	var callErr *connectors.CallError
 	switch {
 	case err == nil:
 		writeJSON(w, http.StatusOK, result)
+	case isApprovalOutcome(err):
+		// Ret, onay zaman aşımı ve kapanış, çağıranın okuyacağı Türkçe iletiyle isError SONUCUdur (HTTP hatası değil).
+		payload, _ := connectorErrorResult(err)
+		writeJSON(w, http.StatusOK, payload)
 	case errors.Is(err, connectors.ErrUnknownTool):
 		writeError(w, http.StatusNotFound, err.Error())
 	case errors.As(err, &notReady):
@@ -212,4 +237,9 @@ func (s *Server) connectorCall(w http.ResponseWriter, r *http.Request) {
 	default:
 		fail(w, err)
 	}
+}
+
+func isApprovalOutcome(err error) bool {
+	_, ok := connectorErrorResult(err)
+	return ok
 }

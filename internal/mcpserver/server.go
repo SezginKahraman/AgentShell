@@ -94,13 +94,13 @@ func newServerWithGateway(normalized normalizedConfig, client *daemonClient, ini
 	registerCatalogTools(server, client)
 	registerMarketplaceTools(server, client)
 	gw := newGateway(server, client)
-	gw.builtins = builtinToolNames(client)
+	gw.discover = func() (map[string]bool, error) { return builtinToolNames(client) }
 	return server, gw
 }
 
 // builtinToolNames köprünün yerleşik araç adlarını verir (geçit bunlarla çakışan bir bağlayıcı aracını eklemez). SDK araç kümesini dışa açmadığı için aynı kayıtlar atılacak bir sunucuya
 // yapılır ve bellek içi bir oturumla listelenir (asıl sunucunun InitializedHandler'ı ya da oturumu etkilenmez).
-func builtinToolNames(client *daemonClient) map[string]bool {
+func builtinToolNames(client *daemonClient) (map[string]bool, error) {
 	probe := mcp.NewServer(&mcp.Implementation{Name: "builtin-probe", Version: "0"}, nil)
 	registerRuntimeTools(probe, client)
 	registerCatalogTools(probe, client)
@@ -112,16 +112,19 @@ func builtinToolNames(client *daemonClient) map[string]bool {
 	names := map[string]bool{}
 	session, err := mcp.NewClient(&mcp.Implementation{Name: "builtin-probe", Version: "0"}, nil).Connect(ctx, clientTransport, nil)
 	if err != nil {
-		return names
+		return nil, fmt.Errorf("yerleşik araç keşfi bağlanamadı: %w", err)
 	}
 	defer session.Close()
 	for tool, listErr := range session.Tools(ctx, nil) {
 		if listErr != nil {
-			break
+			return nil, fmt.Errorf("yerleşik araç listesi okunamadı: %w", listErr)
 		}
 		names[tool.Name] = true
 	}
-	return names
+	if len(names) == 0 {
+		return nil, fmt.Errorf("yerleşik araç listesi boş")
+	}
+	return names, nil
 }
 
 type bridgeLeasing struct {

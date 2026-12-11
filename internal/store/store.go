@@ -183,6 +183,11 @@ CREATE TABLE IF NOT EXISTS package_installs (
 CREATE TABLE IF NOT EXISTS connectors (
  id TEXT PRIMARY KEY, instance_id TEXT NOT NULL, capability_id TEXT NOT NULL, alias TEXT NOT NULL UNIQUE, config TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS connector_calls (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, alias TEXT NOT NULL, connector_id TEXT NOT NULL DEFAULT '', instance_id TEXT NOT NULL, tool TEXT NOT NULL, real_tool TEXT NOT NULL, caller TEXT NOT NULL,
+ duration_ms INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL, is_error INTEGER NOT NULL DEFAULT 0, result_bytes INTEGER NOT NULL DEFAULT 0, args TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS connector_settings (connector_id TEXT PRIMARY KEY, write_approval INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS package_objects (
  instance_id TEXT NOT NULL, kind TEXT NOT NULL, object_id TEXT NOT NULL, position INTEGER NOT NULL, PRIMARY KEY (instance_id, kind, object_id)
 );`)
@@ -209,7 +214,9 @@ CREATE TABLE IF NOT EXISTS package_objects (
 		"work_items":      {"phase TEXT NOT NULL DEFAULT ''", "started_at TEXT NOT NULL DEFAULT ''", "done_at TEXT NOT NULL DEFAULT ''", "live_at TEXT NOT NULL DEFAULT ''", "status_note TEXT NOT NULL DEFAULT ''", "next_step TEXT NOT NULL DEFAULT ''", "blocked_by TEXT NOT NULL DEFAULT ''", "open_points TEXT NOT NULL DEFAULT ''", "details TEXT NOT NULL DEFAULT ''"},
 		// Eski veritabanlarına eklenen sütun SQLite kuralı gereği DEFAULT 1 alır; takip öncesi satırları aşağıdaki tek seferlik
 		// geçiş takipten çıkarır. Yeni satırların takip durumunu çalışma zamanı açıkça yazar (SetAgentTracking).
-		"agent_sessions": {"tracked INTEGER NOT NULL DEFAULT 1", "tracked_at TEXT", "untracked_at TEXT", "web_run INTEGER NOT NULL DEFAULT 0", "permission_mode TEXT NOT NULL DEFAULT ''"},
+		// connector_calls.connector_id sonradan eklendi: önceki sürümde oluşmuş tablolar açılışta eksiksiz olsun (dizin kolondan SONRA kurulur).
+		"connector_calls": {"connector_id TEXT NOT NULL DEFAULT ''"},
+		"agent_sessions":  {"tracked INTEGER NOT NULL DEFAULT 1", "tracked_at TEXT", "untracked_at TEXT", "web_run INTEGER NOT NULL DEFAULT 0", "permission_mode TEXT NOT NULL DEFAULT ''"},
 	}
 	for table, defs := range columns {
 		for _, def := range defs {
@@ -217,6 +224,9 @@ CREATE TABLE IF NOT EXISTS package_objects (
 				return err
 			}
 		}
+	}
+	if _, err = s.db.Exec(`CREATE INDEX IF NOT EXISTS connector_calls_connector ON connector_calls(connector_id, id)`); err != nil {
+		return err
 	}
 	_, err = s.db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS commands_fingerprint_idx ON commands(fingerprint) WHERE fingerprint <> '';
 CREATE UNIQUE INDEX IF NOT EXISTS commands_stable_key_idx ON commands(project_id,stable_key) WHERE stable_key <> '';

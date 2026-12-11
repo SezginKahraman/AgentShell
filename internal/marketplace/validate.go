@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	pathpkg "path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -62,7 +63,7 @@ func ValidatePackage(dir string, pkg *Package) []Problem {
 		case CapCatalog:
 			v.catalog(path, capability.Catalog)
 		case CapMCP:
-			if contains(reservedMCPIDs, capability.ID) {
+			if contains(reservedMCPIDs, capability.ID) || strings.HasPrefix(capability.ID, "agentshell") || strings.HasPrefix(capability.ID, "marketplace") {
 				v.fail(path+".id", "%q bağlayıcı kimliği olarak kullanılamaz (ayrılmış adlar: %s): bağlayıcı araçları <kimlik>__<araç> adıyla görünür, yerleşik ya da güven veren bir ön eki taklit edemez", capability.ID, strings.Join(reservedMCPIDs, ", "))
 			}
 			v.mcp(path, capability.MCP)
@@ -431,11 +432,28 @@ func (v *validator) mcp(path string, mcp *MCPCapability) {
 		v.refs(fmt.Sprintf("%s.env.%s", path, key), mcp.Env[key], nil, true)
 	}
 	for i, check := range mcp.Checks {
+		// Manifest denetimleri onay beklemez ve yazan araca dokunamaz (denetim yan etki yaratmamalı).
+		if writesTool(mcp.Tools.Writes, check.Tool) {
+			v.fail(fmt.Sprintf("%s.checks[%d].tool", path, i), "%q tools.writes içinde: denetim yazan bir aracı çağıramaz (onay gerektirmez ve yan etki yaratmamalı)", check.Tool)
+		}
 		if check.Args != nil {
 			encoded, _ := json.Marshal(check.Args)
 			v.refs(fmt.Sprintf("%s.checks[%d].args", path, i), string(encoded), nil, true)
 		}
 	}
+}
+
+// writesTool bir araç adının tools.writes girdilerinden biriyle (tam ad ya da glob) eşleşip eşleşmediğini söyler.
+func writesTool(writes []string, tool string) bool {
+	for _, item := range writes {
+		if item == tool {
+			return true
+		}
+		if ok, err := pathpkg.Match(item, tool); err == nil && ok {
+			return true
+		}
+	}
+	return false
 }
 
 func sortedStringKeys(m map[string]string) []string {

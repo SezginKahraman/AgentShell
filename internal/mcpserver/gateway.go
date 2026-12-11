@@ -33,8 +33,8 @@ const (
 	directToolBudget = 100
 	// searchResultLimit connector_search sonucundaki araç üst sınırıdır.
 	searchResultLimit = 20
-	// connectorCallTimeout bağlayıcı çağrısı için köprünün daemon'u bekleme süresidir (daemon 60 sn'de keser).
-	connectorCallTimeout = 70 * time.Second
+	// connectorCallTimeout bağlayıcı çağrısı için köprünün daemon'u bekleme süresidir: 120 sn yazma onayı + 60 sn çağrı + pay.
+	connectorCallTimeout = 190 * time.Second
 	genericSearchTool    = "connector_search"
 	genericCallTool      = "connector_call"
 	// directDescriptionLimit doğrudan araç açıklamasının bayt sınırıdır (bağlayıcı metni ajanın araç listesine girer); arama sonuçlarında daemon'un 4 KiB'ı korunur.
@@ -63,7 +63,10 @@ type gateway struct {
 	skipped   map[string]string // doğrudan listelenmeyen araç adı -> neden (çakışma, nesne olmayan şema, kayıt hatası)
 	version   uint64            // son eşitlenen daemon bağlayıcı sürümü
 	builtins  map[string]bool   // köprünün yerleşik araç adları (çakışma denetimi)
-	pollEvery time.Duration
+	// discover yerleşik araç adlarını keşfeder; başarısızsa doğrudan araç eklenmez (kapalı hata: yalnız on_demand) ve her eşitlemede yeniden denenir.
+	discover   func() (map[string]bool, error)
+	builtinsOK bool
+	pollEvery  time.Duration
 	// register doğrudan aracı sunucuya ekler (testler panik eden bir kayıt taklit etmek için değiştirir).
 	register func(*mcp.Tool, mcp.ToolHandler)
 
@@ -220,6 +223,14 @@ func str(value any) string {
 	return text
 }
 
+// writeNote yazan doğrudan araçların açıklamasına eklenen uyarıdır (açıklama sınırından SONRA eklenir).
+func writeNote(writes bool) string {
+	if !writes {
+		return ""
+	}
+	return " (Yazan araç: kullanıcının panelden onayı gerekebilir; çağrı kullanıcıyı bekler.)"
+}
+
 type directTool struct {
 	exposed, alias, description string
 	schema                      any
@@ -270,6 +281,15 @@ func (g *gateway) sync(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if !g.builtinsOK && g.discover != nil {
+		names, discoverErr := g.discover()
+		if discoverErr != nil {
+			// Çakışma denetimi yapılamıyorsa bağlayıcı aracı yerleşik bir aracı gölgeleyebilir: kapalı hata, doğrudan araç yok (genel araçlar ve on_demand sürer).
+			log.Printf("agentshell mcp: yerleşik araç keşfi başarısız, doğrudan bağlayıcı araçları eklenmiyor: %v", discoverErr)
+		} else {
+			g.builtins, g.builtinsOK = names, true
+		}
+	}
 	infos := connectorInfos(raw)
 	version := versionOf(raw)
 
@@ -301,12 +321,15 @@ func (g *gateway) sync(ctx context.Context) error {
 		writes, _ := m["writes"].(bool)
 		byAlias[alias] = append(byAlias[alias], directTool{
 			exposed: name, alias: alias, schema: schema, writes: writes,
-			description: "[" + alias + " bağlayıcısı, dış kaynak] " + truncateDescription(str(m["description"]), directDescriptionLimit),
+			description: "[" + alias + " bağlayıcısı, dış kaynak] " + truncateDescription(str(m["description"]), directDescriptionLimit) + writeNote(writes),
 		})
 	}
 	wanted := map[string]directTool{}
 	overflow := map[string]bool{}
 	usedTools, usedBytes, exhausted := 0, 0, false
+	if !g.builtinsOK && g.discover != nil {
+		candidates = nil // keşif başarısız: hiçbir doğrudan araç
+	}
 	for _, info := range candidates {
 		tools := byAlias[info.Alias]
 		bytes := 0
@@ -432,7 +455,7 @@ func (in ConnectorCallInput) validate() error { return required("tool", in.Tool)
 const connectorNote = "Kurulu bağlayıcıların (ör. Jira) araçları AgentShell üzerinden ulaşılır; kimlik bilgileri bağlayıcıdadır, kullanıcıdan sohbette token ya da parola isteme."
 
 func registerConnectorTools(server *mcp.Server, g *gateway) {
-	addTool(server, genericSearchTool, "Search connector tools", toolIntent+"Kurulu MCP bağlayıcılarının araçlarını ara (on_demand ve doğrudan listelenen bağlayıcılar). Her sonuçta tam araç adı, bağlayıcı takma adı, açıklama, GİRİŞ ŞEMASI, writes bayrağı ve bağlayıcının durumu bulunur; en çok 20 sonuç döner (truncated bayrağı daha fazlası olduğunu söyler, sorguyu daralt). Boş sorgu ve alias yoksa bağlayıcılar listelenir; alias verip sorgu boş bırakırsan o bağlayıcının araçları gelir. writes: true bir araç kullanıcının panelden onayını isteyebilir (onay M2.3'te gelir): çağrı bekleyebilir ya da reddedilebilir. Sonra connector_call ile çağır; doğrudan listelenen araçlar (direct: true) kendi adlarıyla da çağrılabilir. "+connectorNote,
+	addTool(server, genericSearchTool, "Search connector tools", toolIntent+"Kurulu MCP bağlayıcılarının araçlarını ara (on_demand ve doğrudan listelenen bağlayıcılar). Her sonuçta tam araç adı, bağlayıcı takma adı, açıklama, GİRİŞ ŞEMASI, writes bayrağı ve bağlayıcının durumu bulunur; en çok 20 sonuç döner (truncated bayrağı daha fazlası olduğunu söyler, sorguyu daralt). Boş sorgu ve alias yoksa bağlayıcılar listelenir; alias verip sorgu boş bırakırsan o bağlayıcının araçları gelir. writes: true bir araç kullanıcının panelden onayını isteyebilir: çağrı kullanıcıyı bekler (en çok 120 sn) ve reddedilebilir. Sonra connector_call ile çağır; doğrudan listelenen araçlar (direct: true) kendi adlarıyla da çağrılabilir. "+connectorNote,
 		readOnly("Search connector tools"), nil,
 		func(ctx context.Context, input ConnectorSearchInput) (map[string]any, error) {
 			return g.search(ctx, input)
@@ -441,7 +464,7 @@ func registerConnectorTools(server *mcp.Server, g *gateway) {
 	// connector_call sonucu bağlayıcının sonucudur (content, isError, structuredContent olduğu gibi); bu yüzden mcp.AddTool ile doğrudan CallToolResult döner.
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        genericCallTool,
-		Description: toolIntent + "Bir bağlayıcı aracını çağır. tool: connector_search'ün döndürdüğü TAM ad (<takma ad>__<araç>); arguments: aracın giriş şemasına uyan nesne. Bağlayıcının sonucu olduğu gibi döner (content, isError, structuredContent); araç hata verirse isError: true gelir. Bağlayıcı hazır değilse ya da araç bulunamazsa isError sonucu ve Türkçe neden döner. Argümanlara ASLA gizli değer (parola, token) koyma: bağlayıcılar kimlik bilgilerini kendileri taşır. " + connectorNote,
+		Description: toolIntent + "Bir bağlayıcı aracını çağır. tool: connector_search'ün döndürdüğü TAM ad (<takma ad>__<araç>); arguments: aracın giriş şemasına uyan nesne. Bağlayıcının sonucu olduğu gibi döner (content, isError, structuredContent); araç hata verirse isError: true gelir. Yazan araçlar (connector_search'te writes: true) kullanıcının panelden onayını isteyebilir: çağrı kullanıcıyı bekler (en çok 120 sn); kullanıcı reddederse ya da süre dolarsa isError sonucu ve Türkçe neden döner. Bağlayıcı hazır değilse ya da araç bulunamazsa da isError sonucu ve Türkçe neden döner. Argümanlara ASLA gizli değer (parola, token) koyma: bağlayıcılar kimlik bilgilerini kendileri taşır. " + connectorNote,
 		// Bağlayıcılar Jira gibi dış sistemlere yazabilir: yıkıcı ve dış dünyaya açık sayılır (istemci onay arayüzü ipuçlarına bakabilir).
 		Annotations: &mcp.ToolAnnotations{Title: "Call connector tool", DestructiveHint: &trueHint, OpenWorldHint: &trueHint},
 	}, func(ctx context.Context, request *mcp.CallToolRequest, input ConnectorCallInput) (*mcp.CallToolResult, any, error) {

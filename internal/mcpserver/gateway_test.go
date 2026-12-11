@@ -28,6 +28,7 @@ type fakeConnectorDaemon struct {
 	subs       map[chan string]struct{}
 	drop       chan struct{}
 	version    uint64
+	bridgeIDs  map[string]bool
 	// toolsDelay exposure=direct (eşitleme) isteklerini geciktirir.
 	toolsDelay time.Duration
 	server     *httptest.Server
@@ -42,6 +43,12 @@ func newFakeConnectorDaemon(t *testing.T) *fakeConnectorDaemon {
 }
 
 func (d *fakeConnectorDaemon) handle(w http.ResponseWriter, r *http.Request) {
+	d.mu.Lock()
+	if d.bridgeIDs == nil {
+		d.bridgeIDs = map[string]bool{}
+	}
+	d.bridgeIDs[r.Header.Get("X-AgentShell-Bridge")] = true
+	d.mu.Unlock()
 	switch {
 	case r.URL.Path == "/api/events":
 		fl := w.(http.Flusher)
@@ -704,5 +711,85 @@ func TestReconnectBackoffIsJittered(t *testing.T) {
 	}
 	if len(seen) < 10 {
 		t.Error("jitter rastgele olmalı")
+	}
+}
+
+func TestBridgeWaitCoversApprovalPlusCallAndWriteToolsSayApprovalMayBeRequired(t *testing.T) {
+	if connectorCallTimeout != 190*time.Second {
+		t.Errorf("köprü bekleme süresi 190 sn olmalı (120 onay + 60 çağrı + pay): %s", connectorCallTimeout)
+	}
+	d := newFakeConnectorDaemon(t)
+	d.set([]map[string]any{conn("jira", "direct", "ready", 1, 2)}, map[string][]map[string]any{"jira": {tool("jira", "read", "okur", false), tool("jira", "write", "yazar", true)}})
+	session, _ := gatewaySession(t, d)
+	tools := toolNames(t, session)
+	if !strings.Contains(tools["jira__write"].Description, "onayı gerekebilir") || !strings.Contains(tools["jira__write"].Description, "kullanıcıyı bekler") {
+		t.Errorf("yazan doğrudan araç onay uyarısı taşımalı: %q", tools["jira__write"].Description)
+	}
+	if strings.Contains(tools["jira__read"].Description, "onayı gerekebilir") {
+		t.Error("okuyan araçta onay uyarısı olmamalı")
+	}
+	if desc := tools["connector_call"].Description; !strings.Contains(desc, "120 sn") || !strings.Contains(desc, "onay") {
+		t.Errorf("connector_call onayı anlatmalı: %q", desc)
+	}
+}
+
+func TestBuiltinDiscoveryFailureFailsClosedUntilItSucceeds(t *testing.T) {
+	d := newFakeConnectorDaemon(t)
+	d.set([]map[string]any{conn("jira", "direct", "ready", 1, 1)}, map[string][]map[string]any{"jira": {tool("jira", "get_issue", "x", false)}})
+	var attempts atomic.Int32
+	session, _ := gatewaySession(t, d, func(g *gateway) {
+		real := g.discover
+		g.discover = func() (map[string]bool, error) {
+			if attempts.Add(1) <= 2 {
+				return nil, fmt.Errorf("keşif başarısız")
+			}
+			return real()
+		}
+	})
+	waitUntil(t, "iki başarısız keşif denemesi", func() bool { return attempts.Load() >= 2 })
+	tools := toolNames(t, session)
+	if tools["jira__get_issue"] != nil {
+		t.Fatal("keşif başarısızken doğrudan araç eklenmemeli (kapalı hata)")
+	}
+	if tools["connector_search"] == nil || tools["connector_call"] == nil {
+		t.Error("genel araçlar (on_demand) çalışmaya devam etmeli")
+	}
+	if result := callGateTool(t, session, "connector_call", map[string]any{"tool": "jira__get_issue"}); result.IsError {
+		t.Errorf("on_demand yol açık kalmalı: %+v", result)
+	}
+	// Keşif başarılı olunca (sonraki eşitleme) doğrudan araç eklenir.
+	d.publish("connectors_changed")
+	waitUntil(t, "keşif düzelince doğrudan araç eklenmeli", func() bool { return toolNames(t, session)["jira__get_issue"] != nil })
+}
+
+func TestEveryBridgeRequestCarriesTheSameRandomInstanceID(t *testing.T) {
+	d := newFakeConnectorDaemon(t)
+	d.set([]map[string]any{conn("jira", "on_demand", "ready", 1, 1)}, map[string][]map[string]any{"jira": {tool("jira", "get_issue", "x", false)}})
+	session, _ := gatewaySession(t, d)
+	callGateTool(t, session, "connector_search", map[string]any{})
+	callGateTool(t, session, "connector_call", map[string]any{"tool": "jira__get_issue"})
+	d.mu.Lock()
+	first := map[string]bool{}
+	for id := range d.bridgeIDs {
+		first[id] = true
+	}
+	d.mu.Unlock()
+	if len(first) != 1 {
+		t.Fatalf("olay akışı dahil her istek AYNI köprü kimliğini taşımalı: %v", first)
+	}
+	for id := range first {
+		if len(id) < 16 {
+			t.Errorf("kimlik rastgele ve yeterince uzun olmalı: %q", id)
+		}
+	}
+	// Başka bir köprü başka kimlik üretir.
+	other := newFakeConnectorDaemon(t)
+	gatewaySession(t, other)
+	other.mu.Lock()
+	defer other.mu.Unlock()
+	for id := range other.bridgeIDs {
+		if first[id] {
+			t.Error("iki köprü aynı kimliği paylaşmamalı")
+		}
 	}
 }

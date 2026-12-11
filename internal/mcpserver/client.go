@@ -3,6 +3,8 @@ package mcpserver
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,14 +18,20 @@ import (
 
 const maxResponseBytes = 8 << 20
 
+// bridgeHeader köprünün her isteğe eklediği, süreç başına rastgele örnek kimliğinin başlık adıdır: daemon ajanın yalnız kendi köprüsünün bekleyen onaylarını göstermesi için kullanır.
+const bridgeHeader = "X-AgentShell-Bridge"
+
 type daemonClient struct {
+	bridgeID string
 	config   normalizedConfig
 	sourceMu sync.RWMutex
 	source   string
 }
 
 func newDaemonClient(config normalizedConfig) *daemonClient {
-	client := &daemonClient{config: config}
+	idBytes := make([]byte, 12)
+	_, _ = rand.Read(idBytes)
+	client := &daemonClient{config: config, bridgeID: hex.EncodeToString(idBytes)}
 	client.setSource(config.clientName)
 	return client
 }
@@ -248,6 +256,7 @@ func (c *daemonClient) doTimeout(ctx context.Context, timeout time.Duration, met
 		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("User-Agent", "AgentShell-MCP/"+c.config.version)
+	req.Header.Set(bridgeHeader, c.bridgeID)
 	source := c.sourceName()
 	if source == "MCP Bridge" {
 		if requestSource := toolClientSource(ctx); requestSource != "" {

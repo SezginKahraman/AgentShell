@@ -195,16 +195,15 @@ func sanitizeText(text string) string {
 	}, text)
 }
 
-// sanitizeSchema bir şemanın (derin kopyada) her "description" alanını sanitizeText'ten geçirir; özgün değer değişmez.
+// sanitizeSchema bir şemadaki HER metin değerini (description, title, enum, default, examples, const, ...) sanitizeText'ten geçirir (derin kopyada; özgün değişmez). Harita ANAHTARLARI
+// (özellik adları dahil) olduğu gibi kalır.
 func sanitizeSchema(value any) any {
 	switch v := value.(type) {
+	case string:
+		return sanitizeText(v)
 	case map[string]any:
 		out := make(map[string]any, len(v))
 		for key, item := range v {
-			if text, ok := item.(string); ok && key == "description" {
-				out[key] = sanitizeText(text)
-				continue
-			}
 			out[key] = sanitizeSchema(item)
 		}
 		return out

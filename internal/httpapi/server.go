@@ -46,6 +46,8 @@ type Server struct {
 	installs *marketplace.Service
 	// connectors MCP bağlayıcılarının yöneticisidir (kurulum hizmetiyle birlikte kurulur; nil ise /api/connectors 503 döner).
 	connectors *connectors.Manager
+	// approvals bağlayıcı yazma onaylarıdır (bellekte; kapanışta bekleyenler unavailable çözülür).
+	approvals *connectors.Approvals
 	// folders klasör açma komutunun çalıştırıcısıdır (boşsa gerçek komut kullanılır).
 	folders folderExec
 }
@@ -198,6 +200,13 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		return
 	case "connectors":
 		s.connectorsAPI(w, r, parts[2:])
+		return
+	case "connector-approvals":
+		if s.approvals == nil {
+			writeError(w, http.StatusServiceUnavailable, "bağlayıcılar yapılandırılmadı")
+			return
+		}
+		s.connectorApprovalsAPI(w, r, parts[2:])
 		return
 	case "marketplace":
 		if s.marketplaceUIAPI(w, r, parts[2:]) {

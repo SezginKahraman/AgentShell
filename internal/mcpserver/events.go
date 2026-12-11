@@ -23,6 +23,7 @@ func (c *daemonClient) streamEvents(ctx context.Context, types string, onConnect
 	}
 	req.Header.Set("Accept", "text/event-stream")
 	req.Header.Set("User-Agent", "AgentShell-MCP/"+c.config.version)
+	req.Header.Set(bridgeHeader, c.bridgeID)
 	if source := c.sourceName(); source != "" {
 		req.Header.Set("X-AgentShell-MCP-Client", source)
 	}

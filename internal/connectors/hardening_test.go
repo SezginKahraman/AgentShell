@@ -604,3 +604,76 @@ func TestChangeNotificationsBumpTheVersionAndReachOnChange(t *testing.T) {
 	}
 	waitFor(t, "OnChange çağrılmalı", func() bool { return calls.Load() > 0 })
 }
+
+func TestSchemaSanitizationCoversEveryStringButNotKeys(t *testing.T) {
+	zw := "\u200b"
+	schema := map[string]any{
+		"type": "object", "title": "Başlık" + zw,
+		"properties": map[string]any{"ad" + zw: map[string]any{
+			"type": "string", "enum": []any{"a" + zw, "b\u202e"}, "default": "varsayılan\u0007", "const": "sabit" + zw, "examples": []any{"örnek\ufeff"}, "description": "açıklama" + zw,
+		}},
+	}
+	clean := sanitizeSchema(schema).(map[string]any)
+	prop := clean["properties"].(map[string]any)["ad"+zw].(map[string]any) // anahtar olduğu gibi kalır
+	if clean["title"] != "Başlık" || prop["default"] != "varsayılan" || prop["const"] != "sabit" || prop["description"] != "açıklama" {
+		t.Errorf("%v", clean)
+	}
+	if enum := prop["enum"].([]any); enum[0] != "a" || enum[1] != "b" {
+		t.Errorf("%v", enum)
+	}
+	if examples := prop["examples"].([]any); examples[0] != "örnek" {
+		t.Errorf("%v", examples)
+	}
+	if schema["title"] != "Başlık"+zw {
+		t.Error("özgün şema değişmemeli")
+	}
+}
+
+func TestObserverSeesEveryOutcomeIncludingUnavailableTimeoutAndDenied(t *testing.T) {
+	h := newHarness(t, func(c *Config) { c.CallTimeout = 150 * time.Millisecond })
+	rec := h.create(t, domain.Connector{CapabilityID: "fake", Writes: []string{"add"}}, "obs000")
+	if h.m.Connect(context.Background(), rec.ID).Status != domain.PackageReady {
+		t.Fatal("bağlanamadı")
+	}
+	var mu sync.Mutex
+	var seen []CallOutcome
+	h.m.SetObserver(func(_ context.Context, info CallInfo, out CallOutcome) {
+		mu.Lock()
+		seen = append(seen, out)
+		mu.Unlock()
+		if info.InstanceID != rec.InstanceID || info.Alias != "fake" {
+			t.Errorf("%+v", info)
+		}
+	})
+	ctx := context.Background()
+	_, _ = h.m.Call(ctx, "fake__echo", map[string]any{"text": "x"})
+	_, _ = h.m.Call(ctx, "fake__slow", map[string]any{"ms": 3000})
+	_, _ = h.m.Call(ctx, "fake__fail", nil)
+	h.m.SetHook(func(_ context.Context, call CallInfo) error {
+		if call.Write {
+			return ErrDenied
+		}
+		return nil
+	})
+	_, _ = h.m.Call(ctx, "fake__add", map[string]any{"a": 1, "b": 1})
+	h.m.SetHook(func(context.Context, CallInfo) error { return ErrApprovalTimeout })
+	_, _ = h.m.Call(ctx, "fake__echo", map[string]any{"text": "x"})
+	h.m.SetHook(func(context.Context, CallInfo) error { return ErrApprovalUnavailable })
+	_, _ = h.m.Call(ctx, "fake__echo", map[string]any{"text": "x"})
+	h.m.SetHook(nil)
+	h.m.Close()
+	_, _ = h.m.Call(ctx, "fake__echo", map[string]any{"text": "x"})
+	mu.Lock()
+	defer mu.Unlock()
+	var statuses []string
+	for _, out := range seen {
+		statuses = append(statuses, out.Status)
+	}
+	want := []string{StatusOK, StatusTimeout, StatusOK, StatusDenied, StatusApprovalTimeout, StatusUnavailable, StatusUnavailable}
+	if strings.Join(statuses, ",") != strings.Join(want, ",") {
+		t.Errorf("durumlar %v, beklenen %v", statuses, want)
+	}
+	if !seen[2].IsError || seen[0].ResultBytes == 0 || seen[1].Duration < 100*time.Millisecond {
+		t.Errorf("%+v", seen)
+	}
+}

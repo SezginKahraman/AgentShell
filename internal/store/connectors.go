@@ -82,5 +82,11 @@ func (s *Store) Connectors(ctx context.Context) ([]domain.Connector, error) {
 // DeleteConnector bir bağlayıcı kaydını siler (olmayan kayıt hata değildir).
 func (s *Store) DeleteConnector(ctx context.Context, id string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM connectors WHERE id=?`, id)
+	if err == nil {
+		_, err = s.db.ExecContext(ctx, `DELETE FROM connector_settings WHERE connector_id=?`, id)
+	}
+	if err == nil {
+		_, err = s.db.ExecContext(ctx, `DELETE FROM connector_calls WHERE connector_id=?`, id)
+	}
 	return err
 }

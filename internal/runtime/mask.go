@@ -48,6 +48,15 @@ func maskPatterns(values []string) [][]byte {
 	return out
 }
 
+// MaskSecrets bir metindeki gizli değerleri (ve URL/JSON/HTML kodlu biçimlerini) "•••" ile değiştirir: süreç çıktısı maskesiyle aynı kalıplar. Pazar yeri bağlayıcı çağrı özetleri bunu kullanır.
+func MaskSecrets(text string, secrets []string) string {
+	patterns := maskPatterns(secrets)
+	if len(patterns) == 0 {
+		return text
+	}
+	return string(maskBytes([]byte(text), patterns))
+}
+
 // matchEnd data[i:] bir kalıpla başlıyorsa en uzun eşleşmenin bitiş indisini, aksi hâlde 0 verir.
 func matchEnd(data []byte, i int, patterns [][]byte) int {
 	end := 0

@@ -112,6 +112,12 @@ func (s *Store) DeletePackageInstance(ctx context.Context, id string) error {
 	if _, err = tx.ExecContext(ctx, `DELETE FROM package_objects WHERE instance_id=?`, id); err != nil {
 		return err
 	}
+	if _, err = tx.ExecContext(ctx, `DELETE FROM connector_settings WHERE connector_id IN (SELECT id FROM connectors WHERE instance_id=?)`, id); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `DELETE FROM connector_calls WHERE instance_id=?`, id); err != nil {
+		return err
+	}
 	if _, err = tx.ExecContext(ctx, `DELETE FROM connectors WHERE instance_id=?`, id); err != nil {
 		return err
 	}

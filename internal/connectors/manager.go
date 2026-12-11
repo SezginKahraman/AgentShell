@@ -2,6 +2,7 @@ package connectors
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -107,12 +108,19 @@ type Launcher interface {
 
 // CallInfo bir çağrının çözülmüş hâlidir. Hook'a verilir.
 type CallInfo struct {
-	Alias   string
-	Exposed string
-	Tool    string // bağlayıcının gerçek araç adı
-	Write   bool   // bildirimde tools.writes ile işaretli
+	Alias      string
+	InstanceID string
+	// ConnectorID bağlayıcı kaydının kimliğidir (çağrı geçmişi buna bağlıdır: aynı takma adla yeniden kurulum temiz başlar).
+	ConnectorID string
+	Exposed     string
+	Tool        string // bağlayıcının gerçek araç adı
+	Write       bool   // bildirimde tools.writes ile işaretli
 	// Arguments MASKELENMİŞ bir kopyadır (bilinen gizli değerler "•••"); gerçek çağrı özgün argümanlarla yapılır.
 	Arguments map[string]any
+	// ArgBytes GERÇEK argümanların JSON boyutudur (özet bunu "arg_bytes" olarak gösterir).
+	ArgBytes int
+	// Full GERÇEK argümanlardır ve YALNIZ kancaya (onay) verilir; gözlemciye boştur. Hiçbir yere maskesiz yazılmamalı ya da gösterilmemelidir.
+	Full map[string]any
 	// Source çağrının nereden geldiği: "agent" (çağrı ucu) ya da "check" (bildirim denetimi).
 	Source string
 }
@@ -162,8 +170,9 @@ type Outcome struct {
 
 // Manager daemon'daki bütün bağlayıcıların sahibidir.
 type Manager struct {
-	cfg  Config
-	hook Hook
+	cfg      Config
+	hook     Hook
+	observer Observer
 
 	// version her değişiklikte artar (GET /api/connectors döner): olayı kaçıran köprü sürüm farkından listesinin eskidiğini anlar.
 	version atomic.Uint64
@@ -584,47 +593,160 @@ func (m *Manager) resolve(exposed string) (*entry, *tool) {
 	return nil, nil
 }
 
+// Çağrı durumları (Outcome.Status): ok (çağrı döndü; bağlayıcının isError'ı ayrıca işaretlenir), error (taşıma/çağrı hatası), timeout, denied (kullanıcı reddetti), approval_timeout (onay
+// süresi doldu), unavailable (bağlayıcı hazır değil ya da onay beklerken AgentShell kapandı).
+const (
+	StatusOK              = "ok"
+	StatusError           = "error"
+	StatusTimeout         = "timeout"
+	StatusDenied          = "denied"
+	StatusApprovalTimeout = "approval_timeout"
+	StatusUnavailable     = "unavailable"
+)
+
+// Kanca ve onay hataları. Hook bunlardan birini dönerse çağrı yapılmaz; Outcome.Status buna göre belirlenir ve API katmanı kullanıcıya Türkçe isError sonucu verir.
+var (
+	ErrDenied              = errors.New("Kullanıcı bu çağrıyı reddetti")
+	ErrApprovalTimeout     = errors.New("Onay zaman aşımına uğradı (120 sn); kullanıcı panelden onaylamadı")
+	ErrApprovalUnavailable = errors.New("Onay beklenirken AgentShell kapandı; çağrı yapılmadı")
+)
+
+// CallOutcome bir çağrının sonucudur (Observer'a verilir). Sonuç İÇERİĞİ içermez, yalnız boyutu.
+type CallOutcome struct {
+	Status      string
+	IsError     bool
+	ResultBytes int
+	Duration    time.Duration
+	Err         error
+}
+
+// Observer her çağrının sonunda TAM BİR KEZ çalışır (ok, hata, zaman aşımı, ret, onay zaman aşımı, hazır değil dahil; manifest denetimleri de). info.Arguments maskelenmiş kopyadır.
+type Observer func(ctx context.Context, info CallInfo, out CallOutcome)
+
+// SetObserver çağrı gözlemcisini bağlar (olay kaydı). Çağrı yolunda tek kanca (SetHook) onay içindir, gözlemci yalnız sonucu izler.
+func (m *Manager) SetObserver(o Observer) {
+	m.mu.Lock()
+	m.observer = o
+	m.mu.Unlock()
+}
+
+func (m *Manager) getObserver() Observer {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.observer
+}
+
+type callerKey struct{}
+type bridgeKey struct{}
+
+// WithBridge çağrıyı yapan köprü örneğinin kimliğini bağlama koyar (ajan yalnız kendi köprüsünün bekleyen onaylarını görür).
+func WithBridge(ctx context.Context, bridge string) context.Context {
+	return context.WithValue(ctx, bridgeKey{}, bridge)
+}
+
+// BridgeFrom bağlamdaki köprü kimliğini verir (yoksa boş).
+func BridgeFrom(ctx context.Context) string {
+	bridge, _ := ctx.Value(bridgeKey{}).(string)
+	return bridge
+}
+
+// WithCaller çağrının kimden geldiğini bağlama koyar ("panel", "ajan:<istemci>"); API katmanı sunucu tarafında türetir. Denetimler bağlamsızdır ve "check" sayılır.
+func WithCaller(ctx context.Context, caller string) context.Context {
+	return context.WithValue(ctx, callerKey{}, caller)
+}
+
+// CallerFrom bağlamdaki çağıran etiketini verir (yoksa boş).
+func CallerFrom(ctx context.Context) string {
+	caller, _ := ctx.Value(callerKey{}).(string)
+	return caller
+}
+
 // invoke bütün çağrıların (ajan ve denetim) geçtiği tek yoldur.
 func (m *Manager) invoke(ctx context.Context, e *entry, real string, write bool, exposed string, args map[string]any, source string) (*mcp.CallToolResult, error) {
+	started := time.Now()
+	// Kancaya ve gözlemciye yalnız maskelenmiş argümanlar gider: denetim argümanları çözülmüş gizli değer taşıyabilir. Gerçek çağrı özgün argümanlarla yapılır.
 	e.mu.Lock()
+	secrets := append([]string(nil), e.secrets...)
 	state, reason, sess := e.state, e.reason, e.sess
 	e.mu.Unlock()
-	if sess == nil || !(state == stateReady || (source == "check" && state == stateChecking)) {
-		return nil, &NotReadyError{Alias: e.rec.Alias, State: state, Reason: m.cfg.Scrub(reason)}
+	scrubbed, _ := scrubArgs(args, secrets).(map[string]any)
+	argBytes := 0
+	if encoded, err := json.Marshal(args); err == nil {
+		argBytes = len(encoded)
 	}
-	// M2.3: olay kaydı ve yazma onayı bu kancaya bağlanır (çözümlemeden sonra, çağrıdan önce).
+	info := CallInfo{Alias: e.rec.Alias, InstanceID: e.rec.InstanceID, ConnectorID: e.rec.ID, Exposed: exposed, Tool: real, Write: write, Arguments: scrubbed, ArgBytes: argBytes, Source: source}
+	observe := func(status string, result *mcp.CallToolResult, size int, err error, from time.Time) {
+		if observer := m.getObserver(); observer != nil {
+			out := CallOutcome{Status: status, ResultBytes: size, Duration: time.Since(from), Err: err}
+			if result != nil {
+				out.IsError = result.IsError
+			}
+			observer(ctx, info, out)
+		}
+	}
+	if sess == nil || !(state == stateReady || (source == "check" && state == stateChecking)) {
+		err := &NotReadyError{Alias: e.rec.Alias, State: state, Reason: m.cfg.Scrub(reason)}
+		observe(StatusUnavailable, nil, 0, err, started)
+		return nil, err
+	}
+	// Çağrı yolundaki TEK kanca: çözümlemeden sonra, çağrıdan önce (yazma onayı burada bekler). Hata dönerse çağrı yapılmaz.
 	if hook := m.getHook(); hook != nil {
-		// Kancaya (ve M2.3 olay kaydına) yalnız maskelenmiş argümanlar gider: denetim argümanları çözülmüş gizli değer taşıyabilir.
-		e.mu.Lock()
-		secrets := append([]string(nil), e.secrets...)
-		e.mu.Unlock()
-		scrubbed, _ := scrubArgs(args, secrets).(map[string]any)
-		if err := hook(ctx, CallInfo{Alias: e.rec.Alias, Exposed: exposed, Tool: real, Write: write, Arguments: scrubbed, Source: source}); err != nil {
+		hookInfo := info
+		hookInfo.Full = args
+		if err := hook(ctx, hookInfo); err != nil {
+			status := StatusError
+			switch {
+			case errors.Is(err, ErrDenied):
+				status = StatusDenied
+			case errors.Is(err, ErrApprovalTimeout):
+				status = StatusApprovalTimeout
+			case errors.Is(err, ErrApprovalUnavailable), errors.Is(err, ErrTooManyApprovals):
+				status = StatusUnavailable
+			}
+			observe(status, nil, 0, err, started)
 			return nil, err
 		}
 	}
 	m.mu.Lock()
 	timeout := m.cfg.CallTimeout
 	m.mu.Unlock()
+	callStarted := time.Now() // çağrı süresi onay beklemesini içermez
 	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	result, err := sess.CallTool(callCtx, &mcp.CallToolParams{Name: real, Arguments: args})
 	if err != nil {
 		if ctx.Err() == nil && errors.Is(callCtx.Err(), context.DeadlineExceeded) {
-			return nil, &TimeoutError{Tool: exposed, Timeout: timeout}
+			timeoutErr := &TimeoutError{Tool: exposed, Timeout: timeout}
+			observe(StatusTimeout, nil, 0, timeoutErr, callStarted)
+			return nil, timeoutErr
 		}
 		if ctx.Err() != nil {
+			observe(StatusError, nil, 0, ctx.Err(), callStarted)
 			return nil, ctx.Err()
 		}
 		// Araç/protokol düzeyi hata (ör. geçersiz argüman) taşıma hatası değildir: ajan düzeltebilsin diye isError sonucu olarak iletilir.
 		var rpcErr *jsonrpc.Error
 		if errors.As(err, &rpcErr) {
-			return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: m.cfg.Scrub(e.redact(rpcErr.Message))}}}, nil
+			rpcResult := &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: m.cfg.Scrub(e.redact(rpcErr.Message))}}}
+			observe(StatusOK, rpcResult, resultSize(rpcResult), nil, callStarted)
+			return rpcResult, nil
 		}
-		return nil, &CallError{Alias: e.rec.Alias, Message: m.cfg.Scrub(e.redact(err.Error()))}
+		callErr := &CallError{Alias: e.rec.Alias, Message: m.cfg.Scrub(e.redact(err.Error()))}
+		observe(StatusError, nil, 0, callErr, callStarted)
+		return nil, callErr
 	}
 	if big := oversizedResult(result, m.cfg.Limits.ResultBytes); big != nil {
-		return big, nil
+		result = big
 	}
+	observe(StatusOK, result, resultSize(result), nil, callStarted)
 	return result, nil
+}
+
+// resultSize bir sonucun JSON boyutudur (içeriği değil yalnız bayt sayısı kaydedilir).
+func resultSize(result *mcp.CallToolResult) int {
+	encoded, err := json.Marshal(result)
+	if err != nil {
+		return 0
+	}
+	return len(encoded)
 }
