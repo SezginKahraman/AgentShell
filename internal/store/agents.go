@@ -395,3 +395,37 @@ func (s *Store) SetAgentPermissionMode(ctx context.Context, sessionID, mode stri
 func (s *Store) SetAgentSessionState(ctx context.Context, sessionID, state string, since time.Time) error {
 	return affected(s.db.ExecContext(ctx, `UPDATE agent_sessions SET state=?, state_since=?, last_event_at=CASE WHEN last_event_at<? THEN ? ELSE last_event_at END WHERE id=?`, state, agentTS(since), agentTS(since), agentTS(since), sessionID))
 }
+
+// SessionCommitMessage oturumun en son (boş olmayan iletili) commit olayının iletisini döner; yoksa "". Bağ çözücünün bellek kanıtını açılışta yeniden kurar.
+func (s *Store) SessionCommitMessage(ctx context.Context, sessionID string) (string, error) {
+	var message sql.NullString
+	err := s.db.QueryRowContext(ctx, `SELECT json_extract(refs,'$.message') FROM agent_events WHERE session_id=? AND kind=? AND COALESCE(json_extract(refs,'$.message'),'')<>'' ORDER BY at DESC, id DESC LIMIT 1`, sessionID, domain.EventKindCommit).Scan(&message)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return message.String, err
+}
+
+// SessionJiraRead oturumun bir Jira anahtarını okuduğu ya da geçiş yaptığı bir olaydır (refs.jira_key).
+type SessionJiraRead struct {
+	Key string
+	At  time.Time
+}
+
+// SessionJiraReads oturumun since anından bu yana yazılmış Jira okuma olaylarını eskiden yeniye döner.
+func (s *Store) SessionJiraReads(ctx context.Context, sessionID string, since time.Time) ([]SessionJiraRead, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT at, json_extract(refs,'$.jira_key') FROM agent_events WHERE session_id=? AND at>=? AND COALESCE(json_extract(refs,'$.jira_key'),'')<>'' ORDER BY at, id`, sessionID, agentTS(since))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []SessionJiraRead{}
+	for rows.Next() {
+		var at, key string
+		if err = rows.Scan(&at, &key); err != nil {
+			return nil, err
+		}
+		out = append(out, SessionJiraRead{Key: key, At: parseTime(at)})
+	}
+	return out, rows.Err()
+}

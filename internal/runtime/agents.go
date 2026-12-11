@@ -117,6 +117,8 @@ type agentIngest struct {
 	transitionMaps map[string]map[string]rememberedTransitions
 	linkMu         sync.Mutex
 	commitMsg      map[string]string
+	// evidenceLoaded kalıcı olaylardan bellek kanıtının (commitMsg, jiraReads) kurulduğu oturumlardır (linkMu ile korunur).
+	evidenceLoaded map[string]bool
 	jiraReads      map[string]map[string][]time.Time
 	pending        []domain.AgentEvent
 	touched        map[string]bool
@@ -124,6 +126,8 @@ type agentIngest struct {
 	secrets        []string
 	secretsLoaded  time.Time
 	lastPrune      time.Time
+	// ready işçi açılış geçişini (recomputeTracked) bitirince kapanır; testler tohumlamadan önce bunu bekler.
+	ready chan struct{}
 }
 
 func newAgentIngest(m *Manager) *agentIngest {
@@ -133,10 +137,10 @@ func newAgentIngest(m *Manager) *agentIngest {
 	}
 	a := &agentIngest{
 		m: m, queue: make(chan agentItem, agentQueueSize), git: agents.NewGitResolver(run, agentGitTTL),
-		done: make(chan struct{}), touched: map[string]bool{}, titleReadAt: map[string]time.Time{}, tracked: map[string]bool{},
+		done: make(chan struct{}), ready: make(chan struct{}), touched: map[string]bool{}, titleReadAt: map[string]time.Time{}, tracked: map[string]bool{},
 		fileSigs: map[string]fileSig{}, readFacts: m.cfg.agentReadFacts,
 		dedupe: map[string]struct{}{}, dedupeRing: make([]string, agentDedupeKeys),
-		transitionMaps: map[string]map[string]rememberedTransitions{}, commitMsg: map[string]string{}, jiraReads: map[string]map[string][]time.Time{},
+		transitionMaps: map[string]map[string]rememberedTransitions{}, commitMsg: map[string]string{}, evidenceLoaded: map[string]bool{}, jiraReads: map[string]map[string][]time.Time{},
 	}
 	if a.readFacts == nil {
 		a.readFacts = agents.ReadTranscriptFacts
@@ -289,6 +293,10 @@ func (m *Manager) AgentStats() AgentStats {
 	return stats
 }
 
+// AgentReady ajan işçisi açılış geçişini (takipteki oturumların bağlarının yeniden hesabı) bitirince kapanan kanalı döner. Üretim kodu beklemez;
+// testler, açılış geçişi sonradan tohumlanan oturumların bağlarını kapatmasın diye tohumlamadan önce bunu bekler.
+func (m *Manager) AgentReady() <-chan struct{} { return m.agent.ready }
+
 // resumeAgentWorker yalnız testler içindir: duraklatılmış işçiyi başlatır.
 func (m *Manager) resumeAgentWorker() {
 	if m.agent.resume != nil {
@@ -311,6 +319,7 @@ func (a *agentIngest) run() {
 		}
 	}
 	a.recomputeTracked()
+	close(a.ready)
 	ticker := time.NewTicker(agentFlushEvery)
 	defer ticker.Stop()
 	watchEvery := a.m.cfg.agentTitleWatch

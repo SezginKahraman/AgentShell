@@ -1472,6 +1472,86 @@ func TestStartupRecomputesLinksForTrackedSessionsUnderTheNewRules(t *testing.T) 
 	}
 }
 
+// Commit iletisi ve Jira okumaları süreç belleğindedir; yeniden başlatınca kalıcı olaylardan yeniden kurulur. Çözücü tek doğruluk kaynağı kalır: açılıştan sonra gelen ilk araç olayı da
+// commit ve mention bağlarını kapatmaz; bir saatten eski okuma ise yeniden başlatma olmasa da kapanacağı gibi kapanır. Kalıcı kanıtı olmayan dal bağı da kapanır.
+func TestRestartRebuildsLinkEvidenceFromPersistedEvents(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	now := time.Now().UTC()
+	seq := 0
+	seed := func(id, key, source string) {
+		t.Helper()
+		session := domain.AgentSession{ID: id, Client: "claude", Title: "anahtarsız " + id, State: domain.AgentWorking, StartedAt: now.Add(-3 * time.Hour), LastEventAt: now, StateSince: now, WorkItem: key}
+		if err = st.UpsertAgentSession(ctx, &session); err != nil {
+			t.Fatal(err)
+		}
+		if err = st.SetAgentTracking(ctx, id, true, now.Add(-3*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = st.OpenWorkItemLink(ctx, id, key, source, now.Add(-2*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	persist := func(id string, at time.Time, kind, tool string, refs map[string]any) {
+		t.Helper()
+		seq++
+		if err = st.InsertAgentEvents(ctx, []domain.AgentEvent{{ID: fmt.Sprintf("seed-%03d", seq), SessionID: id, At: at, HookEvent: "PostToolUse", ToolName: tool, OK: true, Kind: kind, Summary: kind, Refs: refs, WorkItem: ""}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seed("by-commit", "HOT-1", domain.LinkSourceCommit)
+	persist("by-commit", now.Add(-30*time.Minute), domain.EventKindCommit, "Bash", map[string]any{"message": "HOT-1 yatak kolonları"})
+	seed("by-mention", "HOT-2", domain.LinkSourceMention)
+	persist("by-mention", now.Add(-10*time.Minute), domain.EventKindActivity, "mcp__weg-jira__jira_get_issue", map[string]any{"jira_key": "HOT-2"})
+	seed("old-mention", "HOT-3", domain.LinkSourceMention)
+	persist("old-mention", now.Add(-2*time.Hour), domain.EventKindActivity, "mcp__weg-jira__jira_get_issue", map[string]any{"jira_key": "HOT-3"})
+	seed("by-branch", "HOT-4", domain.LinkSourceBranch) // dalı anahtar vermiyor, başka kanıt yok
+
+	m := NewManager(st, events.New(), Config{DataDir: dir, StopGrace: time.Second, PollInterval: time.Hour, AgentGit: fakeAgentGit})
+	defer m.Close()
+	// Açılış geçişi bitti: kanıtsız bağlar kapandı.
+	eventually(t, "açılış geçişi", func() bool { _, open := currentLink(t, st, "by-branch"); _, oldOpen := currentLink(t, st, "old-mention"); return !open && !oldOpen })
+	// Her oturum yeni bir araç olayı alır (olay, bağı yeniden hesaplatır).
+	for _, id := range []string{"by-commit", "by-mention", "old-mention", "by-branch"} {
+		_, _ = m.IngestAgentEvent("claude", toolHook(id, "Read", map[string]any{"file_path": "/other/a"}, nil))
+	}
+	for id, want := range map[string]int{"by-commit": 2, "by-mention": 2, "old-mention": 2, "by-branch": 1} { // tohumlanan olay + yeni araç olayı
+		eventually(t, id+" olayı", func() bool { return len(sessionEvents(t, st, id)) >= want })
+	}
+	for id, key := range map[string]string{"by-commit": "HOT-1", "by-mention": "HOT-2"} {
+		if link, ok := currentLink(t, st, id); !ok || link.Key != key {
+			t.Errorf("%s: açılış ve sonraki olaydan sonra bağ açık kalmalı: %+v ok=%v", id, link, ok)
+		}
+		if got := sessionWorkItem(st, id); got != key {
+			t.Errorf("%s: session.work_item %q, beklenen %q", id, got, key)
+		}
+	}
+	for _, id := range []string{"old-mention", "by-branch"} {
+		if link, ok := currentLink(t, st, id); ok {
+			t.Errorf("%s: kanıtı olmayan ya da süresi dolmuş bağ kapanmalı: %+v", id, link)
+		}
+	}
+}
+
+// Okuma kanıtı yeniden başlatmada olaylardan kurulabilsin diye okunan anahtar olayın refs'ine yazılır.
+func TestJiraReadEventCarriesTheKeyForEvidenceRebuild(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{})
+	_, _ = m.IngestAgentEvent("claude", jiraFixture(t, "post_tool_use_jira_get_issue.json"))
+	eventually(t, "olay", func() bool { return len(sessionEvents(t, s, "s1")) == 1 })
+	if got := sessionEvents(t, s, "s1")[0].Refs["jira_key"]; got != "HOT-40968" {
+		t.Fatalf("refs.jira_key = %v", got)
+	}
+	reads, err := s.SessionJiraReads(context.Background(), "s1", time.Now().Add(-time.Hour))
+	if err != nil || len(reads) != 1 || reads[0].Key != "HOT-40968" {
+		t.Fatalf("reads = %+v err=%v", reads, err)
+	}
+}
+
 func TestWritingInAKeylessRepoKeepsTheBranchLink(t *testing.T) {
 	m, s, _ := agentTestManager(t, Config{})
 	_, _ = m.IngestAgentEvent("claude", editHook("s1", "/repo/a.go"))

@@ -28,6 +28,7 @@ func testServer(t *testing.T) (*httptest.Server, *runtimepkg.Manager) {
 		t.Fatal(e)
 	}
 	m := runtimepkg.NewManager(st, events.New(), runtimepkg.Config{DataDir: dir, StopGrace: 100 * time.Millisecond, PollInterval: 50 * time.Millisecond})
+	<-m.AgentReady() // işçinin açılış geçişi bitmeden tohumlanan oturumlar yarışa girer; tohumlamadan önce bekle
 	srv := httptest.NewServer(New(m, nil))
 	t.Cleanup(func() { srv.Close(); m.Close(); st.Close() })
 	return srv, m

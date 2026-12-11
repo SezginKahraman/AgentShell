@@ -1012,6 +1012,14 @@ function ActivitySection({ entries, itemKey, agents, session, onFilter, now, com
 
 // WorkItemPage madde sayfasıdır: başlık, faz çubuğu, kayıt bölümleri, konuşma satırları (tıklayınca çizelgeyi o konuşmaya daraltır, yeniden tıklayınca kaldırır) ve gün gün çizelge.
 // refreshToken değişince (agent olayları) madde ve çizelgenin ilk sayfası yeniden okunur.
+// mergeTimelineEntries sonraki sayfayı listeye ekler ve zaten görünen satırları (kimliğe göre) atar: kaydırma, otomatik doldurma ve düğme aynı imleçle
+// art arda istek atabildiğinden aynı sayfa iki kez gelirse satırlar ikilenmez. Yeni satır yoksa aynı liste döner (gereksiz yeniden çizim olmaz).
+export function mergeTimelineEntries(current: TimelineEntry[], incoming: TimelineEntry[]): TimelineEntry[] {
+  const seen = new Set(current.map(entry => entry.id))
+  const fresh = incoming.filter(entry => !seen.has(entry.id))
+  return fresh.length ? [...current, ...fresh] : current
+}
+
 export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged, onOpenChat, onNewChat, onOpenItem, onMapStatus, titleOf, now = new Date(), screenshotHref }: { api: Pick<AgentShellApi, 'getWorkItem' | 'workItemTimeline' | 'updateWorkItem'>; itemKey: string; refreshToken?: number; onBack: () => void; onChanged?: () => void; onOpenChat?: (agent: WorkAgent) => void; onNewChat?: () => void; onOpenItem?: (key: string) => void; onMapStatus?: () => void; titleOf?: (key: string) => string | undefined; now?: Date; screenshotHref?: (event: AgentEvent) => string }) {
   const [detail, setDetail] = useState<WorkItemDetail | null>(null)
   const [entries, setEntries] = useState<TimelineEntry[]>([])
@@ -1036,10 +1044,16 @@ export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged
     api.getWorkItem(parentKey).then(parent => { if (!cancelled) setSiblings(parent.children.filter(key => key !== itemKey)) }).catch(() => { if (!cancelled) setSiblings([]) })
     return () => { cancelled = true }
   }, [api, itemKey, parentKey])
+  // Sayfalama durumu ref'lerdedir (React yeniden çizmeden önce de doğru olsun): nextRef bir sayfa inince eşzamanlı güncellenen imleç, generation madde, süzgeç ya da
+  // yenileme değişince artan sayaç (eski yanıt yeni listeye karışmasın), inflight uçuştaki tek "daha eski" isteği.
+  const nextRef = useRef('')
+  const generation = useRef(0)
+  const inflight = useRef<Promise<unknown> | null>(null)
   useEffect(() => {
-    let cancelled = false
-    api.workItemTimeline(itemKey, { session: session || undefined, limit: TIMELINE_PAGE }).then(page => { if (!cancelled) { setEntries(page.entries); setNext(page.next_cursor) } }).catch(() => undefined)
-    return () => { cancelled = true }
+    const mine = ++generation.current
+    nextRef.current = ''
+    inflight.current = null
+    api.workItemTimeline(itemKey, { session: session || undefined, limit: TIMELINE_PAGE }).then(page => { if (mine === generation.current) { nextRef.current = page.next_cursor; setEntries(page.entries); setNext(page.next_cursor) } }).catch(() => undefined)
   }, [api, itemKey, session, refreshToken, edits])
   // Kayıt düzenlemesi sunucuya yazılır, dönen madde sayfaya konur ve çizelgenin ilk sayfası (yeni güncelleme satırı için) yenilenir.
   const save = useCallback(async (patch: WorkItemPatch) => {
@@ -1048,8 +1062,22 @@ export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged
     setEdits(count => count + 1)
     onChanged?.()
   }, [api, itemKey, onChanged])
-  // Daha eski sayfa: boş sayfa gelirse geçmiş bitmiş sayılır (otomatik doldurma sonsuz dönmesin).
-  const more = useCallback(() => api.workItemTimeline(itemKey, { cursor: next, session: session || undefined, limit: TIMELINE_PAGE }).then(page => { setEntries(current => [...current, ...page.entries]); setNext(page.entries.length ? page.next_cursor : '') }).catch(() => undefined), [api, itemKey, next, session])
+  // Daha eski sayfa: aynı anda tek istek uçar (ikinci çağrı aynı vaadi alır), imleç ref'ten okunur ve boş sayfa geçmişi bitmiş sayar (otomatik doldurma sonsuz dönmesin).
+  // Madde, süzgeç ya da yenileme istek sürerken değiştiyse gelen yanıt atılır.
+  const more = useCallback((): Promise<unknown> => {
+    if (inflight.current) return inflight.current
+    const cursor = nextRef.current
+    if (!cursor) return Promise.resolve()
+    const mine = generation.current
+    const request: Promise<unknown> = api.workItemTimeline(itemKey, { cursor, session: session || undefined, limit: TIMELINE_PAGE }).then(page => {
+      if (mine !== generation.current) return
+      nextRef.current = page.entries.length ? page.next_cursor : ''
+      setEntries(current => mergeTimelineEntries(current, page.entries))
+      setNext(nextRef.current)
+    }).catch(() => undefined).finally(() => { if (inflight.current === request) inflight.current = null })
+    inflight.current = request
+    return request
+  }, [api, itemKey, session])
   const toggle = (id: string) => setSession(current => current === id ? '' : id)
   // Yerel yol düğümü tarayıcıda açılamaz: yol panoya kopyalanır ve kısa bir bildirim gösterilir.
   const copyPath = useCallback((text: string) => {

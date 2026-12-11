@@ -72,6 +72,7 @@ func (a *agentIngest) observeJira(ctx context.Context, sessionID string, h agent
 			return
 		}
 		a.recordJiraRead(sessionID, issue.Key, at)
+		setJiraKey(cls, issue.Key)
 		parentKey := ""
 		if issue.Parent != nil {
 			parentKey = issue.Parent.Key
@@ -161,6 +162,7 @@ func (a *agentIngest) observeTransition(ctx context.Context, sessionID string, h
 		Key: input.IssueKey, At: at, FromStatus: item.Status, ToStatus: target.Name, Actor: shortSessionID(sessionID), Source: domain.TransitionSourceObserved,
 	})
 	a.recordJiraRead(sessionID, input.IssueKey, at)
+	setJiraKey(cls, input.IssueKey)
 	if !known {
 		return
 	}
@@ -179,4 +181,13 @@ func (a *agentIngest) observeTransition(ctx context.Context, sessionID string, h
 	} else {
 		cls.Summary = "Jira: " + input.IssueKey + " → " + target.Name
 	}
+}
+
+// setJiraKey okunan ya da geçişi yapılan anahtarı olayın refs'ine yazar (jira_key): okuma kanıtı süreç belleğinde kaybolmasın,
+// yeniden başlatınca olaylardan kurulabilsin (bkz. loadEvidenceLocked).
+func setJiraKey(cls *agents.Classification, key string) {
+	if cls.Refs == nil {
+		cls.Refs = map[string]any{}
+	}
+	cls.Refs["jira_key"] = key
 }

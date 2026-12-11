@@ -6,6 +6,7 @@ import (
 	"errors"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -128,9 +129,38 @@ func (a *agentIngest) recompute(ctx context.Context, session *domain.AgentSessio
 	}
 }
 
+// loadEvidenceLocked oturumun bellek kanıtını (son commit iletisi, son saatin Jira okumaları) kalıcı olaylardan, oturum başına bir kez kurar; böylece yeniden başlatma
+// kanıtı silmez ve çözücü tek doğruluk kaynağı kalır. Okumaların bir saatlik penceresi olay zaman damgalarından işler (süresi dolanlar gelmez ya da mentionsFor'da atılır).
+// Bu süreçte zaten bellekte olan kanıt (daha yeni) ezilmez. linkMu tutulurken çağrılır.
+func (a *agentIngest) loadEvidenceLocked(ctx context.Context, sessionID string, now time.Time) {
+	if a.evidenceLoaded[sessionID] {
+		return
+	}
+	st := a.m.store
+	message, err := st.SessionCommitMessage(ctx, sessionID)
+	reads, readErr := st.SessionJiraReads(ctx, sessionID, now.Add(-mentionWindow))
+	if err != nil || readErr != nil {
+		return // geçici okuma hatası: yüklenmiş sayılmaz, bir sonraki hesapta yeniden denenir
+	}
+	a.evidenceLoaded[sessionID] = true
+	if message != "" && a.commitMsg[sessionID] == "" {
+		a.commitMsg[sessionID] = message
+	}
+	for _, read := range reads {
+		if a.jiraReads[sessionID] == nil {
+			a.jiraReads[sessionID] = map[string][]time.Time{}
+		}
+		known := a.jiraReads[sessionID][read.Key]
+		if !slices.ContainsFunc(known, read.At.Equal) {
+			a.jiraReads[sessionID][read.Key] = append(known, read.At)
+		}
+	}
+}
+
 // recomputeLocked linkMu tutulurken çağrılır; session.work_item değiştiyse true döner.
 func (a *agentIngest) recomputeLocked(ctx context.Context, session *domain.AgentSession, at time.Time) bool {
 	st := a.m.store
+	a.loadEvidenceLocked(ctx, session.ID, at)
 	full, err := st.AgentSession(ctx, session.ID)
 	if err != nil {
 		return false
