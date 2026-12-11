@@ -3,6 +3,7 @@
 package dockerapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -176,12 +177,64 @@ type ContainerInfo struct {
 			MaximumRetryCount int    `json:"MaximumRetryCount"`
 		} `json:"RestartPolicy"`
 	} `json:"HostConfig"`
+	// Mounts konteynerin bağlamalarıdır (Type "volume" ise Name birim adıdır; isimsiz (anonim) birimler de burada görünür).
+	Mounts []struct {
+		Type string `json:"Type"`
+		Name string `json:"Name"`
+	} `json:"Mounts"`
 	NetworkSettings struct {
 		Ports map[string][]struct {
 			HostIP   string `json:"HostIp"`
 			HostPort string `json:"HostPort"`
 		} `json:"Ports"`
 	} `json:"NetworkSettings"`
+}
+
+// HostPort konteynerin yayınlanan bir portunun ana makine karşılığını döner (NetworkSettings.Ports["5432/tcp"]); yayınlanmamışsa false.
+// Birden çok bağlama varsa (ör. IPv4 ve IPv6) ilk geçerli olan alınır.
+func (i ContainerInfo) HostPort(containerPort int) (int, bool) {
+	for key, bindings := range i.NetworkSettings.Ports {
+		number, _, _ := strings.Cut(key, "/")
+		if number != strconv.Itoa(containerPort) {
+			continue
+		}
+		for _, binding := range bindings {
+			if port, err := strconv.Atoi(binding.HostPort); err == nil && port > 0 {
+				return port, true
+			}
+		}
+	}
+	return 0, false
+}
+
+// VolumeNames konteynerin bağladığı birimlerin adlarını döner (adlandırılmış ve anonim).
+func (i ContainerInfo) VolumeNames() []string {
+	var out []string
+	for _, mount := range i.Mounts {
+		if mount.Type == "volume" && mount.Name != "" {
+			out = append(out, mount.Name)
+		}
+	}
+	return out
+}
+
+// HostPorts konteynerin yayınlanan tüm portlarını "konteyner portu -> ana makine portu" olarak döner.
+func (i ContainerInfo) HostPorts() map[int]int {
+	out := map[int]int{}
+	for key, bindings := range i.NetworkSettings.Ports {
+		number, _, _ := strings.Cut(key, "/")
+		containerPort, err := strconv.Atoi(number)
+		if err != nil {
+			continue
+		}
+		for _, binding := range bindings {
+			if port, perr := strconv.Atoi(binding.HostPort); perr == nil && port > 0 {
+				out[containerPort] = port
+				break
+			}
+		}
+	}
+	return out
 }
 
 // ToState Engine yanıtını AgentShell'in container durumuna çevirir. Healthcheck yoksa sağlık "none"dır;
@@ -234,6 +287,32 @@ func (i ContainerInfo) ToState() domain.ContainerState {
 		}
 	}
 	return state
+}
+
+// Volumes bir compose projesinin birimlerinin (volume) adlarını döner (com.docker.compose.project etiketiyle süzülür).
+func (c *Client) Volumes(ctx context.Context, project string) ([]string, error) {
+	raw, _ := json.Marshal(map[string][]string{"label": {ComposeProjectLabel + "=" + project}})
+	body, _, err := c.call(ctx, http.MethodGet, apiPrefix+"/volumes", url.Values{"filters": {string(raw)}})
+	if err != nil {
+		return nil, err
+	}
+	var payload struct {
+		Volumes []struct {
+			Name   string            `json:"Name"`
+			Labels map[string]string `json:"Labels"`
+		} `json:"Volumes"`
+	}
+	if err = json.Unmarshal(body, &payload); err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, volume := range payload.Volumes {
+		if volume.Labels[ComposeProjectLabel] == project {
+			names = append(names, volume.Name)
+		}
+	}
+	sort.Strings(names)
+	return names, nil
 }
 
 // Inspect tek container'ın ayrıntısını okur; yoksa ErrNotFound döner. id yerine ad da verilebilir.
@@ -412,6 +491,28 @@ func (c *Client) Events(ctx context.Context) (<-chan Event, <-chan error) {
 		}
 	}()
 	return events, errs
+}
+
+// LogsTail container günlüğünün son tail satırını (izlemeden) döner; TTY'siz akışın başlığı çözülür.
+func (c *Client) LogsTail(ctx context.Context, id string, tail int, tty bool) (string, error) {
+	query := url.Values{"follow": {"0"}, "stdout": {"1"}, "stderr": {"1"}, "tail": {strconv.Itoa(tail)}}
+	resp, err := c.request(ctx, http.MethodGet, apiPrefix+"/containers/"+url.PathEscape(id)+"/logs", query)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+		return "", statusError(resp.StatusCode, body)
+	}
+	var out bytes.Buffer
+	reader := io.LimitReader(resp.Body, 1<<20)
+	if tty {
+		_, err = io.Copy(&out, reader)
+	} else {
+		err = demux(reader, &out)
+	}
+	return out.String(), err
 }
 
 // Logs container günlüğünü w'ye akıtır. tty=false ise Docker'ın 8 baytlık çoğullama başlığı çözülür;

@@ -63,15 +63,18 @@ type dockerRunWriter struct {
 	mu       sync.Mutex
 	stdout   *os.File
 	combined *os.File
+	// masks bilinen gizli değerlerin kalıplarıdır (Run oluşturulurken sabitlenir); konteyner günlüğü satırları kayda yazılmadan maskelenir.
+	masks [][]byte
 }
 
 func (w *dockerRunWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if _, err := w.stdout.Write(p); err != nil {
+	data := maskBytes(p, w.masks)
+	if _, err := w.stdout.Write(data); err != nil {
 		return 0, err
 	}
-	_, _ = w.combined.Write(p)
+	_, _ = w.combined.Write(data)
 	return len(p), nil
 }
 
@@ -346,15 +349,23 @@ func (m *Manager) runComposeUp(ctx context.Context, client *dockerapi.Client, c 
 	if err != nil {
 		return nil, err
 	}
-	compose := dockerapi.Compose{Binary: binary, Socket: client.Socket()}
+	compose := dockerapi.Compose{Binary: binary, Socket: client.Socket(), CleanEnv: c.Docker.CleanEnv}
 	line := compose.UpCommand(c.Docker.ComposeFiles, c.Docker.ComposeProfiles, c.Docker.ComposeServices, recreate)
-	env := overlayCommandEnv(c.Env, map[string]string{"DOCKER_HOST": "unix://" + client.Socket()})
-	run, err := m.Start(ctx, domain.StartSpec{Command: line, Cwd: c.Cwd, Label: c.Name + " · Create", Shell: c.Shell, Env: env, Kind: "task", Source: RunSource(ctx, "catalog"), CommandDefinitionID: c.ID, StackRunID: stackRunID, ProjectID: c.ProjectID})
+	overlay := map[string]string{"DOCKER_HOST": "unix://" + client.Socket()}
+	if c.Docker.CleanEnv {
+		// Temiz ortamda docker ikilisinin yanındaki yardımcılar (docker-credential-*, compose eklentisi) bulunabilsin: ikilinin klasörü PATH'in başına eklenir.
+		overlay["PATH"] = pathWithBinaryDir(binary, os.Getenv("PATH"))
+	}
+	env := overlayCommandEnv(c.Env, overlay)
+	run, err := m.Start(ctx, domain.StartSpec{Command: line, Cwd: c.Cwd, Label: c.Name + " · Create", Shell: c.Shell, Env: env, Kind: "task", Source: RunSource(ctx, "catalog"), CommandDefinitionID: c.ID, StackRunID: stackRunID, ProjectID: c.ProjectID, CleanEnv: c.Docker.CleanEnv})
 	if err != nil {
 		return run, err
 	}
 	done, err := m.Wait(ctx, run.ID, "exit", dockerCreateTimeout)
 	if err != nil {
+		// İstek iptal edildi (ör. kurulum kaldırıldı): çalışan compose up görevi bırakılmaz; kalan konteynerleri çağıran compose down ile temizler.
+		_, _ = m.stop(context.Background(), run.ID, "compose up cancelled")
+		_, _ = m.Wait(context.Background(), run.ID, "exit", 10*time.Second)
 		return run, err
 	}
 	if done.Active() {
@@ -383,6 +394,7 @@ func (m *Manager) createDockerRun(ctx context.Context, client *dockerapi.Client,
 	if err != nil {
 		return nil, err
 	}
+	out.masks = maskPatterns(m.secretValues())
 	state := domain.DeriveDockerRunState(states, false, now)
 	applyDockerState(run, state, states, now)
 	m.docker.runMu.Lock()
@@ -647,4 +659,21 @@ func (m *Manager) DockerComposeConfig(ctx context.Context, cwd string, files, pr
 		socket = client.Socket()
 	}
 	return dockerapi.Compose{Binary: binary, Socket: socket}.Config(ctx, cwd, files, profiles)
+}
+
+// pathWithBinaryDir PATH'in başına docker ikilisinin klasörünü ekler (zaten başta değilse).
+func pathWithBinaryDir(binary, current string) string {
+	dir := filepath.Dir(binary)
+	if dir == "" || dir == "." {
+		return current
+	}
+	for _, part := range filepath.SplitList(current) {
+		if part == dir {
+			return current
+		}
+	}
+	if current == "" {
+		return dir
+	}
+	return dir + string(os.PathListSeparator) + current
 }

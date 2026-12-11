@@ -248,3 +248,47 @@ func resolvedOrSelf(p string) string {
 	}
 	return p
 }
+
+// DigestFiles yalnız verilen göreli dosyaların özetini alır (Digest ile aynı biçim: sıralı yol, boyut, içerik). Onaylanan dosya kümesi sabittir; örnek klasöründeki başka girdiler
+// (konteynerin yazdığı veri, kullanıcının bıraktığı dosyalar, .env) özeti etkilemez. Eksik ya da düz olmayan dosya hatadır.
+func DigestFiles(dir string, rels []string) (string, error) {
+	real, err := realDir(dir)
+	if err != nil {
+		return "", errors.New("paket klasörü okunamadı")
+	}
+	sorted := append([]string(nil), rels...)
+	sort.Strings(sorted)
+	tree := pkgTree{}
+	for _, rel := range sorted {
+		info, statErr := os.Lstat(filepath.Join(real, filepath.FromSlash(rel)))
+		if statErr != nil || !info.Mode().IsRegular() {
+			return "", fmt.Errorf("%s bulunamadı ya da düz dosya değil", rel)
+		}
+		tree.Files = append(tree.Files, pkgFile{Rel: rel, Size: info.Size()})
+	}
+	digest, err := digestTree(os.DirFS(real), ".", tree)
+	return digest, scrubError(err, real)
+}
+
+// DigestExcluding Digest gibi bir klasörün özetini alır ama verilen adlarda (herhangi bir derinlikte, büyük/küçük harfe duyarsız) dosyaları katmaz; yalnız dosya kümesi kaydı olmayan eski örnekler içindir.
+func DigestExcluding(dir string, excluded ...string) (string, error) {
+	tree, real, err := scanDir(dir)
+	if err != nil {
+		return "", err
+	}
+	kept := tree.Files[:0:0]
+	for _, f := range tree.Files {
+		skip := false
+		for _, name := range excluded {
+			if strings.EqualFold(filepath.Base(f.Rel), name) {
+				skip = true
+			}
+		}
+		if !skip {
+			kept = append(kept, f)
+		}
+	}
+	tree.Files = kept
+	digest, err := digestTree(os.DirFS(real), ".", tree)
+	return digest, scrubError(err, real)
+}

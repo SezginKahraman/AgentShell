@@ -170,14 +170,28 @@ CREATE TABLE IF NOT EXISTS work_item_updates (
  id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL, at TEXT NOT NULL, session_id TEXT NOT NULL DEFAULT '', source TEXT NOT NULL,
  changes TEXT NOT NULL DEFAULT '[]', summary TEXT NOT NULL DEFAULT ''
 );
-CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);`)
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS package_instances (
+ id TEXT PRIMARY KEY, short_id TEXT NOT NULL UNIQUE, name TEXT NOT NULL, version TEXT NOT NULL, source TEXT NOT NULL, digest TEXT NOT NULL,
+ params TEXT NOT NULL DEFAULT '{}', secret_names TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL, status_reason TEXT NOT NULL DEFAULT '',
+ outputs TEXT NOT NULL DEFAULT '{}', ports TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS package_installs (
+ id TEXT PRIMARY KEY, name TEXT NOT NULL, version TEXT NOT NULL, source TEXT NOT NULL, digest TEXT NOT NULL, params TEXT NOT NULL DEFAULT '{}',
+ requested_by TEXT NOT NULL, status TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', instance_id TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, decided_at TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS package_objects (
+ instance_id TEXT NOT NULL, kind TEXT NOT NULL, object_id TEXT NOT NULL, position INTEGER NOT NULL, PRIMARY KEY (instance_id, kind, object_id)
+);`)
 	if err != nil {
 		return err
 	}
 	columns := map[string][]string{
+		"package_instances":   {"secret_outputs TEXT NOT NULL DEFAULT '[]'", "files TEXT NOT NULL DEFAULT '[]'"},
+		"package_installs":    {"decided_by TEXT NOT NULL DEFAULT ''"},
 		"runs":                {"project_id TEXT NOT NULL DEFAULT ''", "lifecycle_action TEXT NOT NULL DEFAULT ''", "port_verifications TEXT NOT NULL DEFAULT '[]'", "check_definition_id TEXT NOT NULL DEFAULT ''", "check_owner_type TEXT NOT NULL DEFAULT ''", "check_owner_id TEXT NOT NULL DEFAULT ''", "containers TEXT NOT NULL DEFAULT '[]'", "docker_note TEXT NOT NULL DEFAULT ''", "agent_session_id TEXT NOT NULL DEFAULT ''"},
 		"projects":            {"kind TEXT NOT NULL DEFAULT 'product'", "archive_at TEXT NOT NULL DEFAULT ''"},
-		"commands":            {"collection_id TEXT NOT NULL DEFAULT ''", "description TEXT NOT NULL DEFAULT ''", "created_by TEXT NOT NULL DEFAULT ''", "created_from_run_id TEXT NOT NULL DEFAULT ''", "discovery_source TEXT NOT NULL DEFAULT ''", "fingerprint TEXT NOT NULL DEFAULT ''", "stable_key TEXT NOT NULL DEFAULT ''", "lifecycle_mode TEXT NOT NULL DEFAULT 'managed'", "stop_command TEXT NOT NULL DEFAULT ''", "restart_command TEXT NOT NULL DEFAULT ''", "parameters TEXT NOT NULL DEFAULT '[]'", "visible_in TEXT NOT NULL DEFAULT '[]'", "driver TEXT NOT NULL DEFAULT ''", "docker TEXT NOT NULL DEFAULT ''"},
+		"commands":            {"collection_id TEXT NOT NULL DEFAULT ''", "description TEXT NOT NULL DEFAULT ''", "created_by TEXT NOT NULL DEFAULT ''", "created_from_run_id TEXT NOT NULL DEFAULT ''", "discovery_source TEXT NOT NULL DEFAULT ''", "fingerprint TEXT NOT NULL DEFAULT ''", "stable_key TEXT NOT NULL DEFAULT ''", "lifecycle_mode TEXT NOT NULL DEFAULT 'managed'", "stop_command TEXT NOT NULL DEFAULT ''", "restart_command TEXT NOT NULL DEFAULT ''", "parameters TEXT NOT NULL DEFAULT '[]'", "visible_in TEXT NOT NULL DEFAULT '[]'", "driver TEXT NOT NULL DEFAULT ''", "docker TEXT NOT NULL DEFAULT ''", "package_env TEXT NOT NULL DEFAULT '[]'"},
 		"stacks":              {"project_id TEXT NOT NULL DEFAULT ''", "collection_id TEXT NOT NULL DEFAULT ''", "stable_key TEXT NOT NULL DEFAULT ''", "depends_on_stacks TEXT NOT NULL DEFAULT '[]'", "environment TEXT NOT NULL DEFAULT 'local'", "env TEXT NOT NULL DEFAULT '{}'", "visible_in TEXT NOT NULL DEFAULT '[]'"},
 		"checks":              {"http_scope TEXT NOT NULL DEFAULT 'local'", "visible_in TEXT NOT NULL DEFAULT '[]'", "http_request_id TEXT NOT NULL DEFAULT ''", "assertions TEXT NOT NULL DEFAULT '[]'"},
 		"http_requests":       {"body_templates TEXT NOT NULL DEFAULT '[]'", "active_body_id TEXT NOT NULL DEFAULT ''", "pre_script TEXT NOT NULL DEFAULT ''", "post_script TEXT NOT NULL DEFAULT ''"},
@@ -750,7 +764,7 @@ func (s *Store) SaveCommand(ctx context.Context, c *domain.CommandDefinition) er
 		c.Fingerprint = domain.CommandFingerprint(*c)
 	}
 	c.VisibleIn = domain.NormalizeVisibleIn(c.ProjectID, c.VisibleIn)
-	_, e := s.db.ExecContext(ctx, `INSERT INTO commands(`+commandCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET project_id=excluded.project_id,collection_id=excluded.collection_id,name=excluded.name,description=excluded.description,command=excluded.command,cwd=excluded.cwd,shell=excluded.shell,kind=excluded.kind,concurrency_policy=excluded.concurrency_policy,env=excluded.env,expected_ports=excluded.expected_ports,tags=excluded.tags,favorite=excluded.favorite,created_by=excluded.created_by,created_from_run_id=excluded.created_from_run_id,discovery_source=excluded.discovery_source,fingerprint=excluded.fingerprint,stable_key=excluded.stable_key,lifecycle_mode=excluded.lifecycle_mode,stop_command=excluded.stop_command,restart_command=excluded.restart_command,parameters=excluded.parameters,visible_in=excluded.visible_in,driver=excluded.driver,docker=excluded.docker,updated_at=excluded.updated_at`, c.ID, c.ProjectID, c.CollectionID, c.Name, c.Description, c.Command, c.Cwd, c.Shell, c.Kind, c.ConcurrencyPolicy, js(c.Env), js(c.ExpectedPorts), js(c.Tags), c.Favorite, c.CreatedBy, c.CreatedFromRunID, c.DiscoverySource, c.Fingerprint, c.StableKey, c.LifecycleMode, c.StopCommand, c.RestartCommand, js(c.Parameters), js(c.VisibleIn), ts(c.CreatedAt), ts(c.UpdatedAt), c.Driver, dockerJSON(c.Docker))
+	_, e := s.db.ExecContext(ctx, `INSERT INTO commands(`+commandCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET project_id=excluded.project_id,collection_id=excluded.collection_id,name=excluded.name,description=excluded.description,command=excluded.command,cwd=excluded.cwd,shell=excluded.shell,kind=excluded.kind,concurrency_policy=excluded.concurrency_policy,env=excluded.env,expected_ports=excluded.expected_ports,tags=excluded.tags,favorite=excluded.favorite,created_by=excluded.created_by,created_from_run_id=excluded.created_from_run_id,discovery_source=excluded.discovery_source,fingerprint=excluded.fingerprint,stable_key=excluded.stable_key,lifecycle_mode=excluded.lifecycle_mode,stop_command=excluded.stop_command,restart_command=excluded.restart_command,parameters=excluded.parameters,visible_in=excluded.visible_in,driver=excluded.driver,docker=excluded.docker,package_env=excluded.package_env,updated_at=excluded.updated_at`, c.ID, c.ProjectID, c.CollectionID, c.Name, c.Description, c.Command, c.Cwd, c.Shell, c.Kind, c.ConcurrencyPolicy, js(c.Env), js(c.ExpectedPorts), js(c.Tags), c.Favorite, c.CreatedBy, c.CreatedFromRunID, c.DiscoverySource, c.Fingerprint, c.StableKey, c.LifecycleMode, c.StopCommand, c.RestartCommand, js(c.Parameters), js(c.VisibleIn), ts(c.CreatedAt), ts(c.UpdatedAt), c.Driver, dockerJSON(c.Docker), js(nonNilList(c.PackageEnv)))
 	if e != nil && strings.Contains(strings.ToLower(e.Error()), "unique constraint") {
 		return fmt.Errorf("%w: equivalent command or stable key already exists", ErrConflict)
 	}
@@ -758,9 +772,9 @@ func (s *Store) SaveCommand(ctx context.Context, c *domain.CommandDefinition) er
 }
 func scanCommand(row scanner) (domain.CommandDefinition, error) {
 	var c domain.CommandDefinition
-	var env, ports, tags, parameters, visible, created, updated, docker string
+	var env, ports, tags, parameters, visible, created, updated, docker, packageEnv string
 	var fav int
-	err := row.Scan(&c.ID, &c.ProjectID, &c.CollectionID, &c.Name, &c.Description, &c.Command, &c.Cwd, &c.Shell, &c.Kind, &c.ConcurrencyPolicy, &env, &ports, &tags, &fav, &c.CreatedBy, &c.CreatedFromRunID, &c.DiscoverySource, &c.Fingerprint, &c.StableKey, &c.LifecycleMode, &c.StopCommand, &c.RestartCommand, &parameters, &visible, &created, &updated, &c.Driver, &docker)
+	err := row.Scan(&c.ID, &c.ProjectID, &c.CollectionID, &c.Name, &c.Description, &c.Command, &c.Cwd, &c.Shell, &c.Kind, &c.ConcurrencyPolicy, &env, &ports, &tags, &fav, &c.CreatedBy, &c.CreatedFromRunID, &c.DiscoverySource, &c.Fingerprint, &c.StableKey, &c.LifecycleMode, &c.StopCommand, &c.RestartCommand, &parameters, &visible, &created, &updated, &c.Driver, &docker, &packageEnv)
 	if errors.Is(err, sql.ErrNoRows) {
 		return c, ErrNotFound
 	}
@@ -776,6 +790,10 @@ func scanCommand(row scanner) (domain.CommandDefinition, error) {
 	_ = json.Unmarshal([]byte(parameters), &c.Parameters)
 	c.VisibleIn = domain.NormalizeVisibleIn(c.ProjectID, decodeStringSlice(visible))
 	c.Docker = decodeDockerSpec(docker)
+	_ = json.Unmarshal([]byte(packageEnv), &c.PackageEnv)
+	if len(c.PackageEnv) == 0 {
+		c.PackageEnv = nil // boş liste ile nil katalog karşılaştırmasında fark sayılmasın
+	}
 	return c, nil
 }
 
@@ -799,7 +817,7 @@ func decodeDockerSpec(raw string) *domain.DockerSpec {
 	return &spec
 }
 
-const commandCols = `id,project_id,collection_id,name,description,command,cwd,shell,kind,concurrency_policy,env,expected_ports,tags,favorite,created_by,created_from_run_id,discovery_source,fingerprint,stable_key,lifecycle_mode,stop_command,restart_command,parameters,visible_in,created_at,updated_at,driver,docker`
+const commandCols = `id,project_id,collection_id,name,description,command,cwd,shell,kind,concurrency_policy,env,expected_ports,tags,favorite,created_by,created_from_run_id,discovery_source,fingerprint,stable_key,lifecycle_mode,stop_command,restart_command,parameters,visible_in,created_at,updated_at,driver,docker,package_env`
 
 func (s *Store) Command(ctx context.Context, id string) (domain.CommandDefinition, error) {
 	return scanCommand(s.db.QueryRowContext(ctx, `SELECT `+commandCols+` FROM commands WHERE id=?`, id))

@@ -96,7 +96,12 @@ type Manager struct {
 	stopping     map[string]bool
 	forceKilled  map[string]bool
 	docker       dockerDriver
-	disk         diskMonitor
+	// packageEnv pazar yeri örneklerinin bağlantı çıktılarını çözer (package_env); SetPackageEnvResolver ile bağlanır.
+	packageEnv      PackageEnvResolver
+	secretsProvider func() []string
+	closeHooks      []func()
+	packageEnvMu    sync.RWMutex
+	disk            diskMonitor
 	// observed her Run'ın diske yazılan son gözlemini tutar; observationWrites yazma sayısıdır (testler okur).
 	observedMu        sync.Mutex
 	observed          map[string]persistedObservation
@@ -141,6 +146,12 @@ func NewManager(s *store.Store, b *events.Bus, cfg Config) *Manager {
 }
 func (m *Manager) Close() {
 	m.closeOnce.Do(func() {
+		m.packageEnvMu.RLock()
+		hooks := append([]func(){}, m.closeHooks...)
+		m.packageEnvMu.RUnlock()
+		for _, hook := range hooks {
+			hook()
+		}
 		ctx := context.Background()
 		runs, _ := m.store.Runs(ctx, 1000)
 		for i := range runs {
@@ -254,15 +265,30 @@ func (m *Manager) Start(ctx context.Context, spec domain.StartSpec) (*domain.Run
 		return nil, e
 	}
 	locked := &lockedWriter{w: combined}
-	cmd := exec.Command(shell, "-lc", spec.Command)
+	shellFlag := "-lc"
+	cmd := exec.Command(shell, shellFlag, spec.Command)
 	cmd.Dir = cwd
 	cmd.Env = mergeEnv(spec.Env, spec.TransientEnv)
+	if spec.CleanEnv {
+		// Giriş kabuğu profilleri ana makine değişkenlerini (ör. API anahtarları) yeniden dışa aktarabilir: temiz ortamda -l kullanılmaz.
+		cmd = exec.Command(shell, "-c", spec.Command)
+		cmd.Dir = cwd
+		cmd.Env = cleanEnv(spec.Env, spec.TransientEnv)
+	}
 	if len(spec.Stdin) > 0 {
 		cmd.Stdin = bytes.NewReader(spec.Stdin)
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Stdout = io.MultiWriter(out, locked)
-	cmd.Stderr = io.MultiWriter(errFile, locked)
+	var closers []io.Closer
+	stdoutSink, stderrSink := io.Writer(io.MultiWriter(out, locked)), io.Writer(io.MultiWriter(errFile, locked))
+	// Bilinen gizli değerler (pazar yeri örneklerinin parolaları ve bağlantı çıktıları) süreç çıktısında maskelenir: kayda yazılmadan ve akıtılmadan önce.
+	if patterns := maskPatterns(m.secretValues()); len(patterns) > 0 {
+		stdoutMask, stderrMask := newMaskWriter(stdoutSink, patterns), newMaskWriter(stderrSink, patterns)
+		stdoutSink, stderrSink = stdoutMask, stderrMask
+		closers = append(closers, stdoutMask, stderrMask)
+	}
+	cmd.Stdout = stdoutSink
+	cmd.Stderr = stderrSink
 	if err = cmd.Start(); err != nil {
 		out.Close()
 		errFile.Close()
@@ -292,7 +318,7 @@ func (m *Manager) Start(ctx context.Context, spec domain.StartSpec) (*domain.Run
 	m.cmds[r.ID] = cmd
 	m.mu.Unlock()
 	m.publish(*r)
-	go m.wait(r.ID, cmd, out, errFile, combined)
+	go m.wait(r.ID, cmd, append(closers, out, errFile, combined)...)
 	if spec.RunTimeoutMS != nil && *spec.RunTimeoutMS > 0 {
 		m.ScheduleTimeout(r.ID, time.Duration(*spec.RunTimeoutMS)*time.Millisecond)
 	}
@@ -381,6 +407,36 @@ func mergeEnv(groups ...map[string]string) []string {
 	}
 	return env
 }
+
+// cleanEnvInherited temiz ortamın ana makineden aldığı tek değişkenlerdir (docker ikilisini bulmak ve Docker'a bağlanmak için).
+var cleanEnvInherited = []string{"PATH", "HOME", "DOCKER_HOST", "DOCKER_CONTEXT"}
+
+func cleanEnv(groups ...map[string]string) []string {
+	values := map[string]string{}
+	for _, key := range cleanEnvInherited {
+		if value, ok := os.LookupEnv(key); ok {
+			values[key] = value
+		}
+	}
+	for _, extra := range groups {
+		for k, v := range extra {
+			if validEnvKey(k) {
+				values[k] = v
+			}
+		}
+	}
+	keys := make([]string, 0, len(values))
+	for k := range values {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	env := make([]string, 0, len(keys))
+	for _, k := range keys {
+		env = append(env, k+"="+values[k])
+	}
+	return env
+}
+
 func validEnvKey(k string) bool {
 	if k == "" || strings.ContainsAny(k, "=\x00") {
 		return false
@@ -408,14 +464,14 @@ func canonicalDir(v string) (string, error) {
 	return p, nil
 }
 
-func (m *Manager) wait(id string, cmd *exec.Cmd, files ...*os.File) {
+func (m *Manager) wait(id string, cmd *exec.Cmd, files ...io.Closer) {
 	err := cmd.Wait()
 	// A shell can exit after spawning children. The run owns the process group, so
 	// keep supervising until every member is gone.
 	for groupAlive(cmd.Process.Pid) {
 		time.Sleep(100 * time.Millisecond)
 	}
-	for _, f := range files {
+	for _, f := range files { // önce maske yazıcıları tutulan kuyruğu bırakır, sonra dosyalar kapanır
 		_ = f.Close()
 	}
 	end := time.Now().UTC()
@@ -627,9 +683,9 @@ func (m *Manager) startCommandLocked(ctx context.Context, id string, stackRunID 
 			return nil, fmt.Errorf("invalid concurrency policy %q", policy)
 		}
 	}
-	transientEnv, stdin, err := domain.ResolveCommandParameters(c.Parameters, values)
+	transientEnv, stdin, err := m.resolveCommandEnv(ctx, c, values)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", domain.ErrInvalidCommandParameters, err)
+		return nil, err
 	}
 	if lifecycleMode(c) == "external" {
 		started, last, e := m.externalStarted(ctx, c.ID)
@@ -696,9 +752,9 @@ func (m *Manager) RestartCommandWithParameters(ctx context.Context, id string, v
 	if c.Driver == domain.DriverDocker {
 		return m.restartDockerCommand(ctx, c)
 	}
-	transientEnv, stdin, err := domain.ResolveCommandParameters(c.Parameters, values)
+	transientEnv, stdin, err := m.resolveCommandEnv(ctx, c, values)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", domain.ErrInvalidCommandParameters, err)
+		return nil, err
 	}
 	runs, err := m.store.ActiveRunsForCommand(ctx, id)
 	if err != nil {

@@ -34,6 +34,8 @@ func FindBinary(lookPath func(string) (string, error), home string) (string, err
 type Compose struct {
 	Binary string
 	Socket string
+	// CleanEnv doluysa çağrı ana makine ortamını miras almaz: yalnız PATH, HOME, DOCKER_HOST ve DOCKER_CONTEXT (varsa). Pazar yeri örnekleri için: parametreler yalnız .env'den gelir.
+	CleanEnv bool
 }
 
 // ComposeProject `docker compose config` çıktısının AgentShell'in kullandığı özetidir.
@@ -141,6 +143,19 @@ func (c Compose) flags(files, profiles []string) []string {
 
 func (c Compose) environment() []string {
 	env := os.Environ()
+	if c.CleanEnv {
+		env = env[:0:0]
+		for _, key := range []string{"PATH", "HOME", "DOCKER_HOST", "DOCKER_CONTEXT"} {
+			value, ok := os.LookupEnv(key)
+			if key == "PATH" && c.Binary != "" {
+				// docker ikilisinin yanındaki yardımcılar (docker-credential-*, compose eklentisi) temiz ortamda da bulunsun.
+				value, ok = prependDir(filepath.Dir(c.Binary), value), true
+			}
+			if ok {
+				env = append(env, key+"="+value)
+			}
+		}
+	}
 	if c.Socket == "" {
 		return env
 	}
@@ -171,6 +186,37 @@ func (c Compose) Config(ctx context.Context, cwd string, files, profiles []strin
 	return ParseComposeConfig(stdout.Bytes())
 }
 
+// ownedProject AgentShell'in pazar yeri örneklerinin compose proje adı kalıbıdır: yalnız "as-<kısa kimlik>" projelerine dokunulur.
+var ownedProject = regexp.MustCompile(`^as-[0-9a-f]{6}$`)
+
+// OwnedProject adın bir pazar yeri örneği projesi (as-...) olup olmadığını söyler.
+func OwnedProject(name string) bool { return ownedProject.MatchString(name) }
+
+// Down bir pazar yeri örneğinin compose projesini kaldırır: `docker compose -f <dosya> -p <proje> down [--volumes] --remove-orphans`. Yalnız as-* projeleri kabul edilir
+// (kullanıcının kendi proje ve container'larına asla dokunulmaz). Gizli değerler komut satırında değil, cwd'deki .env dosyasındadır. removeVolumes kapalıyken birimler kalır.
+func (c Compose) Down(ctx context.Context, cwd string, files []string, project string, removeVolumes bool) error {
+	if !OwnedProject(project) {
+		return fmt.Errorf("compose projesi %q AgentShell'e ait değil (as-<6 onaltılık hane> olmalı)", project)
+	}
+	args := c.flags(files, nil)
+	args = append(args, "-p", project, "down", "--remove-orphans")
+	if removeVolumes {
+		args = append(args, "--volumes")
+	}
+	cmd := exec.CommandContext(ctx, c.Binary, args...)
+	cmd.Dir = cwd
+	cmd.Env = c.environment()
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		if message := strings.TrimSpace(stderr.String()); message != "" {
+			return errors.New(message)
+		}
+		return fmt.Errorf("docker compose down: %w", err)
+	}
+	return nil
+}
+
 var shellSafe = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
 
 // shellQuote yalnız gerektiğinde tek tırnakla sarar; içteki tek tırnak '\” olur. /bin/sh -c için güvenlidir.
@@ -196,4 +242,20 @@ func (c Compose) UpCommand(files, profiles, services []string, forceRecreate boo
 		parts = append(parts, shellQuote(service))
 	}
 	return strings.Join(parts, " ")
+}
+
+// prependDir bir klasörü PATH'in başına ekler (zaten listede varsa olduğu gibi bırakır).
+func prependDir(dir, path string) string {
+	if dir == "" || dir == "." {
+		return path
+	}
+	for _, part := range filepath.SplitList(path) {
+		if part == dir {
+			return path
+		}
+	}
+	if path == "" {
+		return dir
+	}
+	return dir + string(os.PathListSeparator) + path
 }

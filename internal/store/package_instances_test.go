@@ -1,0 +1,197 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/agentshell/agentshell/internal/domain"
+)
+
+func TestPackageInstanceRoundTripKeepsNoSecretValues(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "p.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	ctx := context.Background()
+	a := &domain.PackageInstance{ID: "pi_a", ShortID: "a1b2c3", Name: "agentshell/postgres", Version: "1.0.0", Source: "builtin", Digest: "sha256:x", Params: map[string]string{"DB_NAME": "app"}, SecretNames: []string{"DB_PASSWORD"},
+		Status: domain.PackageInstalling, Outputs: map[string]string{"DATABASE_URL": "postgres://app:***@127.0.0.1:49153/app"}, Ports: map[string]int{"db:5432": 49153}}
+	if err = s.SavePackageInstance(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	b := &domain.PackageInstance{ID: "pi_b", ShortID: "d4e5f6", Name: "agentshell/postgres", Version: "1.0.0", Source: "builtin", Digest: "sha256:x", Status: domain.PackageReady}
+	if err = s.SavePackageInstance(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.PackageInstance(ctx, "a1b2c3") // kısa kimlikle de okunur
+	if err != nil || got.ID != "pi_a" || got.Params["DB_NAME"] != "app" || got.SecretNames[0] != "DB_PASSWORD" || got.Ports["db:5432"] != 49153 || !strings.Contains(got.Outputs["DATABASE_URL"], "***") {
+		t.Fatalf("%+v %v", got, err)
+	}
+	// Durum güncellenir; kimlik, kısa kimlik ve oluşturulma korunur.
+	a.Status, a.StatusReason = domain.PackageNotReady, "db sağlıklı değil"
+	if err = s.SavePackageInstance(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ = s.PackageInstance(ctx, "pi_a"); got.Status != domain.PackageNotReady || got.StatusReason != "db sağlıklı değil" || got.ShortID != "a1b2c3" {
+		t.Fatalf("%+v", got)
+	}
+	// İki örnek aynı kısa kimliği paylaşamaz.
+	if err = s.SavePackageInstance(ctx, &domain.PackageInstance{ID: "pi_c", ShortID: "a1b2c3", Name: "x/y", Version: "1.0.0", Source: "builtin", Status: domain.PackageReady}); err == nil {
+		t.Fatal("kısa kimlik tekil olmalı")
+	}
+	list, _ := s.PackageInstances(ctx)
+	if len(list) != 2 {
+		t.Fatalf("liste: %d", len(list))
+	}
+	if _, err = s.PackageInstance(ctx, "yok"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestPackageObjectsKeepOrderAndDeleteWithTheInstance(t *testing.T) {
+	s, _ := Open(filepath.Join(t.TempDir(), "p.db"))
+	t.Cleanup(func() { s.Close() })
+	ctx := context.Background()
+	_ = s.SavePackageInstance(ctx, &domain.PackageInstance{ID: "i1", ShortID: "aaaaaa", Name: "a/b", Version: "1.0.0", Source: "builtin", Status: domain.PackageReady})
+	_ = s.SavePackageInstance(ctx, &domain.PackageInstance{ID: "i2", ShortID: "bbbbbb", Name: "a/b", Version: "1.0.0", Source: "builtin", Status: domain.PackageReady})
+	for i, o := range []domain.PackageObject{{InstanceID: "i1", Kind: "launcher", ObjectID: "c1", Position: 0}, {InstanceID: "i1", Kind: "launcher", ObjectID: "c2", Position: 1}, {InstanceID: "i1", Kind: "stack", ObjectID: "s1", Position: 2}, {InstanceID: "i2", Kind: "launcher", ObjectID: "c9", Position: 0}} {
+		if err := s.AddPackageObject(ctx, o); err != nil {
+			t.Fatal(i, err)
+		}
+	}
+	_ = s.AddPackageObject(ctx, domain.PackageObject{InstanceID: "i1", Kind: "launcher", ObjectID: "c1", Position: 5}) // aynı nesne iki kez yazılmaz
+	objects, _ := s.PackageObjects(ctx, "i1")
+	if len(objects) != 3 || objects[0].ObjectID != "c1" || objects[2].Kind != "stack" {
+		t.Fatalf("%+v", objects)
+	}
+	if err := s.RemovePackageObject(ctx, "i1", "launcher", "c2"); err != nil {
+		t.Fatal(err)
+	}
+	if objects, _ = s.PackageObjects(ctx, "i1"); len(objects) != 2 {
+		t.Fatalf("%+v", objects)
+	}
+	// i1 silinince nesneleri gider, i2 etkilenmez.
+	if err := s.DeletePackageInstance(ctx, "i1"); err != nil {
+		t.Fatal(err)
+	}
+	if objects, _ = s.PackageObjects(ctx, "i1"); len(objects) != 0 {
+		t.Fatalf("%+v", objects)
+	}
+	if objects, _ = s.PackageObjects(ctx, "i2"); len(objects) != 1 {
+		t.Fatalf("i2 etkilenmemeli: %+v", objects)
+	}
+	if err := s.DeletePackageInstance(ctx, "i1"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestPackageInstallsLifecycle(t *testing.T) {
+	s, _ := Open(filepath.Join(t.TempDir(), "p.db"))
+	t.Cleanup(func() { s.Close() })
+	ctx := context.Background()
+	for _, v := range []*domain.PackageInstall{
+		{ID: "in1", Name: "a/b", Version: "1.0.0", Source: "builtin", Digest: "sha256:1", Params: map[string]string{"X": "1"}, RequestedBy: "user", Status: domain.InstallPending},
+		{ID: "in2", Name: "a/c", Version: "1.0.0", Source: "local", Digest: "sha256:2", RequestedBy: "sess-1", Status: domain.InstallPending},
+	} {
+		if err := s.SavePackageInstall(ctx, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pending, _ := s.PackageInstalls(ctx, domain.InstallPending)
+	if len(pending) != 2 {
+		t.Fatalf("%d", len(pending))
+	}
+	got, _ := s.PackageInstall(ctx, "in1")
+	if got.Params["X"] != "1" || got.RequestedBy != "user" || got.DecidedAt != nil {
+		t.Fatalf("%+v", got)
+	}
+	now := got.CreatedAt
+	got.Status, got.InstanceID, got.DecidedAt = domain.InstallApproved, "i1", &now
+	if err := s.SavePackageInstall(ctx, &got); err != nil {
+		t.Fatal(err)
+	}
+	if after, _ := s.PackageInstall(ctx, "in1"); after.Status != domain.InstallApproved || after.InstanceID != "i1" || after.DecidedAt == nil {
+		t.Fatalf("%+v", after)
+	}
+	if pending, _ = s.PackageInstalls(ctx, domain.InstallPending); len(pending) != 1 || pending[0].ID != "in2" {
+		t.Fatalf("%+v", pending)
+	}
+	if _, err := s.PackageInstall(ctx, "yok"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestCommandPackageEnvRoundTripsAndAnEmptyListLoadsAsNil(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "c.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	ctx := context.Background()
+	plain := &domain.CommandDefinition{ID: "c1", Name: "a", Command: "true", Cwd: t.TempDir(), Kind: "task", ConcurrencyPolicy: "allow"}
+	withEnv := &domain.CommandDefinition{ID: "c2", Name: "b", Command: "true", Cwd: t.TempDir(), Kind: "task", ConcurrencyPolicy: "allow", PackageEnv: []string{"pk_1", "pk_2"}}
+	for _, c := range []*domain.CommandDefinition{plain, withEnv} {
+		if err = s.SaveCommand(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got1, _ := s.Command(ctx, "c1")
+	got2, _ := s.Command(ctx, "c2")
+	// Boş liste nil yüklenir: katalog "değişti mi" karşılaştırması (DeepEqual) boş listeyi fark saymaz.
+	if got1.PackageEnv != nil || len(got2.PackageEnv) != 2 || got2.PackageEnv[1] != "pk_2" {
+		t.Fatalf("%v %v", got1.PackageEnv, got2.PackageEnv)
+	}
+}
+
+func TestPackageEnvIsPartOfTheFingerprintAndSurvivesACatalogReapply(t *testing.T) {
+	plain := domain.CommandDefinition{Name: "a", Command: "go test ./...", Cwd: "/x", Kind: "task"}
+	withEnv := plain
+	withEnv.PackageEnv = []string{"pk_2", "pk_1"}
+	sameEnv := plain
+	sameEnv.PackageEnv = []string{"pk_1", "pk_2"}
+	if domain.CommandFingerprint(plain) == domain.CommandFingerprint(withEnv) {
+		t.Error("package_env parmak izine girmeli")
+	}
+	if domain.CommandFingerprint(withEnv) != domain.CommandFingerprint(sameEnv) {
+		t.Error("sıra parmak izini değiştirmemeli")
+	}
+	s, err := Open(filepath.Join(t.TempDir(), "k.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	ctx := context.Background()
+	root := t.TempDir()
+	bundle := CatalogBundle{Project: domain.Project{Name: "p", RootPath: root}, Commands: []CatalogCommand{{Key: "api", Definition: domain.CommandDefinition{Name: "api", Command: "go run .", Cwd: root, Kind: "service", ConcurrencyPolicy: "forbid", LifecycleMode: "managed"}}}}
+	if _, err = s.ApplyCatalog(ctx, bundle, false); err != nil {
+		t.Fatal(err)
+	}
+	commands, _ := s.Commands(ctx)
+	if len(commands) != 1 {
+		t.Fatalf("%d", len(commands))
+	}
+	// Kullanıcı komuta package_env ekler.
+	saved := commands[0]
+	saved.PackageEnv = []string{"pk_1"}
+	saved.Fingerprint = domain.CommandFingerprint(saved)
+	if err = s.SaveCommand(ctx, &saved); err != nil {
+		t.Fatal(err)
+	}
+	// Katalog yeniden uygulanınca liste korunur ve komut "değişti" sayılmaz.
+	result, err := s.ApplyCatalog(ctx, bundle, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, _ := s.Command(ctx, saved.ID)
+	if len(after.PackageEnv) != 1 || after.PackageEnv[0] != "pk_1" || after.Fingerprint != domain.CommandFingerprint(after) {
+		t.Errorf("package_env korunmalı: %+v", after)
+	}
+	for _, item := range result.Updated {
+		if item.Type == "command" {
+			t.Errorf("komut güncellenmiş sayılmamalı: %+v", result)
+		}
+	}
+}

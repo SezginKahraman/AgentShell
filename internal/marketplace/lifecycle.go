@@ -1,0 +1,361 @@
+package marketplace
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/agentshell/agentshell/internal/domain"
+	"github.com/agentshell/agentshell/internal/store"
+)
+
+// Instances kurulu örnekleri döner (çıktılar maskelidir; ajanlara açık).
+func (s *Service) Instances(ctx context.Context) ([]domain.PackageInstance, error) {
+	return s.cfg.Repo.PackageInstances(ctx)
+}
+
+// Instance bir örneği kimliği ya da kısa kimliğiyle döner.
+func (s *Service) Instance(ctx context.Context, id string) (domain.PackageInstance, error) {
+	instance, err := s.cfg.Repo.PackageInstance(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return instance, ErrUnknownInstance
+	}
+	return instance, err
+}
+
+// Outputs örneğin bağlantı çıktılarını sıralı döner; gizli parametre içerenler maskelidir ve Secret işaretlidir (ajanlara dönen biçim).
+func Outputs(instance domain.PackageInstance) []Output {
+	secret := map[string]bool{}
+	for _, name := range instance.SecretOutputs {
+		secret[name] = true
+	}
+	names := make([]string, 0, len(instance.Outputs))
+	for name := range instance.Outputs {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	out := make([]Output, len(names))
+	for i, name := range names {
+		out[i] = Output{Name: name, Value: instance.Outputs[name], Secret: secret[name]}
+	}
+	return out
+}
+
+// loadPackage örnek klasöründeki (kurulumda kopyalanan) bildirimi okur.
+func (s *Service) loadPackage(instance domain.PackageInstance) (*Package, string, error) {
+	dir := s.instanceDir(instance.ShortID)
+	pkg, problems := LoadManifest(dir)
+	if pkg == nil {
+		return nil, dir, fmt.Errorf("örnek klasörü okunamadı (%s): %v", instance.ShortID, problems)
+	}
+	return pkg, dir, nil
+}
+
+// storedValues örneğin .env dosyasındaki parametre değerleridir (gizliler dahil; yalnız panel ve package_env içindir).
+func (s *Service) storedValues(instance domain.PackageInstance, pkg *Package, targets []appTarget) (ResolvedParams, error) {
+	params := ResolvedParams{Values: map[string]string{}, Public: map[string]string{}, SecretNames: instance.SecretNames}
+	if len(targets) == 0 {
+		return params, nil
+	}
+	data, err := os.ReadFile(filepath.Join(targets[0].dir, ".env"))
+	if err != nil {
+		return params, fmt.Errorf(".env okunamadı (%s)", instance.ShortID)
+	}
+	vars, err := ParseEnvFile(string(data))
+	if err != nil {
+		return params, err
+	}
+	for _, p := range pkg.Parameters {
+		params.Values[p.Name] = vars[p.Name]
+		if p.Type != ParamSecret {
+			params.Public[p.Name] = vars[p.Name]
+		}
+	}
+	return params, nil
+}
+
+// connectionOutputs örneğin gerçek (maskesiz) bağlantı çıktılarını üretir.
+func (s *Service) connectionOutputs(instance domain.PackageInstance) ([]Output, error) {
+	pkg, dir, err := s.loadPackage(instance)
+	if err != nil {
+		return nil, err
+	}
+	targets := s.appTargets(dir, pkg)
+	params, err := s.storedValues(instance, pkg, targets)
+	if err != nil {
+		return nil, err
+	}
+	var all []Output
+	for _, target := range targets {
+		rendered, secrets, renderErr := renderOutputs(target.capability.App, &params, instance.Ports, false)
+		if renderErr != nil {
+			return nil, renderErr
+		}
+		isSecret := map[string]bool{}
+		for _, name := range secrets {
+			isSecret[name] = true
+		}
+		for _, name := range sortedStringKeys(rendered) {
+			all = append(all, Output{Name: name, Value: rendered[name], Secret: isSecret[name]})
+		}
+	}
+	return all, nil
+}
+
+// RevealOutputs örneğin gizli parçalar dahil gerçek çıktılarını döner. YALNIZ panel için (göster / kopyala); ajan uçlarına bağlanmaz.
+func (s *Service) RevealOutputs(ctx context.Context, id string) ([]Output, error) {
+	instance, err := s.Instance(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if instance.Status != domain.PackageReady {
+		return nil, fmt.Errorf("örnek hazır değil: %s", instance.Status)
+	}
+	return s.connectionOutputs(instance)
+}
+
+// Env örneklerin bağlantı çıktılarını (gizliler dahil) bir sürecin ortamına verilecek harita olarak üretir: run / save_command / HTTP istekleri `package_env` ile bunu kullanır.
+// Ajan değeri hiçbir yanıtta görmez; AgentShell süreç ortamına yazar. Hazır olmayan örnek ya da çakışan çıktı adı hata.
+func (s *Service) Env(ctx context.Context, ids []string) (map[string]string, error) {
+	env := map[string]string{}
+	owner := map[string]string{}
+	for _, id := range ids {
+		instance, err := s.Instance(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if instance.Status != domain.PackageReady {
+			return nil, fmt.Errorf("%s hazır değil (%s): bağlantı bilgisi verilemez", instance.ShortID, instance.Status)
+		}
+		outputs, err := s.connectionOutputs(instance)
+		if err != nil {
+			return nil, err
+		}
+		for _, output := range outputs {
+			if previous, taken := owner[output.Name]; taken && previous != instance.ShortID {
+				return nil, fmt.Errorf("çıktı adı %s hem %s hem %s örneğinde var: package_env'de birini seç", output.Name, previous, instance.ShortID)
+			}
+			owner[output.Name] = instance.ShortID
+			env[output.Name] = output.Value
+		}
+	}
+	return env, nil
+}
+
+// removeObjects örneğin kayıtlı nesnelerini ters sırada siler ve kayıtlarını kaldırır; ilk hatada durur.
+func (s *Service) removeObjects(ctx context.Context, instanceID string) error {
+	objects, err := s.cfg.Repo.PackageObjects(ctx, instanceID)
+	if err != nil {
+		return err
+	}
+	for i := len(objects) - 1; i >= 0; i-- {
+		object := objects[i]
+		switch object.Kind {
+		case ObjectStack:
+			err = s.cfg.Platform.DeleteStack(ctx, object.ObjectID)
+		case ObjectLauncher:
+			err = s.cfg.Platform.DeleteLauncher(ctx, object.ObjectID)
+		default:
+			err = s.cfg.Platform.DeleteCatalogObject(ctx, object.Kind, object.ObjectID)
+		}
+		if err != nil {
+			return fmt.Errorf("%s %s silinemedi: %v", object.Kind, object.ObjectID, err)
+		}
+		if err = s.cfg.Repo.RemovePackageObject(ctx, instanceID, object.Kind, object.ObjectID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// UninstallResult kaldırmanın sonucudur: KeptVolumes silinmeyen birimlerdir ("verileri de sil" onaylanmadıysa).
+type UninstallResult struct {
+	KeptVolumes []string `json:"kept_volumes,omitempty"`
+}
+
+// Uninstall bir örneği kaldırır: varsa arka plan işini iptal eder, compose projesini indirir (birimler yalnız removeVolumes ile silinir), örneğin oluşturduğu nesneleri ters sırayla
+// siler ve klasörünü kaldırır. Yalnız örneğin KENDİ kayıtlı as-<kısa kimlik> projesine ve kendi nesnelerine dokunulur. Paket bildirimi kaybolmuşsa kayıtlı nesneler ve proje adıyla
+// dosyasız `compose -p <proje> down` yapılır. Yarıda kalırsa örnek durur ve yeniden denenebilir.
+func (s *Service) Uninstall(ctx context.Context, id string, removeVolumes bool) (UninstallResult, error) {
+	ctx = context.WithoutCancel(ctx) // kaldırma istemci bağlantısı kopsa da yarım kalmaz
+	var result UninstallResult
+	instance, err := s.Instance(ctx, id)
+	if err != nil {
+		return result, err
+	}
+	key := "instance:" + instance.ID
+	unlock := s.lock(key)
+	defer unlock()
+	// Kilidi beklerken başka bir kaldırma işi bitirmiş olabilir: kaydı yeniden oku; artık yoksa sonuç aynıdır (idempotent), hata değildir.
+	instance, err = s.Instance(ctx, instance.ID)
+	if errors.Is(err, ErrUnknownInstance) {
+		s.dropLock(key)
+		return result, nil
+	}
+	if err != nil {
+		return result, err
+	}
+	s.cancelJob(instance.ID) // yarım kalmış kurulum önce durdurulur, sonra temizlenir
+	project, err := instanceProject(instance)
+	if err != nil {
+		return result, err
+	}
+	dir := s.instanceDir(instance.ShortID)
+	pkg, _, loadErr := s.loadPackage(instance)
+	var targets []appTarget
+	if loadErr == nil {
+		targets = s.appTargets(dir, pkg)
+	}
+	hasLauncher := hasAppObjects(ctx, s.cfg.Repo, instance.ID)
+	// Önce launcher Run'ları kapatılır (kayıtlar "çalışıyor" kalmasın); hata önemsizdir, compose down asıl işi yapar.
+	if objects, listErr := s.cfg.Repo.PackageObjects(ctx, instance.ID); listErr == nil {
+		for _, object := range objects {
+			if object.Kind == ObjectLauncher {
+				_ = s.cfg.Platform.StopLauncher(ctx, object.ObjectID)
+			}
+		}
+	}
+	// Birimler konteynerler silinmeden önce listelenir (anonim birimler yalnız konteynerden bulunur); "verileri de sil" onaylanmadıysa kullanıcıya kalanlar bildirilir.
+	var volumes []string
+	if len(targets) > 0 || hasLauncher {
+		volumes, _ = s.cfg.Platform.Volumes(ctx, project)
+	}
+	if len(targets) > 0 {
+		for _, target := range targets {
+			if err = s.cfg.Platform.ComposeDown(ctx, target.dir, []string{target.file}, project, removeVolumes); err != nil {
+				return result, s.markUninstall(ctx, instance, fmt.Errorf("compose down başarısız: %v", err))
+			}
+		}
+	} else if hasLauncher {
+		// Bildirim ya da klasör kayıp: proje adıyla dosyasız indir (Compose etiketlerden çalışır).
+		if mkErr := os.MkdirAll(s.cfg.InstancesDir, 0o700); mkErr != nil {
+			return result, s.markUninstall(ctx, instance, fmt.Errorf("compose down başarısız: %v", causeOf(mkErr)))
+		}
+		if err = s.cfg.Platform.ComposeDown(ctx, s.cfg.InstancesDir, nil, project, removeVolumes); err != nil {
+			return result, s.markUninstall(ctx, instance, fmt.Errorf("compose down başarısız: %v", err))
+		}
+	}
+	if !removeVolumes {
+		result.KeptVolumes = volumes
+	}
+	if err = s.removeObjects(ctx, instance.ID); err != nil {
+		return result, s.markUninstall(ctx, instance, err)
+	}
+	if err = removeInstanceDir(s.cfg.InstancesDir, instance.ShortID); err != nil {
+		return result, s.markUninstall(ctx, instance, err)
+	}
+	s.invalidateSecrets()
+	if err = s.cfg.Repo.DeletePackageInstance(ctx, instance.ID); err != nil {
+		return result, err
+	}
+	s.dropLock(key) // tablo her kullanılmış kimlikle büyümesin
+	return result, nil
+}
+
+func hasAppObjects(ctx context.Context, repo Repo, instanceID string) bool {
+	objects, err := repo.PackageObjects(ctx, instanceID)
+	if err != nil {
+		return true
+	}
+	for _, o := range objects {
+		if o.Kind == ObjectLauncher {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Service) markUninstall(ctx context.Context, instance domain.PackageInstance, cause error) error {
+	instance.StatusReason = s.Scrub("kaldırma yarım kaldı: " + cause.Error())
+	_ = s.cfg.Repo.SavePackageInstance(ctx, &instance)
+	return cause
+}
+
+// removeInstanceDir yalnız örnek köküne ait <kısa kimlik> klasörünü siler (yol kaçışına karşı kontrollü).
+func removeInstanceDir(root, shortID string) error {
+	if shortID == "" || strings.ContainsAny(shortID, `/\.`) {
+		return fmt.Errorf("geçersiz kısa kimlik %q", shortID)
+	}
+	return os.RemoveAll(filepath.Join(root, shortID))
+}
+
+// SetParameters bir örneğin parametrelerini günceller: .env yeniden yazılır ve örnek "installing" olarak HEMEN döner; launcher'ların yeniden oluşturulması, hazır olma ve çıktıların
+// yeniden üretilmesi arka planda sürer (sonuç örneğin durumundan okunur). Verilmeyen parametreler olduğu gibi kalır (gizliler dahil). Gizli değer yalnız panelden gelir.
+func (s *Service) SetParameters(ctx context.Context, id string, params, secrets map[string]string) (domain.PackageInstance, error) {
+	ctx = context.WithoutCancel(ctx)
+	instance, err := s.Instance(ctx, id)
+	if err != nil {
+		return instance, err
+	}
+	defer s.lock("instance:" + instance.ID)()
+	s.cancelJob(instance.ID)
+	instance, err = s.Instance(ctx, id)
+	if err != nil {
+		return instance, err
+	}
+	pkg, dir, err := s.loadPackage(instance)
+	if err != nil {
+		return instance, err
+	}
+	targets := s.appTargets(dir, pkg)
+	existing, err := s.storedValues(instance, pkg, targets)
+	if err != nil {
+		return instance, err
+	}
+	resolved, err := resolveParams(pkg, params, secrets, existing.Values)
+	if err != nil {
+		return instance, err
+	}
+	project, err := instanceProject(instance)
+	if err != nil {
+		return instance, err
+	}
+	for _, target := range targets {
+		if err = writeEnvFile(target.dir, project, &resolved); err != nil {
+			return instance, fmt.Errorf(".env yazılamadı: %v", causeOf(err))
+		}
+	}
+	s.invalidateSecrets()
+	instance.Params, instance.SecretNames = resolved.Public, resolved.SecretNames
+	instance.Status, instance.StatusReason = domain.PackageInstalling, ""
+	if err = s.cfg.Repo.SavePackageInstance(ctx, &instance); err != nil {
+		return instance, err
+	}
+	objects, err := s.cfg.Repo.PackageObjects(ctx, instance.ID)
+	if err != nil {
+		return instance, err
+	}
+	launchers := s.launchersByApp(pkg, objects)
+	s.startJob(instance.ID, func(jobCtx context.Context) {
+		s.run(jobCtx, instance, pkg, &resolved, targets, launchers, true)
+	})
+	return instance, nil
+}
+
+// launchersByApp kayıtlı launcher nesnelerini app yeteneklerine sırayla dağıtır (oluşturma sırası: her app için servis sayısı kadar launcher).
+func (s *Service) launchersByApp(pkg *Package, objects []domain.PackageObject) map[string][]string {
+	var ids []string
+	for _, o := range objects {
+		if o.Kind == ObjectLauncher {
+			ids = append(ids, o.ObjectID)
+		}
+	}
+	out := map[string][]string{}
+	next := 0
+	for _, capability := range pkg.Provides {
+		if capability.Type != CapApp {
+			continue
+		}
+		for range capability.App.Services {
+			if next < len(ids) {
+				out[capability.ID] = append(out[capability.ID], ids[next])
+				next++
+			}
+		}
+	}
+	return out
+}

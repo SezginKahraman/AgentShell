@@ -1,0 +1,308 @@
+package httpapi
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/agentshell/agentshell/internal/domain"
+	"github.com/agentshell/agentshell/internal/events"
+	"github.com/agentshell/agentshell/internal/marketplace"
+)
+
+// WithMarketplaceInstalls kurulum hizmetini gerçek platformla (launcher/yığın kayıtları, Docker) kurar ve /api/marketplace/installs ile /instances uçlarına bağlar; verilmezse bu
+// uçlar 503 döner. instancesDir örnek klasörlerinin köküdür (mutlak), version AgentShell sürümüdür (requires.agentshell için).
+func WithMarketplaceInstalls(registry *marketplace.Registry, instancesDir, version string) Option {
+	return func(server *Server) {
+		server.installs = marketplace.NewService(marketplace.ServiceConfig{Repo: server.store, Platform: livePlatform{s: server}, Registry: registry, InstancesDir: instancesDir, Version: version})
+		// run, save_command ve check'ler `package_env` ile örneklerin bağlantı çıktılarını süreç ortamına bu çözümleyiciyle alır (değer ajana dönmez).
+		server.manager.SetPackageEnvResolver(server.installs.Env)
+		// Süreç çıktısında gizli değerler (parolalar) kayda yazılmadan maskelenir.
+		server.manager.SetSecretValuesProvider(server.installs.SecretValues)
+		// Arka plan kurulumları kapanışta iptal edilir; yarım kalanlar açılışta "failed (sunucu yeniden başladı)" olur.
+		server.manager.OnClose(server.installs.Shutdown)
+		_ = server.installs.Reconcile(context.Background())
+	}
+}
+
+// instanceView bir örnek ve bağlantı çıktılarıdır. Çıktılar HER ZAMAN maskelidir (gizli parçalar •••, secret: true); gerçek değer yalnız panelin reveal ucundadır.
+type instanceView struct {
+	domain.PackageInstance
+	Connection []marketplace.Output `json:"connection"`
+}
+
+// viewOf örneği ve çıktılarını görünüme çevirir; durum nedeni okuma anında da süzülür (eski kayıtlar ya da başka yollarla yazılmış metinler yol taşımasın).
+func (s *Server) viewOf(instance domain.PackageInstance) instanceView {
+	instance.StatusReason = s.installs.Scrub(instance.StatusReason)
+	return instanceView{PackageInstance: instance, Connection: marketplace.Outputs(instance)}
+}
+
+// requestedBy isteği kimin yaptığını SUNUCU tarafında çıkarır (istemci beyanına ve gövdeye güvenilmez): panel korumasından geçen istek "panel", MCP istemcisi başlığı taşıyan "ajan:<istemci>",
+// ikisi de olmayan (ör. çıplak curl) "ajan". Onay ekranı bu etiketi gösterir; panel etiketi yalnız panel korumasını geçen isteğe verilir.
+func (s *Server) requestedBy(r *http.Request) string {
+	if s.dashboardRequest(r) {
+		return "panel"
+	}
+	if client := strings.TrimSpace(r.Header.Get("X-AgentShell-MCP-Client")); client != "" {
+		if len(client) > 60 {
+			client = client[:60]
+		}
+		return "ajan:" + client
+	}
+	return "ajan"
+}
+
+// marketplaceInstallAPI /api/marketplace/installs ve /api/marketplace/instances altı. Okuma ve istek açma ajanlara da açıktır (istek yalnız "bekleyen" kayıt açar, hiçbir şey
+// kurmaz); onay, red, kaldırma, parametre ve gizli değer uçları yalnız panelden çağrılır.
+func (s *Server) marketplaceInstallAPI(w http.ResponseWriter, r *http.Request, rest []string) {
+	if s.installs == nil {
+		writeError(w, http.StatusServiceUnavailable, "pazar yeri kurulumu yapılandırılmadı")
+		return
+	}
+	switch {
+	case rest[0] == "installs" && len(rest) == 1:
+		s.installsCollection(w, r)
+	case rest[0] == "installs" && len(rest) == 2 && r.Method == http.MethodGet:
+		install, err := s.installs.Install(r.Context(), rest[1])
+		s.installResult(w, install, err)
+	case rest[0] == "installs" && len(rest) == 3 && rest[2] == "approve":
+		s.installApprove(w, r, rest[1])
+	case rest[0] == "installs" && len(rest) == 3 && rest[2] == "reject":
+		s.installReject(w, r, rest[1])
+	case rest[0] == "instances" && len(rest) == 1 && r.Method == http.MethodGet:
+		s.instancesList(w, r)
+	case rest[0] == "instances" && len(rest) == 2:
+		s.instanceItem(w, r, rest[1])
+	case rest[0] == "instances" && len(rest) == 3 && rest[2] == "reveal":
+		s.instanceReveal(w, r, rest[1])
+	case rest[0] == "instances" && len(rest) == 3 && rest[2] == "parameters":
+		s.instanceParameters(w, r, rest[1])
+	default:
+		writeError(w, http.StatusNotFound, "not found")
+	}
+}
+
+func (s *Server) installResult(w http.ResponseWriter, install domain.PackageInstall, err error) {
+	if err != nil {
+		s.marketplaceError(w, err)
+		return
+	}
+	install.Reason = s.installs.Scrub(install.Reason)
+	writeJSON(w, http.StatusOK, install)
+}
+
+// marketplaceError kurulum hatalarını durum koduna çevirir; ayrıntı alanları (sorunlar, eksik parametreler, karşılanmayan gereksinimler) yanıtta taşınır.
+func (s *Server) marketplaceError(w http.ResponseWriter, err error) {
+	var problems *marketplace.ProblemsError
+	var unmet *marketplace.RequirementError
+	var missing *marketplace.MissingParametersError
+	var notFound marketplace.ErrNotFound
+	msg := s.installs.Scrub(err.Error()) // ajanlara dönen iletide sunucu yolu olmaz
+	switch {
+	case errors.As(err, &problems):
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": msg, "problems": problems.Problems})
+	case errors.As(err, &unmet):
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": msg, "unmet": scrubAll(s.installs, unmet.Unmet)})
+	case errors.As(err, &missing):
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": msg, "missing": missing.Names})
+	case errors.As(err, &notFound), errors.Is(err, marketplace.ErrUnknownInstall), errors.Is(err, marketplace.ErrUnknownInstance):
+		writeError(w, http.StatusNotFound, msg)
+	case errors.Is(err, marketplace.ErrPackageChanged), errors.Is(err, marketplace.ErrNotPending), errors.Is(err, marketplace.ErrBusy):
+		writeError(w, http.StatusConflict, msg)
+	case errors.Is(err, marketplace.ErrTooManyPending):
+		writeError(w, http.StatusTooManyRequests, msg)
+	case errors.Is(err, marketplace.ErrNotInstallable):
+		writeError(w, http.StatusUnprocessableEntity, msg)
+	case errors.Is(err, marketplace.ErrSecretParameter), errors.Is(err, marketplace.ErrUnknownParameter), errors.Is(err, marketplace.ErrBadParameter):
+		writeError(w, http.StatusBadRequest, msg)
+	default:
+		fail(w, scrubbedError{error: err, msg: msg})
+	}
+}
+
+// scrubbedError hata türünü korur (fail durum kodunu errors.Is ile seçer) ama iletiyi yolsuz verir.
+type scrubbedError struct {
+	error
+	msg string
+}
+
+func (e scrubbedError) Error() string { return e.msg }
+func (e scrubbedError) Unwrap() error { return e.error }
+
+func scrubAll(service *marketplace.Service, items []string) []string {
+	out := make([]string, len(items))
+	for i, item := range items {
+		out[i] = service.Scrub(item)
+	}
+	return out
+}
+
+type installRequestBody struct {
+	Name    string            `json:"name"`
+	Source  string            `json:"source,omitempty"`
+	Version string            `json:"version,omitempty"`
+	Params  map[string]string `json:"params,omitempty"`
+}
+
+// installsCollection GET /installs?status= listeler, POST /installs bekleyen bir kurulum isteği açar (gizli parametre kabul edilmez).
+func (s *Server) installsCollection(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		installs, err := s.installs.Installs(r.Context(), r.URL.Query().Get("status"))
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		if installs == nil {
+			installs = []domain.PackageInstall{}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"installs": installs})
+	case http.MethodPost:
+		var body installRequestBody
+		if !decode(w, r, &body) {
+			return
+		}
+		install, err := s.installs.RequestInstall(r.Context(), marketplace.InstallRequest{Name: body.Name, Source: body.Source, Version: body.Version, Params: body.Params, RequestedBy: s.requestedBy(r)})
+		if err != nil {
+			s.marketplaceError(w, err)
+			return
+		}
+		s.bus.Publish(marketplaceEvent("install.requested", install))
+		writeJSON(w, http.StatusCreated, install)
+	default:
+		method(w)
+	}
+}
+
+type approveBody struct {
+	Params  map[string]string `json:"params,omitempty"`
+	Secrets map[string]string `json:"secrets,omitempty"`
+}
+
+// installApprove POST /installs/{id}/approve (yalnız panel): doğrular, örneği oluşturur ve HEMEN 202 ile "installing" örneği döner; imaj çekme, başlatma ve hazır olma arka planda sürer,
+// panel GET /instances/{id} ile durum ve nedeni yoklar.
+func (s *Server) installApprove(w http.ResponseWriter, r *http.Request, id string) {
+	if r.Method != http.MethodPost {
+		method(w)
+		return
+	}
+	if !s.dashboardOnly(w, r) {
+		return
+	}
+	var body approveBody
+	if !decode(w, r, &body) {
+		return
+	}
+	instance, err := s.installs.Approve(r.Context(), id, marketplace.ApproveInput{Secrets: body.Secrets, Params: body.Params, DecidedBy: "panel"})
+	if err != nil {
+		s.marketplaceError(w, err)
+		return
+	}
+	s.bus.Publish(marketplaceEvent("instance.installing", instance))
+	writeJSON(w, http.StatusAccepted, s.viewOf(instance))
+}
+
+func (s *Server) installReject(w http.ResponseWriter, r *http.Request, id string) {
+	if r.Method != http.MethodPost {
+		method(w)
+		return
+	}
+	if !s.dashboardOnly(w, r) {
+		return
+	}
+	var body struct {
+		Reason string `json:"reason,omitempty"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	install, err := s.installs.Reject(r.Context(), id, body.Reason)
+	s.installResult(w, install, err)
+}
+
+func (s *Server) instancesList(w http.ResponseWriter, r *http.Request) {
+	instances, err := s.installs.Instances(r.Context())
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	views := make([]instanceView, len(instances))
+	for i, instance := range instances {
+		views[i] = s.viewOf(instance)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"instances": views})
+}
+
+// instanceItem GET /instances/{id} (maskeli çıktılar, ajanlara açık) ve DELETE /instances/{id}?remove_volumes=true (yalnız panel).
+func (s *Server) instanceItem(w http.ResponseWriter, r *http.Request, id string) {
+	switch r.Method {
+	case http.MethodGet:
+		instance, err := s.installs.Instance(r.Context(), id)
+		if err != nil {
+			s.marketplaceError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, s.viewOf(instance))
+	case http.MethodDelete:
+		if !s.dashboardOnly(w, r) {
+			return
+		}
+		result, err := s.installs.Uninstall(context.WithoutCancel(r.Context()), id, r.URL.Query().Get("remove_volumes") == "true")
+		if err != nil {
+			s.marketplaceError(w, err)
+			return
+		}
+		s.bus.Publish(marketplaceEvent("instance.removed", map[string]string{"id": id}))
+		if result.KeptVolumes == nil {
+			result.KeptVolumes = []string{}
+		}
+		writeJSON(w, http.StatusOK, result)
+	default:
+		method(w)
+	}
+}
+
+// instanceReveal POST /instances/{id}/reveal (yalnız panel): gizli parçalar dahil gerçek bağlantı çıktıları ("göster / kopyala").
+func (s *Server) instanceReveal(w http.ResponseWriter, r *http.Request, id string) {
+	if r.Method != http.MethodPost {
+		method(w)
+		return
+	}
+	if !s.dashboardOnly(w, r) {
+		return
+	}
+	outputs, err := s.installs.RevealOutputs(r.Context(), id)
+	if err != nil {
+		s.marketplaceError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{"connection": outputs})
+}
+
+// instanceParameters PUT /instances/{id}/parameters (yalnız panel): parametre ve gizli değer günceller, örneği yeniden oluşturur.
+func (s *Server) instanceParameters(w http.ResponseWriter, r *http.Request, id string) {
+	if r.Method != http.MethodPut {
+		method(w)
+		return
+	}
+	if !s.dashboardOnly(w, r) {
+		return
+	}
+	var body approveBody
+	if !decode(w, r, &body) {
+		return
+	}
+	instance, err := s.installs.SetParameters(r.Context(), id, body.Params, body.Secrets)
+	if err != nil {
+		s.marketplaceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, s.viewOf(instance))
+}
+
+// marketplaceEvent panelin yenilenmesi için bir olay üretir (gizli değer taşımaz).
+func marketplaceEvent(action string, entity any) events.Event {
+	return events.Event{Type: "marketplace", Data: map[string]any{"action": action, "entity": entity}}
+}

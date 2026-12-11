@@ -90,9 +90,9 @@ func (m *Manager) runCommandCheck(ctx context.Context, check domain.CheckDefinit
 			return nil, fmt.Errorf("invalid concurrency policy %q", policy)
 		}
 	}
-	transientEnv, stdin, err := domain.ResolveCommandParameters(command.Parameters, values)
+	transientEnv, stdin, err := m.resolveCommandEnv(ctx, command, values)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", domain.ErrInvalidCommandParameters, err)
+		return nil, err
 	}
 	run, err := m.Start(ctx, domain.StartSpec{
 		Command:             command.Command,

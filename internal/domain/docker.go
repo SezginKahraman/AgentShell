@@ -31,6 +31,8 @@ type DockerSpec struct {
 	ComposeServices []string `json:"compose_services,omitempty"`
 	Containers      []string `json:"containers,omitempty"`
 	StopPolicy      string   `json:"stop_policy,omitempty"`
+	// CleanEnv compose çağrısının ana makine ortamını miras almamasını sağlar (pazar yeri örnekleri: parametreler yalnız örneğin .env dosyasından gelir).
+	CleanEnv bool `json:"clean_env,omitempty"`
 }
 
 // ContainerState Docker'ın bildirdiği tek bir container'ın anlık durumudur.

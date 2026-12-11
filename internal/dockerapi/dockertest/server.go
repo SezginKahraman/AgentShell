@@ -37,6 +37,7 @@ type Server struct {
 	calls      []string
 	subs       map[chan []byte]struct{}
 	hooks      map[string][]func()
+	volumes    map[string][]string
 	running    bool
 	done       chan struct{}
 
@@ -248,6 +249,8 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"Version": "test", "ApiVersion": "1.41"})
 	case path == "/containers/json" && r.Method == http.MethodGet:
 		s.list(w, r)
+	case path == "/volumes" && r.Method == http.MethodGet:
+		s.volumeList(w, r)
 	case path == "/events" && r.Method == http.MethodGet:
 		s.events(w, r)
 	case strings.HasPrefix(path, "/containers/"):
@@ -260,6 +263,43 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// SetVolumes bir compose projesinin birimlerini ayarlar (GET /volumes bunları etiketleriyle döner).
+func (s *Server) SetVolumes(project string, names ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.volumes == nil {
+		s.volumes = map[string][]string{}
+	}
+	s.volumes[project] = names
+}
+
+func (s *Server) volumeList(w http.ResponseWriter, r *http.Request) {
+	var filters struct {
+		Label []string `json:"label"`
+	}
+	if raw := r.URL.Query().Get("filters"); raw != "" {
+		_ = json.Unmarshal([]byte(raw), &filters)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []map[string]any{}
+	for project, names := range s.volumes {
+		matches := true
+		for _, want := range filters.Label {
+			if want != "com.docker.compose.project="+project {
+				matches = false
+			}
+		}
+		if !matches {
+			continue
+		}
+		for _, name := range names {
+			out = append(out, map[string]any{"Name": name, "Labels": map[string]string{"com.docker.compose.project": project}})
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"Volumes": out, "Warnings": nil})
 }
 
 func (s *Server) list(w http.ResponseWriter, r *http.Request) {

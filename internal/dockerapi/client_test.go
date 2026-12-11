@@ -357,3 +357,41 @@ func TestToStateHealthPortsAndExit(t *testing.T) {
 		t.Fatal("a running container has no death time")
 	}
 }
+
+func TestVolumesListsOnlyTheProjectsVolumes(t *testing.T) {
+	srv := dockertest.NewServer(t)
+	srv.SetVolumes("as-a1b2c3", "as-a1b2c3_pgdata", "as-a1b2c3_extra")
+	srv.SetVolumes("hotel-docker", "hotel-docker_mysql")
+	client := dockerapi.New(srv.Socket())
+	names, err := client.Volumes(ctxWithTimeout(t), "as-a1b2c3")
+	if err != nil || len(names) != 2 || names[0] != "as-a1b2c3_extra" || names[1] != "as-a1b2c3_pgdata" {
+		t.Fatalf("%v %v", names, err)
+	}
+	if none, err := client.Volumes(ctxWithTimeout(t), "as-zzzzzz"); err != nil || len(none) != 0 {
+		t.Fatalf("%v %v", none, err)
+	}
+}
+
+func TestLogsTailAndHostPorts(t *testing.T) {
+	srv := dockertest.NewServer(t)
+	info := container("c1", "pg", nil)
+	info.NetworkSettings.Ports = map[string][]struct {
+		HostIP   string `json:"HostIp"`
+		HostPort string `json:"HostPort"`
+	}{"5432/tcp": {{HostIP: "127.0.0.1", HostPort: "54321"}}, "8025/tcp": {{HostIP: "127.0.0.1", HostPort: "58025"}}, "9999/udp": nil}
+	srv.AddContainer(info)
+	srv.SetLogs("c1", []byte("\x01\x00\x00\x00\x00\x00\x00\x05hello\x02\x00\x00\x00\x00\x00\x00\x04err\n"))
+	client := dockerapi.New(srv.Socket())
+	text, err := client.LogsTail(ctxWithTimeout(t), "c1", 20, false)
+	if err != nil || text != "helloerr\n" {
+		t.Fatalf("%q %v", text, err)
+	}
+	got, err := client.Inspect(ctxWithTimeout(t), "c1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ports := got.HostPorts()
+	if len(ports) != 2 || ports[5432] != 54321 || ports[8025] != 58025 {
+		t.Fatalf("%v", ports)
+	}
+}

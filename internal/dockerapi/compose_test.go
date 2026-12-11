@@ -182,3 +182,106 @@ func TestComposeConfigErrorCarriesStderr(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestHostPortReadsThePublishedMapping(t *testing.T) {
+	var info ContainerInfo
+	info.NetworkSettings.Ports = map[string][]struct {
+		HostIP   string `json:"HostIp"`
+		HostPort string `json:"HostPort"`
+	}{
+		"5432/tcp": {{HostIP: "127.0.0.1", HostPort: "49153"}},
+		"1025/tcp": {{HostIP: "127.0.0.1", HostPort: ""}, {HostIP: "::1", HostPort: "50001"}},
+		"8025/tcp": nil,
+	}
+	if port, ok := info.HostPort(5432); !ok || port != 49153 {
+		t.Fatalf("%d %v", port, ok)
+	}
+	if port, ok := info.HostPort(1025); !ok || port != 50001 {
+		t.Fatalf("geçerli ilk bağlama: %d %v", port, ok)
+	}
+	for _, missing := range []int{8025, 80, 543} {
+		if _, ok := info.HostPort(missing); ok {
+			t.Errorf("%d yayınlanmamış", missing)
+		}
+	}
+}
+
+func TestComposeDownOnlyTouchesOwnedProjectsAndNeverUsesSecretsInArgv(t *testing.T) {
+	dir := t.TempDir()
+	log := filepath.Join(dir, "argv.log")
+	script := filepath.Join(dir, "docker")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\necho \"$PWD|$*\" >> "+log+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	compose := Compose{Binary: script}
+	for _, bad := range []string{"", "hotel-docker", "as-", "as-AB", "AS-abcd12", "as-abc;rm", "as-ab", "as-a b cdef", "as-api", "as-prod", "as-a1b2c34", "as-a1b2c", "as-A1B2C3", "as-ghijkl"} {
+		if err := compose.Down(context.Background(), dir, []string{"compose.yaml"}, bad, false); err == nil {
+			t.Errorf("%q reddedilmeli", bad)
+		}
+	}
+	if data, _ := os.ReadFile(log); len(data) != 0 {
+		t.Fatalf("reddedilen projeler komut çalıştırmamalı: %s", data)
+	}
+	if err := compose.Down(context.Background(), dir, []string{"compose.yaml"}, "as-a1b2c3", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := compose.Down(context.Background(), dir, []string{"compose.yaml"}, "as-a1b2c3", true); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(log)
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	real, _ := filepath.EvalSymlinks(dir)
+	if len(lines) != 2 || !strings.HasSuffix(lines[0], "|compose -f compose.yaml -p as-a1b2c3 down --remove-orphans") || !strings.HasSuffix(lines[1], "|compose -f compose.yaml -p as-a1b2c3 down --remove-orphans --volumes") || !strings.HasPrefix(lines[0], real+"|") {
+		t.Fatalf("%v", lines)
+	}
+	if !OwnedProject("as-a1b2c3") || OwnedProject("hotel") {
+		t.Fatal("OwnedProject")
+	}
+}
+
+func TestComposeCleanEnvDropsHostVariables(t *testing.T) {
+	t.Setenv("ANTHROPIC_API_KEY", "must-not-leak")
+	t.Setenv("DOCKER_CONTEXT", "orbstack")
+	dir := t.TempDir()
+	out := filepath.Join(dir, "env.out")
+	script := filepath.Join(dir, "docker")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nenv > "+out+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := (Compose{Binary: script, Socket: "/tmp/x.sock", CleanEnv: true}).Down(context.Background(), dir, []string{"compose.yaml"}, "as-a1b2c3", false); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(out)
+	got := string(data)
+	if strings.Contains(got, "ANTHROPIC_API_KEY") || strings.Contains(got, "must-not-leak") {
+		t.Errorf("temiz ortam sızdırdı: %s", got)
+	}
+	for _, want := range []string{"DOCKER_HOST=unix:///tmp/x.sock", "DOCKER_CONTEXT=orbstack", "PATH=", "HOME="} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%s bekleniyordu: %s", want, got)
+		}
+	}
+	if err := (Compose{Binary: script}).Down(context.Background(), dir, []string{"compose.yaml"}, "as-a1b2c3", false); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ = os.ReadFile(out); !strings.Contains(string(data), "ANTHROPIC_API_KEY=must-not-leak") {
+		t.Error("CleanEnv kapalıyken ortam miras alınmalı")
+	}
+}
+
+func TestComposeCleanEnvPutsTheBinaryDirectoryFirstInPATH(t *testing.T) {
+	dir := t.TempDir()
+	out := filepath.Join(dir, "env.out")
+	script := filepath.Join(dir, "docker")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nenv > "+out+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", "/usr/bin:/bin")
+	if err := (Compose{Binary: script, CleanEnv: true}).Down(context.Background(), dir, []string{"compose.yaml"}, "as-a1b2c3", false); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(out)
+	if !strings.Contains(string(data), "PATH="+dir+":/usr/bin:/bin\n") {
+		t.Errorf("ikili klasörü PATH'in başında olmalı: %s", data)
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -261,8 +262,10 @@ type CommandDefinition struct {
 	Parameters        []CommandParameter `json:"parameters,omitempty"`
 	Driver            string             `json:"driver,omitempty"`
 	Docker            *DockerSpec        `json:"docker,omitempty"`
-	CreatedAt         time.Time          `json:"created_at"`
-	UpdatedAt         time.Time          `json:"updated_at"`
+	// PackageEnv pazar yeri örneklerinin kimlikleridir: başlatılırken örneklerin bağlantı çıktıları (gizliler dahil) sürecin ortamına verilir. Değerler hiçbir yerde saklanmaz ve ajana dönmez.
+	PackageEnv []string  `json:"package_env,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
 }
 
 type StackMember struct {
@@ -490,7 +493,11 @@ type StartSpec struct {
 	CheckOwnerType      string            `json:"check_owner_type,omitempty"`
 	CheckOwnerID        string            `json:"check_owner_id,omitempty"`
 	TransientEnv        map[string]string `json:"-"`
-	Stdin               []byte            `json:"-"`
+	// PackageEnv pazar yeri örnek kimlikleridir (yalnız istek gövdesinde): uç, örneklerin bağlantı çıktılarını TransientEnv'e çözer; Run kaydına ve yanıta yazılmaz.
+	PackageEnv []string `json:"package_env,omitempty"`
+	// CleanEnv doluysa süreç ana makinenin ortamını MİRAS ALMAZ: yalnız PATH, HOME, DOCKER_HOST, DOCKER_CONTEXT (varsa) ile Env/TransientEnv görür ve giriş kabuğu (-l) kullanılmaz.
+	CleanEnv bool   `json:"-"`
+	Stdin    []byte `json:"-"`
 }
 
 var (
@@ -664,6 +671,12 @@ func CommandFingerprint(c CommandDefinition) string {
 		kind = "service"
 	}
 	parts := []string{strings.TrimSpace(c.ProjectID), strings.TrimSpace(c.Cwd), shell, strings.Join(strings.Fields(c.Command), " "), kind, strings.TrimSpace(c.LifecycleMode), strings.Join(strings.Fields(c.StopCommand), " "), strings.Join(strings.Fields(c.RestartCommand), " ")}
+	// package_env farklı iki komutu ayırır (yalnız doluysa eklenir: var olan komutların parmak izi değişmez).
+	if len(c.PackageEnv) > 0 {
+		ids := append([]string(nil), c.PackageEnv...)
+		sort.Strings(ids)
+		parts = append(parts, "package_env:"+strings.Join(ids, ","))
+	}
 	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 	return hex.EncodeToString(sum[:])
 }

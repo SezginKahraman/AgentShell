@@ -320,6 +320,7 @@ func (m *Manager) attachDockerRun(ctx context.Context, client *dockerapi.Client,
 	if err != nil {
 		return
 	}
+	out.masks = maskPatterns(m.secretValues())
 	m.startDockerFollowers(client, run.ID, out, infos, states, time.Now())
 }
 

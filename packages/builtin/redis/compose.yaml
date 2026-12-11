@@ -3,6 +3,9 @@ services:
     image: redis:7.4.1-alpine
     restart: "no"
     command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "${REDIS_MAXMEMORY}", "--maxmemory-policy", "allkeys-lru"]
+    # Veriler kalıcı değil: imajın VOLUME /data'sı anonim bir birim bırakırdı; tmpfs ile bellekte tutulur.
+    tmpfs:
+      - /data
     ports:
       - "127.0.0.1::6379"
     healthcheck:

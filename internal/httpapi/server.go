@@ -41,6 +41,8 @@ type Server struct {
 	chats *chat.Runner
 	// market pazar yeri kaynaklarıdır (nil ise /api/marketplace/packages 503 döner).
 	market *marketplace.Registry
+	// installs pazar yeri kurulum hizmetidir (nil ise /api/marketplace/installs ve /instances 503 döner).
+	installs *marketplace.Service
 	// folders klasör açma komutunun çalıştırıcısıdır (boşsa gerçek komut kullanılır).
 	folders folderExec
 }
@@ -192,6 +194,10 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		s.chatsAPI(w, r, parts[2:])
 		return
 	case "marketplace":
+		if rest := parts[2:]; len(rest) > 0 && (rest[0] == "installs" || rest[0] == "instances") {
+			s.marketplaceInstallAPI(w, r, rest)
+			return
+		}
 		s.marketplaceAPI(w, r, parts[2:])
 		return
 	case "work-items":
@@ -404,6 +410,30 @@ func (s *Server) runs(w http.ResponseWriter, r *http.Request, parts []string) {
 					writeError(w, http.StatusBadRequest, "project_id: "+e.Error())
 					return
 				}
+			}
+			// package_env: örneklerin bağlantı çıktıları (gizliler dahil) yalnız sürecin geçici ortamına yazılır; Run kaydına ve yanıta girmez.
+			if len(spec.PackageEnv) > 20 {
+				writeError(w, http.StatusBadRequest, "package_env en çok 20 örnek alır")
+				return
+			}
+			for i, packageID := range spec.PackageEnv {
+				if spec.PackageEnv[i] = strings.TrimSpace(packageID); spec.PackageEnv[i] == "" || len(packageID) > 64 {
+					writeError(w, http.StatusBadRequest, "package_env örnek kimlikleri içermeli")
+					return
+				}
+			}
+			if len(spec.PackageEnv) > 0 {
+				packageEnv, envErr := s.manager.ResolvePackageEnv(ctx, spec.PackageEnv)
+				if envErr != nil {
+					s.marketplaceError(w, envErr)
+					return
+				}
+				spec.PackageEnv = nil
+				merged := make(map[string]string, len(packageEnv)+len(spec.TransientEnv))
+				for k, val := range packageEnv {
+					merged[k] = val
+				}
+				spec.TransientEnv = merged
 			}
 			v, e := s.manager.Start(ctx, spec)
 			if e == nil && v != nil && spec.WaitFor != "" && spec.WaitFor != "spawn" {
@@ -1956,6 +1986,17 @@ func validateCommand(v *domain.CommandDefinition) error {
 	v.RestartCommand = strings.TrimSpace(v.RestartCommand)
 	if strings.TrimSpace(v.Name) == "" || strings.TrimSpace(v.Command) == "" || strings.TrimSpace(v.Cwd) == "" {
 		return errors.New("name, command and cwd are required")
+	}
+	if len(v.PackageEnv) > 20 {
+		return errors.New("package_env allows at most 20 instances")
+	}
+	for i, id := range v.PackageEnv {
+		if v.PackageEnv[i] = strings.TrimSpace(id); v.PackageEnv[i] == "" || len(id) > 64 {
+			return errors.New("package_env entries must be instance ids")
+		}
+	}
+	if len(v.PackageEnv) > 0 && v.Driver == domain.DriverDocker {
+		return errors.New("package_env is not used by the docker driver")
 	}
 	if len(v.Name) > 200 || len(v.Description) > 4000 || len(v.Command) > 65536 || len(v.StopCommand) > 65536 || len(v.RestartCommand) > 65536 || len(v.Cwd) > 4096 {
 		return errors.New("command field exceeds maximum length")

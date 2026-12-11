@@ -173,6 +173,8 @@ Search merges all sources, verified first. Each result carries its source and di
    - Container volumes are kept unless the user ticks "verileri de sil", which is a separate confirmation.
    - Secrets are deleted with the instance.
 
+**Security note on secrets.** Secret values are masked in every agent-readable response and in the log of any process that receives them through `package_env` (the exact value and its URL-encoded forms are replaced with `•••` before the log is written). This protects against accidental exposure, not against a deliberately hostile local agent: the instance `.env` belongs to the same OS user, and an agent that can run code can read it or print a re-encoded value.
+
 ## Gateway: connector tools for every agent
 
 - **Connector processes:** AgentShell starts each enabled MCP connector as a managed process (stdio) or a client (http), owned by the instance and visible like any Run.

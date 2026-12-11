@@ -188,7 +188,8 @@ func serverCommand(args []string) error {
 	apiOptions = append(apiOptions, httpapi.WithChats(chatRunner))
 	// Pazar yeri: yerleşik tarifler veri klasörüne açılır; yerel kaynaklar ~/.agentshell/packages ve marketplace_local_dirs ayarındaki klasörlerdir.
 	marketCache, _ := filepath.Abs(filepath.Join(*dataDir, "marketplace"))
-	apiOptions = append(apiOptions, httpapi.WithMarketplace(marketplace.NewRegistry(marketplace.Config{CacheDir: marketCache, LocalDirs: st.MarketplaceLocalDirs})))
+	marketRegistry := marketplace.NewRegistry(marketplace.Config{CacheDir: marketCache, LocalDirs: st.MarketplaceLocalDirs})
+	apiOptions = append(apiOptions, httpapi.WithMarketplace(marketRegistry), httpapi.WithMarketplaceInstalls(marketRegistry, filepath.Join(marketCache, "instances"), version))
 	srv := &http.Server{Addr: listenAddress, Handler: httpapi.New(manager, webFS, apiOptions...), ReadHeaderTimeout: 5 * time.Second}
 	errCh := make(chan error, 1)
 	go func() { errCh <- srv.Serve(listener) }()

@@ -133,6 +133,9 @@ func (s *Store) ApplyCatalog(ctx context.Context, b CatalogBundle, dryRun bool) 
 			c.ID = existing.ID
 			c.CreatedAt = existing.CreatedAt
 			c.VisibleIn = existing.VisibleIn
+			// Katalog package_env bilmez: kullanıcının eklediği liste yeniden uygulamada korunur (parmak izi buna göre yeniden hesaplanır).
+			c.PackageEnv = existing.PackageEnv
+			c.Fingerprint = domain.CommandFingerprint(c)
 			if commandComparable(existing, c) {
 				action = "reused"
 			} else {
@@ -145,7 +148,7 @@ func (s *Store) ApplyCatalog(ctx context.Context, b CatalogBundle, dryRun bool) 
 			c.ID = catalogID("command", project.ID, firstNonEmpty(item.Key, c.Fingerprint))
 		}
 		c.VisibleIn = domain.NormalizeVisibleIn(c.ProjectID, c.VisibleIn)
-		if _, e = tx.ExecContext(ctx, `INSERT INTO commands(`+commandCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET project_id=excluded.project_id,collection_id=excluded.collection_id,name=excluded.name,description=excluded.description,command=excluded.command,cwd=excluded.cwd,shell=excluded.shell,kind=excluded.kind,concurrency_policy=excluded.concurrency_policy,env=excluded.env,expected_ports=excluded.expected_ports,tags=excluded.tags,favorite=excluded.favorite,created_by=excluded.created_by,created_from_run_id=excluded.created_from_run_id,discovery_source=excluded.discovery_source,fingerprint=excluded.fingerprint,stable_key=excluded.stable_key,lifecycle_mode=excluded.lifecycle_mode,stop_command=excluded.stop_command,restart_command=excluded.restart_command,parameters=excluded.parameters,driver=excluded.driver,docker=excluded.docker,updated_at=excluded.updated_at`, c.ID, c.ProjectID, c.CollectionID, c.Name, c.Description, c.Command, c.Cwd, c.Shell, c.Kind, c.ConcurrencyPolicy, js(c.Env), js(c.ExpectedPorts), js(c.Tags), c.Favorite, c.CreatedBy, c.CreatedFromRunID, c.DiscoverySource, c.Fingerprint, c.StableKey, c.LifecycleMode, c.StopCommand, c.RestartCommand, js(c.Parameters), js(c.VisibleIn), ts(c.CreatedAt), ts(c.UpdatedAt), c.Driver, dockerJSON(c.Docker)); e != nil {
+		if _, e = tx.ExecContext(ctx, `INSERT INTO commands(`+commandCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET project_id=excluded.project_id,collection_id=excluded.collection_id,name=excluded.name,description=excluded.description,command=excluded.command,cwd=excluded.cwd,shell=excluded.shell,kind=excluded.kind,concurrency_policy=excluded.concurrency_policy,env=excluded.env,expected_ports=excluded.expected_ports,tags=excluded.tags,favorite=excluded.favorite,created_by=excluded.created_by,created_from_run_id=excluded.created_from_run_id,discovery_source=excluded.discovery_source,fingerprint=excluded.fingerprint,stable_key=excluded.stable_key,lifecycle_mode=excluded.lifecycle_mode,stop_command=excluded.stop_command,restart_command=excluded.restart_command,parameters=excluded.parameters,driver=excluded.driver,docker=excluded.docker,updated_at=excluded.updated_at`, c.ID, c.ProjectID, c.CollectionID, c.Name, c.Description, c.Command, c.Cwd, c.Shell, c.Kind, c.ConcurrencyPolicy, js(c.Env), js(c.ExpectedPorts), js(c.Tags), c.Favorite, c.CreatedBy, c.CreatedFromRunID, c.DiscoverySource, c.Fingerprint, c.StableKey, c.LifecycleMode, c.StopCommand, c.RestartCommand, js(c.Parameters), js(c.VisibleIn), ts(c.CreatedAt), ts(c.UpdatedAt), c.Driver, dockerJSON(c.Docker), js(nonNilList(c.PackageEnv))); e != nil {
 			return result, e
 		}
 		if item.Key != "" {
