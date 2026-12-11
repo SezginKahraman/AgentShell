@@ -1,4 +1,4 @@
-import { ArrowRight, Bot, Ellipsis, ListChecks, MessageSquarePlus, X } from 'lucide-react'
+import { ArrowRight, Bot, Ellipsis, ListChecks, MessageSquarePlus, PackageCheck, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { MouseEvent as ReactMouseEvent } from 'react'
 import { agentTitle, baseName, clientLabel, filterLabels, filterMatch, folderOf, latestRepo, shortId } from './agents'
@@ -6,7 +6,8 @@ import type { AgentFilter } from './agents'
 import { AgentBot, botColors, botLabel, botStateOf } from './agentBot'
 import type { BotState } from './agentBot'
 import { resumeCommand } from './chat'
-import type { AgentSession } from './types'
+import { requesterLabel } from './marketplaceKit'
+import type { AgentSession, MarketplaceInstall } from './types'
 import { card, cn } from './ui'
 import { useUntrackFlow } from './untrack'
 import type { UntrackFn } from './untrack'
@@ -166,7 +167,7 @@ function AgentCard({ agent, actions, selection, leaving, now }: { agent: AgentSe
 
 // AgentsPage: başlık ("N agent açık · M'i seni bekliyor"), sekmeler, "Yeni sohbet", hero ve karakter kartları. Hero kullanıcıyı en çok bekleyen agent'tır (yoksa hero yok ve
 // liste "Agent'lar" başlığını taşır); birden çok bekleyen varsa "+N daha seni bekliyor" listeyi bekleyenlere süzer. loadLastMessage hero için son asistan mesajının özetini getirir.
-export function AgentsPage({ agents, onOpen, onNewChat, onResume, onDetails, onLink, onUntrack, loadLastMessage, now = new Date() }: Omit<AgentActions, 'onUntrack' | 'onQuickUntrack'> & { agents: AgentSession[]; onNewChat?: () => void; onUntrack?: UntrackFn; loadLastMessage?: (id: string) => Promise<string>; now?: Date }) {
+export function AgentsPage({ agents, onOpen, onNewChat, onResume, onDetails, onLink, onUntrack, loadLastMessage, pendingInstalls = [], onOpenInstall, installHref, now = new Date() }: Omit<AgentActions, 'onUntrack' | 'onQuickUntrack'> & { pendingInstalls?: MarketplaceInstall[]; onOpenInstall?: (install: MarketplaceInstall) => void; installHref?: (install: MarketplaceInstall) => string; agents: AgentSession[]; onNewChat?: () => void; onUntrack?: UntrackFn; loadLastMessage?: (id: string) => Promise<string>; now?: Date }) {
   const [filter, setFilter] = useState<AgentFilter>('active')
   const [onlyWaiting, setOnlyWaiting] = useState(false)
   const [notice, setNotice] = useState('')
@@ -188,7 +189,8 @@ export function AgentsPage({ agents, onOpen, onNewChat, onResume, onDetails, onL
   const shown = useMemo(() => agents.filter(filterMatch[filter]), [agents, filter])
   const { hero, waiting } = useMemo(() => pickHero(shown), [shown])
   const activeCount = agents.filter(filterMatch.active).length
-  const waitingAll = agents.filter(filterMatch.active).filter(agent => agent.effective_state === 'needs_approval' || agent.effective_state === 'your_turn').length
+  // Onay bekleyen kurulum istekleri (pazar yeri) de "senden bekleyen" sayısına girer.
+  const waitingAll = agents.filter(filterMatch.active).filter(agent => agent.effective_state === 'needs_approval' || agent.effective_state === 'your_turn').length + pendingInstalls.length
   const waitingSet = new Set(waiting.map(agent => agent.id))
   const grid = (onlyWaiting && hero ? shown.filter(agent => waitingSet.has(agent.id)) : shown).filter(agent => agent.id !== hero?.id)
 
@@ -235,6 +237,14 @@ export function AgentsPage({ agents, onOpen, onNewChat, onResume, onDetails, onL
       <button type="button" className="inline-flex h-9 cursor-pointer items-center rounded-lg border border-line bg-surface px-3 text-[13px] font-semibold text-secondary hover:text-strong" data-testid="agents-bulk-cancel" onClick={stopSelecting}>Vazgeç</button>
     </div>}
     {notice && <div className="rounded-lg border border-green-border bg-green-soft px-3 py-2 text-[13px] text-green-strong" role="status" data-testid="agents-notice">{notice}</div>}
+    {pendingInstalls.length > 0 && <section className="flex flex-col gap-2.5" aria-label="Onay bekleyen kurulumlar" data-testid="agents-pending-installs">
+      <h2 className="m-0 text-[13px] leading-[18px] font-bold text-muted">Onay bekleyen kurulumlar · {pendingInstalls.length}</h2>
+      <div className="grid grid-cols-1 gap-2.5 min-[700px]:grid-cols-2">{pendingInstalls.map(install => <a key={install.id} href={installHref ? installHref(install) : `/marketplace/installs/${encodeURIComponent(install.id)}`} data-testid={`pending-install-${install.id}`} className="flex items-center gap-3 rounded-xl border border-amber-border bg-amber-soft px-4 py-3 text-inherit no-underline hover:border-amber [&_svg]:size-5 [&_svg]:shrink-0" onClick={event => plainClick(event, () => onOpenInstall?.(install))}>
+        <PackageCheck className="text-amber-text" />
+        <span className="flex min-w-0 flex-1 flex-col"><strong className="truncate text-[14px] text-strong">{install.name}</strong><span className="truncate text-[12px] text-secondary">{requesterLabel(install.requested_by)} kurulum onayı bekliyor</span></span>
+        <ArrowRight className="text-amber-text" />
+      </a>)}</div>
+    </section>}
     {hero && <HeroCard agent={hero} text={messages[hero.id] ?? ''} extra={waiting.length - 1} onMore={() => setOnlyWaiting(true)} actions={actions} selection={selection} leaving={leaving.has(hero.id)} now={now} />}
     {shown.length > 0
       ? <section className="flex flex-col gap-3.5" aria-label="Agent'lar">

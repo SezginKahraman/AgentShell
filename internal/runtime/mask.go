@@ -190,13 +190,28 @@ func jsonNoHTMLEscape(value string) (string, error) {
 	return text[1 : len(text)-1], nil
 }
 
-// maskTruncatedTail gövde sınırda kesildiyse, sonunda biten ve bir gizli değerin öz öneki olan kuyruğu (en az minMaskLen bayt) maskeler: kesim bir değeri ortadan bölmüş olabilir.
+// maskTruncatedTail gövde sınırda kesildiyse, sonunda biten ve bir gizli değerin öz öneki olan kuyruğu maskeler: kesim bir değeri ortadan bölmüş olabilir. Kısa (8 karakterden az)
+// bir gizli değerin kuyruğu 1 bayta kadar maskelenir (4-5 karakterlik bir değerin çoğu açıkta kalmasın); uzun değerlerde en az minMaskLen bayt aranır (kısa rastlantılar maskelenmez).
 func maskTruncatedTail(body string, patterns [][]byte) string {
-	if len(patterns) == 0 {
-		return body
+	tail := 0
+	data := []byte(body)
+	for _, pattern := range patterns {
+		threshold := minMaskLen
+		if len(pattern) < 8 {
+			threshold = 1
+		}
+		max := len(pattern) - 1
+		if max > len(data) {
+			max = len(data)
+		}
+		for k := max; k >= threshold && k > tail; k-- {
+			if bytes.HasSuffix(data, pattern[:k]) {
+				tail = k
+				break
+			}
+		}
 	}
-	tail := heldSuffix([]byte(body), patterns)
-	if tail < minMaskLen {
+	if tail == 0 {
 		return body
 	}
 	return body[:len(body)-tail] + maskText

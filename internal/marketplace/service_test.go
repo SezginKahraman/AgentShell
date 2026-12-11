@@ -1393,3 +1393,106 @@ func TestApproveMarksTheInstanceFailedWhenTheRequestRecordCannotBeSaved(t *testi
 		t.Errorf("iş başlatılmamalı: %v", h.platform.calls)
 	}
 }
+
+func TestSheetListsServicesImagesPortsAndRequirementStates(t *testing.T) {
+	h := newHarness(t)
+	sheet, err := h.svc.Sheet(h.ctx, "builtin", "agentshell/postgres", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sheet.Services) != 1 || sheet.Services[0].Name != "db" || sheet.Services[0].Image != "postgres:16.6-alpine" || len(sheet.Services[0].Ports) != 1 || sheet.Services[0].Ports[0] != "Yalnız bu makineden · port kurulumda atanır → 5432" || len(sheet.Services[0].Volumes) != 1 || !strings.HasPrefix(sheet.Services[0].Volumes[0], "Veri birimi pgdata → ") {
+		t.Fatalf("%+v", sheet.Services)
+	}
+	if len(sheet.Requirements) != 1 || sheet.Requirements[0].Label != "Docker" || !sheet.Requirements[0].Met {
+		t.Fatalf("%+v", sheet.Requirements)
+	}
+	// Docker yoksa durum karşılanmadı ve ayrıntı yolsuz.
+	h.platform.dockerErr = fmt.Errorf("dial unix %s/.orbstack/run/docker.sock: no such file", os.Getenv("HOME"))
+	sheet, _ = h.svc.Sheet(h.ctx, "builtin", "agentshell/postgres", "")
+	if sheet.Requirements[0].Met || strings.Contains(sheet.Requirements[0].Detail, ".sock") {
+		t.Errorf("%+v", sheet.Requirements)
+	}
+	// Katalog paketi: oluşturulacak komutlar listelenir (keyfi kabuk komutları).
+	manifest := "apiVersion: agentshell.dev/v1\nkind: Package\nname: acme/tools\nversion: 1.0.0\ntitle: Araçlar\nprovides:\n  - type: catalog\n    id: tools\n    bundle: catalog.json\n"
+	h.addPackage("tools", map[string]string{"agentshell-package.yaml": manifest, "catalog.json": `{"commands":[{"name":"Temizle","command":"rm -rf build"}]}`})
+	sheet, _ = h.svc.Sheet(h.ctx, "local", "acme/tools", "")
+	if len(sheet.Commands) != 1 || sheet.Commands[0].Command != "rm -rf build" {
+		t.Errorf("%+v", sheet.Commands)
+	}
+	if _, err = h.svc.Sheet(h.ctx, "local", "acme/yok", ""); err == nil {
+		t.Error("olmayan paket hata olmalı")
+	}
+}
+
+func TestDescribePortAndVolumeAreHumanAndNeverPrintNil(t *testing.T) {
+	ports := map[string]any{
+		"127.0.0.1::5432":       "Yalnız bu makineden · port kurulumda atanır → 5432",
+		"127.0.0.1:8080:80/tcp": "Yalnız bu makineden · 8080 → 80",
+		"5432":                  "Ağdaki herkese açık · port kurulumda atanır → 5432",
+		"0.0.0.0:9000:9000":     "Ağdaki herkese açık · 9000 → 9000",
+		"8080:80":               "Ağdaki herkese açık · 8080 → 80",
+	}
+	for input, want := range ports {
+		if got := describePort(input); got != want {
+			t.Errorf("%q: %q != %q", input, got, want)
+		}
+	}
+	long := []struct {
+		in   map[string]any
+		want string
+	}{
+		{map[string]any{"host_ip": "127.0.0.1", "target": 5432}, "Yalnız bu makineden · port kurulumda atanır → 5432"},
+		{map[string]any{"host_ip": "127.0.0.1", "published": 8080, "target": 80}, "Yalnız bu makineden · 8080 → 80"},
+		{map[string]any{"target": 80}, "Ağdaki herkese açık · port kurulumda atanır → 80"},
+		{map[string]any{"published": nil, "host_ip": nil, "target": nil}, "tanımsız port"},
+	}
+	for _, c := range long {
+		got := describePort(c.in)
+		if got != c.want || strings.Contains(got, "nil") {
+			t.Errorf("%v: %q != %q", c.in, got, c.want)
+		}
+	}
+	volumes := map[string]string{
+		"pgdata:/var/lib/postgresql/data": "Veri birimi pgdata → /var/lib/postgresql/data",
+		"/srv/x:/data":                    "Klasör /srv/x → /data",
+		"~/x:/data":                       "Klasör ~/x → /data",
+		"./x:/data":                       "Klasör ./x → /data",
+		"/data":                           "Veri birimi (adsız) → /data",
+	}
+	for input, want := range volumes {
+		if got := describeVolume(input); got != want {
+			t.Errorf("%q: %q != %q", input, got, want)
+		}
+	}
+	if got := describeVolume(map[string]any{"type": "volume", "source": "pgdata", "target": "/d"}); got != "Veri birimi pgdata → /d" {
+		t.Error(got)
+	}
+	if got := describeVolume(map[string]any{"type": "bind", "source": "/srv/x", "target": "/d"}); got != "Klasör /srv/x → /d" {
+		t.Error(got)
+	}
+	if got := describeVolume(map[string]any{"type": "tmpfs", "target": "/d"}); got != "Veri birimi (adsız) → /d" || strings.Contains(got, "nil") {
+		t.Error(got)
+	}
+	if got := describeVolume(map[string]any{"target": nil}); strings.Contains(got, "nil") {
+		t.Error(got)
+	}
+}
+
+func TestSearchDropsAnInvalidIconButKeepsKnownOnes(t *testing.T) {
+	h := newHarness(t)
+	base := "apiVersion: agentshell.dev/v1\nkind: Package\nname: acme/%s\nversion: 1.0.0\ntitle: T\nicon: %s\nprovides:\n  - type: catalog\n    id: b\n    bundle: catalog.json\n"
+	for name, icon := range map[string]string{"proto": "__proto__", "known": "database", "escape": "../x.svg"} {
+		h.addPackage(name, map[string]string{"agentshell-package.yaml": fmt.Sprintf(base, name, icon), "catalog.json": "{}"})
+	}
+	results, err := h.svc.cfg.Registry.Search(h.ctx, "", Filters{Source: "local"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, r := range results {
+		got[r.Name] = r.Icon
+	}
+	if got["acme/proto"] != "" || got["acme/escape"] != "" || got["acme/known"] != "database" {
+		t.Fatalf("%v", got)
+	}
+}

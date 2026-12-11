@@ -17,7 +17,11 @@ export type HTTPRequestDraft = {
   activeBodyID: string
   preScript: string
   postScript: string
+  // Pazar yeri örnek kimlikleri: gönderimde bağlantı çıktıları {{AD}} değişkenleri olur (yalnız kimlikler saklanır).
+  packageEnv: string[]
 }
+
+const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((item, index) => item === b[index])
 
 export const normalizeBodyTemplates = (body: string, templates: HTTPBodyTemplate[] | undefined, activeID?: string): { body: string; templates: HTTPBodyTemplate[]; activeID: string } => {
   const seen = new Set<string>()
@@ -61,6 +65,7 @@ export const draftFromRequest = (request: HTTPRequest): HTTPRequestDraft => {
     activeBodyID: normalized.activeID,
     preScript: request.pre_script ?? '',
     postScript: request.post_script ?? '',
+    packageEnv: request.package_env ?? [],
   }
 }
 
@@ -71,6 +76,7 @@ export const isRequestDraftDirty = (request: HTTPRequest, draft: HTTPRequestDraf
   if ((request.body ?? '') !== draft.body) return true
   if ((request.pre_script ?? '') !== draft.preScript) return true
   if ((request.post_script ?? '') !== draft.postScript) return true
+  if (!sameList(request.package_env ?? [], draft.packageEnv)) return true
   if (String(request.timeout_ms ?? 10000) !== draft.timeout) return true
   const saved = normalizeBodyTemplates(request.body ?? '', request.body_templates, request.active_body_id)
   if (saved.activeID !== draft.activeBodyID || saved.templates.length !== draft.bodyTemplates.length) return true
@@ -95,6 +101,7 @@ export const isDraftDirty = (saved: HTTPRequestDraft, draft: HTTPRequestDraft): 
   if (saved.body !== draft.body) return true
   if (saved.preScript !== draft.preScript) return true
   if (saved.postScript !== draft.postScript) return true
+  if (!sameList(saved.packageEnv, draft.packageEnv)) return true
   if (saved.timeout !== draft.timeout) return true
   if (saved.activeBodyID !== draft.activeBodyID || saved.bodyTemplates.length !== draft.bodyTemplates.length) return true
   for (const item of draft.bodyTemplates) {
@@ -114,6 +121,21 @@ export const isDraftDirty = (saved: HTTPRequestDraft, draft: HTTPRequestDraft): 
     if ((parsed[key] ?? '') !== (previous[key] ?? '')) return true
   }
   return false
+}
+
+// sendOverlay Send'in gövdesidir: kaydedilmemiş taslağı ve seçili package_env'i taşır (önizleme yer tutucuları çözülmüş gösterdiği için sunucu da aynı listeyi görmeli).
+export const sendOverlay = (draft: HTTPRequestDraft) => {
+  const timeout = Number(draft.timeout)
+  return {
+    method: draft.method,
+    url: draft.url,
+    headers: JSON.parse(draft.headers || '{}') as Record<string, string>,
+    body: draft.body,
+    pre_script: draft.preScript,
+    post_script: draft.postScript,
+    timeout_ms: Number.isFinite(timeout) ? timeout : 10000,
+    package_env: draft.packageEnv,
+  }
 }
 
 export const curlFromDraft = (draft: HTTPRequestDraft): string => {

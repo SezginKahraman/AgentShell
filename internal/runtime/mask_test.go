@@ -173,3 +173,20 @@ func TestMaskCoversJSONAndHTMLEscapedFormsAndTheTruncatedTail(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+func TestMaskTruncatedTailMasksDownToOneByteForShortSecrets(t *testing.T) {
+	short := maskPatterns([]string{"ab12cd"}) // 6 karakter: 8'den kısa
+	if got := maskTruncatedTail("hello a", short); got != "hello "+maskText {
+		t.Errorf("kısa değerde 1 baytlık kuyruk maskelenmeli: %q", got)
+	}
+	if got := maskTruncatedTail("hello ab12c", short); got != "hello "+maskText {
+		t.Errorf("%q", got)
+	}
+	long := maskPatterns([]string{"ab12cdef34"}) // 10 karakter: en az 4 bayt aranır
+	if got := maskTruncatedTail("hello a", long); got != "hello a" {
+		t.Errorf("uzun değerde 1 baytlık rastlantı maskelenmemeli: %q", got)
+	}
+	if got := maskTruncatedTail("hello ab12", long); got != "hello "+maskText {
+		t.Errorf("uzun değerde 4+ bayt maskelenir: %q", got)
+	}
+}

@@ -1,4 +1,4 @@
-import type { ChatCapabilities, ChatMode, ChatDecision, ChatEvent, ChatFolders, ChatMessagePage, ChatStartInput, ChatState, AgentEventPage, AgentSession, CheckDefinition, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckInput, Collection, CollectionInput, CommandInput, CommandSource, ComposeInspectInput, ComposeProject, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPFolder, HTTPCompareResult, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, LogResponse, NeededStack, Project, ProjectInput, PromoteRunInput, PromoteRunResult, Run, RuntimeInfo, SavedCommand, ShutdownResult, Snapshot, Stack, StackInput, Summary, Listener, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, WorkItemPatch, WorkSprint, WorkspaceSettings } from '../types'
+import type { MarketplaceApproveInput, MarketplaceDetail, MarketplaceErrorBody, MarketplaceInstall, MarketplaceInstance, MarketplaceObject, MarketplaceRequestInput, MarketplaceSearch, MarketplaceSheet, MarketplaceSource, ChatCapabilities, ChatMode, ChatDecision, ChatEvent, ChatFolders, ChatMessagePage, ChatStartInput, ChatState, AgentEventPage, AgentSession, CheckDefinition, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckInput, Collection, CollectionInput, CommandInput, CommandSource, ComposeInspectInput, ComposeProject, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPFolder, HTTPCompareResult, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, LogResponse, NeededStack, Project, ProjectInput, PromoteRunInput, PromoteRunResult, Run, RuntimeInfo, SavedCommand, ShutdownResult, Snapshot, Stack, StackInput, Summary, Listener, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, WorkItemPatch, WorkSprint, WorkspaceSettings } from '../types'
 import type { PostmanCollectionDocument } from '../httpCollectionTransfer'
 import type { PostmanEnvironmentDocument } from '../environmentTransfer'
 
@@ -48,7 +48,7 @@ export interface AgentShellApi {
   createHTTPRequest(input: HTTPRequestInput): Promise<HTTPRequest>
   updateHTTPRequest(id: string, input: Partial<HTTPRequestInput>): Promise<HTTPRequest>
   deleteHTTPRequest(id: string): Promise<void>
-  sendHTTPRequest(id: string, overlay?: Partial<Pick<HTTPRequestInput, 'method' | 'url' | 'headers' | 'body' | 'pre_script' | 'post_script' | 'timeout_ms'>>): Promise<HTTPRequest>
+  sendHTTPRequest(id: string, overlay?: Partial<Pick<HTTPRequestInput, 'method' | 'url' | 'headers' | 'body' | 'pre_script' | 'post_script' | 'timeout_ms' | 'package_env'>>): Promise<HTTPRequest>
   compareHTTPRequest(id: string, environments: string[], confirmUnsafe?: boolean): Promise<HTTPCompareResult>
   listHTTPHistory(requestID: string): Promise<HTTPHistoryEntry[]>
   getHTTPHistoryEntry(requestID: string, entryID: string): Promise<HTTPHistoryEntry>
@@ -90,6 +90,22 @@ export interface AgentShellApi {
   setAgentWorkItem(id: string, key: string): Promise<WorkAgent>
   createWorkItem(key: string, title: string): Promise<WorkItemDetail>
   subscribe(onChange: (event?: string) => void): () => void
+  // Pazar yeri: yalnız panel uçları (onay, ret, kaldırma, gösterme, parametre) gizli değer alabilir ya da döndürebilir.
+  marketplaceSearch(query?: string, type?: string, source?: string): Promise<MarketplaceSearch>
+  marketplaceDescribe(source: string, name: string, version?: string): Promise<MarketplaceDetail>
+  marketplaceSheet(source: string, name: string, version?: string): Promise<MarketplaceSheet>
+  marketplaceSources(): Promise<{ sources: MarketplaceSource[]; warnings: string[] }>
+  marketplaceRequestInstall(input: MarketplaceRequestInput): Promise<MarketplaceInstall>
+  marketplaceInstalls(status?: string): Promise<MarketplaceInstall[]>
+  marketplaceInstall(id: string): Promise<MarketplaceInstall>
+  marketplaceApprove(id: string, input: MarketplaceApproveInput): Promise<MarketplaceInstance>
+  marketplaceReject(id: string, reason?: string): Promise<MarketplaceInstall>
+  marketplaceInstances(): Promise<MarketplaceInstance[]>
+  marketplaceInstance(id: string): Promise<MarketplaceInstance>
+  marketplaceObjects(id: string): Promise<MarketplaceObject[]>
+  marketplaceReveal(id: string): Promise<{ name: string; value: string; secret?: boolean }[]>
+  marketplaceSetParameters(id: string, input: MarketplaceApproveInput): Promise<MarketplaceInstance>
+  marketplaceUninstall(id: string, removeVolumes: boolean): Promise<{ kept_volumes: string[] }>
 }
 
 const request = async <T>(path: string, init?: RequestInit): Promise<T> => {
@@ -100,14 +116,17 @@ const request = async <T>(path: string, init?: RequestInit): Promise<T> => {
   if (!response.ok) {
 	let detail = ''
 	let neededStacks: NeededStack[] | undefined
+	let errorBody: MarketplaceErrorBody | undefined
 	try {
 		const body = await response.json() as { error?: string; needed_stacks?: NeededStack[] }
 		detail = body.error ?? ''
 		neededStacks = body.needed_stacks
+		errorBody = body as MarketplaceErrorBody
 	} catch { /* non-JSON error */ }
-	const error = new Error(detail || `${response.status} ${response.statusText}`) as Error & { status?: number; needed_stacks?: NeededStack[] }
+	const error = new Error(detail || `${response.status} ${response.statusText}`) as Error & { status?: number; needed_stacks?: NeededStack[]; body?: MarketplaceErrorBody }
 	error.status = response.status
 	error.needed_stacks = neededStacks
+	error.body = errorBody
 	throw error
 	}
   if (response.status === 204) return undefined as T
@@ -181,7 +200,7 @@ export class HttpApi implements AgentShellApi {
   createHTTPRequest(input: HTTPRequestInput) { return request<HTTPRequest>('/api/http-requests', { method: 'POST', body: JSON.stringify(input) }) }
   updateHTTPRequest(id: string, input: Partial<HTTPRequestInput>) { return request<HTTPRequest>(`/api/http-requests/${id}`, { method: 'PUT', body: JSON.stringify(input) }) }
   async deleteHTTPRequest(id: string) { await request(`/api/http-requests/${id}`, { method: 'DELETE' }) }
-  sendHTTPRequest(id: string, overlay?: Partial<Pick<HTTPRequestInput, 'method' | 'url' | 'headers' | 'body' | 'pre_script' | 'post_script' | 'timeout_ms'>>) { return request<HTTPRequest>(`/api/http-requests/${id}/send`, { method: 'POST', body: overlay ? JSON.stringify(overlay) : undefined }) }
+  sendHTTPRequest(id: string, overlay?: Partial<Pick<HTTPRequestInput, 'method' | 'url' | 'headers' | 'body' | 'pre_script' | 'post_script' | 'timeout_ms' | 'package_env'>>) { return request<HTTPRequest>(`/api/http-requests/${id}/send`, { method: 'POST', body: overlay ? JSON.stringify(overlay) : undefined }) }
   compareHTTPRequest(id: string, environments: string[], confirmUnsafe = false) { return request<HTTPCompareResult>(`/api/http-requests/${id}/compare`, { method: 'POST', body: JSON.stringify({ environments, confirm_unsafe: confirmUnsafe }) }) }
   async listHTTPHistory(requestID: string) { return array(await request<HTTPHistoryEntry[] | null>(`/api/http-requests/${requestID}/history`)) }
   getHTTPHistoryEntry(requestID: string, entryID: string) { return request<HTTPHistoryEntry>(`/api/http-requests/${requestID}/history/${entryID}`) }
@@ -268,6 +287,31 @@ export class HttpApi implements AgentShellApi {
   updateWorkItem(key: string, patch: WorkItemPatch) { return request<WorkItemDetail>(`/api/work-items/${encodeURIComponent(key)}`, { method: 'PUT', body: JSON.stringify(patch) }) }
   createWorkItem(key: string, title: string) { return request<WorkItemDetail>('/api/work-items', { method: 'POST', body: JSON.stringify({ key, title }) }) }
   setAgentWorkItem(id: string, key: string) { return request<WorkAgent>(`/api/agents/${encodeURIComponent(id)}/work-item`, { method: 'PUT', body: JSON.stringify({ key }) }) }
+  marketplaceSearch(query = '', type = '', source = '') {
+    const params = new URLSearchParams()
+    if (query) params.set('q', query)
+    if (type) params.set('type', type)
+    if (source) params.set('source', source)
+    return request<MarketplaceSearch>(`/api/marketplace/packages${params.size ? `?${params}` : ''}`).then(result => ({ packages: result?.packages ?? [], warnings: result?.warnings ?? [] }))
+  }
+  marketplaceDescribe(source: string, name: string, version?: string) {
+    return request<MarketplaceDetail>(`/api/marketplace/packages/${encodeURIComponent(source)}/${name.split('/').map(encodeURIComponent).join('/')}${version ? `?version=${encodeURIComponent(version)}` : ''}`)
+  }
+  marketplaceSheet(source: string, name: string, version?: string) {
+    return request<MarketplaceSheet>(`/api/marketplace/packages/${encodeURIComponent(source)}/${name.split('/').map(encodeURIComponent).join('/')}/sheet${version ? `?version=${encodeURIComponent(version)}` : ''}`)
+  }
+  marketplaceSources() { return request<{ sources: MarketplaceSource[]; warnings: string[] }>('/api/marketplace/sources') }
+  marketplaceRequestInstall(input: MarketplaceRequestInput) { return request<MarketplaceInstall>('/api/marketplace/installs', { method: 'POST', body: JSON.stringify(input) }) }
+  async marketplaceInstalls(status?: string) { return (await request<{ installs?: MarketplaceInstall[] }>(`/api/marketplace/installs${status ? `?status=${encodeURIComponent(status)}` : ''}`)).installs ?? [] }
+  marketplaceInstall(id: string) { return request<MarketplaceInstall>(`/api/marketplace/installs/${encodeURIComponent(id)}`) }
+  marketplaceApprove(id: string, input: MarketplaceApproveInput) { return request<MarketplaceInstance>(`/api/marketplace/installs/${encodeURIComponent(id)}/approve`, { method: 'POST', body: JSON.stringify(input) }) }
+  marketplaceReject(id: string, reason?: string) { return request<MarketplaceInstall>(`/api/marketplace/installs/${encodeURIComponent(id)}/reject`, { method: 'POST', body: JSON.stringify(reason ? { reason } : {}) }) }
+  async marketplaceInstances() { return (await request<{ instances?: MarketplaceInstance[] }>('/api/marketplace/instances')).instances ?? [] }
+  marketplaceInstance(id: string) { return request<MarketplaceInstance>(`/api/marketplace/instances/${encodeURIComponent(id)}`) }
+  async marketplaceObjects(id: string) { return (await request<{ objects?: MarketplaceObject[] }>(`/api/marketplace/instances/${encodeURIComponent(id)}/objects`)).objects ?? [] }
+  async marketplaceReveal(id: string) { return (await request<{ connection?: { name: string; value: string; secret?: boolean }[] }>(`/api/marketplace/instances/${encodeURIComponent(id)}/reveal`, { method: 'POST' })).connection ?? [] }
+  marketplaceSetParameters(id: string, input: MarketplaceApproveInput) { return request<MarketplaceInstance>(`/api/marketplace/instances/${encodeURIComponent(id)}/parameters`, { method: 'PUT', body: JSON.stringify(input) }) }
+  async marketplaceUninstall(id: string, removeVolumes: boolean) { const result = await request<{ kept_volumes?: string[] }>(`/api/marketplace/instances/${encodeURIComponent(id)}?remove_volumes=${removeVolumes}`, { method: 'DELETE' }); return { kept_volumes: result?.kept_volumes ?? [] } }
   subscribe(onChange: (event?: string) => void) {
     const source = new EventSource('/api/events')
     const handler = (event: Event) => onChange(event.type)
@@ -275,6 +319,7 @@ export class HttpApi implements AgentShellApi {
     source.addEventListener('catalog', handler)
     source.addEventListener('runtime', handler)
     source.addEventListener('agent', handler)
+    source.addEventListener('marketplace', handler)
     source.onmessage = handler
     // Sunucu yeniden başlayınca EventSource kendiliğinden yeniden bağlanır; aradaki olaylar kaçtığı için yeniden yükle.
     let opened = false

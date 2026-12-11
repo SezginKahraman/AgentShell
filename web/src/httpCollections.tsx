@@ -55,16 +55,17 @@ function railPane(collapsed: boolean) {
 import { beautifyHTTPBody, formatHTTPBody } from './httpBeautify'
 import { curlCanCollapse, curlFromHTTPRequest, curlPreviewLine } from './httpCurl'
 import { collectionDeletePrompt, confirmedHTTPCollectionDelete, requestDeleteWarning } from './httpDeleteConfirm'
-import { addBodyTemplate, applyCurlToDraft, curlFromDraft, draftFromRequest, isDraftDirty, MAX_BODY_TEMPLATES, newBodyTemplateID, removeBodyTemplate, renameBodyTemplate, switchBodyTemplate, type HTTPRequestDraft } from './httpDraft'
+import { addBodyTemplate, applyCurlToDraft, curlFromDraft, draftFromRequest, isDraftDirty, MAX_BODY_TEMPLATES, newBodyTemplateID, removeBodyTemplate, renameBodyTemplate, sendOverlay, switchBodyTemplate, type HTTPRequestDraft } from './httpDraft'
 import { HTTPCompareView } from './httpCompare'
 import { HistoryViewing, HTTPHistoryControl, historyResult, paneButton, paneIconButton } from './httpHistory'
 import { SaveAsTestDialog } from './saveAsTest'
 import { HeaderEditor } from './httpHeaderEditor'
-import { httpCollectionVars, interpolateTemplate, maskSecretVars } from './httpInterpolate'
+import { httpCollectionVars, interpolateTemplate, maskSecretVars, packageEnvMarkers } from './httpInterpolate'
+import { PackageEnvPicker } from './httpPackageEnv'
 import { downloadHTTPCollection } from './httpCollectionTransfer'
 import { bySortOrder, reorderByID, sortOrderPatches } from './httpSortOrder'
 import { TemplateField } from './httpTemplate'
-import type { EnvironmentLibrary, HTTPCollection, HTTPFolder, HTTPHistoryEntry, HTTPRequest, HTTPResult, Project, Snapshot, Stack } from './types'
+import type { EnvironmentLibrary, HTTPCollection, HTTPFolder, HTTPHistoryEntry, HTTPRequest, HTTPResult, MarketplaceInstance, Project, Snapshot, Stack } from './types'
 
 type DragKind = 'collection' | 'request' | 'folder'
 type DragGhost = { id: string; kind: DragKind; title: string; x: number; y: number; overID: string; overKind: string; overFolder: string }
@@ -410,6 +411,13 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
   const [testDialogOpen, setTestDialogOpen] = useState(false)
   const [compareOpen, setCompareOpen] = useState(false)
   const [editorTab, setEditorTab] = useState<'headers' | 'body' | 'scripts' | 'settings'>('body')
+  // Kurulu pazar yeri örnekleri: isteğin package_env listesi buradan seçilir; çıktı adları bilinen değişken sayılır.
+  const [packageInstances, setPackageInstances] = useState<MarketplaceInstance[]>([])
+  useEffect(() => {
+    let cancelled = false
+    api.marketplaceInstances().then(list => { if (!cancelled) setPackageInstances(list) }).catch(() => { /* pazar yeri yoksa liste boş kalır */ })
+    return () => { cancelled = true }
+  }, [api, editorTab])
   const [scriptsOpen, setScriptsOpen] = useState({ pre: true, post: true })
   const [library, setLibrary] = useState<EnvironmentLibrary>({ names: ['local', 'prod', 'stage', 'test'], keys: [], values: {} })
   const [draft, setDraft] = useState<HTTPRequestDraft>(() => draftFromRequest(emptyRequest('')))
@@ -500,6 +508,8 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
   const resolved = useMemo(() => {
     if (!collection) return { vars: {} as Record<string, string>, preview: '', previewVars: {} as Record<string, string> }
     const { vars } = httpCollectionVars(library, { ...collection, environment: httpEnv }, stack ? { ...stack, environment: httpEnv } : undefined)
+    // package_env örneklerinin çıktı adları {{AD}} işaretçisiyle bilinen değişkendir: önizleme ve curl adı gösterir, değer hiç tarayıcıya gelmez.
+    Object.assign(vars, packageEnvMarkers(packageInstances.filter(item => draft.packageEnv.includes(item.id)).flatMap(item => item.connection.map(output => output.name))))
     const previewVars = maskSecretVars(vars, library.secret_keys)
     let preview = ''
     if (draft.url) {
@@ -507,7 +517,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
       catch (err) { preview = err instanceof Error ? err.message : 'Unable to interpolate' }
     }
     return { vars, preview, previewVars }
-  }, [collection, draft.url, httpEnv, library, stack])
+  }, [collection, draft.url, draft.packageEnv, httpEnv, library, packageInstances, stack])
 
   // Kopyalanan curl değişkenleri gerçek değerleriyle taşır; secret'lar maskelenmez.
   const curlWithValues = () => {
@@ -556,6 +566,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
         pre_script: next.preScript,
         post_script: next.postScript,
         timeout_ms: Number.isFinite(timeout) ? timeout : 10000,
+        package_env: next.packageEnv,
       })
       baselineRef.current = next
       return true
@@ -788,21 +799,11 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
 
   const send = async () => {
     if (!request || !accepting) return
-    let headers: Record<string, string> = {}
-    try { headers = JSON.parse(draft.headers || '{}') as Record<string, string> } catch { setError('Headers must be a JSON object'); return }
-    const timeout = Number(draft.timeout)
+    try { JSON.parse(draft.headers || '{}') } catch { setError('Headers must be a JSON object'); return }
     setSending(true)
     setError('')
     try {
-      await api.sendHTTPRequest(request.id, {
-        method: draft.method,
-        url: draft.url,
-        headers,
-        body: draft.body,
-        pre_script: draft.preScript,
-        post_script: draft.postScript,
-        timeout_ms: Number.isFinite(timeout) ? timeout : 10000,
-      })
+      await api.sendHTTPRequest(request.id, sendOverlay(draft))
       await refresh()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to send request')
@@ -1400,9 +1401,12 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
               {scriptsOpen.post && <textarea className="min-h-[140px] w-full resize-y border-t border-line-soft bg-subtle px-3.5 py-3 font-mono text-[13px] leading-[22px] text-strong outline-none" aria-label="Post-response script" data-testid="http-post-script" spellCheck={false} placeholder={'package hook\n\nfunc Post(req *Request, res *Response) error {\n\treturn nil\n}'} value={draft.postScript} onChange={event => setDraft(current => ({ ...current, postScript: event.target.value }))} />}
             </section>
           </div>}
-          {editorTab === 'settings' && <div className="grid grid-cols-[160px] items-end gap-2 p-3">
+          {editorTab === 'settings' && <>
+          <div className="grid grid-cols-[160px] items-end gap-2 p-3">
             <label className={editorLabel}>Timeout (ms)<input className={field32} aria-label="Request timeout" data-testid="http-request-timeout" inputMode="numeric" value={draft.timeout} onChange={event => setDraft(current => ({ ...current, timeout: event.target.value }))} /></label>
-          </div>}
+          </div>
+          <PackageEnvPicker instances={packageInstances} selected={draft.packageEnv} onChange={packageEnv => setDraft(current => ({ ...current, packageEnv }))} />
+          </>}
           </div>
           <RequestCurl curl={paneCurl} testId="http-response" />
           </section>

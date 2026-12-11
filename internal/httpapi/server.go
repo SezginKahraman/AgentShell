@@ -194,6 +194,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		s.chatsAPI(w, r, parts[2:])
 		return
 	case "marketplace":
+		if s.marketplaceUIAPI(w, r, parts[2:]) {
+			return
+		}
 		if rest := parts[2:]; len(rest) > 0 && (rest[0] == "installs" || rest[0] == "instances") {
 			s.marketplaceInstallAPI(w, r, rest)
 			return

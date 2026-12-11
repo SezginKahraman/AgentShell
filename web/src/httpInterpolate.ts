@@ -47,9 +47,18 @@ export const interpolateTemplate = (template: string, vars: Record<string, strin
     return vars[key]
   })
   if (missing.length) throw new Error(`unresolved placeholders: ${missing.join(', ')}`)
-  if (out.includes('{{')) throw new Error('invalid placeholder syntax')
+  // Paket çıktısı işaretçileri ({{AD}} -> {{AD}}) çözülmüş sayılır: önizleme ve curl gerçek değeri değil adı gösterir.
+  let rest = out
+  for (const [key, value] of Object.entries(vars)) if (value === `{{${key}}}`) rest = rest.split(value).join('')
+  if (rest.includes('{{')) throw new Error('invalid placeholder syntax')
   return out
 }
+
+// packageEnvMarkers pazar yeri örneklerinin çıktı adlarını işaretçi değişken yapar: değer tarayıcıya hiç gelmez, gönderimde sunucu çözer.
+export const packageEnvMarkers = (names: string[]): Record<string, string> => Object.fromEntries(names.map(name => [name, `{{${name}}}`]))
+
+export const isPackageMarker = (key: string, value: string) => value === `{{${key}}}`
+
 
 export const httpCollectionVars = (library: { names?: string[]; values?: Record<string, Record<string, string>> }, collection: { environment?: string; stack_id?: string }, stack?: { environment?: string; env?: Record<string, Record<string, string>> }): { name: string; vars: Record<string, string> } => {
   const names = library.names ?? ['local']

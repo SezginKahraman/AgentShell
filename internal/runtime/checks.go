@@ -122,54 +122,57 @@ func (m *Manager) runCommandCheck(ctx context.Context, check domain.CheckDefinit
 // ortam profiline yazan yan etkileri olmasın. İstek kaydının last_result'ı da yazılmaz.
 // Dönen kopya HTTP alanları dolu bir check'tir; kapsam (local/remote) çözülen URL'nin
 // host'undan türetilir. redact gizli (secret_keys) değerleri log metninden temizler.
-func (m *Manager) resolveLinkedHTTPCheck(ctx context.Context, check domain.CheckDefinition) (domain.CheckDefinition, func(string) string, error) {
+func (m *Manager) resolveLinkedHTTPCheck(ctx context.Context, check domain.CheckDefinition) (domain.CheckDefinition, func(string) string, func(string) string, error) {
 	identity := func(text string) string { return text }
+	tailIdentity := identity
 	request, err := m.store.HTTPRequest(ctx, check.HTTPRequestID)
 	if errors.Is(err, store.ErrNotFound) {
-		return check, identity, errors.New("linked HTTP request no longer exists")
+		return check, identity, tailIdentity, errors.New("linked HTTP request no longer exists")
 	}
 	if err != nil {
-		return check, identity, err
+		return check, identity, tailIdentity, err
 	}
 	lib, _, libVars, err := m.resolveHTTPRequestEnv(ctx, request)
 	if err != nil {
-		return check, identity, err
+		return check, identity, tailIdentity, err
 	}
 	vars, err := m.withPackageEnv(ctx, request.PackageEnv, libVars)
 	if err != nil {
-		return check, identity, err
+		return check, identity, tailIdentity, err
 	}
 	patterns := m.packageMaskPatterns(ctx, request.PackageEnv)
 	redact := func(text string) string {
 		return string(maskBytes([]byte(domain.RedactSecretValues(text, libVars, lib.SecretKeys)), patterns))
 	}
+	// Günlüğe yazılan gövde sınırda kesilirse sonunda kalan kısmi gizli değer kuyruğu da maskelenir.
+	tail := func(text string) string { return maskTruncatedTail(text, patterns) }
 	method, err := domain.NormalizeHTTPMethod(request.Method)
 	if err != nil {
-		return check, redact, err
+		return check, redact, tail, err
 	}
 	resolvedURL, err := domain.Interpolate(request.URL, vars)
 	if err != nil {
-		return check, redact, err
+		return check, redact, tail, err
 	}
 	target, err := validateHTTPClientURL(resolvedURL)
 	if err != nil {
-		return check, redact, err
+		return check, redact, tail, err
 	}
 	body, err := domain.Interpolate(request.Body, vars)
 	if err != nil {
-		return check, redact, err
+		return check, redact, tail, err
 	}
 	headers := make(map[string]string, len(request.Headers))
 	for key, value := range request.Headers {
 		interpolated, headerErr := domain.Interpolate(value, vars)
 		if headerErr != nil {
-			return check, redact, headerErr
+			return check, redact, tail, headerErr
 		}
 		headers[key] = interpolated
 	}
 	check.HTTPMethod, check.HTTPURL, check.HTTPBody, check.HTTPHeaders = method, target.String(), body, headers
 	check.HTTPScope = scopeForHost(target.Hostname())
-	return check, redact, nil
+	return check, redact, tail, nil
 }
 
 // scopeForHost loopback hedefleri local, geri kalanları remote sayar.
@@ -186,11 +189,12 @@ func scopeForHost(host string) string {
 
 func (m *Manager) runHTTPCheck(ctx context.Context, check domain.CheckDefinition) (*domain.Run, error) {
 	redact := func(text string) string { return text }
+	tail := redact
 	var linkErr error
 	if check.HTTPRequestID != "" {
 		// Bağlı check'te çözümleme hatası (silinmiş istek, eksik {{KEY}}) bir API hatası
 		// değil check başarısızlığıdır: Run kaydedilir, after_ready'de de iz kalır.
-		check, redact, linkErr = m.resolveLinkedHTTPCheck(ctx, check)
+		check, redact, tail, linkErr = m.resolveLinkedHTTPCheck(ctx, check)
 	}
 	method := strings.ToUpper(strings.TrimSpace(check.HTTPMethod))
 	if method == "" {
@@ -252,14 +256,14 @@ func (m *Manager) runHTTPCheck(ctx context.Context, check domain.CheckDefinition
 		return nil, err
 	}
 	m.publish(*run)
-	go m.executeHTTPCheck(*run, check, target, method, redact, linkErr)
+	go m.executeHTTPCheck(*run, check, target, method, redact, tail, linkErr)
 	return run, nil
 }
 
 // executeHTTPCheck isteği gönderir ve hükmü verir. setupErr doluysa (bağlı isteğin çözümlenememesi)
 // ağa çıkılmaz, Run doğrudan bu hatayla başarısız olarak kapanır. redact log'lara yazılan
 // metinden gizli değerleri temizler.
-func (m *Manager) executeHTTPCheck(run domain.Run, check domain.CheckDefinition, target *url.URL, method string, redact func(string) string, setupErr error) {
+func (m *Manager) executeHTTPCheck(run domain.Run, check domain.CheckDefinition, target *url.URL, method string, redact, tail func(string) string, setupErr error) {
 	if setupErr != nil {
 		m.finishHTTPCheckRun(run, "", setupErr, redact)
 		return
@@ -322,10 +326,15 @@ func (m *Manager) executeHTTPCheck(run domain.Run, check domain.CheckDefinition,
 					logged = logged[:maxHTTPCheckBody]
 				}
 				stdout += fmt.Sprintf("< %s (%s)\n", response.Status, time.Since(start).Round(time.Millisecond))
+				cut := truncated || len(logged) < len(body)
 				if len(logged) > 0 {
-					stdout += string(logged) + "\n"
+					loggedText := string(logged)
+					if cut {
+						loggedText = tail(loggedText) // sınırda ortadan bölünmüş gizli değerin kuyruğu da maskelenir
+					}
+					stdout += loggedText + "\n"
 				}
-				if truncated || len(logged) < len(body) {
+				if cut {
 					stdout += "[response body truncated]\n"
 				}
 				if !expectedHTTPStatus(check.ExpectedStatus, response.StatusCode) {

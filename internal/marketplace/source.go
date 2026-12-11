@@ -259,3 +259,25 @@ func (r *Registry) entries(ctx context.Context) ([]entry, error) {
 	}
 	return out, nil
 }
+
+// Roots yerel kaynak klasörlerini (varsayılan ve kullanıcının eklediği) temizlenmiş mutlak yollarıyla döner. Yollar yalnız panele verilir (ajan uçlarına değil).
+func (r *Registry) Roots(ctx context.Context) []string {
+	var roots []string
+	if r.cfg.LocalDir != "" {
+		roots = append(roots, filepath.Clean(r.cfg.LocalDir))
+	}
+	if r.cfg.LocalDirs != nil {
+		for _, root := range r.cfg.LocalDirs(ctx) {
+			roots = append(roots, filepath.Clean(root))
+		}
+	}
+	seen := map[string]bool{}
+	out := roots[:0]
+	for _, root := range roots {
+		if !seen[root] {
+			seen[root] = true
+			out = append(out, root)
+		}
+	}
+	return out
+}

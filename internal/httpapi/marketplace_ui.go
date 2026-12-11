@@ -1,0 +1,186 @@
+package httpapi
+
+import (
+	"io"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+
+	"github.com/agentshell/agentshell/internal/marketplace"
+)
+
+// Pazar yeri paneli için küçük okuma uçları: kaynaklar (yerel kök yollarıyla: yalnız panel), paketin kurulum özeti (servisler, imajlar, portlar, gereksinim durumu) ve bir örneğin
+// oluşturduğu nesneler. Hiçbiri bir şey değiştirmez.
+
+type objectView struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
+	Name string `json:"name,omitempty"`
+}
+
+// marketplaceUIAPI paneli ilgilendiren okuma uçlarını işler; yol bunlardan biri değilse false döner (çağıran diğer pazar yeri uçlarına geçer).
+func (s *Server) marketplaceUIAPI(w http.ResponseWriter, r *http.Request, rest []string) bool {
+	switch {
+	case len(rest) == 1 && rest[0] == "sources":
+		s.marketplaceSources(w, r)
+	case len(rest) == 5 && rest[0] == "packages" && rest[4] == "sheet":
+		s.marketplaceSheet(w, r, rest[1], rest[2]+"/"+rest[3])
+	case len(rest) == 5 && rest[0] == "packages" && rest[4] == "icon":
+		s.marketplaceIcon(w, r, rest[1], rest[2]+"/"+rest[3])
+	case len(rest) == 3 && rest[0] == "instances" && rest[2] == "objects":
+		s.marketplaceObjects(w, r, rest[1])
+	default:
+		return false
+	}
+	return true
+}
+
+// marketplaceSources GET /api/marketplace/sources (yalnız panel): kaynaklar, paket sayıları, yerel kök yolları ve uyarılar.
+func (s *Server) marketplaceSources(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		method(w)
+		return
+	}
+	if !s.dashboardOnly(w, r) {
+		return
+	}
+	if s.market == nil {
+		writeError(w, http.StatusServiceUnavailable, "pazar yeri yapılandırılmadı")
+		return
+	}
+	count := func(source string) int {
+		results, err := s.market.Search(r.Context(), "", marketplace.Filters{Source: source})
+		if err != nil {
+			return 0
+		}
+		return len(results)
+	}
+	warnings := []string{}
+	if err := s.market.BuiltinError(); err != nil {
+		warnings = append(warnings, "Yerleşik paketler yüklenemedi: "+err.Error())
+	}
+	roots := s.market.Roots(r.Context())
+	if roots == nil {
+		roots = []string{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"sources": []map[string]any{
+			{"id": marketplace.SourceBuiltin, "label": "Yerleşik", "verified": true, "description": "AgentShell ile birlikte gelen tarifler.", "package_count": count(marketplace.SourceBuiltin), "roots": []string{}},
+			{"id": marketplace.SourceLocal, "label": "Yerel", "verified": true, "description": "Bu makinedeki klasörlerden okunan paketler.", "package_count": count(marketplace.SourceLocal), "roots": roots},
+		},
+		"warnings": warnings,
+	})
+}
+
+// marketplaceSheet GET /api/marketplace/packages/{kaynak}/{yayıncı}/{ad}/sheet?version=: kurulum sayfası özeti.
+func (s *Server) marketplaceSheet(w http.ResponseWriter, r *http.Request, source, name string) {
+	if r.Method != http.MethodGet {
+		method(w)
+		return
+	}
+	if s.installs == nil {
+		writeError(w, http.StatusServiceUnavailable, "pazar yeri kurulumu yapılandırılmadı")
+		return
+	}
+	sheet, err := s.installs.Sheet(r.Context(), source, name, r.URL.Query().Get("version"))
+	if err != nil {
+		s.marketplaceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, sheet)
+}
+
+// marketplaceObjects GET /api/marketplace/instances/{id}/objects: örneğin oluşturduğu launcher, yığın, koleksiyon ve komutlar (adlarıyla).
+func (s *Server) marketplaceObjects(w http.ResponseWriter, r *http.Request, id string) {
+	if r.Method != http.MethodGet {
+		method(w)
+		return
+	}
+	if s.installs == nil {
+		writeError(w, http.StatusServiceUnavailable, "pazar yeri kurulumu yapılandırılmadı")
+		return
+	}
+	objects, err := s.installs.Objects(r.Context(), id)
+	if err != nil {
+		s.marketplaceError(w, err)
+		return
+	}
+	out := make([]objectView, 0, len(objects))
+	for _, object := range objects {
+		view := objectView{Kind: object.Kind, ID: object.ObjectID}
+		switch object.Kind {
+		case marketplace.ObjectLauncher, marketplace.ObjectCommand:
+			if command, cmdErr := s.store.Command(r.Context(), object.ObjectID); cmdErr == nil {
+				view.Name = command.Name
+			}
+		case marketplace.ObjectStack:
+			if stack, stackErr := s.store.Stack(r.Context(), object.ObjectID); stackErr == nil {
+				view.Name = stack.Name
+			}
+		case marketplace.ObjectCollection:
+			if collection, colErr := s.store.Collection(r.Context(), object.ObjectID); colErr == nil {
+				view.Name = collection.Name
+			}
+		}
+		out = append(out, view)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"objects": out})
+}
+
+// maxIconBytes paketin .svg simgesi için üst sınırdır.
+const maxIconBytes = 256 << 10
+
+// marketplaceIcon GET /api/marketplace/packages/{kaynak}/{yayıncı}/{ad}/icon?version=: paketin pakete göre göreli .svg simgesini verir. Panel onu yalnız <img> ile gösterir; yanıt komut
+// dosyası çalıştıramaz (CSP, sandbox, nosniff), böylece pakete ait SVG sayfaya girmez. Sabit simge adları (database, cache...) panelin kendi simgeleridir; bu uç yalnız .svg yolu içindir.
+func (s *Server) marketplaceIcon(w http.ResponseWriter, r *http.Request, source, name string) {
+	if r.Method != http.MethodGet {
+		method(w)
+		return
+	}
+	if s.market == nil {
+		writeError(w, http.StatusServiceUnavailable, "pazar yeri yapılandırılmadı")
+		return
+	}
+	detail, err := s.market.Describe(r.Context(), name, source, r.URL.Query().Get("version"))
+	if err != nil {
+		s.marketplaceError(w, err)
+		return
+	}
+	if detail.Manifest == nil || !strings.HasSuffix(strings.ToLower(detail.Icon), ".svg") {
+		writeError(w, http.StatusNotFound, "paketin .svg simgesi yok")
+		return
+	}
+	full, err := marketplace.ResolveInside(detail.Dir, detail.Icon)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "simge okunamadı")
+		return
+	}
+	file, err := os.Open(full)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "simge okunamadı")
+		return
+	}
+	defer file.Close()
+	// Açılmış dosyadan en çok sınır+1 bayt okunur: dosya Stat ile okuma arasında büyüse de sınır aşılmaz.
+	data, err := io.ReadAll(io.LimitReader(file, maxIconBytes+1))
+	if err != nil || len(data) > maxIconBytes {
+		writeError(w, http.StatusNotFound, "simge okunamadı")
+		return
+	}
+	// Simge paketin özetine bağlıdır: özet değişmedikçe aynı kalır, kısa süre önbelleğe alınabilir.
+	if detail.Digest != "" {
+		etag := strconv.Quote(detail.Digest)
+		w.Header().Set("ETag", etag)
+		if r.Header.Get("If-None-Match") == etag {
+			w.Header().Set("Cache-Control", "private, max-age=300")
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+	}
+	w.Header().Set("Content-Type", "image/svg+xml")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, max-age=300")
+	_, _ = w.Write(data)
+}

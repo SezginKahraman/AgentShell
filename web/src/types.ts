@@ -79,6 +79,8 @@ export interface SavedCommand {
   command: string
   cwd: string
   kind: 'service' | 'task'
+  // package_env pazar yeri örnek kimlikleridir: komut başlarken örneklerin bağlantı çıktıları sürecin ortamına verilir (değer saklanmaz).
+  package_env?: string[]
   shell?: string
 	concurrency_policy?: 'forbid' | 'replace' | 'allow'
   expected_ports?: ExpectedPort[]
@@ -216,6 +218,8 @@ export interface HTTPRequest {
 	post_script?: string
 	timeout_ms?: number
 	sort_order?: number
+	// package_env pazar yeri örnek kimlikleridir: gönderimde örneklerin bağlantı çıktıları {{ÇIKTI_ADI}} olur (yalnız kimlikler saklanır, değer asla).
+	package_env?: string[]
 	last_result?: HTTPResult
 	created_at?: string
 	updated_at?: string
@@ -574,3 +578,83 @@ export interface WorkItemPatch {
   add_refs?: WorkRefInput[]
   remove_refs?: string[]
 }
+
+// Pazar yeri (M1): paketler, kurulum istekleri, kurulu örnekler.
+export interface MarketplaceProblem { path: string; message: string }
+export interface MarketplaceCapability { type: 'app' | 'mcp' | 'catalog' | string; id: string; installable: boolean; note?: string }
+export interface MarketplacePackage {
+  source: string
+  source_label: string
+  verified: boolean
+  name: string
+  version: string
+  title: string
+  description?: string
+  publisher?: string
+  tags?: string[]
+  icon?: string
+  types?: string[]
+  digest?: string
+  valid: boolean
+  problems?: MarketplaceProblem[] | null
+  capabilities?: MarketplaceCapability[]
+  installable: boolean
+}
+export interface MarketplaceParameter { name: string; type: 'string' | 'secret' | 'int' | 'bool' | 'choice' | 'path'; default?: string | number | boolean; description?: string; required?: boolean; choices?: string[]; generate?: boolean; length?: number }
+export interface MarketplaceManifest {
+  name: string
+  version: string
+  title: string
+  description?: string
+  parameters?: MarketplaceParameter[]
+  requires?: { agentshell?: string; docker?: boolean; binaries?: string[]; packages?: { name: string; version?: string }[] }
+  permissions?: { network?: string[]; filesystem?: string[]; exec?: string[] }
+  provides: { type: string; id: string; compose?: string; services?: string[]; connection?: Record<string, string>; bundle?: string; transport?: string }[]
+}
+export interface MarketplaceDetail extends MarketplacePackage { manifest?: MarketplaceManifest }
+export interface MarketplaceSearch { packages: MarketplacePackage[]; warnings: string[] }
+export interface MarketplaceSheet {
+  requirements: { label: string; met: boolean; detail?: string }[]
+  services: { capability: string; name: string; image?: string; ports?: string[]; volumes?: string[] }[]
+  commands: { capability: string; name: string; command: string }[]
+}
+export interface MarketplaceSource { id: string; label: string; verified: boolean; description: string; package_count: number; roots: string[] }
+export type MarketplaceInstallStatus = 'pending' | 'approved' | 'rejected' | 'failed'
+export interface MarketplaceInstall {
+  id: string
+  name: string
+  version: string
+  source: string
+  digest: string
+  params?: Record<string, string>
+  requested_by: string
+  status: MarketplaceInstallStatus
+  reason?: string
+  instance_id?: string
+  created_at: string
+  decided_at?: string
+  decided_by?: string
+}
+export interface MarketplaceOutput { name: string; value: string; secret?: boolean }
+export type MarketplaceInstanceStatus = 'installing' | 'ready' | 'not_ready' | 'failed'
+export interface MarketplaceInstance {
+  id: string
+  short_id: string
+  name: string
+  version: string
+  source: string
+  digest: string
+  params?: Record<string, string>
+  secret_names?: string[]
+  status: MarketplaceInstanceStatus
+  status_reason?: string
+  ports?: Record<string, number>
+  created_at: string
+  updated_at: string
+  connection: MarketplaceOutput[]
+}
+export interface MarketplaceObject { kind: 'launcher' | 'stack' | 'collection' | 'command' | string; id: string; name?: string }
+export interface MarketplaceRequestInput { name: string; source?: string; version?: string; params?: Record<string, string> }
+export interface MarketplaceApproveInput { params?: Record<string, string>; secrets?: Record<string, string> }
+// MarketplaceError sunucunun ayrıntılı hata gövdesini taşır: 409 (paket değişti), 422 (sorunlar, eksik parametre, karşılanmayan gereksinim).
+export interface MarketplaceErrorBody { error?: string; problems?: MarketplaceProblem[]; missing?: string[]; unmet?: string[] }

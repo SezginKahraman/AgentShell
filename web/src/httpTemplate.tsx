@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent, type RefObject } from 'react'
 import { envTone, type EnvTone } from './environments'
-import { splitTemplate } from './httpInterpolate'
+import { isPackageMarker, splitTemplate } from './httpInterpolate'
 import { button, buttonPrimary, buttonSmall, cn, field, fieldSmall } from './ui'
 
 const btnSmall = cn(button, buttonSmall)
@@ -30,7 +30,7 @@ const editorBorder: Record<EnvTone, string> = {
   custom: '!border-l-amber',
 }
 
-type VarHit = { key: string; missing: boolean; value: string; label: string; x: number; y: number }
+type VarHit = { key: string; missing: boolean; value: string; label: string; x: number; y: number; packageOutput?: boolean }
 
 export function TemplateText({ text, vars }: { text: string; vars: Record<string, string> }) {
   const parts = splitTemplate(text, vars)
@@ -107,18 +107,20 @@ export function TemplateField({
     const missing = chip.dataset.missing === '1'
     const resolved = chip.dataset.value || ''
     const chipRect = chip.getBoundingClientRect()
+    const packageOutput = isPackageMarker(key, resolved)
     return {
       key,
       missing,
       value: resolved,
-      label: missing ? `${key} = unresolved · click to set` : `${key} = ${resolved || '""'} · click to edit`,
+      packageOutput,
+      label: packageOutput ? `${key} · paket çıktısı, gönderimde çözülür` : missing ? `${key} = unresolved · click to set` : `${key} = ${resolved || '""'} · click to edit`,
       x: Math.min(Math.max(8, chipRect.left - wrap.left), Math.max(8, wrap.width - 268)),
       y: chipRect.bottom - wrap.top + 8,
     }
   }
 
   const openEditor = (hit: VarHit) => {
-    if (!onDefineVar || !hit.key) return
+    if (!onDefineVar || !hit.key || hit.packageOutput) return
     setTip(null)
     setEditor({ key: hit.key, x: hit.x, y: hit.y, value: hit.missing ? '' : hit.value, error: '', busy: false })
   }

@@ -1,0 +1,250 @@
+import type { MarketplaceApproveInput, MarketplaceDetail, MarketplaceInstall, MarketplaceInstance, MarketplaceObject, MarketplaceOutput, MarketplaceParameter, MarketplaceRequestInput, MarketplaceSearch, MarketplaceSheet, MarketplaceSource } from '../types'
+
+// Demo pazar yeri: sunucusuz çalışır (Playwright ve demo kipi). Kurulum "installing" durumuna girer ve kısa süre sonra "ready" olur; gizli değerler yalnız bu sınıfta tutulur,
+// ajan tarafı çağrılarına (istek açma) asla verilmez. Gerçek sunucunun hata biçimlerini (409 paket değişti, 422 eksik parametre) taklit eder.
+
+const demoError = (message: string, status: number, body: Record<string, unknown> = {}) => Object.assign(new Error(message), { status, body: { error: message, ...body } })
+
+const base = { source: 'builtin', source_label: 'Yerleşik', verified: true, valid: true, installable: true, problems: [] as { path: string; message: string }[] }
+
+const postgresParams: MarketplaceParameter[] = [
+  { name: 'DB_PASSWORD', type: 'secret', generate: true, length: 24, description: 'Veritabanı parolası. Kurulumda AgentShell rastgele üretir ve gizli saklar; panelde değiştirilebilir.' },
+  { name: 'DB_USER', type: 'string', default: 'app', description: 'Veritabanı kullanıcısı.' },
+  { name: 'DB_NAME', type: 'string', default: 'app', description: 'Oluşturulacak veritabanı.' },
+]
+const redisParams: MarketplaceParameter[] = [{ name: 'REDIS_MAXMEMORY', type: 'string', default: '256mb', description: 'Bellek sınırı (ör. 256mb).' }]
+const tokenParams: MarketplaceParameter[] = [{ name: 'API_TOKEN', type: 'secret', description: 'Servisin erişim anahtarı; kurulumu onaylarken sen girersin.' }, { name: 'REGION', type: 'choice', choices: ['eu', 'us'], default: 'eu', description: 'Bölge.' }]
+
+function pkg(name: string, title: string, description: string, tags: string[], icon: string, parameters: MarketplaceParameter[], type: 'app' | 'catalog', extra: Partial<MarketplaceDetail> = {}): MarketplaceDetail {
+  return {
+    ...base, name, version: '1.0.0', title, description, publisher: name.split('/')[0], tags, icon, types: [type], digest: `sha256:${name.length.toString(16).padStart(2, '0')}${'ab12cd34'.repeat(7)}${'0'.repeat(6)}`.slice(0, 71),
+    capabilities: [{ type, id: name.split('/')[1], installable: true }],
+    manifest: {
+      name, version: '1.0.0', title, description, parameters,
+      requires: type === 'app' ? { docker: true } : undefined,
+      permissions: type === 'app' ? { network: ['127.0.0.1'] } : { exec: [] },
+      provides: [{ type, id: name.split('/')[1], ...(type === 'app' ? { compose: 'compose.yaml', services: [name.split('/')[1] === 'redis' ? 'cache' : name.split('/')[1] === 'mailpit' ? 'mail' : 'db'] } : { bundle: 'catalog.json' }) }],
+    },
+    ...extra,
+  }
+}
+
+const packages: MarketplaceDetail[] = [
+  pkg('agentshell/postgres', 'PostgreSQL', 'Yerel geliştirme için PostgreSQL 16. Veriler adlandırılmış bir birimde durur; paketi kaldırınca silinmez.', ['database', 'sql', 'postgres'], 'database', postgresParams, 'app', { publisher: 'AgentShell' }),
+  pkg('agentshell/redis', 'Redis', 'Yerel geliştirme için Redis 7. Yalnız yerel makineden erişilir; veriler kalıcı değildir.', ['cache', 'redis', 'queue'], 'cache', redisParams, 'app', { publisher: 'AgentShell' }),
+  pkg('agentshell/mailpit', 'Mailpit', 'Yerel e-posta sunucusu ve web arayüzü. Uygulamanın gönderdiği postalar dışarı çıkmaz, arayüzde görünür.', ['mail', 'smtp', 'testing'], 'mail', [], 'app', { publisher: 'AgentShell' }),
+  pkg('acme/echo-api', 'Echo API', 'Yerel klasörden gelen örnek servis: erişim anahtarı ister (gizli parametre).', ['api', 'demo'], 'server', tokenParams, 'app', { source: 'local', source_label: 'Yerel', publisher: 'acme' }),
+  pkg('acme/takim-araclari', 'Takım araçları', 'Takımın ortak komutlarını katalog olarak ekler.', ['catalog', 'team'], 'terminal', [], 'catalog', { source: 'local', source_label: 'Yerel', publisher: 'acme' }),
+  pkg('acme/changed', 'Değişen paket', 'Onay anında içeriği değişmiş bir paket (hata gösterimi için).', ['demo'], 'package', [], 'app', { source: 'local', source_label: 'Yerel', publisher: 'acme' }),
+  {
+    ...base, source: 'local', source_label: 'Yerel', name: 'acme/kirik', version: '', title: 'acme/kirik', types: [], valid: false, installable: false, description: undefined, capabilities: undefined,
+    problems: [{ path: 'provides[0].compose', message: 'dosya bulunamadı: compose.yaml' }, { path: 'parameters[1].name', message: 'yinelenen parametre "DB_NAME"' }],
+  },
+]
+
+const services: Record<string, MarketplaceSheet['services']> = {
+  'agentshell/postgres': [{ capability: 'postgres', name: 'db', image: 'postgres:16.6-alpine', ports: ['Yalnız bu makineden · port kurulumda atanır → 5432'], volumes: ['Veri birimi pgdata → /var/lib/postgresql/data'] }],
+  'agentshell/redis': [{ capability: 'redis', name: 'cache', image: 'redis:7.4.1-alpine', ports: ['Yalnız bu makineden · port kurulumda atanır → 6379'], volumes: [] }],
+  'agentshell/mailpit': [{ capability: 'mailpit', name: 'mail', image: 'axllent/mailpit:v1.21.8', ports: ['Yalnız bu makineden · port kurulumda atanır → 1025', 'Yalnız bu makineden · port kurulumda atanır → 8025'], volumes: [] }],
+  'acme/echo-api': [{ capability: 'echo-api', name: 'web', image: 'nginx:1.27.0', ports: ['Yalnız bu makineden · port kurulumda atanır → 8080'], volumes: [] }],
+  'acme/changed': [{ capability: 'changed', name: 'web', image: 'nginx:1.27.0', ports: ['Yalnız bu makineden · port kurulumda atanır → 8080'], volumes: [] }],
+}
+
+const objectsFor = (short: string, name: string): MarketplaceObject[] => {
+  const title = name.split('/')[1]
+  if (name === 'acme/takim-araclari') return [{ kind: 'collection', id: `col_${short}`, name: `Takım araçları · ${short}` }, { kind: 'command', id: `cmd_${short}`, name: 'Temizle' }]
+  return [{ kind: 'launcher', id: `cmd_${short}`, name: `${title} · ${short}` }]
+}
+
+const connectionFor = (name: string, ports: Record<string, number>, secrets: Record<string, string>, masked: boolean): MarketplaceOutput[] => {
+  const secret = (key: string) => masked ? '•••' : secrets[key] ?? ''
+  const port = (key: string) => String(ports[key] ?? 0)
+  switch (name) {
+    case 'agentshell/postgres': return [
+      { name: 'DATABASE_URL', value: `postgres://app:${secret('DB_PASSWORD')}@127.0.0.1:${port('db:5432')}/app`, secret: true },
+      { name: 'PGHOST', value: '127.0.0.1' }, { name: 'PGPORT', value: port('db:5432') },
+    ]
+    case 'agentshell/redis': return [{ name: 'REDIS_URL', value: `redis://127.0.0.1:${port('cache:6379')}/0` }, { name: 'REDIS_HOST', value: '127.0.0.1' }, { name: 'REDIS_PORT', value: port('cache:6379') }]
+    case 'agentshell/mailpit': return [{ name: 'SMTP_HOST', value: '127.0.0.1' }, { name: 'SMTP_PORT', value: port('mail:1025') }, { name: 'MAILPIT_URL', value: `http://127.0.0.1:${port('mail:8025')}` }]
+    case 'acme/echo-api': return [{ name: 'API_TOKEN', value: secret('API_TOKEN'), secret: true }, { name: 'ECHO_PORT', value: port('web:8080') }]
+    default: return []
+  }
+}
+
+type DemoInstance = MarketplaceInstance & { _secrets: Record<string, string>; _removeAfter?: boolean }
+
+export class DemoMarketplace {
+  private installs: MarketplaceInstall[]
+  private instances: DemoInstance[] = []
+  private nextPort = 32768
+  private counter = 0
+
+  // seedAgentInstall doluysa o paket için bir ajanın açtığı bekleyen istek (pi_demo_agent) hazır gelir: Agents sayfasında "senden bekleyen" olarak görünür.
+  // Demo kipi adresteki ?agent_install=<paket> ile verir (varsayılan demo Agents sayısını değiştirmez).
+  constructor(private emit: () => void, seedAgentInstall = '') {
+    this.installs = []
+    const seeded = seedAgentInstall ? packages.find(item => item.name === seedAgentInstall && item.valid) : undefined
+    if (seeded) this.installs.push({ id: 'pi_demo_agent', name: seeded.name, version: seeded.version, source: seeded.source, digest: seeded.digest ?? '', params: seeded.name === 'agentshell/postgres' ? { DB_NAME: 'orders' } : undefined, requested_by: 'ajan:Claude Code', status: 'pending', created_at: new Date(Date.now() - 4 * 60_000).toISOString() })
+  }
+
+  private find(source: string, name: string, version?: string) {
+    const found = packages.find(item => item.name === name && (!source || item.source === source) && (!version || item.version === version))
+    if (!found) throw demoError(`paket bulunamadı: ${name}`, 404)
+    return found
+  }
+
+  async search(query = '', type = '', source = ''): Promise<MarketplaceSearch> {
+    const q = query.trim().toLowerCase()
+    const matches = packages.filter(item => (!source || item.source === source) && (!type || item.types?.includes(type)) && (!q || `${item.name} ${item.title} ${item.description ?? ''} ${(item.tags ?? []).join(' ')}`.toLowerCase().includes(q)))
+    return { packages: structuredClone(matches.map(({ manifest: _manifest, ...rest }) => rest)), warnings: [] }
+  }
+  async describe(source: string, name: string, version?: string): Promise<MarketplaceDetail> { return structuredClone(this.find(source, name, version)) }
+  async sheet(source: string, name: string): Promise<MarketplaceSheet> {
+    const found = this.find(source, name)
+    return {
+      requirements: found.manifest?.requires?.docker ? [{ label: 'Docker', met: true }] : [],
+      services: structuredClone(services[name] ?? []),
+      commands: name === 'acme/takim-araclari' ? [{ capability: 'takim-araclari', name: 'Temizle', command: 'rm -rf build dist' }, { capability: 'takim-araclari', name: 'Lint', command: 'npm run lint' }] : [],
+    }
+  }
+  async sources(): Promise<{ sources: MarketplaceSource[]; warnings: string[] }> {
+    return { sources: [
+      { id: 'builtin', label: 'Yerleşik', verified: true, description: 'AgentShell ile birlikte gelen tarifler.', package_count: packages.filter(item => item.source === 'builtin').length, roots: [] },
+      { id: 'local', label: 'Yerel', verified: true, description: 'Bu makinedeki klasörlerden okunan paketler.', package_count: packages.filter(item => item.source === 'local').length, roots: ['/Users/demo/.agentshell/packages'] },
+    ], warnings: [] }
+  }
+
+  async requestInstall(input: MarketplaceRequestInput): Promise<MarketplaceInstall> {
+    const found = this.find(input.source ?? '', input.name, input.version)
+    if (!found.valid) throw demoError('paket geçersiz', 422, { problems: found.problems })
+    const secretNames = new Set((found.manifest?.parameters ?? []).filter(param => param.type === 'secret').map(param => param.name))
+    for (const key of Object.keys(input.params ?? {})) {
+      if (secretNames.has(key)) throw demoError(`gizli parametre bu yolla verilmez: ${key} (gizli değer yalnız panelde girilir; istekte gönderme)`, 400)
+    }
+    const created: MarketplaceInstall = { id: `pi_demo_${++this.counter}`, name: found.name, version: found.version, source: found.source, digest: found.digest ?? '', params: input.params, requested_by: 'panel', status: 'pending', created_at: new Date().toISOString() }
+    this.installs.unshift(created)
+    this.emit()
+    return structuredClone(created)
+  }
+  async listInstalls(status?: string) { return structuredClone(this.installs.filter(item => !status || item.status === status)) }
+  async getInstall(id: string): Promise<MarketplaceInstall> {
+    const found = this.installs.find(item => item.id === id)
+    if (!found) throw demoError('kurulum isteği bulunamadı', 404)
+    return structuredClone(found)
+  }
+
+  async approve(id: string, input: MarketplaceApproveInput): Promise<MarketplaceInstance> {
+    const install = this.installs.find(item => item.id === id)
+    if (!install) throw demoError('kurulum isteği bulunamadı', 404)
+    if (install.status !== 'pending') throw demoError('bu kurulum isteği artık beklemiyor', 409)
+    if (install.name === 'acme/changed') {
+      install.status = 'failed'
+      install.reason = 'paket değişti, yeniden incele'
+      this.emit()
+      throw demoError('paket değişti, yeniden incele', 409)
+    }
+    const found = this.find(install.source, install.name, install.version)
+    const parameters = found.manifest?.parameters ?? []
+    const missing = parameters.filter(param => param.type === 'secret' && !param.generate && !(input.secrets?.[param.name]?.trim())).map(param => param.name)
+    if (missing.length) throw demoError(`zorunlu parametre eksik: ${missing.join(', ')}`, 422, { missing })
+    const secrets: Record<string, string> = {}
+    for (const param of parameters) {
+      if (param.type !== 'secret') continue
+      secrets[param.name] = input.secrets?.[param.name]?.trim() || Array.from({ length: param.length ?? 24 }, () => 'abcdefghijkmnpqrstuvwxyz23456789'[Math.floor(Math.random() * 32)]).join('')
+    }
+    const params: Record<string, string> = {}
+    for (const param of parameters) if (param.type !== 'secret') params[param.name] = String(input.params?.[param.name] ?? install.params?.[param.name] ?? param.default ?? '')
+    const short = Math.random().toString(16).slice(2, 8).padEnd(6, '0')
+    const now = new Date().toISOString()
+    const instance: DemoInstance = {
+      id: `pk_demo_${++this.counter}`, short_id: short, name: found.name, version: found.version, source: found.source, digest: found.digest ?? '', params,
+      secret_names: Object.keys(secrets), status: 'installing', created_at: now, updated_at: now, connection: [], _secrets: secrets,
+    }
+    this.instances.unshift(instance)
+    install.status = 'approved'
+    install.instance_id = instance.id
+    install.decided_at = now
+    install.decided_by = 'panel'
+    this.emit()
+    setTimeout(() => this.finish(instance.id), 900)
+    return this.view(instance)
+  }
+
+  private finish(id: string) {
+    const instance = this.instances.find(item => item.id === id)
+    if (!instance || instance.status !== 'installing') return
+    // Konteyner portları tariflere göre sabit; ana makine portları rastgele atanmış gibi sıralı verilir.
+    const fixed: Record<string, Record<string, number>> = { 'agentshell/postgres': { 'db:5432': this.nextPort++ }, 'agentshell/redis': { 'cache:6379': this.nextPort++ }, 'agentshell/mailpit': { 'mail:1025': this.nextPort++, 'mail:8025': this.nextPort++ }, 'acme/echo-api': { 'web:8080': this.nextPort++ } }
+    instance.ports = fixed[instance.name] ?? {}
+    instance.status = 'ready'
+    instance.updated_at = new Date().toISOString()
+    this.emit()
+  }
+
+  private view(instance: DemoInstance): MarketplaceInstance {
+    const { _secrets, _removeAfter, ...rest } = instance
+    void _removeAfter
+    return structuredClone({ ...rest, connection: instance.status === 'ready' ? connectionFor(instance.name, instance.ports ?? {}, _secrets, true) : [] })
+  }
+  async listInstances() { return this.instances.map(instance => this.view(instance)) }
+  async getInstance(id: string): Promise<MarketplaceInstance> {
+    const found = this.instances.find(item => item.id === id || item.short_id === id)
+    if (!found) throw demoError('kurulu paket bulunamadı', 404)
+    return this.view(found)
+  }
+  async objects(id: string): Promise<MarketplaceObject[]> {
+    const found = this.instances.find(item => item.id === id || item.short_id === id)
+    if (!found) throw demoError('kurulu paket bulunamadı', 404)
+    return objectsFor(found.short_id, found.name)
+  }
+  async reveal(id: string) {
+    const found = this.instances.find(item => item.id === id || item.short_id === id)
+    if (!found) throw demoError('kurulu paket bulunamadı', 404)
+    if (found.status !== 'ready') throw demoError(`örnek hazır değil: ${found.status}`, 409)
+    return connectionFor(found.name, found.ports ?? {}, found._secrets, false)
+  }
+  // packageVars verilen örneklerin çıktılarını gerçek değerleriyle verir (yalnız demo gönderimi içindir).
+  async packageVars(ids: string[]): Promise<Record<string, string>> {
+    const vars: Record<string, string> = {}
+    for (const id of ids) {
+      const found = this.instances.find(item => item.id === id || item.short_id === id)
+      if (found?.status === 'ready') for (const output of connectionFor(found.name, found.ports ?? {}, found._secrets, false)) vars[output.name] = output.value
+    }
+    return vars
+  }
+  async reject(id: string, reason?: string): Promise<MarketplaceInstall> {
+    const install = this.installs.find(item => item.id === id)
+    if (!install) throw demoError('kurulum isteği bulunamadı', 404)
+    if (install.status !== 'pending') throw demoError('bu kurulum isteği artık beklemiyor', 409)
+    install.status = 'rejected'
+    install.reason = reason
+    install.decided_by = 'panel'
+    install.decided_at = new Date().toISOString()
+    this.emit()
+    return structuredClone(install)
+  }
+  async setParameters(id: string, input: MarketplaceApproveInput): Promise<MarketplaceInstance> {
+    const found = this.instances.find(item => item.id === id || item.short_id === id)
+    if (!found) throw demoError('kurulu paket bulunamadı', 404)
+    const declared = new Map((this.find(found.source, found.name).manifest?.parameters ?? []).map(param => [param.name, param]))
+    for (const key of Object.keys(input.params ?? {})) {
+      const param = declared.get(key)
+      if (!param) throw demoError(`bilinmeyen parametre: "${key}"`, 400)
+      if (param.type === 'secret') throw demoError(`gizli parametre bu yolla verilmez: ${key}`, 400)
+      found.params = { ...(found.params ?? {}), [key]: input.params![key] }
+    }
+    for (const [key, value] of Object.entries(input.secrets ?? {})) if (value.trim()) found._secrets[key] = value
+    found.status = 'installing'
+    found.updated_at = new Date().toISOString()
+    this.emit()
+    setTimeout(() => this.finish(found.id), 700)
+    return this.view(found)
+  }
+  async uninstall(id: string, removeVolumes: boolean) {
+    const index = this.instances.findIndex(item => item.id === id || item.short_id === id)
+    if (index < 0) throw demoError('kurulu paket bulunamadı', 404)
+    const [removed] = this.instances.splice(index, 1)
+    this.emit()
+    return { kept_volumes: !removeVolumes && removed.name === 'agentshell/postgres' ? [`as-${removed.short_id}_pgdata`] : [] }
+  }
+}

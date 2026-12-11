@@ -163,3 +163,31 @@ func TestTruncatedBodyMasksAPartialSecretAtTheCut(t *testing.T) {
 		t.Errorf("kesik kuyruk maskelenmeli: truncated=%v tail=%q", sent.LastResult.Truncated, sent.LastResult.Body[len(sent.LastResult.Body)-30:])
 	}
 }
+
+func TestLinkedCheckLogMasksAPartialSecretAtTheLogCut(t *testing.T) {
+	secret := "tok-pkg-secret-9999-long-tail"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Günlük sınırı maxHTTPCheckBody: değer tam sınırda ortadan bölünür.
+		filler := strings.Repeat("a", maxHTTPCheckBody-len("tok-pkg-secret"))
+		_, _ = w.Write([]byte(filler + secret))
+	}))
+	t.Cleanup(server.Close)
+	f := newLinkedCheckFixture(t, server.URL, nil)
+	wirePackageEnv(f.m, map[string]string{"PKG_TOKEN": secret}, secret)
+	f.request.Method = "GET"
+	f.request.Body = ""
+	f.request.Headers = nil
+	f.request.URL = "{{API_URL}}/big?x={{PKG_TOKEN}}"
+	f.request.PackageEnv = []string{"pk_1"}
+	f.request.PreScript = ""
+	if err := f.st.SaveHTTPRequest(context.Background(), &f.request); err != nil {
+		t.Fatal(err)
+	}
+	_, logs := f.run(t)
+	if strings.Contains(logs, "tok-pkg-secret") || strings.Contains(logs, secret) {
+		t.Errorf("günlüğün kesim noktasındaki kısmi değer maskelenmeli: tail=%q", logs[len(logs)-80:])
+	}
+	if !strings.Contains(logs, "[response body truncated]") {
+		t.Errorf("kesik gövde işaretlenmeli")
+	}
+}

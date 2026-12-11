@@ -1,5 +1,5 @@
 import type { AgentShellApi } from './client'
-import type { ChatCapabilities, ChatMode, ChatDecision, ChatEvent, ChatStartInput, AgentEvent, AgentEventKind, AgentSession, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, ComposeInspectInput, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, SprintOverride, WorkItemPatch, WorkPhase, WorkSprint, WorkStep, WorkspaceSettings } from '../types'
+import type { ChatCapabilities, ChatMode, ChatDecision, ChatEvent, ChatStartInput, AgentEvent, AgentEventKind, AgentSession, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, ComposeInspectInput, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, MarketplaceApproveInput, MarketplaceRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, SprintOverride, WorkItemPatch, WorkPhase, WorkSprint, WorkStep, WorkspaceSettings } from '../types'
 import { httpCollectionVars, interpolateTemplate } from '../httpInterpolate'
 import { exportPostmanCollectionDocument, parseHTTPCollectionDocument } from '../httpCollectionTransfer'
 import { importPostmanEnvironmentDocument, postmanEnvironmentDocument } from '../environmentTransfer'
@@ -8,6 +8,7 @@ import { assertionLine, evaluateAssertions } from '../checkAssertions'
 import { diffJSONBodies } from '../compareDiff'
 import { effectiveAgentState } from '../agents'
 import { DemoChats } from './demoChat'
+import { DemoMarketplace } from './demoMarketplace'
 import { sprintsAround } from '../sprints'
 import { applyDemoPatch, demoBoard, demoDefaultPhaseMap, demoDetail, demoItemTimeline, demoRecords, demoTimeline38017, demoUpdateEntries, demoWorkItems, demoWorkLinks, demoWorkSessions, emptyRecord, pageTimeline } from './demoWork'
 import type { DemoRecordState, DemoWorkItem } from './demoWork'
@@ -184,6 +185,7 @@ export class DemoApi implements AgentShellApi {
   private untrackedAgents = new Set<string>()
   private claudeCLIPath = ''
   private chats = new DemoChats(() => this.emit())
+  private market = new DemoMarketplace(() => this.emit(), typeof window === 'undefined' ? '' : new URLSearchParams(window.location.search).get('agent_install') ?? '')
   // Konuşma -> madde anahtarı bağları ve elle bağlanan, tanımı olmayan anahtarlar için üretilen boş maddeler.
   private workLinks = demoWorkLinks()
   private stubItems: DemoWorkItem[] = []
@@ -510,12 +512,14 @@ export class DemoApi implements AgentShellApi {
 		}
 		throw new Error('HTTP request not found')
 	}
-  async sendHTTPRequest(id: string, overlay?: Partial<Pick<HTTPRequestInput, 'method' | 'url' | 'headers' | 'body' | 'pre_script' | 'post_script' | 'timeout_ms'>>) {
+  async sendHTTPRequest(id: string, overlay?: Partial<Pick<HTTPRequestInput, 'method' | 'url' | 'headers' | 'body' | 'pre_script' | 'post_script' | 'timeout_ms' | 'package_env'>>) {
 		for (const collection of httpCollections) {
 			const item = collection.requests?.find(value => value.id === id)
 			if (!item) continue
 			const stack = stacks.find(value => value.id === collection.stack_id)
 			const { name, vars } = httpCollectionVars(environmentLibrary, collection, stack)
+			// package_env: kurulu paket örneklerinin çıktıları yalnız bu gönderim için çözülür (sunucudaki gibi geçici; kayda yazılmaz).
+			Object.assign(vars, await this.market.packageVars([...new Set([...(item.package_env ?? []), ...(overlay?.package_env ?? [])])]))
 			const url = interpolateTemplate(overlay?.url ?? item.url, vars)
 			// Her gönderim farklı bir gövde döner ki geçmiş karşılaştırması anlamlı bir fark göstersin.
 			const sequence = (httpSendCounts.get(id) ?? 0) + 1
@@ -834,6 +838,21 @@ export class DemoApi implements AgentShellApi {
 		}
 		return structuredClone(httpCollections.find(value => value.id === created.id)!)
 	}
+  marketplaceSearch(query?: string, type?: string, source?: string) { return this.market.search(query, type, source) }
+  marketplaceDescribe(source: string, name: string, version?: string) { return this.market.describe(source, name, version) }
+  marketplaceSheet(source: string, name: string) { return this.market.sheet(source, name) }
+  marketplaceSources() { return this.market.sources() }
+  marketplaceRequestInstall(input: MarketplaceRequestInput) { return this.market.requestInstall(input) }
+  marketplaceInstalls(status?: string) { return this.market.listInstalls(status) }
+  marketplaceInstall(id: string) { return this.market.getInstall(id) }
+  marketplaceApprove(id: string, input: MarketplaceApproveInput) { return this.market.approve(id, input) }
+  marketplaceReject(id: string, reason?: string) { return this.market.reject(id, reason) }
+  marketplaceInstances() { return this.market.listInstances() }
+  marketplaceInstance(id: string) { return this.market.getInstance(id) }
+  marketplaceObjects(id: string) { return this.market.objects(id) }
+  marketplaceReveal(id: string) { return this.market.reveal(id) }
+  marketplaceSetParameters(id: string, input: MarketplaceApproveInput) { return this.market.setParameters(id, input) }
+  marketplaceUninstall(id: string, removeVolumes: boolean) { return this.market.uninstall(id, removeVolumes) }
   subscribe(onChange: () => void) { this.listeners.add(onChange); return () => this.listeners.delete(onChange) }
 }
 

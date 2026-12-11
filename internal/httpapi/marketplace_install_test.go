@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -278,5 +279,175 @@ func TestInstanceStatusReasonIsScrubbedAtReadTime(t *testing.T) {
 	}
 	if _, list := sendReq(t, http.MethodGet, srv.URL+"/api/marketplace/instances", "", nil); strings.Contains(list, home) || strings.Contains(list, ".sock") {
 		t.Errorf("liste de süzülmeli: %s", list)
+	}
+}
+
+func TestMarketplaceUIEndpoints(t *testing.T) {
+	srv := installServer(t)
+	dashboard := map[string]string{"Origin": srv.URL}
+	// Kaynaklar: yalnız panel (yerel kök yolları ajanlara gitmez).
+	if status, _ := sendReq(t, http.MethodGet, srv.URL+"/api/marketplace/sources", "", map[string]string{"X-AgentShell-MCP-Client": "Claude Code"}); status != http.StatusForbidden {
+		t.Errorf("ajan kaynaklar ucunu okuyamaz: %d", status)
+	}
+	status, body := sendReq(t, http.MethodGet, srv.URL+"/api/marketplace/sources", "", dashboard)
+	var sources struct {
+		Sources []struct {
+			ID           string   `json:"id"`
+			PackageCount int      `json:"package_count"`
+			Roots        []string `json:"roots"`
+		} `json:"sources"`
+		Warnings []string `json:"warnings"`
+	}
+	_ = json.Unmarshal([]byte(body), &sources)
+	if status != http.StatusOK || len(sources.Sources) != 2 || sources.Sources[0].ID != "builtin" || sources.Sources[0].PackageCount != 3 || sources.Sources[1].ID != "local" || len(sources.Sources[1].Roots) != 1 || sources.Warnings == nil {
+		t.Fatalf("%d %s", status, body)
+	}
+	// Kurulum özeti: servisler, imajlar ve gereksinim durumu (ajanlara da açık).
+	status, body = sendReq(t, http.MethodGet, srv.URL+"/api/marketplace/packages/builtin/agentshell/redis/sheet", "", map[string]string{"X-AgentShell-MCP-Client": "Claude Code"})
+	if status != http.StatusOK || !strings.Contains(body, "redis:7.4.1-alpine") || !strings.Contains(body, `"requirements"`) {
+		t.Fatalf("%d %s", status, body)
+	}
+	if status, _ = sendReq(t, http.MethodGet, srv.URL+"/api/marketplace/packages/builtin/agentshell/yok/sheet", "", nil); status != http.StatusNotFound {
+		t.Errorf("olmayan paket: %d", status)
+	}
+	if status, _ = sendReq(t, http.MethodGet, srv.URL+"/api/marketplace/instances/yok/objects", "", nil); status != http.StatusNotFound {
+		t.Errorf("olmayan örnek: %d", status)
+	}
+}
+
+func TestMarketplaceIconIsServedOnlyAsAnInertSVG(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := runtimepkg.NewManager(st, events.New(), runtimepkg.Config{DataDir: dir, StopGrace: 100 * time.Millisecond, PollInterval: time.Hour})
+	local := t.TempDir()
+	pkgDir := filepath.Join(local, "ikonlu")
+	if err := os.MkdirAll(pkgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := "apiVersion: agentshell.dev/v1\nkind: Package\nname: acme/ikonlu\nversion: 1.0.0\ntitle: Ikonlu\nicon: logo.svg\nprovides:\n  - type: catalog\n    id: bundle\n    bundle: catalog.json\n"
+	for name, content := range map[string]string{"agentshell-package.yaml": manifest, "catalog.json": "{}", "logo.svg": `<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`} {
+		if err := os.WriteFile(filepath.Join(pkgDir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reg := marketplace.NewRegistry(marketplace.Config{CacheDir: filepath.Join(dir, "marketplace"), LocalDir: local})
+	srv := httptest.NewServer(New(m, nil, WithMarketplace(reg), WithMarketplaceInstalls(reg, filepath.Join(dir, "marketplace", "instances"), "1.0.0")))
+	t.Cleanup(func() { srv.Close(); m.Close(); st.Close() })
+
+	resp, err := http.Get(srv.URL + "/api/marketplace/packages/local/acme/ikonlu/icon")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "image/svg+xml" || resp.Header.Get("X-Content-Type-Options") != "nosniff" || !strings.Contains(resp.Header.Get("Content-Security-Policy"), "sandbox") || !strings.Contains(resp.Header.Get("Content-Security-Policy"), "default-src 'none'") {
+		t.Fatalf("%d %v", resp.StatusCode, resp.Header)
+	}
+	// Sabit simge adı (ya da simgesiz paket) için uç 404 verir; panel kendi simgesini çizer.
+	if status, _ := sendReq(t, http.MethodGet, srv.URL+"/api/marketplace/packages/builtin/agentshell/redis/icon", "", nil); status != http.StatusNotFound {
+		t.Errorf("sabit simge adı: %d", status)
+	}
+}
+
+// iconServer yerel kaynakta verilen simge değeriyle bir paket kurar ve ona ait sunucuyu döner; hazirla paket klasörünü ek dosyalarla doldurur.
+func iconServer(t *testing.T, icon string, prepare func(dir string)) *httptest.Server {
+	t.Helper()
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := runtimepkg.NewManager(st, events.New(), runtimepkg.Config{DataDir: dir, StopGrace: 100 * time.Millisecond, PollInterval: time.Hour})
+	local := t.TempDir()
+	pkgDir := filepath.Join(local, "ikonlu")
+	if err := os.MkdirAll(pkgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := "apiVersion: agentshell.dev/v1\nkind: Package\nname: acme/ikonlu\nversion: 1.0.0\ntitle: Ikonlu\nicon: " + icon + "\nprovides:\n  - type: catalog\n    id: bundle\n    bundle: catalog.json\n"
+	for name, content := range map[string]string{"agentshell-package.yaml": manifest, "catalog.json": "{}"} {
+		if err := os.WriteFile(filepath.Join(pkgDir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if prepare != nil {
+		prepare(pkgDir)
+	}
+	reg := marketplace.NewRegistry(marketplace.Config{CacheDir: filepath.Join(dir, "marketplace"), LocalDir: local})
+	srv := httptest.NewServer(New(m, nil, WithMarketplace(reg), WithMarketplaceInstalls(reg, filepath.Join(dir, "marketplace", "instances"), "1.0.0")))
+	t.Cleanup(func() { srv.Close(); m.Close(); st.Close() })
+	return srv
+}
+
+func TestMarketplaceIconRefusesTraversalSymlinkOversizeAndNonRegularFiles(t *testing.T) {
+	outside := filepath.Join(t.TempDir(), "disarida.svg")
+	if err := os.WriteFile(outside, []byte("<svg xmlns=\"http://www.w3.org/2000/svg\"/>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]struct {
+		icon    string
+		prepare func(dir string)
+	}{
+		"traversal": {"../disarida.svg", func(dir string) {
+			_ = os.WriteFile(filepath.Join(filepath.Dir(dir), "disarida.svg"), []byte("<svg/>"), 0o644)
+		}},
+		"absolute": {outside, nil},
+		"symlink":  {"link.svg", func(dir string) { _ = os.Symlink(outside, filepath.Join(dir, "link.svg")) }},
+		"oversize": {"buyuk.svg", func(dir string) {
+			_ = os.WriteFile(filepath.Join(dir, "buyuk.svg"), []byte("<svg>"+strings.Repeat("a", maxIconBytes)+"</svg>"), 0o644)
+		}},
+		"fifo":  {"boru.svg", func(dir string) { _ = syscall.Mkfifo(filepath.Join(dir, "boru.svg"), 0o644) }},
+		"proto": {"__proto__", nil},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			srv := iconServer(t, c.icon, c.prepare)
+			resp, err := http.Get(srv.URL + "/api/marketplace/packages/local/acme/ikonlu/icon")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusNotFound {
+				t.Fatalf("%s: %d", name, resp.StatusCode)
+			}
+			// Aramada da simge boş döner (geçersiz değer panele taşınmaz).
+			status, body := sendReq(t, http.MethodGet, srv.URL+"/api/marketplace/packages?source=local", "", nil)
+			var found struct {
+				Packages []map[string]any `json:"packages"`
+			}
+			_ = json.Unmarshal([]byte(body), &found)
+			if status != http.StatusOK || len(found.Packages) != 1 {
+				t.Fatalf("%d %s", status, body)
+			}
+			if _, has := found.Packages[0]["icon"]; has && name != "oversize" {
+				t.Fatalf("geçersiz simge sonuçta kaldı: %s", body)
+			}
+		})
+	}
+}
+
+func TestMarketplaceIconIsCachedPrivatelyByDigest(t *testing.T) {
+	srv := iconServer(t, "logo.svg", func(dir string) {
+		_ = os.WriteFile(filepath.Join(dir, "logo.svg"), []byte("<svg xmlns=\"http://www.w3.org/2000/svg\"/>"), 0o644)
+	})
+	resp, err := http.Get(srv.URL + "/api/marketplace/packages/local/acme/ikonlu/icon")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	etag := resp.Header.Get("ETag")
+	if resp.StatusCode != http.StatusOK || etag == "" || resp.Header.Get("Cache-Control") != "private, max-age=300" {
+		t.Fatalf("%d %v", resp.StatusCode, resp.Header)
+	}
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/marketplace/packages/local/acme/ikonlu/icon", nil)
+	req.Header.Set("If-None-Match", etag)
+	again, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again.Body.Close()
+	if again.StatusCode != http.StatusNotModified {
+		t.Fatalf("%d", again.StatusCode)
 	}
 }

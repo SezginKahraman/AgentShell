@@ -96,6 +96,10 @@ func resolve(e entry) Detail {
 		problems = append(append([]Problem(nil), problems...), Problem{Message: "yerleşik paketin özeti gömülü sürümle eşleşmiyor"})
 	}
 	result.Problems = problems
+	// Geçersiz simge adı ya da yolu sonuçlara taşınmaz: panel yalnız bilinen sabit adı ya da doğrulanmış .svg yolunu görür.
+	if !validIcon(result.Icon, problems) {
+		result.Icon = ""
+	}
 	result.Valid = pkg != nil && len(problems) == 0
 	if !result.Valid {
 		result.Installable = false

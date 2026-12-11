@@ -5,12 +5,14 @@ import {
   Minus, Network, Play, Plus, RefreshCw, RotateCcw, Search, Server, Settings, Sparkles, Square,
   Power, Star, Terminal, Unplug, X, Zap, FolderOpen, BookmarkPlus, ScrollText,
   Layers3, Check, Tag, Save, ArrowLeft, ArrowRight, Globe2, Trash2, ChevronDown, ChevronUp, Sun, TestTube2,
-  PanelLeftClose, PanelLeftOpen, RefreshCcwDot, Bot, ClipboardList,
+  PanelLeftClose, PanelLeftOpen, RefreshCcwDot, Bot, ClipboardList, Compass, PackageCheck, Library,
 } from 'lucide-react'
 import { CircleAlert } from 'lucide-react'
 import { ChatPage, NewChatDialog } from './chat'
 import { activeAgentCount, AgentDetail, AgentHeading, agentTitle, ClaudeCodeSettings, demoScreenshotHref } from './agents'
 import { AgentsPage } from './agentsPage'
+import { MarketplacePage } from './marketplacePage'
+import { pendingOf, sidebarSection } from './marketplaceKit'
 import { UndoToast } from './untrack'
 import type { UndoState, UntrackFn } from './untrack'
 import { CreateWorkItemDialog, createTrailingThrottle, LinkWorkItemDialog, PhaseMapSetting, readWorkSprint, requestJiraRead, savedBoardQuery, SprintSettings, writeWorkSprint, workItemSuggestions, WorkBoardPage, WorkItemPage } from './workitems'
@@ -31,7 +33,7 @@ import { ModalClose } from './modalClose'
 import { ComposeImportDialog, ConvertDockerButton, DockerBanner, DockerContainerRows, DockerHealthBadge, DockerContainersSection, DockerNote, dockerDisplayState, dockerOverviewRows } from './dockerLauncher'
 import { HTTPCollectionsPage, methodTone, StackHTTPPanel } from './httpCollections'
 import { collectTags, hasAllTags, TagFilter, toggleTag } from './tags'
-import type { AgentEvent, AgentSession, BoardItem, CheckAssertion, CheckDefinition, CheckInput, Collection, CollectionInput, CommandParameter, EnvironmentLibrary, ExpectedPort, HTTPCollection, HTTPRequest, Listener, NeededStack, PortVerification, Project, ProjectInput, PromoteRunInput, PromoteRunResult, DockerStatus, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, StackMember, StackPrerequisite, WorkAgent, WorkBoard } from './types'
+import type { MarketplaceInstall, MarketplaceObject, AgentEvent, AgentSession, BoardItem, CheckAssertion, CheckDefinition, CheckInput, Collection, CollectionInput, CommandParameter, EnvironmentLibrary, ExpectedPort, HTTPCollection, HTTPRequest, Listener, NeededStack, PortVerification, Project, ProjectInput, PromoteRunInput, PromoteRunResult, DockerStatus, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, StackMember, StackPrerequisite, WorkAgent, WorkBoard } from './types'
 import { type AppPage, buildPath, parseLocation, projectForSlug, projectSlug, scopeSnapshot } from './workspace'
 import { WorkspaceCreateDialog, WorkspaceManageDialog, WorkspacePicker } from './workspacePicker'
 import { button, buttonCopied, buttonDanger, buttonDangerSubtle, buttonPrimary, buttonSmall, card, chip, cn, iconButton, iconButtonGhost, modalControl, modalCopy, modalFoot, modalIcon, modalIconDanger, modalIconSafe, modalLabel, modalScrim, modalShell, modalTitle } from './ui'
@@ -320,7 +322,7 @@ function writeSidebarPinned(pinned: boolean) {
   try { localStorage.setItem(SIDEBAR_PIN_KEY, String(pinned)) } catch { /* ignore quota / private mode */ }
 }
 
-function Sidebar({ page, setPage, open, close, runtime, mode, pinned, onTogglePin, data, agentCount, workCount, workspaceID, onWorkspace, onNewWorkspace, onManageWorkspaces }: { agentCount: number; workCount: number; page: Page; setPage: (p: Page) => void; open: boolean; close: () => void; runtime?: RuntimeInfo; mode: AgentShellApi['mode']; pinned: boolean; onTogglePin: () => void; data: Snapshot; workspaceID: string | null; onWorkspace: (id: string | null) => void; onNewWorkspace: () => void; onManageWorkspaces: () => void }) {
+function Sidebar({ page, setPage, open, close, runtime, mode, pinned, onTogglePin, data, agentCount, workCount, workspaceID, onWorkspace, onNewWorkspace, onManageWorkspaces, marketRest, pendingInstalls, onMarketplace }: { marketRest: string; pendingInstalls: number; onMarketplace: (rest: string) => void; agentCount: number; workCount: number; page: Page; setPage: (p: Page) => void; open: boolean; close: () => void; runtime?: RuntimeInfo; mode: AgentShellApi['mode']; pinned: boolean; onTogglePin: () => void; data: Snapshot; workspaceID: string | null; onWorkspace: (id: string | null) => void; onNewWorkspace: () => void; onManageWorkspaces: () => void }) {
   const groups: { label: string; links: [Page, string, React.ReactNode][] }[] = [
     { label: 'Overview', links: [['dashboard', 'Dashboard', <LayoutDashboard />], ['work-items', 'Work items', <ClipboardList />], ['agents', 'Agents', <Bot />], ['http', 'HTTP', <Globe2 />], ['runs', 'Active Runs', <Activity />], ['ports', 'Ports', <Network />], ['logs', 'Logs', <ScrollText />], ['history', 'History', <History />]] },
     { label: 'Library', links: [['services', 'Services', <Server />], ['tasks', 'Tasks', <ListChecks />], ['tests', 'Tests', <TestTube2 />], ['stacks', 'Stacks', <Boxes />]] },
@@ -380,6 +382,13 @@ function Sidebar({ page, setPage, open, close, runtime, mode, pinned, onTogglePi
           <div className={navLabel}>{group.label}</div>
           {group.links.map(([id, label, icon]) => <button key={id} type="button" aria-label={label} title={label} aria-current={page === id ? 'page' : undefined} className={cn(navButton, 'min-[881px]:group-data-[collapsed=true]/side:justify-center min-[881px]:group-data-[collapsed=true]/side:px-0', page === id && 'bg-nav font-bold text-green-strong')} onClick={() => { setPage(id); close() }}>{icon}<span className={cn('min-w-0 truncate', railHidden)}>{label}</span>{id === 'work-items' && workCount > 0 && <em data-testid="work-items-count" className={cn('ml-auto rounded-full bg-amber px-1.5 text-[11px] leading-[18px] font-semibold text-on-accent not-italic', railHidden)}>{workCount}</em>}{id === 'agents' && agentCount > 0 && <em data-testid="agents-count" className={cn('ml-auto rounded-full border border-line px-1.5 text-[11px] leading-[18px] text-muted not-italic', railHidden)}>{agentCount}</em>}{page === id && <i className={cn('absolute top-[9px] -left-3 bottom-[9px] w-[3px] rounded-sm bg-green', railHidden)} />}</button>)}
         </div>)}
+        <div className="nav-group mb-[22px] min-[881px]:group-data-[collapsed=true]/side:mb-2.5" data-testid="marketplace-nav">
+          <div className={navLabel}>Marketplace</div>
+          {([['', 'Keşfet', <Compass />, 'discover'], ['installed', 'Kurulu', <PackageCheck />, 'installed'], ['sources', 'Kaynaklar', <Library />, 'sources']] as [string, string, React.ReactNode, string][]).map(([rest, label, icon, section]) => {
+            const active = page === 'marketplace' && sidebarSection(marketRest) === section
+            return <button key={section} type="button" aria-label={label} title={label} data-testid={`marketplace-nav-${section}`} aria-current={active ? 'page' : undefined} className={cn(navButton, 'min-[881px]:group-data-[collapsed=true]/side:justify-center min-[881px]:group-data-[collapsed=true]/side:px-0', active && 'bg-nav font-bold text-green-strong')} onClick={() => { onMarketplace(rest); close() }}>{icon}<span className={cn('min-w-0 truncate', railHidden)}>{label}</span>{section === 'discover' && pendingInstalls > 0 && <em data-testid="marketplace-pending-count" className={cn('ml-auto rounded-full bg-amber px-1.5 text-[11px] leading-[18px] font-semibold text-on-accent not-italic', railHidden)}>{pendingInstalls}</em>}{active && <i className={cn('absolute top-[9px] -left-3 bottom-[9px] w-[3px] rounded-sm bg-green', railHidden)} />}</button>
+          })}
+        </div>
         <div className="nav-group mb-[22px] min-[881px]:group-data-[collapsed=true]/side:mb-2.5"><div className={navLabel}>Resources</div><button type="button" disabled title="Databases" className={cn(navButton, 'min-[881px]:group-data-[collapsed=true]/side:justify-center min-[881px]:group-data-[collapsed=true]/side:px-0')}><Database /><span className={cn('min-w-0 truncate', railHidden)}>Databases</span><em className={cn('ml-auto rounded-[5px] bg-inset px-1.5 py-1 text-[12px] text-muted not-italic uppercase', railHidden)}>Soon</em></button><button type="button" disabled title="Containers" className={cn(navButton, 'min-[881px]:group-data-[collapsed=true]/side:justify-center min-[881px]:group-data-[collapsed=true]/side:px-0')}><Archive /><span className={cn('min-w-0 truncate', railHidden)}>Containers</span><em className={cn('ml-auto rounded-[5px] bg-inset px-1.5 py-1 text-[12px] text-muted not-italic uppercase', railHidden)}>Soon</em></button></div>
       </nav>
       <div className="mt-auto border-t border-line-soft pt-2.5"><button type="button" aria-label="Settings" title="Settings" className={cn(navButton, 'min-[881px]:group-data-[collapsed=true]/side:justify-center min-[881px]:group-data-[collapsed=true]/side:px-0', page === 'settings' && 'bg-nav font-bold text-green-strong')} onClick={() => { setPage('settings'); close() }}><Settings /><span className={cn('min-w-0 truncate', railHidden)}>Settings</span></button><div className={cn('flex justify-between px-[9px] pt-[15px] text-[12px] text-faint', railHidden)}><span>v0.2.1</span><span>{mode === 'demo' ? 'Demo' : runtime ? `PID ${runtime.pid}` : 'PID —'}</span></div></div>
@@ -1747,6 +1756,9 @@ export default function App() {
   const [chatFrom, setChatFrom] = useState<Page>('agents')
   // Yığın grafı sayfası (/stacks/{kimlik}/graph).
   const [graphStackID, setGraphStackID] = useState(() => parseLocation(window.location.pathname).stackGraphID ?? '')
+  // Pazar yeri (/marketplace/...): alt yol ve bekleyen kurulum istekleri (kenar çubuğu rozeti ve Agents sayfasındaki "senden bekleyen" sayısı).
+  const [marketRest, setMarketRest] = useState(() => parseLocation(window.location.pathname).marketplaceRest ?? '')
+  const [pendingInstalls, setPendingInstalls] = useState<MarketplaceInstall[]>([])
   const [newChat, setNewChat] = useState<{ workItem?: string; from: Page } | null>(null)
   const [board, setBoard] = useState<WorkBoard | null>(null)
   // Madde sayfası (/work-items/{ANAHTAR}): açık maddenin anahtarı; chatReturnItem sohbetin geri düğmesinin döneceği maddedir.
@@ -1794,6 +1806,16 @@ export default function App() {
 		setChatID('')
 		setGraphStackID('')
 		setWorkItemKey('')
+		setMarketRest('')
+	}, [workspaceSlug])
+	const openMarketplace = useCallback((rest: string) => {
+		const target = buildPath(workspaceSlug, 'marketplace', undefined, undefined, undefined, rest)
+		if (window.location.pathname !== target) window.history.pushState({ page: 'marketplace', workspaceSlug, marketplaceRest: rest }, '', target)
+		setMarketRest(rest)
+		setChatID('')
+		setGraphStackID('')
+		setWorkItemKey('')
+		setPageState('marketplace')
 	}, [workspaceSlug])
 	const openWorkItem = useCallback((key: string) => {
 		const target = buildPath(workspaceSlug, 'work-items', undefined, undefined, key)
@@ -1907,13 +1929,14 @@ export default function App() {
   useEffect(() => { resolveApi().then(result => { setApi(result.api); setFallback(result.fallbackReason) }) }, [])
 	useEffect(() => {
 		const initial = parseLocation(window.location.pathname)
-		const target = buildPath(initial.workspaceSlug, initial.page, initial.agentID, initial.stackGraphID, initial.workItemKey)
-		if (window.location.pathname !== target) window.history.replaceState({ page: initial.page, workspaceSlug: initial.workspaceSlug, agentID: initial.agentID, stackGraphID: initial.stackGraphID, workItemKey: initial.workItemKey }, '', target)
+		const target = buildPath(initial.workspaceSlug, initial.page, initial.agentID, initial.stackGraphID, initial.workItemKey, initial.marketplaceRest)
+		if (window.location.pathname !== target) window.history.replaceState({ page: initial.page, workspaceSlug: initial.workspaceSlug, agentID: initial.agentID, stackGraphID: initial.stackGraphID, workItemKey: initial.workItemKey, marketplaceRest: initial.marketplaceRest }, '', target)
 		setPageState(initial.page)
 		setWorkspaceSlug(initial.workspaceSlug)
 		setChatID(initial.agentID ?? '')
 		setGraphStackID(initial.stackGraphID ?? '')
 		setWorkItemKey(initial.workItemKey ?? '')
+		setMarketRest(initial.marketplaceRest ?? '')
 		const onPopState = () => {
 			const route = parseLocation(window.location.pathname)
 			setPageState(route.page)
@@ -1921,6 +1944,7 @@ export default function App() {
 			setChatID(route.agentID ?? '')
 			setGraphStackID(route.stackGraphID ?? '')
 			setWorkItemKey(route.workItemKey ?? '')
+			setMarketRest(route.marketplaceRest ?? '')
 		}
 		window.addEventListener('popstate', onPopState)
 		return () => window.removeEventListener('popstate', onPopState)
@@ -1928,9 +1952,9 @@ export default function App() {
 	useEffect(() => {
 		if (!workspaceSlug || !data.projects.length) return
 		if (projectForSlug(data.projects, workspaceSlug)) return
-		window.history.replaceState({ page, workspaceSlug: null, agentID: chatID || undefined, stackGraphID: graphStackID || undefined, workItemKey: workItemKey || undefined }, '', buildPath(null, page, chatID || undefined, graphStackID || undefined, workItemKey || undefined))
+		window.history.replaceState({ page, workspaceSlug: null, agentID: chatID || undefined, stackGraphID: graphStackID || undefined, workItemKey: workItemKey || undefined, marketplaceRest: marketRest || undefined }, '', buildPath(null, page, chatID || undefined, graphStackID || undefined, workItemKey || undefined, marketRest || undefined))
 		setWorkspaceSlug(null)
-	}, [data.projects, page, workspaceSlug, chatID, graphStackID, workItemKey])
+	}, [data.projects, page, workspaceSlug, chatID, graphStackID, workItemKey, marketRest])
   useEffect(() => {
     // Escape en üstteki katmanı kapatır: önce açık pencere, yoksa çekmece. Kapatma, örtünün kendi Cancel davranışıdır.
     const onKey = (event: KeyboardEvent) => {
@@ -1943,6 +1967,7 @@ export default function App() {
   }, [])
   const reload = useCallback(async () => { if (!api) return; try { const [snapshot, runtimeInfo, docker] = await Promise.all([api.getSnapshot(), api.getRuntime(), api.getDockerStatus().catch(() => undefined)]); setData(snapshot); setRuntime(runtimeInfo); setDockerStatus(docker); setLoaded(true); setError(undefined) } catch (e) { if (!shutdownRequested) setError(e instanceof Error ? e.message : 'Unable to load data') } }, [api, shutdownRequested])
   // Ajan listesi anlık görüntüden ayrı yüklenir: hook olayları sık gelir ve yalnız bu liste yenilenmelidir.
+  const reloadPending = useCallback(async () => { if (!api) return; try { setPendingInstalls(pendingOf(await api.marketplaceInstalls('pending'))) } catch { /* istek listesi alınamazsa eskisi kalır */ } }, [api])
   const reloadAgents = useCallback(async () => { if (!api) return; try { setAgents(await api.listAgents(true, workspaceIDRef.current ?? undefined)) } catch { /* ajan listesi alınamazsa eskisi kalır */ } finally { setAgentsLoaded(true) } }, [api])
   // Pano ve madde sayfası agent olaylarında yenilenir; olaylar sık geldiği için 1 sn'lik geç bir kısıtlamayla toplanır.
   const reloadBoard = useCallback(async () => {
@@ -1962,10 +1987,18 @@ export default function App() {
   }, [reloadBoard])
   useEffect(() => { if (!api || runtime?.status === 'stopped') return; reload(); return api.subscribe(event => {
     if (event === 'agent' || event === 'reconnect') { void reloadAgents(); workThrottle.current?.call() }
+    if (event === 'marketplace' || event === 'reconnect' || event === undefined) void reloadPending()
     if (event === 'agent') return
     if (Date.now() < quietCatalogUntil.current && event !== 'run' && event !== 'runtime') return
     reload()
-  }) }, [api, reload, reloadAgents, runtime?.status])
+  }) }, [api, reload, reloadAgents, reloadPending, runtime?.status])
+  // Bekleyen kurulum istekleri: açılışta ve her 15 sn'de bir okunur (ajan istek açınca 'marketplace' olayı da yeniler).
+  useEffect(() => {
+    if (!api || runtime?.status === 'stopped') return
+    void reloadPending()
+    const timer = window.setInterval(() => void reloadPending(), 15000)
+    return () => window.clearInterval(timer)
+  }, [api, reloadPending, runtime?.status])
   useEffect(() => {
     if (!api || !shutdownRequested || runtime?.status === 'stopped') return
     const poll = window.setInterval(() => api.getRuntime().then(value => { shutdownPollFailures.current = 0; setRuntime(value) }).catch(() => { shutdownPollFailures.current += 1; if (shutdownPollFailures.current >= 3) setRuntime(current => current ? { ...current, status: 'stopped', mcp: { count: 0, clients: [] } } : current) }), 300)
@@ -2213,6 +2246,16 @@ export default function App() {
 	}
   const shutdown = async () => { if (!api) return; setBusy('runtime-shutdown'); try { await api.shutdownRuntime(); setShutdownOpen(false); setShutdownRequested(true); setSelected(null); setRuntime(current => current ? { ...current, status: 'stopping' } : current) } catch (e) { setError(e instanceof Error ? e.message : 'Shutdown failed') } finally { setBusy('') } }
   const select = (run: Run, selectedTab: DetailTab = 'Overview') => { setSelected(run); setTab(selectedTab) }
+  // Pazar yeri örnek sayfasındaki nesne bağlantıları: yığın çekmecesi, koleksiyon (Services), diğerleri launcher/komut çekmecesi; günlükler launcher'ın çalışma kaydının Logs sekmesidir.
+  const openMarketplaceObject = (object: MarketplaceObject) => {
+    if (object.kind === 'stack') { setSelectedStackID(object.id); return }
+    if (object.kind === 'collection') { setPage('services'); return }
+    openCommand(object.id)
+  }
+  const openMarketplaceLogs = (object: MarketplaceObject) => {
+    const run = data.runs.find(item => item.command_definition_id === object.id) ?? data.history.find(item => item.command_definition_id === object.id)
+    if (run) select(run, 'Logs'); else openCommand(object.id)
+  }
   const titles: Record<Page, [string, string]> = {
     dashboard: ['Dashboard', workspace ? `${workspace.name} workspace` : 'Overview of your local environment'],
     'work-items': ['Work items', workspace ? `${workspace.name} workspace` : "Maddelerin durumu, sıradaki işi ve yolculuğu; takipteki chat'ler ve sen yazarsın. Turuncu sayı: senden bir şey bekleyen madde."],
@@ -2226,6 +2269,7 @@ export default function App() {
     tests: ['Tests', workspace ? `${workspace.name} workspace` : 'HTTP and task checks across stacks, launchers and Runs'],
     http: ['HTTP collections', workspace ? `${workspace.name} workspace` : 'Saved API requests, interpolated from stack environments'],
     stacks: ['Stacks', workspace ? `${workspace.name} workspace` : 'Start and stop complete environments'],
+    marketplace: ['Pazar yeri', workspace ? `${workspace.name} workspace` : 'Paketleri keşfet, onayla ve yönet'],
     settings: ['Settings', workspace ? `${workspace.name} workspace` : 'Runtime identity, integrations, environments and shutdown'],
   }
   const filter = <T extends { name?: string; label?: string; command?: string; tags?: string[] }>(items: T[]) => items.filter(i => `${i.name} ${i.label} ${i.command} ${(i.tags ?? []).join(' ')}`.toLowerCase().includes(query.toLowerCase()))
@@ -2254,7 +2298,7 @@ export default function App() {
   })
 
   return <div className={cn('app-shell group/shell min-h-screen', `runtime-${runtime?.status ?? 'loading'}`, sidebarOpen ? 'sidebar-pinned' : 'sidebar-collapsed')} data-testid="app-shell">
-    <Sidebar agentCount={activeAgentCount(agents)} workCount={board?.waiting_count ?? 0} page={page} setPage={setPage} open={sidebar} close={() => setSidebar(false)} runtime={runtime} mode={api?.mode ?? 'live'} pinned={sidebarOpen} onTogglePin={toggleSidebarPin} data={data} workspaceID={workspaceID} onWorkspace={id => setWorkspace(id)} onNewWorkspace={() => setWorkspaceCreateOpen(true)} onManageWorkspaces={() => setWorkspaceManageOpen(true)} />
+    <Sidebar agentCount={activeAgentCount(agents)} workCount={board?.waiting_count ?? 0} page={page} setPage={setPage} open={sidebar} close={() => setSidebar(false)} runtime={runtime} mode={api?.mode ?? 'live'} pinned={sidebarOpen} onTogglePin={toggleSidebarPin} data={data} workspaceID={workspaceID} onWorkspace={id => setWorkspace(id)} onNewWorkspace={() => setWorkspaceCreateOpen(true)} onManageWorkspaces={() => setWorkspaceManageOpen(true)} marketRest={marketRest} pendingInstalls={pendingInstalls.length} onMarketplace={openMarketplace} />
     <main className={cn('main ml-0 min-h-screen min-[881px]:group-[.sidebar-pinned]/shell:ml-60 min-[881px]:group-[.sidebar-collapsed]/shell:ml-16', chatFull && 'flex h-screen flex-col')}>
       {!chatFull && <PageHeader
         hideTitle={page === 'agents'}
@@ -2285,7 +2329,7 @@ export default function App() {
           ? chatAgent
             ? <ChatPage api={api!} agent={chatAgent} agents={agents} onUntrack={untrackAgents} theme={theme} onToggleTheme={() => setTheme(current => current === 'light' ? 'dark' : 'light')} onSwitch={switchChat} onNewChat={() => setNewChat({ from: 'agents' })} itemStatus={chatAgent.work_item ? (board?.groups.flatMap(group => group.items).find(item => item.key === chatAgent.work_item)?.status || undefined) : undefined} leading={<IconButton className="!hidden !size-9 max-[880px]:!inline-flex" label="Open navigation" onClick={() => setSidebar(true)}><Menu /></IconButton>} backLabel={chatFrom === 'work-items' ? (chatReturnItem || 'Work items') : 'Agents'} onBack={() => chatFrom === 'work-items' && chatReturnItem ? openWorkItem(chatReturnItem) : setPage(chatFrom)} onOpenItem={chatAgent.work_item ? () => openWorkItem(chatAgent.work_item as string) : undefined} onDetails={() => setSelectedAgentID(chatAgent.id)} />
             : <section className="rounded-[7px] border border-line bg-glass p-6 text-center text-[12px] text-muted shadow-card" data-testid="chat-missing">{agentsLoaded ? 'Sohbet bulunamadı ya da takipte değil.' : 'Yükleniyor…'}<div className="mt-3"><button type="button" className={button} onClick={() => setPage('agents')}>Agents</button></div></section>
-          : <AgentsPage agents={agents} onOpen={agent => openChat(agent.id)} onNewChat={() => setNewChat({ from: 'agents' })} onDetails={agent => setSelectedAgentID(agent.id)} onLink={agent => setLinkTarget({ agent })} onUntrack={untrackAgents} loadLastMessage={id => api!.agentLastMessage(id)} />)}
+          : <AgentsPage agents={agents} onOpen={agent => openChat(agent.id)} onNewChat={() => setNewChat({ from: 'agents' })} onDetails={agent => setSelectedAgentID(agent.id)} onLink={agent => setLinkTarget({ agent })} onUntrack={untrackAgents} loadLastMessage={id => api!.agentLastMessage(id)} pendingInstalls={pendingInstalls} onOpenInstall={install => openMarketplace(`installs/${encodeURIComponent(install.id)}`)} installHref={install => buildPath(workspaceSlug, 'marketplace', undefined, undefined, undefined, `installs/${encodeURIComponent(install.id)}`)} />)}
         {page === 'runs' && <Panel title={`${filter(view.runs).filter(r => running(r.status)).length} active runs`}><div>{filter(view.runs).filter(r => running(r.status)).map(r => <RunCard key={r.id} run={r} select={tab => select(r, tab)} act={a => runAction(r, a)} busy={busy === r.id} accepting={accepting} />)}</div></Panel>}
         {page === 'ports' && <Panel title={`${view.ports.length} listening ports`}><PortsTable ports={view.ports} full /></Panel>}
         {page === 'logs' && api && <LogsPage data={view} api={api} workspaceLocked={!!workspaceID} />}
@@ -2295,6 +2339,7 @@ export default function App() {
 		{page === 'tests' && <TestsPage data={view} query={query} busy={busy} accepting={accepting} run={checkAction} open={openCheck} openOwner={openCheckOwner} />}
 		{page === 'http' && api && <HTTPCollectionsPage data={view} api={api} busy={busy} accepting={accepting} refresh={reload} openStack={stack => { setEditStackID(''); setSelectedStackID(stack.id) }} openTests={() => setPage('tests')} projects={data.projects} workspaceID={workspaceID ?? undefined} />}
 		{page === 'stacks' && graphStack && <StackGraphPage stack={graphStack} stacks={data.stacks} members={graphMembers(graphStack)} busy={busy === graphStack.id} accepting={accepting} nameOf={id => graphNameOf(graphStack, id)} onBack={() => setPage('stacks')} onOpenGraph={openStackGraph} onOpenLauncher={id => openCommand(id)} onStackAction={action => stackAction(graphStack, action)} onMemberAction={commandAction} onOrchestration={() => { setEditStackID(graphStack.id); setSelectedStackID(graphStack.id) }} />}
+		{page === 'marketplace' && api && <MarketplacePage api={api} rest={marketRest} go={openMarketplace} onOpenObject={openMarketplaceObject} onOpenLogs={openMarketplaceLogs} />}
 		{page === 'stacks' && graphStackID && !graphStack && <section className={cn(card, 'p-6 text-center text-[13px] text-muted')} data-testid="stack-graph-missing">Bu yığın bulunamadı.<div className="mt-3"><button type="button" className={button} onClick={() => setPage('stacks')}>Stacks</button></div></section>}
 		{page === 'stacks' && !graphStackID && <><PageActions><button className={cn(button, buttonPrimary)} data-testid="new-stack" onClick={() => setStackOpen(true)}><Plus /> New stack</button></PageActions><div className="grid grid-cols-[repeat(auto-fill,minmax(min(420px,100%),1fr))] gap-4">{filter(view.stacks).map(s => <StackCard key={s.id} stack={s} commands={data.commands} workspaceID={workspaceID} busy={busy === s.id} accepting={accepting} action={a => stackAction(s, a)} favorite={() => favoriteStack(s)} remove={() => setDeleteTarget({ type: 'stack', item: s })} open={() => { setEditStackID(''); setSelectedStackID(s.id) }} openGraph={() => openStackGraph(s.id)} />)}</div></>}
         {page === 'settings' && api && <SettingsPage runtime={runtime} mode={api.mode} api={api} onShutdown={() => setShutdownOpen(true)} onPhaseMapSaved={() => void reloadBoard()} />}

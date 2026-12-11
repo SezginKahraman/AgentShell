@@ -154,6 +154,22 @@ func (v *validator) requires() {
 	}
 }
 
+// validIcon simge değerinin sabit kümeden ya da sorunsuz bir göreli .svg yolundan biri olup olmadığını söyler (boş değer geçerlidir).
+func validIcon(icon string, problems []Problem) bool {
+	if icon == "" || contains(Icons, icon) {
+		return true
+	}
+	if !strings.HasSuffix(strings.ToLower(icon), ".svg") {
+		return false
+	}
+	for _, problem := range problems {
+		if problem.Path == "icon" {
+			return false
+		}
+	}
+	return true
+}
+
 func (v *validator) icon() {
 	icon := v.pkg.Icon
 	if icon == "" || contains(Icons, icon) {
