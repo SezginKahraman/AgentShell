@@ -319,6 +319,39 @@ func TestExitIsSeenWhenAGrandchildHoldsStdout(t *testing.T) {
 	}
 }
 
+// Ana süreç temiz (0) çıkar ama torun süreç stderr ve stdout borularını tutar: bu bir hata değildir. Çıkış görülür, süreç grubu temizlenir ve Run hatasız kapanır.
+// TermGrace büyük tutulur: yazma hatasından (EPIPE) doğan kademeli kapatma torunu kendiliğinden SIGTERM ile öldürüp sonucu şansa bağlamasın (eski test bu yüzden zamanlamaya bağlıydı).
+func TestCleanExitWithGrandchildHoldingPipesIsNotAFailure(t *testing.T) {
+	h := newHarness(t, func(c *Config) {
+		withMode("orphan")(c)
+		c.TermGrace = 30 * time.Second
+	})
+	id := h.start("ilk")
+	started := time.Now()
+	var failure string
+	eventually(t, "Run kapandı", func() bool {
+		h.sessions.mu.Lock()
+		defer h.sessions.mu.Unlock()
+		for _, f := range h.sessions.runs {
+			if f != "-" {
+				failure = f
+				return true
+			}
+		}
+		return false
+	})
+	if failure != "" {
+		t.Errorf("temiz çıkış hata sayıldı: %q", failure)
+	}
+	if elapsed := time.Since(started); elapsed > 4*time.Second {
+		t.Errorf("çıkış torun süreci beklememeli: %v", elapsed)
+	}
+	st, _ := h.runner.State(context.Background(), id)
+	if st.Running || st.LastError != "" {
+		t.Errorf("durum: running=%v lastError=%q", st.Running, st.LastError)
+	}
+}
+
 // Eşzamanlı süreç sınırı: dokuzuncu (burada üçüncü) başlatma ErrTooMany; satır yazılmaz; süreç çıkınca yer açılır.
 func TestProcessCapReturnsTooMany(t *testing.T) {
 	h := newHarness(t, func(c *Config) { c.MaxProcesses = 2 })

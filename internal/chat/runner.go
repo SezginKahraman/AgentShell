@@ -789,9 +789,17 @@ func (c *conv) spawnLocked(resume bool) error {
 	cmd.Dir = c.cwd
 	cmd.Env = append(os.Environ(), c.r.cfg.Env...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	// stdout bir *os.File olarak verilir: Wait boru kapanmasını beklemez (torun süreç ucu tutsa bile süreç çıkışı görülür). stderr kopyalama goroutine'i WaitDelay ile sınırlıdır.
+	// stdout ve stderr birer *os.File olarak verilir: Wait boru kapanmasını beklemez (torun süreç uçları tutsa bile süreç çıkışı görülür ve temiz çıkış hata sayılmaz).
+	// stderr'i exec'in kopyalama goroutine'ine bırakmak, torun ucu tuttuğunda Wait'i WaitDelay kadar bekletip temiz bir çıkışı "WaitDelay expired" hatasına çevirirdi.
 	pr, pw, err := os.Pipe()
 	if err != nil {
+		c.r.release()
+		return err
+	}
+	prErr, pwErr, err := os.Pipe()
+	if err != nil {
+		pr.Close()
+		pw.Close()
 		c.r.release()
 		return err
 	}
@@ -799,6 +807,8 @@ func (c *conv) spawnLocked(resume bool) error {
 	if err != nil {
 		pr.Close()
 		pw.Close()
+		prErr.Close()
+		pwErr.Close()
 		c.r.release()
 		return err
 	}
@@ -806,14 +816,17 @@ func (c *conv) spawnLocked(resume bool) error {
 		cmd: cmd, stdin: stdin, pending: map[string]*pendingApproval{}, stderr: &tail{}, done: make(chan struct{}), reader: make(chan struct{}), quit: make(chan struct{}),
 		wake: make(chan struct{}, 1), initID: "init-" + newUUID()[:8], waiters: map[string]chan controlResult{},
 	}
-	cmd.Stdout, cmd.Stderr, cmd.WaitDelay = pw, p.stderr, exitGrace
+	cmd.Stdout, cmd.Stderr = pw, pwErr
 	if err = cmd.Start(); err != nil {
 		pr.Close()
 		pw.Close()
+		prErr.Close()
+		pwErr.Close()
 		c.r.release()
 		return fmt.Errorf("claude başlatılamadı: %w", err)
 	}
 	pw.Close()
+	pwErr.Close()
 	c.p, c.lastError = p, ""
 	p.runID = c.r.cfg.Sessions.ChatRunStarted(context.Background(), c.id, c.cwd, cmd.Process.Pid)
 	p.idle = time.AfterFunc(c.r.cfg.IdleTimeout, func() { c.idleClose(p) })
@@ -825,17 +838,35 @@ func (c *conv) spawnLocked(resume bool) error {
 		c.readStdout(p, pr)
 		close(p.reader)
 	}()
+	stderrDone := make(chan struct{})
+	go func() {
+		_, _ = io.Copy(p.stderr, prErr)
+		close(stderrDone)
+	}()
 	go func() {
 		waitErr := cmd.Wait()
-		select {
-		case <-p.reader:
-		case <-time.After(exitGrace):
-			// Torun süreç stdout'u tutuyor: süreç grubu öldürülür, okuyucu bırakılır.
+		// Süreç çıktı; boruların (stdout ve stderr) boşalması için exitGrace beklenir. Torun süreç uçları tutuyorsa süre dolunca süreç grubu öldürülür, okuyucular bırakılır.
+		deadline := time.After(exitGrace)
+		timedOut := false
+		for _, done := range []chan struct{}{p.reader, stderrDone} {
+			select {
+			case <-done:
+			case <-deadline:
+				timedOut = true
+			}
+			if timedOut {
+				break
+			}
+		}
+		if timedOut {
 			signalGroup(cmd, syscall.SIGKILL)
 			pr.Close()
+			prErr.Close()
 			<-p.reader
+			<-stderrDone
 		}
 		pr.Close()
+		prErr.Close()
 		c.onExit(p, waitErr)
 	}()
 	state := c.stateLocked()
