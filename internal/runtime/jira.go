@@ -85,7 +85,8 @@ func (a *agentIngest) observeJira(ctx context.Context, sessionID string, h agent
 		}
 		_ = json.Unmarshal(h.ToolInput, &input)
 		byID := workitems.ParseJiraTransitions(h.ToolResponse)
-		if input.IssueKey == "" || len(byID) == 0 {
+		input.IssueKey = normalizeWorkItemKey(input.IssueKey)
+		if !ValidWorkItemKey(input.IssueKey) || len(byID) == 0 {
 			return
 		}
 		a.linkMu.Lock()
@@ -105,6 +106,14 @@ func (a *agentIngest) observeJira(ctx context.Context, sessionID string, h agent
 // başlığı doldurur. Durum değiştiyse (ve önceki durum biliniyorsa) gözlenen bir geçiş yazılır (actor boş: bu konuşmanın yaptığı değil),
 // status_changed_at güncellenir. Verilmeyen alanlar (ör. üst anahtar) var olan değeri korur; not/elle kaynaklı satırın kaynağı değişmez.
 func (a *agentIngest) upsertObserved(ctx context.Context, key, summary, status, category, issueType, parentKey string, at time.Time) {
+	// Anahtar araç yanıtından gelir (ajan girdisi): biçimi bozuksa madde yazılmaz, bozuk üst anahtar yok sayılır.
+	key, parentKey = normalizeWorkItemKey(key), normalizeWorkItemKey(parentKey)
+	if !ValidWorkItemKey(key) {
+		return
+	}
+	if parentKey != "" && !ValidWorkItemKey(parentKey) {
+		parentKey = ""
+	}
 	st := a.m.store
 	item, err := st.WorkItem(ctx, key)
 	switch {
@@ -148,8 +157,9 @@ func (a *agentIngest) observeTransition(ctx context.Context, sessionID string, h
 		TransitionID string `json:"transition_id"`
 	}
 	_ = json.Unmarshal(h.ToolInput, &input)
-	if input.IssueKey == "" {
-		return
+	input.IssueKey = normalizeWorkItemKey(input.IssueKey)
+	if !ValidWorkItemKey(input.IssueKey) {
+		return // bozuk ya da boş anahtar: madde, geçiş satırı ve kanıt oluşmaz
 	}
 	st := a.m.store
 	_ = st.EnsureWorkItem(ctx, input.IssueKey, domain.WorkItemSourceObserved)
@@ -184,8 +194,12 @@ func (a *agentIngest) observeTransition(ctx context.Context, sessionID string, h
 }
 
 // setJiraKey okunan ya da geçişi yapılan anahtarı olayın refs'ine yazar (jira_key): okuma kanıtı süreç belleğinde kaybolmasın,
-// yeniden başlatınca olaylardan kurulabilsin (bkz. loadEvidenceLocked).
+// yeniden başlatınca olaylardan kurulabilsin (bkz. ensureEvidence).
 func setJiraKey(cls *agents.Classification, key string) {
+	key = normalizeWorkItemKey(key)
+	if !ValidWorkItemKey(key) {
+		return // bozuk anahtar kalıcı olaya yazılmaz
+	}
 	if cls.Refs == nil {
 		cls.Refs = map[string]any{}
 	}

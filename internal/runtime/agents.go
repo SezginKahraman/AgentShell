@@ -126,6 +126,8 @@ type agentIngest struct {
 	secrets        []string
 	secretsLoaded  time.Time
 	lastPrune      time.Time
+	// evidenceReadHook yalnız testler içindir: kanıt okuması başlarken (linkMu dışında) çağrılır; hata dönerse okuma başarısız sayılır.
+	evidenceReadHook func() error
 	// ready işçi açılış geçişini (recomputeTracked) bitirince kapanır; testler tohumlamadan önce bunu bekler.
 	ready chan struct{}
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -578,5 +579,31 @@ func TestAgentPermissionModeIsStoredPerSession(t *testing.T) {
 	}
 	if err := s.SetAgentPermissionMode(ctx, "yok", "plan"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("olmayan oturum: %v", err)
+	}
+}
+
+// Açılışta oturumun son commit iletisini ve Jira okumalarını okuyan sorgular (kanıt yeniden kurma) olay çok olsa da dizinden gider.
+func TestSessionEvidenceQueriesUseTheSessionKindIndex(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	rows, err := s.db.Query(`EXPLAIN QUERY PLAN SELECT json_extract(refs,'$.message') FROM agent_events WHERE session_id=? AND kind=? AND COALESCE(json_extract(refs,'$.message'),'')<>'' ORDER BY at DESC, id DESC LIMIT 1`, "s", "commit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	plan := ""
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err = rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan += detail + "\n"
+	}
+	if !strings.Contains(plan, "agent_events_session_kind_idx") {
+		t.Fatalf("sorgu (session_id, kind, at) dizinini kullanmalı:\n%s", plan)
 	}
 }

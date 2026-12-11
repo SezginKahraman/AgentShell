@@ -1552,6 +1552,293 @@ func TestJiraReadEventCarriesTheKeyForEvidenceRebuild(t *testing.T) {
 	}
 }
 
+// Kanıt okuması veritabanına gider; olayı çok olan bir oturumun okuması linkMu'yu tutmamalı (bağ hesabı ve SetExplicitWorkItem beklemesin).
+func TestEvidenceReadDoesNotHoldTheLinkLock(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	now := time.Now().UTC()
+	session := domain.AgentSession{ID: "busy", Client: "claude", Title: "anahtarsız", State: domain.AgentWorking, StartedAt: now.Add(-time.Hour), LastEventAt: now, StateSince: now}
+	if err = st.UpsertAgentSession(ctx, &session); err != nil {
+		t.Fatal(err)
+	}
+	batch := make([]domain.AgentEvent, 0, 3000)
+	for i := 0; i < 3000; i++ {
+		batch = append(batch, domain.AgentEvent{ID: fmt.Sprintf("noise-%05d", i), SessionID: "busy", At: now.Add(-time.Duration(i) * time.Second), HookEvent: "PostToolUse", ToolName: "Read", OK: true, Kind: domain.EventKindActivity, Summary: "Read"})
+	}
+	batch = append(batch,
+		domain.AgentEvent{ID: "commit-1", SessionID: "busy", At: now.Add(-4 * time.Hour), HookEvent: "PostToolUse", ToolName: "Bash", OK: true, Kind: domain.EventKindCommit, Summary: "Commit", Refs: map[string]any{"message": "HOT-8 eski commit"}},
+		domain.AgentEvent{ID: "read-1", SessionID: "busy", At: now.Add(-5 * time.Minute), HookEvent: "PostToolUse", ToolName: "mcp__weg-jira__jira_get_issue", OK: true, Kind: domain.EventKindActivity, Summary: "jira_get_issue", Refs: map[string]any{"jira_key": "HOT-9"}})
+	if err = st.InsertAgentEvents(ctx, batch); err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager(st, events.New(), Config{DataDir: dir, StopGrace: time.Second, PollInterval: time.Hour, AgentGit: fakeAgentGit, agentPaused: true})
+	defer m.Close()
+	a := m.agent
+	lockFreeDuringRead := false
+	a.evidenceReadHook = func() error {
+		if a.linkMu.TryLock() {
+			lockFreeDuringRead = true
+			a.linkMu.Unlock()
+		}
+		return nil
+	}
+	a.ensureEvidence(ctx, "busy", now)
+	a.ensureEvidence(ctx, "busy", now) // idempotent: ikinci çağrı yeniden okumaz, bir şeyi ikilemez
+	if !lockFreeDuringRead {
+		t.Fatal("kanıt okunurken linkMu tutulmamalı")
+	}
+	a.linkMu.Lock()
+	defer a.linkMu.Unlock()
+	if a.commitMsg["busy"] != "HOT-8 eski commit" || len(a.jiraReads["busy"]["HOT-9"]) != 1 || !a.evidenceLoaded["busy"] {
+		t.Fatalf("kanıt kurulmadı: commit=%q reads=%v", a.commitMsg["busy"], a.jiraReads["busy"])
+	}
+}
+
+// Jira anahtarı olarak gelen bozuk (dev) değer kalıcı olaya yazılmaz ve kanıt sayılmaz.
+func TestGarbageJiraKeyIsNeitherPersistedNorUsedAsEvidence(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{})
+	garbage := strings.Repeat("x", 10*1024)
+	h := jiraFixture(t, "post_tool_use_jira_transition_issue.json")
+	h.ToolInput, _ = json.Marshal(map[string]any{"issue_key": garbage, "transition_id": "31"})
+	_, _ = m.IngestAgentEvent("claude", h)
+	eventually(t, "olay", func() bool { return len(sessionEvents(t, s, "s1")) == 1 })
+	event := sessionEvents(t, s, "s1")[0]
+	if _, ok := event.Refs["jira_key"]; ok {
+		t.Fatalf("bozuk anahtar olaya yazıldı: %d bayt", len(fmt.Sprint(event.Refs["jira_key"])))
+	}
+	m.agent.linkMu.Lock()
+	reads := len(m.agent.jiraReads["s1"])
+	m.agent.linkMu.Unlock()
+	if reads != 0 {
+		t.Fatalf("bozuk anahtar kanıt sayıldı: %d", reads)
+	}
+	if _, ok := currentLink(t, s, "s1"); ok {
+		t.Fatal("bozuk anahtar mention bağı kurmamalı")
+	}
+	// Madde ve geçiş satırı da oluşmaz.
+	if _, err := s.WorkItem(context.Background(), garbage); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("bozuk anahtarla madde oluştu (err=%v)", err)
+	}
+	if tr, err := s.WorkItemTransitions(context.Background(), garbage); err != nil || len(tr) != 0 {
+		t.Fatalf("bozuk anahtarla geçiş satırı oluştu: %d err=%v", len(tr), err)
+	}
+	// jira_get_issue yanıtındaki bozuk anahtar (ve üst anahtar) da madde yaratmaz.
+	body, _ := json.Marshal(map[string]any{"key": garbage, "fields": map[string]any{"summary": "x", "status": map[string]any{"name": "Done"}, "parent": map[string]any{"key": garbage + "2"}}})
+	issue := withResponse(jiraFixture(t, "post_tool_use_jira_get_issue.json"), jiraBlocks(string(body)))
+	issue.ToolUseID = "toolu_garbage_issue"
+	_, _ = m.IngestAgentEvent("claude", issue)
+	eventually(t, "ikinci olay", func() bool { return len(sessionEvents(t, s, "s1")) == 2 })
+	for _, key := range []string{garbage, garbage + "2"} {
+		if _, err := s.WorkItem(context.Background(), key); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("get_issue bozuk anahtarla madde oluşturdu (err=%v)", err)
+		}
+	}
+	// Doğrudan çağrı da aynı kuralı uygular.
+	cls := agents.Classification{Refs: map[string]any{}}
+	setJiraKey(&cls, garbage)
+	setJiraKey(&cls, "HOT-1")
+	if cls.Refs["jira_key"] != "HOT-1" {
+		t.Fatalf("refs = %v", cls.Refs)
+	}
+	m.agent.recordJiraRead("s1", garbage, time.Now())
+	m.agent.linkMu.Lock()
+	defer m.agent.linkMu.Unlock()
+	if len(m.agent.jiraReads["s1"]) != 0 {
+		t.Fatal("recordJiraRead bozuk anahtarı reddetmeli")
+	}
+}
+
+func TestValidWorkItemKeyIsCappedAt32Characters(t *testing.T) {
+	for _, key := range []string{"HOT-41708", "CNT-10156", "DEV-1", "AIHOT-912", "WSU-1127", "HOT-" + strings.Repeat("9", 28)} {
+		if !ValidWorkItemKey(key) {
+			t.Errorf("%q geçerli olmalı", key)
+		}
+	}
+	for _, key := range []string{"", "hot-1", "HOT-", "HOT-1 ", "H-1", "HOT-" + strings.Repeat("9", 29), "HOT-" + strings.Repeat("9", 10*1024), strings.Repeat("A", 40) + "-1"} {
+		if ValidWorkItemKey(key) {
+			t.Errorf("%.40q (uzunluk %d) geçersiz olmalı", key, len(key))
+		}
+	}
+	// Açık bağ ve çözücü yolu aynı sınırı uygular.
+	m, _, _ := agentTestManager(t, Config{})
+	if err := m.SetExplicitWorkItem(context.Background(), "s1", "HOT-"+strings.Repeat("9", 10*1024)); !errors.Is(err, ErrInvalidWorkItemKey) {
+		t.Fatalf("uzun açık anahtar reddedilmeli: %v", err)
+	}
+}
+
+// Kanıt okuması hata verirse bellek kanıtlı (commit, mention) açık bağ kapatılmaz ("kanıt yok" ile "kanıt okunamadı" ayrı şeydir); yükleme bir sonraki hesapta yeniden denenir.
+func TestFailedEvidenceReadKeepsVolatileLinksAndRetries(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	now := time.Now().UTC()
+	session := domain.AgentSession{ID: "c1", Client: "claude", Title: "anahtarsız", State: domain.AgentWorking, StartedAt: now.Add(-time.Hour), LastEventAt: now, StateSince: now, WorkItem: "HOT-1"}
+	if err = st.UpsertAgentSession(ctx, &session); err != nil {
+		t.Fatal(err)
+	}
+	if err = st.SetAgentTracking(ctx, "c1", true, now.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = st.OpenWorkItemLink(ctx, "c1", "HOT-1", domain.LinkSourceCommit, now.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err = st.InsertAgentEvents(ctx, []domain.AgentEvent{{ID: "commit-1", SessionID: "c1", At: now.Add(-30 * time.Minute), HookEvent: "PostToolUse", ToolName: "Bash", OK: true, Kind: domain.EventKindCommit, Summary: "Commit", Refs: map[string]any{"message": "HOT-1 yatak"}}}); err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager(st, events.New(), Config{DataDir: dir, StopGrace: time.Second, PollInterval: time.Hour, AgentGit: fakeAgentGit, agentPaused: true})
+	defer m.Close()
+	a := m.agent
+	reads := 0
+	a.evidenceReadHook = func() error {
+		reads++
+		if reads == 1 {
+			return errors.New("okuma hatası")
+		}
+		return nil
+	}
+	loaded := domain.AgentSession{ID: "c1", Title: "anahtarsız", WorkItem: "HOT-1"}
+	a.recompute(ctx, &loaded, now)
+	if link, ok := currentLink(t, st, "c1"); !ok || link.Key != "HOT-1" || link.Source != domain.LinkSourceCommit {
+		t.Fatalf("okuma hatasında commit bağı korunmalı: %+v ok=%v", link, ok)
+	}
+	a.linkMu.Lock()
+	stillUnloaded := !a.evidenceLoaded["c1"]
+	a.linkMu.Unlock()
+	if !stillUnloaded {
+		t.Fatal("başarısız okuma yüklenmiş sayılmamalı")
+	}
+	a.recompute(ctx, &loaded, now) // yeniden dener, kanıtı bulur, bağ yine açık
+	if reads != 2 {
+		t.Fatalf("yükleme yeniden denenmeli: %d okuma", reads)
+	}
+	if link, ok := currentLink(t, st, "c1"); !ok || link.Key != "HOT-1" {
+		t.Fatalf("kanıt yüklenince bağ açık kalmalı: %+v ok=%v", link, ok)
+	}
+	a.linkMu.Lock()
+	defer a.linkMu.Unlock()
+	if a.commitMsg["c1"] != "HOT-1 yatak" {
+		t.Fatalf("commit kanıtı yüklenmeli: %q", a.commitMsg["c1"])
+	}
+}
+
+// Çözücünün başlık, dal, worktree ve commit iletisinden çıkardığı anahtar da ValidWorkItemKey'den geçmeden madde ya da bağ yaratmaz.
+func TestResolverKeysMustBeValidBeforeItemOrLinkCreation(t *testing.T) {
+	long := "HOT-" + strings.Repeat("7", 300)
+	fakeRepos["/repo-long"] = [2]string{"feature/" + long + "-x", ".git"}
+	defer delete(fakeRepos, "/repo-long")
+	m, s, _ := agentTestManager(t, Config{})
+	_, _ = m.IngestAgentEvent("claude", editHook("s1", "/repo-long/a.go"))
+	title := hook("s2", "UserPromptSubmit")
+	title.SessionTitle = long + " yatak"
+	_, _ = m.IngestAgentEvent("claude", title)
+	eventually(t, "olaylar", func() bool { return len(sessionEvents(t, s, "s1")) == 1 })
+	eventually(t, "başlık oturumu", func() bool { _, err := s.AgentSession(context.Background(), "s2"); return err == nil })
+	time.Sleep(100 * time.Millisecond)
+	for _, id := range []string{"s1", "s2"} {
+		if link, ok := currentLink(t, s, id); ok {
+			t.Errorf("%s: uzun anahtar bağ kurmamalı: %.30s", id, link.Key)
+		}
+	}
+	for key := range workItems(t, s) {
+		if len(key) > maxWorkItemKeyLength {
+			t.Errorf("uzun anahtar madde oldu: %.30s", key)
+		}
+	}
+}
+
+// Aynı oturum için iki goroutine kanıt yüklerken (araya daha yeni bir bellek kanıtı girse de) hiçbir şey ikilenmez ve daha yeni değer kazanır. -race ile koşulur.
+func TestConcurrentEvidenceLoadMergesWithoutDuplicatesAndKeepsTheNewerCommit(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	now := time.Now().UTC()
+	readAt := now.Add(-5 * time.Minute)
+	session := domain.AgentSession{ID: "race", Client: "claude", Title: "anahtarsız", State: domain.AgentWorking, StartedAt: now.Add(-time.Hour), LastEventAt: now, StateSince: now}
+	if err = st.UpsertAgentSession(ctx, &session); err != nil {
+		t.Fatal(err)
+	}
+	if err = st.InsertAgentEvents(ctx, []domain.AgentEvent{
+		{ID: "c-old", SessionID: "race", At: now.Add(-time.Hour), HookEvent: "PostToolUse", ToolName: "Bash", OK: true, Kind: domain.EventKindCommit, Summary: "Commit", Refs: map[string]any{"message": "HOT-1 eski"}},
+		{ID: "r-1", SessionID: "race", At: readAt, HookEvent: "PostToolUse", ToolName: "mcp__weg-jira__jira_get_issue", OK: true, Kind: domain.EventKindActivity, Summary: "jira_get_issue", Refs: map[string]any{"jira_key": "HOT-9"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager(st, events.New(), Config{DataDir: dir, StopGrace: time.Second, PollInterval: time.Hour, AgentGit: fakeAgentGit, agentPaused: true})
+	defer m.Close()
+	a := m.agent
+	var arrived sync.WaitGroup
+	arrived.Add(2)
+	var once sync.Once
+	a.evidenceReadHook = func() error {
+		arrived.Done()
+		arrived.Wait() // iki goroutine de okumaya girmeden ilerlemez: yarış garanti
+		once.Do(func() {
+			a.linkMu.Lock()
+			a.commitMsg["race"] = "HOT-2 yeni"
+			a.jiraReads["race"] = map[string][]time.Time{"HOT-9": {readAt}} // aynı okuma zaten bellekte
+			a.linkMu.Unlock()
+		})
+		return nil
+	}
+	var done sync.WaitGroup
+	for i := 0; i < 2; i++ {
+		done.Add(1)
+		go func() { defer done.Done(); a.ensureEvidence(ctx, "race", now) }()
+	}
+	done.Wait()
+	a.linkMu.Lock()
+	defer a.linkMu.Unlock()
+	if a.commitMsg["race"] != "HOT-2 yeni" {
+		t.Errorf("daha yeni bellek kanıtı kazanmalı: %q", a.commitMsg["race"])
+	}
+	if got := a.jiraReads["race"]["HOT-9"]; len(got) != 1 {
+		t.Errorf("okuma ikilenmemeli: %v", got)
+	}
+	if !a.evidenceLoaded["race"] {
+		t.Error("kanıt yüklenmiş sayılmalı")
+	}
+}
+
+// Anahtarlar doğrulamadan önce büyük harfe çevrilir: "hot-123" ajanın yazım biçimidir, HOT-123 olarak işlenir.
+func TestLowerCaseJiraKeysAreNormalisedBeforeValidation(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{})
+	ctx := context.Background()
+	h := jiraFixture(t, "post_tool_use_jira_transition_issue.json")
+	h.ToolInput, _ = json.Marshal(map[string]any{"issue_key": " hot-123 ", "transition_id": "31"})
+	_, _ = m.IngestAgentEvent("claude", h)
+	eventually(t, "olay", func() bool { return len(sessionEvents(t, s, "s1")) == 1 })
+	if _, err := s.WorkItem(ctx, "HOT-123"); err != nil {
+		t.Fatalf("hot-123 HOT-123 maddesi olmalı: %v", err)
+	}
+	if tr, err := s.WorkItemTransitions(ctx, "HOT-123"); err != nil || len(tr) != 1 {
+		t.Fatalf("geçiş HOT-123'e yazılmalı: %d err=%v", len(tr), err)
+	}
+	if got := sessionEvents(t, s, "s1")[0].Refs["jira_key"]; got != "HOT-123" {
+		t.Fatalf("refs.jira_key = %v", got)
+	}
+	m.agent.recordJiraRead("s1", "hot-7", time.Now())
+	cls := agents.Classification{}
+	setJiraKey(&cls, "hot-8")
+	m.agent.linkMu.Lock()
+	defer m.agent.linkMu.Unlock()
+	if len(m.agent.jiraReads["s1"]["HOT-7"]) != 1 || cls.Refs["jira_key"] != "HOT-8" {
+		t.Fatalf("okuma/refs normalleşmeli: %v %v", m.agent.jiraReads["s1"], cls.Refs)
+	}
+}
+
 func TestWritingInAKeylessRepoKeepsTheBranchLink(t *testing.T) {
 	m, s, _ := agentTestManager(t, Config{})
 	_, _ = m.IngestAgentEvent("claude", editHook("s1", "/repo/a.go"))

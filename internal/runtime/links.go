@@ -21,8 +21,16 @@ var ErrInvalidWorkItemKey = errors.New("work item key must look like HOT-123")
 
 var explicitKeyPattern = regexp.MustCompile(`^[A-Z][A-Z0-9]+-\d+$`)
 
-// ValidWorkItemKey anahtarın Jira biçiminde (HOT-123) olup olmadığını söyler; API ve MCP aracı aynı kalıbı kullanır.
-func ValidWorkItemKey(key string) bool { return explicitKeyPattern.MatchString(key) }
+// normalizeWorkItemKey ajanın yazdığı anahtarı doğrulamadan önce düzeltir: kenar boşlukları atılır, harfler büyütülür ("hot-123" -> "HOT-123").
+func normalizeWorkItemKey(key string) string { return strings.ToUpper(strings.TrimSpace(key)) }
+
+// maxWorkItemKeyLength bir madde anahtarının toplam en çok uzunluğudur (gerçek anahtarlar ~10 karakterdir; dev rakam dizileri anahtar sayılmasın).
+const maxWorkItemKeyLength = 32
+
+// ValidWorkItemKey anahtarın Jira biçiminde (HOT-123) ve en çok 32 karakter olup olmadığını söyler; API, MCP aracı ve ajan girdisini doğrulayan her yer aynı kuralı kullanır.
+func ValidWorkItemKey(key string) bool {
+	return len(key) <= maxWorkItemKeyLength && explicitKeyPattern.MatchString(key)
+}
 
 // mentionWindow Jira okumalarının "mention" bağı için sayıldığı süredir.
 const mentionWindow = time.Hour
@@ -70,6 +78,10 @@ func (a *agentIngest) rememberCommit(sessionID string, cls agents.Classification
 // recordJiraRead oturumun bir Jira anahtarını okuduğunu ya da geçiş yaptığını kaydeder; son bir saatteki en çok okunan anahtar
 // zayıf bir "mention" bağı olur. Görev 18'in Jira ayrıştırıcısı bu tohumu besler.
 func (a *agentIngest) recordJiraRead(sessionID, key string, at time.Time) {
+	key = normalizeWorkItemKey(key)
+	if !ValidWorkItemKey(key) {
+		return // bozuk anahtar (ör. dev bir issue_key) kanıt olmaz
+	}
 	a.linkMu.Lock()
 	defer a.linkMu.Unlock()
 	if a.jiraReads[sessionID] == nil {
@@ -121,6 +133,7 @@ func repoFacts(repos []domain.AgentSessionRepo) []workitems.RepoFact {
 // (açık olmayan) bağ kapanır; session.work_item açık bağı yansıtır. Mevcut olaylar yeniden yazılmaz.
 // Yalnız işçi goroutine'inden çağrılır (a.touched'a dokunur); farklı bir goroutine'den gelen SetExplicitWorkItem recomputeLocked kullanır.
 func (a *agentIngest) recompute(ctx context.Context, session *domain.AgentSession, at time.Time) {
+	a.ensureEvidence(ctx, session.ID, at)
 	a.linkMu.Lock()
 	changed := a.recomputeLocked(ctx, session, at)
 	a.linkMu.Unlock()
@@ -129,24 +142,38 @@ func (a *agentIngest) recompute(ctx context.Context, session *domain.AgentSessio
 	}
 }
 
-// loadEvidenceLocked oturumun bellek kanıtını (son commit iletisi, son saatin Jira okumaları) kalıcı olaylardan, oturum başına bir kez kurar; böylece yeniden başlatma
-// kanıtı silmez ve çözücü tek doğruluk kaynağı kalır. Okumaların bir saatlik penceresi olay zaman damgalarından işler (süresi dolanlar gelmez ya da mentionsFor'da atılır).
-// Bu süreçte zaten bellekte olan kanıt (daha yeni) ezilmez. linkMu tutulurken çağrılır.
-func (a *agentIngest) loadEvidenceLocked(ctx context.Context, sessionID string, now time.Time) {
-	if a.evidenceLoaded[sessionID] {
+// ensureEvidence oturumun bellek kanıtını (son commit iletisi, son saatin Jira okumaları) kalıcı olaylardan, oturum başına bir kez kurar; böylece yeniden başlatma
+// kanıtı silmez ve çözücü tek doğruluk kaynağı kalır. Okumaların bir saatlik penceresi olay zaman damgalarından işler. Veritabanı okumaları linkMu DIŞINDA yapılır
+// (olayı çok olan bir oturumun okuması bağ hesabını ve SetExplicitWorkItem'ı bekletmesin); birleştirme kilit altında, yinelenmeye karşı güvenlidir
+// (aynı oturum iki goroutine'den yüklenirse ikinci birleştirme bir şeyi ikilemez). Yalnız linkMu TUTULMAYAN yerlerden çağrılır.
+func (a *agentIngest) ensureEvidence(ctx context.Context, sessionID string, now time.Time) {
+	a.linkMu.Lock()
+	loaded := a.evidenceLoaded[sessionID]
+	a.linkMu.Unlock()
+	if loaded {
 		return
+	}
+	var hookErr error
+	if a.evidenceReadHook != nil {
+		hookErr = a.evidenceReadHook()
 	}
 	st := a.m.store
 	message, err := st.SessionCommitMessage(ctx, sessionID)
 	reads, readErr := st.SessionJiraReads(ctx, sessionID, now.Add(-mentionWindow))
-	if err != nil || readErr != nil {
-		return // geçici okuma hatası: yüklenmiş sayılmaz, bir sonraki hesapta yeniden denenir
+	if hookErr != nil || err != nil || readErr != nil {
+		return // geçici okuma hatası: yüklenmiş sayılmaz (recomputeLocked bellek kanıtlı bağları kapatmaz), bir sonraki hesapta yeniden denenir
 	}
+	a.linkMu.Lock()
+	defer a.linkMu.Unlock()
 	a.evidenceLoaded[sessionID] = true
+	// Bu süreçte zaten bellekte olan kanıt (daha yeni) ezilmez.
 	if message != "" && a.commitMsg[sessionID] == "" {
 		a.commitMsg[sessionID] = message
 	}
 	for _, read := range reads {
+		if !ValidWorkItemKey(read.Key) {
+			continue // bozuk anahtar kanıt sayılmaz
+		}
 		if a.jiraReads[sessionID] == nil {
 			a.jiraReads[sessionID] = map[string][]time.Time{}
 		}
@@ -157,10 +184,14 @@ func (a *agentIngest) loadEvidenceLocked(ctx context.Context, sessionID string, 
 	}
 }
 
+// volatileLinkSource bağın kanıtının yalnız süreç belleğinde (son commit iletisi, son saatin Jira okumaları) durduğu kaynakları söyler.
+func volatileLinkSource(source string) bool {
+	return source == domain.LinkSourceCommit || source == domain.LinkSourceMention
+}
+
 // recomputeLocked linkMu tutulurken çağrılır; session.work_item değiştiyse true döner.
 func (a *agentIngest) recomputeLocked(ctx context.Context, session *domain.AgentSession, at time.Time) bool {
 	st := a.m.store
-	a.loadEvidenceLocked(ctx, session.ID, at)
 	full, err := st.AgentSession(ctx, session.ID)
 	if err != nil {
 		return false
@@ -174,11 +205,21 @@ func (a *agentIngest) recomputeLocked(ctx context.Context, session *domain.Agent
 	key, source := workitems.Resolve(workitems.ResolveInput{
 		Explicit: explicit, Title: session.Title, Repos: repoFacts(full.Repos), LastCommitMessage: a.commitMsg[session.ID], JiraReads: counts, JiraLastRead: last,
 	})
+	// Çözücünün başlık, dal, worktree ve commit iletisinden çıkardığı anahtar da madde ya da bağ yaratmadan önce doğrulanır (dev rakam dizileri anahtar sayılmaz).
+	if key != "" && !ValidWorkItemKey(key) {
+		key, source = "", ""
+	}
+	// Kanıt okunamadıysa ("yok" değil, "okunamadı") bellek kanıtlı açık bağ kapatılmaz; kanıt yüklenince hesap doğru sonucu verir.
+	if key == "" && linkErr == nil && !a.evidenceLoaded[session.ID] && volatileLinkSource(current.Source) {
+		key = current.Key
+	}
 	switch {
 	case key == "":
 		if linkErr == nil {
 			_ = st.CloseWorkItemLink(ctx, session.ID, at)
 		}
+	case linkErr == nil && current.Key == key && source == "":
+		// Kanıt okunamadığı için korunan bağ: kaynağı ve aralığı olduğu gibi kalır.
 	case linkErr == nil && current.Key == key && current.Source != source:
 		// Aynı anahtar, farklı kaynak (ör. başlık -> dal): aralık yerinde güncellenir, yeni aralık açılmaz.
 		_ = st.UpdateWorkItemLinkSource(ctx, current.ID, source)
@@ -236,7 +277,7 @@ func (a *agentIngest) linkFromTool(ctx context.Context, session *domain.AgentSes
 		return
 	}
 	key := strings.TrimSpace(input.Key)
-	if key != "" && !explicitKeyPattern.MatchString(key) {
+	if key != "" && !ValidWorkItemKey(key) {
 		return
 	}
 	if a.m.SetExplicitWorkItem(ctx, session.ID, key) != nil {
@@ -271,7 +312,7 @@ func (a *agentIngest) attributeItemUpdate(ctx context.Context, session *domain.A
 	if transitionID := agents.ItemUpdateTransitionID(h); transitionID > 0 {
 		_ = a.m.store.SetWorkItemTransitionActor(ctx, transitionID, shortSessionID(session.ID))
 	}
-	if !explicitKeyPattern.MatchString(key) {
+	if !ValidWorkItemKey(key) {
 		return ""
 	}
 	if session.WorkItem == "" && a.m.SetExplicitWorkItem(ctx, session.ID, key) == nil {
@@ -290,7 +331,7 @@ func (a *agentIngest) attributeItemUpdate(ctx context.Context, session *domain.A
 // taşınır (başka maddeli olaylar kalır). key boşsa açık bağ temizlenir ve çözücüye (başlık, repo, commit, mention) geri dönülür.
 // Geçersiz anahtar ErrInvalidWorkItemKey, bilinmeyen oturum store.ErrNotFound döner.
 func (m *Manager) SetExplicitWorkItem(ctx context.Context, sessionID, key string) error {
-	if key != "" && !explicitKeyPattern.MatchString(key) {
+	if key != "" && !ValidWorkItemKey(key) {
 		return ErrInvalidWorkItemKey
 	}
 	session, err := m.store.AgentSession(ctx, sessionID)
@@ -298,6 +339,7 @@ func (m *Manager) SetExplicitWorkItem(ctx context.Context, sessionID, key string
 		return err
 	}
 	a := m.agent
+	a.ensureEvidence(ctx, sessionID, time.Now())
 	a.linkMu.Lock()
 	defer a.linkMu.Unlock()
 	now := time.Now()

@@ -231,6 +231,7 @@ CREATE INDEX IF NOT EXISTS http_collections_sort_idx ON http_collections(sort_or
 CREATE INDEX IF NOT EXISTS http_requests_collection_idx ON http_requests(collection_id,sort_order,name);
 CREATE INDEX IF NOT EXISTS http_request_history_request_idx ON http_request_history(request_id,created_at);
 CREATE INDEX IF NOT EXISTS agent_events_session_idx ON agent_events(session_id,at);
+CREATE INDEX IF NOT EXISTS agent_events_session_kind_idx ON agent_events(session_id,kind,at);
 CREATE INDEX IF NOT EXISTS agent_events_work_item_idx ON agent_events(work_item,at);
 CREATE INDEX IF NOT EXISTS agent_sessions_last_event_idx ON agent_sessions(last_event_at);
 CREATE UNIQUE INDEX IF NOT EXISTS work_item_links_open_idx ON work_item_links(session_id) WHERE to_at IS NULL;
