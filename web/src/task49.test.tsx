@@ -60,11 +60,22 @@ describe('cluster grouping', () => {
     for (const id of ['ref:j0', 'ref:HOT-41695', 'ref:p']) expect(has(model, id), id).toBe(true)
   })
 
-  it('never clusters blockers, and different custom types do not mix', () => {
+  it('never clusters blockers', () => {
     const blockers = build(mrs(5, () => ({ relation: 'blocked_by', owner: 'DevOps' })))
     expect(blockers.nodes.some(node => node.id.startsWith('cluster:'))).toBe(false)
-    const typed = build(mrs(6, index => ({ type: index < 3 ? 'SQL Request' : 'Deployment' })))
-    expect(typed.nodes.some(node => node.id.startsWith('cluster:'))).toBe(false)
+  })
+
+  it('clusters by kind and relation only: eight MRs typed 3+3+2 still form one cluster that keeps each member type', () => {
+    const types = ['Hotel MR', 'Hotel MR', 'Hotel MR', 'Frontend MR', 'Frontend MR', 'Frontend MR', 'MR', 'MR']
+    const refs = mrs(8, index => ({ type: types[index], color: index < 3 ? 'green' : undefined }))
+    const model = build(refs)
+    const clusters = model.nodes.filter(node => node.id.startsWith('cluster:'))
+    expect(clusters).toHaveLength(1)
+    expect(clusters[0].title).toBe('8 MR')
+    expect(model.nodes.filter(node => node.id.startsWith('ref:'))).toHaveLength(0)
+    const onOpenRefs = vi.fn()
+    build(refs, { onOpenRefs }).nodes.find(node => node.id.startsWith('cluster:'))?.onSelect?.()
+    expect((onOpenRefs.mock.calls[0][1] as WorkRef[]).map(member => member.type)).toEqual(types)
   })
 
   it('opens the member list with the cluster title and every member when the node is selected', () => {
@@ -139,12 +150,24 @@ describe('child, parent and sibling nodes', () => {
   })
 })
 
+describe('family link nested under another link', () => {
+  it('keeps the family edge to the item even when the link also hangs under another link', () => {
+    const refs = [ref('P', { kind: 'jira', label: 'HOT-50' }), ref('C', { kind: 'jira', label: 'HOT-101', parent: 'P' })]
+    const model = build(refs, { children: ['HOT-101'] })
+    expect(model.edges.find(edge => edge.from === 'ref:P' && edge.to === 'ref:C')).toMatchObject({ thin: true })
+    expect(model.edges.find(edge => edge.from === 'item' && edge.to === 'ref:C')).toMatchObject({ label: 'alt madde', tone: 'info', line: 'dotted' })
+    expect(model.nodes.some(node => node.id === 'child:HOT-101')).toBe(false)
+  })
+})
+
 describe('legend', () => {
   it('names the family edge and the cluster node', () => {
     render(<NetworkSection network={build(mrs(4))} />)
     const legend = screen.getByTestId('work-network-legend')
     expect(legend).toHaveTextContent('Alt · üst · kardeş madde')
     expect(legend).toHaveTextContent('Küme (tıkla, liste açılır)')
+    expect(legend).toHaveTextContent('Bloklayan')
+    expect(legend).toHaveTextContent('Blokluyor')
   })
 })
 
@@ -246,6 +269,16 @@ describe('RefDetailsPanel', () => {
     expect(screen.getByTestId('ref-detail-full')).not.toHaveAttribute('aria-current')
   })
 
+  it('shows the Eklenme row only for a valid date and never prints NaN', () => {
+    const noDate = ref('nodate', { label: 'eski kayıt', added_at: '' })
+    const badDate = ref('baddate', { label: 'bozuk kayıt', added_at: 'dün' })
+    show(<RefDetailsPanel state={{ title: 'MR', refs: [noDate, badDate, bare] }} allRefs={[noDate, badDate, bare]} conversations={[]} now={now} onClose={() => undefined} />)
+    expect(within(screen.getByTestId('ref-detail-nodate')).queryByText('Eklenme')).not.toBeInTheDocument()
+    expect(within(screen.getByTestId('ref-detail-baddate')).queryByText('Eklenme')).not.toBeInTheDocument()
+    expect(within(screen.getByTestId('ref-detail-bare')).getByText('Eklenme')).toBeInTheDocument()
+    expect(screen.getByTestId('ref-panel').textContent).not.toContain('NaN')
+  })
+
   it('has no event section without an event, and closes on the scrim and on Escape', () => {
     const onClose = vi.fn()
     show(<RefDetailsPanel state={{ title: 'MR', refs: [bare] }} allRefs={[bare]} conversations={[]} now={now} onClose={onClose} />)
@@ -276,5 +309,23 @@ describe('item page integration', () => {
     fireEvent.click(within(screen.getByTestId('journey-code-refs')).getByRole('button', { name: 'repo-2 !2' }))
     expect(await screen.findByTestId('ref-panel')).toBeInTheDocument()
     expect(screen.getByTestId('ref-detail-m2')).toHaveAttribute('aria-current', 'true')
+  })
+})
+
+describe('network invariant', () => {
+  it('has both ends of every edge among the nodes, for every demo item', async () => {
+    const { DemoApi } = await import('./api/demo')
+    const { demoWorkItems } = await import('./api/demoWork')
+    const api = new DemoApi()
+    for (const demo of demoWorkItems) {
+      const detail = await api.getWorkItem(demo.key)
+      const model = buildItemNetwork({ item: detail.item, refs: detail.refs, conversations: detail.conversations, children: detail.children, siblings: ['SIB-1'], journey: detail.journey, steps: detail.steps, titleOf: () => undefined, now })
+      const ids = new Set(model.nodes.map(node => node.id))
+      expect(ids.size, demo.key).toBe(model.nodes.length)
+      for (const edge of model.edges) {
+        expect(ids.has(edge.from), `${demo.key}: ${edge.from}`).toBe(true)
+        expect(ids.has(edge.to), `${demo.key}: ${edge.to}`).toBe(true)
+      }
+    }
   })
 })

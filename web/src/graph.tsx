@@ -77,6 +77,9 @@ export interface GraphLayout {
   layers: { layer: number; x: number; y: number; width: number; height: number }[]
 }
 
+// LABEL_STACK_STEP girişte yığılan etiketlerin dikey adımıdır (etiket yüksekliği 16 px + boşluk).
+const LABEL_STACK_STEP = 18
+
 // layoutGraph düğümlerin ve kenarların konumunu hesaplar (saf işlev). "down" katmanları yukarıdan aşağı satır, "right" soldan sağa sütun yapar.
 export function layoutGraph(nodes: GraphNodeModel[], edges: GraphEdgeModel[], options: GraphOptions = {}): GraphLayout {
   const { direction = 'down', nodeWidth = 168, nodeHeight = 60, gapMain = 64, gapCross = 16, padding = 16 } = options
@@ -117,12 +120,15 @@ export function layoutGraph(nodes: GraphNodeModel[], edges: GraphEdgeModel[], op
   const exitsOf = (id: string) => edges.filter(edge => edge.from === id && placed[edge.to] && placed[edge.from])
   const entersOf = (id: string) => edges.filter(edge => edge.to === id && placed[edge.to] && placed[edge.from])
   const crossOf = (id: string) => (down ? placed[id].x : placed[id].y)
-  const labelWidth = (edge: GraphEdgeModel) => (edge.label ? edge.label.length * 6 + 14 : 0)
   const out: PlacedEdge[] = []
   edges.forEach((edge, index) => {
     const source = placed[edge.from]
     const target = placed[edge.to]
-    if (!source || !target) return
+    if (!source || !target) {
+      // Ucu olmayan kenar çizilmez; geliştirme modunda sessizce kaybolmasın diye uyarılır.
+      if (import.meta.env.DEV) console.warn(`GraphCanvas: kenar atlandı, düğüm yok (${edge.from} -> ${edge.to})`)
+      return
+    }
     if (down) {
       const exits = exitsOf(edge.from).sort((a, b) => crossOf(a.to) - crossOf(b.to))
       const enters = entersOf(edge.to).sort((a, b) => crossOf(a.from) - crossOf(b.from))
@@ -138,10 +144,12 @@ export function layoutGraph(nodes: GraphNodeModel[], edges: GraphEdgeModel[], op
       const tx = target.x
       const ty = target.y + nodeHeight / 2
       const mid = sx + gapMain / 2
-      // Aynı düğüme giren etiketli kenarların etiketleri dal üzerinde yan yana dizilir (birbirinin üstüne binmez).
-      const before = entersOf(edge.to).filter(other => edges.indexOf(other) < index && other.label)
-      const shift = before.reduce((sum, other) => sum + labelWidth(other) + 4, 0)
-      out.push({ from: edge.from, to: edge.to, index, startX: sx, startY: sy, path: `M ${sx} ${sy} H ${mid} V ${ty} H ${tx - 2}`, labelX: tx - 8 - shift, labelY: ty, labelAnchor: 'end' })
+      // Aynı düğüme giren etiketli kenarların etiketleri girişte dikey yığılır (hepsi hedefin hemen solunda, giriş noktası çevresinde ortalı): kısa dal yetmediği
+      // için yan yana dizilmez, dikey gövdeyi kesmez ve birbirinin üstüne binmez.
+      const labelled = entersOf(edge.to).filter(other => other.label)
+      const slot = labelled.indexOf(edge)
+      const stackY = slot < 0 ? 0 : (slot - (labelled.length - 1) / 2) * LABEL_STACK_STEP
+      out.push({ from: edge.from, to: edge.to, index, startX: sx, startY: sy, path: `M ${sx} ${sy} H ${mid} V ${ty} H ${tx - 2}`, labelX: tx - 8, labelY: ty + stackY, labelAnchor: 'end' })
     }
   })
   return { width, height, nodes: placed, edges: out, layers }
@@ -159,6 +167,8 @@ const edgeStroke: Record<GraphEdgeTone, string> = { neutral: 'stroke-muted', pre
 const edgeFill: Record<GraphEdgeTone, string> = { neutral: 'fill-muted', prereq: 'fill-purple', danger: 'fill-red', info: 'fill-blue' }
 const secondaryClass = 'absolute top-1 right-1 inline-flex size-5 items-center justify-center rounded bg-surface/80 text-muted hover:text-strong focus-visible:outline-2 focus-visible:outline-blue [&_svg]:size-3'
 const zoomButton = 'inline-flex size-7 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent p-0 text-secondary hover:bg-hover hover:text-strong focus-visible:outline-2 focus-visible:outline-blue [&_svg]:size-4'
+// edgeRank bir gövdeyi paylaşan kenarlarda hangi tonun üstte kalacağını belirler: sonra çizilen görünür; engelleyen en üstte, nötr en altta.
+const edgeRank: Record<GraphEdgeTone, number> = { neutral: 0, info: 1, prereq: 2, danger: 3 }
 const dash: Record<GraphLine, string | undefined> = { solid: undefined, dashed: '6 6', dotted: '2 5' }
 
 // GraphCanvas düğüm ve kenar modellerini çizer. layerLabels katman bandının köşesine yazılan etiketlerdir ("Step 1 · parallel").
@@ -287,7 +297,7 @@ export function GraphCanvas({ nodes, edges, options, layerLabels, ariaLabel, tes
       </div>)}
       <svg aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-visible" width={layout.width} height={layout.height}>
         <defs>{tones.map(tone => <marker key={tone} id={`${uid}-${tone}`} orient="auto" markerWidth="6" markerHeight="6" refX="3" refY="3" overflow="visible"><path d="M0 0 L6 3 L0 6 Z" className={edgeFill[tone]} stroke="none" /></marker>)}</defs>
-        {layout.edges.map(placed => {
+        {[...layout.edges].sort((a, b) => edgeRank[edges[a.index].tone ?? 'neutral'] - edgeRank[edges[b.index].tone ?? 'neutral']).map(placed => {
           const edge = edges[placed.index]
           const tone = edge.tone ?? 'neutral'
           return <path key={`${edge.from}>${edge.to}`} d={placed.path} fill="none" strokeWidth={edge.thin ? 1.25 : 2} strokeLinecap="round" strokeLinejoin="round" strokeDasharray={dash[edge.line ?? 'solid']} className={cn(edgeStroke[tone], edge.faint && 'opacity-30')} data-faint={edge.faint ? 'true' : undefined} markerEnd={edge.arrow === false ? undefined : `url(#${uid}-${tone})`} data-testid={testId ? `${testId}-edge-${edge.from}-${edge.to}` : undefined} />

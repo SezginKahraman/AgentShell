@@ -40,7 +40,7 @@ function RefCard({ entry, focused, allRefs, conversations, now }: { entry: WorkR
       {entry.note?.trim() && <Row label="Not">{entry.note.trim()}</Row>}
       {entry.owner && <Row label="Sahip">{entry.owner}</Row>}
       {entry.since && <Row label="Bekleme">{entry.since.slice(0, 10)}'den beri</Row>}
-      <Row label="Eklenme"><span title={entry.added_at}>{agoText(entry.added_at, now)}</span></Row>
+      {!Number.isNaN(Date.parse(entry.added_at)) && <Row label="Eklenme"><span title={entry.added_at}>{agoText(entry.added_at, now)}</span></Row>}
       {chatTitle && <Row label="Sohbet">{chatTitle}</Row>}
       {entry.type?.trim() && <Row label="Tür">{entry.type.trim()}</Row>}
       {color && <Row label="Renk">{REF_COLOR_LABEL[color]}</Row>}

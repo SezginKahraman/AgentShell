@@ -86,11 +86,36 @@ describe('layoutGraph edge routing (right)', () => {
     }
   })
 
-  it('lines several labelled edges entering one node up side by side instead of on top of each other', () => {
+  it('stacks several labelled edges entering one node vertically at the entry: no label crosses the trunk and none overlaps another', () => {
     const layout = layoutGraph(hub, fan, opts)
-    const [first, second] = layout.edges.filter(edge => edge.to === 'late')
-    expect(first.labelY).toBe(second.labelY)
+    const entering = layout.edges.filter(edge => edge.to === 'late')
+    expect(entering).toHaveLength(2)
+    const [first, second] = entering
     expect(first.labelX).toBe(layout.nodes.late.x - 8)
-    expect(second.labelX).toBeLessThan(first.labelX - 30)
+    expect(second.labelX).toBe(first.labelX)
+    expect(Math.abs(second.labelY - first.labelY)).toBeGreaterThanOrEqual(18)
+    // Ortak giriş noktası kenar ortasıdır; yığın onun çevresinde ortalanır.
+    expect((first.labelY + second.labelY) / 2).toBe(layout.nodes.late.y + 42)
+    // En geniş etiket (~70 px) dikey gövde sütununun sağında kalır.
+    for (const edge of layout.edges) expect(edge.labelX - 70).toBeGreaterThan(layout.nodes[edge.from].x + 232 + 95)
+  })
+
+  it('warns in dev mode when an edge points at a missing node and drops it', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const layout = layoutGraph([{ id: 'a', layer: 0, title: 'a' }], [{ from: 'a', to: 'ghost', description: 'x' }], opts)
+    expect(layout.edges).toHaveLength(0)
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('ghost'))
+    warn.mockRestore()
+  })
+
+  it('draws the strongest tone last on a shared trunk: blocker, then prereq, info, neutral', () => {
+    const nodes = [{ id: 'item', layer: 0, title: 'madde' }, { id: 'a', layer: 1, title: 'a' }, { id: 'b', layer: 1, title: 'b' }, { id: 'c', layer: 1, title: 'c' }, { id: 'd', layer: 1, title: 'd' }]
+    const edges = [
+      { from: 'item', to: 'a', tone: 'danger' as const, description: 'x' }, { from: 'item', to: 'b', tone: 'neutral' as const, description: 'x' },
+      { from: 'item', to: 'c', tone: 'info' as const, description: 'x' }, { from: 'item', to: 'd', tone: 'prereq' as const, description: 'x' },
+    ]
+    render(<GraphCanvas nodes={nodes} edges={edges} ariaLabel="ağ" testId="g" options={opts} />)
+    const order = [...document.querySelectorAll('[data-testid^="g-edge-item-"]')].map(path => path.getAttribute('data-testid'))
+    expect(order).toEqual(['g-edge-item-b', 'g-edge-item-c', 'g-edge-item-d', 'g-edge-item-a'])
   })
 })

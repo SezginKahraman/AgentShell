@@ -164,13 +164,13 @@ export function buildItemNetwork(input: ItemNetworkInput): ItemNetwork {
   children.forEach(key => familyOf.set(key, { label: 'alt madde', sentence: `${key}, ${name} maddesinin alt maddesi` }))
   siblings.forEach(key => familyOf.set(key, { label: 'kardeş', sentence: `${key}, ${name} ile aynı üst maddenin altında` }))
   const familyOfRef = (ref: WorkRef) => { const key = jiraKeyOf(ref); return key ? familyOf.get(key) : undefined }
-  // Kümeleme: aynı tür (kind), ilişki ve tip (type) taşıyan CLUSTER_MIN ya da daha çok link tek düğümde toplanır; üyeler tıklayınca listelenir. Başka bir kenarın ucu olan link
+  // Kümeleme: aynı tür (kind) ve ilişkideki CLUSTER_MIN ya da daha çok link tek düğümde toplanır; üyeler tıklayınca listelenir. Başka bir kenarın ucu olan link
   // (önkoşulu olan, önkoşul olan, üst linki olan, altı olan, adım linki, üst/alt/kardeş madde) ve bloklayanlar ayrı düğüm kalır.
   const dependedOn = new Set(refs.flatMap(depsOf))
   const hasChildren = new Set(refs.filter(isChild).map(ref => ref.parent as string))
   const clusterable = (ref: WorkRef) => refRelation(ref) !== 'blocked_by' && !isChild(ref) && !depsOf(ref).length && !dependedOn.has(idOf(ref)) && !hasChildren.has(idOf(ref)) && !stepOf.has(idOf(ref)) && !familyOfRef(ref)
   const groups = new Map<string, WorkRef[]>()
-  refs.filter(clusterable).forEach(ref => { const key = `${ref.kind}:${refRelation(ref)}${ref.type?.trim() ? `:${ref.type.trim().toLowerCase()}` : ''}`; groups.set(key, [...(groups.get(key) ?? []), ref]) })
+  refs.filter(clusterable).forEach(ref => { const key = `${ref.kind}:${refRelation(ref)}`; groups.set(key, [...(groups.get(key) ?? []), ref]) })
   const clusters = new Map<string, WorkRef[]>([...groups].filter(([, members]) => members.length >= CLUSTER_MIN))
   const clusterKeyOf = new Map<string, string>()
   clusters.forEach((members, key) => members.forEach(member => clusterKeyOf.set(idOf(member), key)))
@@ -182,10 +182,10 @@ export function buildItemNetwork(input: ItemNetworkInput): ItemNetwork {
     const first = members[0]
     const relation = refRelation(first)
     const side = relation === 'source' ? 'left' : 'right'
-    const word = first.type?.trim() || refKindLabel[first.kind]
+    const word = refKindLabel[first.kind] // üyelerin tipi serbest metindir ve karışık olabilir: başlık yalnız türü söyler, tip ve renk panelde üye başına görünür
     const title = `${members.length} ${word}`
     const names = members.map(refName)
-    const look = refAppearance(first, false)
+    const look = refAppearance({ kind: first.kind }, false)
     const id = `cluster:${key}`
     nodes.push({ id, layer: side === 'left' ? LEFT_ROOT : RIGHT_ROOT, title, subtitle: `${names.slice(0, 3).join(' · ')}${names.length > 3 ? ` · +${names.length - 3}` : ''}`, badge: 'Küme', className: look.className, icon: look.icon, trailing: <List />, description: names.join(' · '), testId: `network-node-${id}`, ...(onOpenRefs ? { onSelect: () => onOpenRefs(title, members), hint: 'Tüm bağlantıları göster' } : {}) })
     const edge: Pick<GraphEdgeModel, 'label' | 'tone' | 'line' | 'arrow'> = relation === 'blocks' ? { label: 'blokluyor', tone: 'danger', line: 'dashed' } : relation === 'source' ? { label: 'kaynak', line: 'solid', arrow: false } : { label: 'ilişkili', tone: 'neutral', line: 'dashed' }
@@ -231,6 +231,8 @@ export function buildItemNetwork(input: ItemNetworkInput): ItemNetwork {
     const childLabel = family?.label ?? (relation === 'related' ? 'alt madde' : edge.label)
     const toward = side === 'left' ? { from: node.id, to: parentNode?.id ?? 'item', arrow: false } : { from: parentNode?.id ?? 'item', to: node.id }
     // Çocuğun bağlantısı ince çizilir ve üst linkin açıklamasına bağlanır; kenar rengi ve çizgisi kendi relation'ından gelir.
+    // Aile anahtarı olan link aynı zamanda başka bir linkin çocuğuysa maddeyle bağı da çizilir (kenar üst linkten gelir, madde bağı kaybolmasın).
+    if (parentNode && family) edges.push({ from: 'item', to: node.id, label: family.label, tone: 'info', line: 'dotted', description: family.sentence })
     edges.push({ ...edge, ...toward, ...(parentNode ? { thin: true, description: `${refName(ref)}, ${parentNode.title} altında (${childLabel})`, label: childLabel } : {}) })
     if (depth < RefTreeDepthMax) (childrenOf.get(idOf(ref)) ?? []).forEach(child => emit(child, depth + 1, side, node))
   }
@@ -290,6 +292,7 @@ export function NetworkSection({ network, notice }: { network: ItemNetwork; noti
       <PaletteLegend />
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] leading-[18px] text-secondary" aria-hidden="true">
         <span className="flex items-center gap-1.5"><LegendLine tone="red" />Bloklayan</span>
+        <span className="flex items-center gap-1.5"><LegendLine tone="red" dashed />Blokluyor</span>
         <span className="flex items-center gap-1.5"><LegendLine tone="grey" dashed />İlişkili</span>
         <span className="flex items-center gap-1.5"><LegendLine tone="grey" />Kaynak · chat</span>
         <span className="flex items-center gap-1.5"><LegendLine tone="purple" />Sonra (önkoşul)</span>
