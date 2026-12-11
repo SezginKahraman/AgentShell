@@ -43,6 +43,13 @@ type fakePlatform struct {
 	hold         chan struct{}
 	containerErr error
 	downFiles    [][]string
+	// Bağlayıcılar (M2): kayıtlar, bağlantı sonuçları ve silinenler.
+	connectors     map[string]domain.Connector
+	connectResult  ConnectResult
+	connectedIDs   []string
+	connectorShort map[string]string
+	// connectorState bağlayıcının canlı durumu (boşsa bildirilmez).
+	connectorState, connectorStateReason string
 }
 
 func newFakePlatform() *fakePlatform {
@@ -344,11 +351,10 @@ func TestRequestInstallRefusesInvalidAndNotInstallablePackages(t *testing.T) {
 	if _, err = h.svc.RequestInstall(h.ctx, InstallRequest{Name: "acme/noparam"}); !errors.As(err, &problems) || !has(problems.Problems, "provides[0].connection.DATABASE_URL", "tanımlı değil") {
 		t.Fatalf("eksik parametre: %v", err)
 	}
-	// mcp yeteneği ayrıştırılır ama kurulamaz.
-	h.addPackage("jira", map[string]string{"agentshell-package.yaml": strings.Replace(mcpManifest, "name: acme/jira", "name: acme/jira", 1) + "  - name: TEST_ISSUE\n"})
+	// mcp yeteneği (M2) kurulabilir: istek bekleyen kayıt açar, hiçbir nesne oluşturmaz.
 	files := map[string]string{"agentshell-package.yaml": strings.Replace(mcpManifest, "  - name: JIRA_TOKEN\n    type: secret\n", "  - name: JIRA_TOKEN\n    type: secret\n  - name: TEST_ISSUE\n    type: string\n    default: HOT-1\n", 1)}
 	h.addPackage("jira2", files)
-	if _, err = h.svc.RequestInstall(h.ctx, InstallRequest{Name: "acme/jira"}); !errors.Is(err, ErrNotInstallable) {
+	if _, err = h.svc.RequestInstall(h.ctx, InstallRequest{Name: "acme/jira"}); err != nil {
 		t.Errorf("mcp: %v", err)
 	}
 	h.noObjects()

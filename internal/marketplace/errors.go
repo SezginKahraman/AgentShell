@@ -8,10 +8,12 @@ import (
 
 // Kurulum hataları. HTTP katmanı bunları durum kodlarına çevirir.
 var (
-	ErrUnknownInstall   = errors.New("kurulum isteği bulunamadı")
-	ErrUnknownInstance  = errors.New("kurulu paket bulunamadı")
-	ErrNotPending       = errors.New("bu kurulum isteği artık beklemiyor")
-	ErrPackageChanged   = errors.New("paket değişti, yeniden incele")
+	ErrUnknownInstall  = errors.New("kurulum isteği bulunamadı")
+	ErrUnknownInstance = errors.New("kurulu paket bulunamadı")
+	ErrNotPending      = errors.New("bu kurulum isteği artık beklemiyor")
+	ErrPackageChanged  = errors.New("paket değişti, yeniden incele")
+	// ErrInstanceChanged örnek klasöründeki onaylı dosyaların özetinin onaylanandan farklı olduğunu söyler (okuma hatası DEĞİL: o geçicidir).
+	ErrInstanceChanged  = errors.New("kurulum klasörü değişti")
 	ErrInvalidPackage   = errors.New("paket geçersiz")
 	ErrNotInstallable   = errors.New("paket kurulamaz")
 	ErrSecretParameter  = errors.New("gizli parametre bu yolla verilmez")

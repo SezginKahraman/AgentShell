@@ -276,11 +276,36 @@ func (m *Manager) Start(ctx context.Context, spec domain.StartSpec) (*domain.Run
 		cmd.Dir = cwd
 		cmd.Env = cleanEnv(spec.Env, spec.TransientEnv)
 	}
+	if len(spec.Argv) > 0 {
+		// Kabuksuz çalıştırma (stdio bağlayıcıları): argümanlar kabuğa yorumlatılmaz.
+		cmd = exec.Command(spec.Argv[0], spec.Argv[1:]...)
+		cmd.Dir = cwd
+		if spec.CleanEnv {
+			cmd.Env = cleanEnv(spec.Env, spec.TransientEnv)
+		} else {
+			cmd.Env = mergeEnv(spec.Env, spec.TransientEnv)
+		}
+	}
 	if len(spec.Stdin) > 0 {
 		cmd.Stdin = bytes.NewReader(spec.Stdin)
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	var closers []io.Closer
+	// Borulu kip: çocuğun stdin'i ve stdout'u *os.File çiftidir (exec ek goroutine açmaz, Wait boruda takılmaz); ebeveyn uçları Start dönünce spec.Pipes'a verilir.
+	var childStdin, childStdout, parentStdin, parentStdout *os.File
+	if spec.Pipes != nil {
+		var pipeErr error
+		if childStdin, parentStdin, pipeErr = os.Pipe(); pipeErr == nil {
+			childStdout, parentStdout, pipeErr = pipeFlip()
+		}
+		if pipeErr != nil {
+			out.Close()
+			errFile.Close()
+			combined.Close()
+			return nil, pipeErr
+		}
+		cmd.Stdin = childStdin
+	}
 	stdoutSink, stderrSink := io.Writer(io.MultiWriter(out, locked)), io.Writer(io.MultiWriter(errFile, locked))
 	// Bilinen gizli değerler (pazar yeri örneklerinin parolaları ve bağlantı çıktıları) süreç çıktısında maskelenir: kayda yazılmadan ve akıtılmadan önce.
 	if patterns := maskPatterns(m.secretValues()); len(patterns) > 0 {
@@ -289,8 +314,22 @@ func (m *Manager) Start(ctx context.Context, spec domain.StartSpec) (*domain.Run
 		closers = append(closers, stdoutMask, stderrMask)
 	}
 	cmd.Stdout = stdoutSink
+	if spec.Pipes != nil {
+		cmd.Stdout = childStdout // JSON-RPC kanalı: günlüğe yazılmaz
+	}
 	cmd.Stderr = stderrSink
-	if err = cmd.Start(); err != nil {
+	err = cmd.Start()
+	if spec.Pipes != nil {
+		_ = childStdin.Close()
+		_ = childStdout.Close()
+		if err != nil {
+			_ = parentStdin.Close()
+			_ = parentStdout.Close()
+		} else {
+			spec.Pipes.Stdin, spec.Pipes.Stdout = parentStdin, parentStdout
+		}
+	}
+	if err != nil {
 		out.Close()
 		errFile.Close()
 		combined.Close()
@@ -324,6 +363,12 @@ func (m *Manager) Start(ctx context.Context, spec domain.StartSpec) (*domain.Run
 		m.ScheduleTimeout(r.ID, time.Duration(*spec.RunTimeoutMS)*time.Millisecond)
 	}
 	return r, nil
+}
+
+// pipeFlip os.Pipe'ı (okuma, yazma) sırasıyla (çocuğun yazdığı uç, ebeveynin okuduğu uç) olarak döner: çocuk yazma ucunu, ebeveyn okuma ucunu tutar.
+func pipeFlip() (child, parent *os.File, err error) {
+	read, write, err := os.Pipe()
+	return write, read, err
 }
 
 func (m *Manager) ScheduleTimeout(id string, d time.Duration) {

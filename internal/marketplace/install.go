@@ -264,7 +264,7 @@ func (s *Service) Approve(ctx context.Context, id string, in ApproveInput) (doma
 	}
 	s.invalidateSecrets()
 	if !s.startJob(prepared.instance.ID, func(jobCtx context.Context) {
-		s.run(jobCtx, prepared.instance, prepared.pkg, &prepared.params, prepared.targets, prepared.launchers, false)
+		s.run(jobCtx, prepared.instance, prepared.pkg, &prepared.params, prepared.targets, prepared.launchers, prepared.connectors, false)
 	}) {
 		prepared.instance.Status, prepared.instance.StatusReason = domain.PackageFailed, "sunucu kapanıyor"
 		_ = s.cfg.Repo.SavePackageInstance(ctx, &prepared.instance)
@@ -279,6 +279,8 @@ type prepared struct {
 	params    ResolvedParams
 	targets   []appTarget
 	launchers map[string][]string
+	// connectors mcp yeteneği kimliğine göre bağlayıcı kayıt kimlikleridir.
+	connectors map[string]string
 }
 
 func (s *Service) failInstall(ctx context.Context, install *domain.PackageInstall, cause error) error {
@@ -465,8 +467,8 @@ func (s *Service) materialise(ctx context.Context, instanceID string, detail Det
 		return prepared{instance: instance}, ErrPackageChanged
 	}
 	targets := s.appTargets(dir, pkg)
-	for _, target := range targets {
-		if err = writeEnvFile(target.dir, project, &params); err != nil {
+	for _, envDir := range envDirs(dir, pkg, targets) {
+		if err = writeEnvFile(envDir, project, &params); err != nil {
 			_ = os.RemoveAll(dir)
 			return prepared{instance: instance}, fmt.Errorf(".env yazılamadı: %v", causeOf(err))
 		}
@@ -537,13 +539,33 @@ func (s *Service) materialise(ctx context.Context, instanceID string, detail Det
 			return rollback(fmt.Errorf("katalog uygulanamadı: %v", applyErr))
 		}
 	}
+	// MCP bağlayıcıları: kayıt onayda parametrelerden üretilir (gizli değer yazılmaz); bağlanma başlatma işinde yapılır.
+	connectorIDs := map[string]string{}
+	for _, capability := range pkg.Provides {
+		if capability.Type != CapMCP {
+			continue
+		}
+		rec, renderErr := renderConnector(instance, dir, capability, &params)
+		if renderErr != nil {
+			return rollback(fmt.Errorf("bağlayıcı yapılandırması üretilemedi: %v", renderErr))
+		}
+		id, createErr := s.cfg.Platform.CreateConnector(ctx, rec, short)
+		if createErr != nil {
+			return rollback(fmt.Errorf("bağlayıcı oluşturulamadı: %v", createErr))
+		}
+		if err = record(ObjectConnector, id); err != nil {
+			_ = s.cfg.Platform.DeleteConnector(ctx, id)
+			return rollback(err)
+		}
+		connectorIDs[capability.ID] = id
+	}
 	// Buradan sonra nesneler kalır: başlatma ya da hazır olma hatası örneği "failed"/"not_ready" yapar, kullanıcı inceleyip kaldırır.
-	return prepared{instance: instance, pkg: pkg, params: params, targets: targets, launchers: launchersByApp}, nil
+	return prepared{instance: instance, pkg: pkg, params: params, targets: targets, launchers: launchersByApp, connectors: connectorIDs}, nil
 }
 
 // run başlatır, hazır olmayı bekler ve çıktıları üretir; örneği kaydeder. İptal edilebilir bir arka plan işidir: ctx iptal edilirse (kaldırma, parametre güncelleme, kapanış) örnek durumu
 // yazılmaz (iptal eden taraf temizliği yapar). recreate doluysa launcher'lar yeniden oluşturulur. Başlatmadan önce örnek klasörünün özeti onaylanan özetle karşılaştırılır.
-func (s *Service) run(ctx context.Context, instance domain.PackageInstance, pkg *Package, params *ResolvedParams, targets []appTarget, launchers map[string][]string, recreate bool) domain.PackageInstance {
+func (s *Service) run(ctx context.Context, instance domain.PackageInstance, pkg *Package, params *ResolvedParams, targets []appTarget, launchers map[string][]string, connectors map[string]string, recreate bool) domain.PackageInstance {
 	redact := redactor(params)
 	finish := func(status, reason string) domain.PackageInstance {
 		if ctx.Err() != nil {
@@ -588,7 +610,33 @@ func (s *Service) run(ctx context.Context, instance domain.PackageInstance, pkg 
 		secretOutputs = append(secretOutputs, secrets...)
 	}
 	instance.Ports, instance.Outputs, instance.SecretOutputs = ports, outputs, secretOutputs
-	return finish(domain.PackageReady, "")
+	// MCP bağlayıcıları: hepsi bağlanır; en kötü sonuç örnek durumudur (failed > not_ready > ready). Bağlantı, tools/list ve bildirimdeki denetimler sonucu belirler.
+	worst, worstReason := domain.PackageReady, ""
+	for _, capability := range pkg.Provides {
+		if capability.Type != CapMCP {
+			continue
+		}
+		result := s.cfg.Platform.ConnectConnector(ctx, connectors[capability.ID])
+		if ctx.Err() != nil {
+			return instance
+		}
+		if rank(result.Status) > rank(worst) {
+			worst, worstReason = result.Status, result.Reason
+		}
+	}
+	result := finish(worst, worstReason)
+	// Son sonucu yazarken bağlayıcı bu arada devre dışı kaldıysa (hızlı art arda çökme) durum olayı "installing" yüzünden atılmıştı: örnek bağlayıcının durumuna eşlenir.
+	if ctx.Err() == nil && worst != domain.PackageFailed {
+		for _, capability := range pkg.Provides {
+			if capability.Type != CapMCP {
+				continue
+			}
+			if state, reason := s.cfg.Platform.ConnectorState(ctx, connectors[capability.ID]); state == domain.PackageDisabled {
+				return finish(domain.PackageDisabled, reason)
+			}
+		}
+	}
+	return result
 }
 
 // redactor gizli değerleri bir metinden siler (günlük, hata ve durum nedeni gizli değer taşımasın).
@@ -605,4 +653,15 @@ func redactor(params *ResolvedParams) func(string) string {
 		}
 		return text
 	}
+}
+
+// rank örnek durumlarının kötülük sırasıdır (bağlayıcı sonuçlarını birleştirmek için).
+func rank(status string) int {
+	switch status {
+	case domain.PackageFailed:
+		return 2
+	case domain.PackageNotReady:
+		return 1
+	}
+	return 0
 }

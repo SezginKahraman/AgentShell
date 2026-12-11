@@ -93,7 +93,7 @@ export interface AgentShellApi {
   // Pazar yeri: yalnız panel uçları (onay, ret, kaldırma, gösterme, parametre) gizli değer alabilir ya da döndürebilir.
   marketplaceSearch(query?: string, type?: string, source?: string): Promise<MarketplaceSearch>
   marketplaceDescribe(source: string, name: string, version?: string): Promise<MarketplaceDetail>
-  marketplaceSheet(source: string, name: string, version?: string): Promise<MarketplaceSheet>
+  marketplaceSheet(source: string, name: string, version?: string, params?: Record<string, string>): Promise<MarketplaceSheet>
   marketplaceSources(): Promise<{ sources: MarketplaceSource[]; warnings: string[] }>
   marketplaceRequestInstall(input: MarketplaceRequestInput): Promise<MarketplaceInstall>
   marketplaceInstalls(status?: string): Promise<MarketplaceInstall[]>
@@ -297,8 +297,12 @@ export class HttpApi implements AgentShellApi {
   marketplaceDescribe(source: string, name: string, version?: string) {
     return request<MarketplaceDetail>(`/api/marketplace/packages/${encodeURIComponent(source)}/${name.split('/').map(encodeURIComponent).join('/')}${version ? `?version=${encodeURIComponent(version)}` : ''}`)
   }
-  marketplaceSheet(source: string, name: string, version?: string) {
-    return request<MarketplaceSheet>(`/api/marketplace/packages/${encodeURIComponent(source)}/${name.split('/').map(encodeURIComponent).join('/')}/sheet${version ? `?version=${encodeURIComponent(version)}` : ''}`)
+  // params gizli olmayan parametre değerleridir: sunucu komut/adresi onayda neye çözüleceğiyle gösterir.
+  marketplaceSheet(source: string, name: string, version?: string, params?: Record<string, string>) {
+    const query = new URLSearchParams()
+    if (version) query.set('version', version)
+    for (const [key, value] of Object.entries(params ?? {})) query.append('param', `${key}=${value}`)
+    return request<MarketplaceSheet>(`/api/marketplace/packages/${encodeURIComponent(source)}/${name.split('/').map(encodeURIComponent).join('/')}/sheet${query.size ? `?${query}` : ''}`)
   }
   marketplaceSources() { return request<{ sources: MarketplaceSource[]; warnings: string[] }>('/api/marketplace/sources') }
   marketplaceRequestInstall(input: MarketplaceRequestInput) { return request<MarketplaceInstall>('/api/marketplace/installs', { method: 'POST', body: JSON.stringify(input) }) }

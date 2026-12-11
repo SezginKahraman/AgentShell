@@ -195,12 +195,12 @@ func TestSearchFiltersByTypeAndSource(t *testing.T) {
 	if len(conns) != 1 || conns[0].Name != "acme/conn" {
 		t.Fatalf("mcp: %v", names(conns))
 	}
-	// mcp ayrıştırılır ve doğrulanır, ama M1'de kurulamaz; ayrıntıda not görünür.
-	if conns[0].Installable || !conns[0].Valid {
+	// mcp ayrıştırılır, doğrulanır ve (M2) kurulabilir.
+	if !conns[0].Installable || !conns[0].Valid {
 		t.Fatalf("mcp: %+v", conns[0])
 	}
 	d, _ := reg.Describe(context.Background(), "acme/conn", "", "")
-	if len(d.Capabilities) != 1 || d.Capabilities[0].Installable || d.Capabilities[0].Note != "M2'de kurulabilir" || d.Manifest == nil {
+	if len(d.Capabilities) != 1 || !d.Capabilities[0].Installable || d.Capabilities[0].Note != "" || d.Manifest == nil {
 		t.Fatalf("yetenek: %+v", d.Capabilities)
 	}
 	builtinOnly, _ := reg.Search(context.Background(), "", Filters{Source: SourceBuiltin})

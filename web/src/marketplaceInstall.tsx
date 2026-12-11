@@ -1,11 +1,11 @@
 import { CheckCircle2, CircleAlert, Loader2 } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AgentShellApi } from './api/client'
 import { ErrorBox, PackageIcon, SourceBadge } from './marketplaceDiscover'
 import { buildApproveBody, describeError, generateSecret, initialForm, installStatusLabel, instanceStatusLabel, missingRequired, permissionRows, requesterLabel, shortDigest, statusTone } from './marketplaceKit'
 import type { ParamForm, ShownError } from './marketplaceKit'
-import type { MarketplaceDetail, MarketplaceInstall, MarketplaceInstance, MarketplaceParameter, MarketplaceSheet } from './types'
+import type { MarketplaceDetail, MarketplaceInstall, MarketplaceInstance, MarketplaceParameter, MarketplaceSheet, MarketplaceSheetConnector } from './types'
 import { button, buttonDanger, buttonPrimary, card, chip, field, kindBadge, cn } from './ui'
 
 // useInstancePolling bir kurulumun örneğini "installing" bitene kadar yoklar; hazır, hazır değil ve başarısız son durumlardır.
@@ -70,6 +70,21 @@ export function ParamFields({ parameters, form, setForm, existingSecrets = [], d
   </div>
 }
 
+// ConnectorLines bir MCP bağlayıcısının çalıştıracağı şeyi gösterir: stdio için komut ve argümanlar, http için adres; başlık ve ortam yalnız adlarıyla (değerler asla), araç süzgeci ve yazma araçları.
+function ConnectorLines({ connector }: { connector: MarketplaceSheetConnector }) {
+  const line = 'text-muted'
+  return <div className="flex flex-col gap-0.5 rounded-lg bg-inset px-3 py-2 text-[13px]" data-testid="install-connector">
+    <span className="flex flex-wrap items-center gap-2"><strong>MCP bağlayıcı · {connector.capability}</strong><span className="font-mono text-secondary" data-testid="install-connector-transport">{connector.transport}</span></span>
+    {connector.transport === 'stdio'
+      ? <span className={line}>Çalıştırılacak komut: <code className="font-mono text-secondary" data-testid="install-connector-command">{[connector.command, ...(connector.args ?? [])].filter(Boolean).join(' ')}</code></span>
+      : <span className={line}>Bağlanılacak adres: <code className="font-mono text-secondary" data-testid="install-connector-url">{connector.url}</code></span>}
+    {(connector.header_names?.length ?? 0) > 0 && <span className={line}>Gönderilecek başlıklar (yalnız adlar): <span className="font-mono">{connector.header_names!.join(', ')}</span></span>}
+    {(connector.env_names?.length ?? 0) > 0 && <span className={line}>Sürece verilecek ortam değişkenleri (yalnız adlar): <span className="font-mono">{connector.env_names!.join(', ')}</span></span>}
+    <span className={line}>Araç süzgeci: <span className="font-mono">{(connector.allow?.length ?? 0) > 0 ? connector.allow!.join(', ') : 'hepsi'}</span> · Gösterim: <span className="font-mono">{connector.expose}</span></span>
+    {(connector.writes?.length ?? 0) > 0 && <span className={line}>Yazan araçlar: <span className="font-mono">{connector.writes!.join(', ')}</span></span>}
+  </div>
+}
+
 function Block({ title, children, testId }: { title: string; children: ReactNode; testId?: string }) {
   return <section className="flex flex-col gap-2 border-t border-line-soft pt-4 first:border-t-0 first:pt-0" data-testid={testId}><h3 className="m-0 text-[13px] font-bold tracking-[.02em] text-muted uppercase">{title}</h3>{children}</section>
 }
@@ -110,16 +125,31 @@ export function InstallSheet({ api, installID, go, pollMs = 1000 }: { api: Agent
         const loaded = await api.marketplaceInstall(installID)
         if (cancelled) return
         setInstall(loaded)
-        const [described, summary] = await Promise.all([api.marketplaceDescribe(loaded.source, loaded.name, loaded.version), api.marketplaceSheet(loaded.source, loaded.name, loaded.version)])
+        const [described, summary] = await Promise.all([api.marketplaceDescribe(loaded.source, loaded.name, loaded.version), api.marketplaceSheet(loaded.source, loaded.name, loaded.version, loaded.params)])
         if (cancelled) return
         setDetail(described)
         setSheet(summary)
         // Form yalnız ilk yüklemede (ya da "yeniden incele"de) kurulur; yoklama sırasında kullanıcının yazdığını ezmez.
-        setForm(initialForm(described.manifest?.parameters, loaded.params))
+        const initial = initialForm(described.manifest?.parameters, loaded.params)
+        sheetKey.current = JSON.stringify(initial.values)
+        setForm(initial)
       } catch (e) { if (!cancelled) setLoadError(describeError(e)) }
     })()
     return () => { cancelled = true }
   }, [api, installID, reloadKey])
+
+  // Komut ve adres, formdaki gizli olmayan değerlerle onayda neye çözüleceğini gösterir: değer değişince özet kısa gecikmeyle yenilenir (gizli değerler hiç gönderilmez).
+  const sheetKey = useRef('')
+  useEffect(() => {
+    if (!install || !detail) return
+    const key = JSON.stringify(form.values)
+    if (key === sheetKey.current) return
+    const timer = window.setTimeout(() => {
+      sheetKey.current = key
+      api.marketplaceSheet(install.source, install.name, install.version, form.values).then(setSheet).catch(() => { /* özet yenilenemezse eskisi kalır */ })
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [api, install, detail, form.values])
 
   const parameters = detail?.manifest?.parameters
   const missing = useMemo(() => missingRequired(parameters, form), [parameters, form])
@@ -164,7 +194,8 @@ export function InstallSheet({ api, installID, go, pollMs = 1000 }: { api: Agent
       </div>
       {!detail.verified && <div className="rounded-lg border border-amber-border bg-amber-soft px-3 py-2 text-[13px] text-amber-text" data-testid="install-untrusted">Bu paket doğrulanmamış bir kaynaktan geliyor. Ne çalıştıracağını dikkatle oku.</div>}
       <Block title="Ne çalışacak" testId="install-runs">
-        {sheet.services.length === 0 && sheet.commands.length === 0 && <span className="text-[13px] text-muted">Servis ya da komut çalıştırmaz.</span>}
+        {sheet.services.length === 0 && sheet.commands.length === 0 && !(sheet.connectors?.length) && <span className="text-[13px] text-muted">Servis ya da komut çalıştırmaz.</span>}
+        {(sheet.connectors ?? []).map(connector => <ConnectorLines key={connector.capability} connector={connector} />)}
         {sheet.services.map(service => <div key={`${service.capability}-${service.name}`} className="flex flex-col gap-0.5 rounded-lg bg-inset px-3 py-2 text-[13px]" data-testid="install-service">
           <span className="flex flex-wrap items-center gap-2"><strong>{service.name}</strong><span className="font-mono text-secondary" data-testid="install-image">{service.image}</span></span>
           {(service.ports ?? []).map(port => <span key={port} className="text-muted" data-testid="install-port">Port: {port}</span>)}

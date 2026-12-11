@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"sort"
 	"strconv"
@@ -500,6 +501,16 @@ type StartSpec struct {
 	// CleanEnv doluysa süreç ana makinenin ortamını MİRAS ALMAZ: yalnız PATH, HOME, DOCKER_HOST, DOCKER_CONTEXT (varsa) ile Env/TransientEnv görür ve giriş kabuğu (-l) kullanılmaz.
 	CleanEnv bool   `json:"-"`
 	Stdin    []byte `json:"-"`
+	// Argv doluysa komut kabuk olmadan doğrudan çalıştırılır (Command yalnız gösterimdir); stdio MCP bağlayıcıları için.
+	Argv []string `json:"-"`
+	// Pipes doluysa süreç stdin/stdout'u borulanır: stdout günlüğe YAZILMAZ (JSON-RPC kanalıdır), stderr her zamanki gibi maskelenip günlüğe gider. Start dönünce alanlar doludur.
+	Pipes *StdioPipes `json:"-"`
+}
+
+// StdioPipes bir sürecin stdin (yazma) ve stdout (okuma) uçlarıdır; Start doldurur.
+type StdioPipes struct {
+	Stdin  io.WriteCloser
+	Stdout io.ReadCloser
 }
 
 var (

@@ -617,6 +617,20 @@ export interface MarketplaceSheet {
   requirements: { label: string; met: boolean; detail?: string }[]
   services: { capability: string; name: string; image?: string; ports?: string[]; volumes?: string[] }[]
   commands: { capability: string; name: string; command: string }[]
+  // MCP bağlayıcıları: stdio için komut ve argümanlar, http için adres (gizli başvuru "<gizli: AD>"); başlık ve ortam yalnız adlarıyla.
+  connectors?: MarketplaceSheetConnector[]
+}
+export interface MarketplaceSheetConnector {
+  capability: string
+  transport: 'stdio' | 'http' | string
+  command?: string
+  args?: string[]
+  url?: string
+  header_names?: string[]
+  env_names?: string[]
+  allow?: string[]
+  writes?: string[]
+  expose: 'direct' | 'on_demand' | string
 }
 export interface MarketplaceSource { id: string; label: string; verified: boolean; description: string; package_count: number; roots: string[] }
 export type MarketplaceInstallStatus = 'pending' | 'approved' | 'rejected' | 'failed'
@@ -636,7 +650,7 @@ export interface MarketplaceInstall {
   decided_by?: string
 }
 export interface MarketplaceOutput { name: string; value: string; secret?: boolean }
-export type MarketplaceInstanceStatus = 'installing' | 'ready' | 'not_ready' | 'failed'
+export type MarketplaceInstanceStatus = 'installing' | 'ready' | 'not_ready' | 'failed' | 'disabled'
 export interface MarketplaceInstance {
   id: string
   short_id: string

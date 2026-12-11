@@ -1,0 +1,205 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/agentshell/agentshell/internal/connectors"
+	"github.com/agentshell/agentshell/internal/domain"
+	"github.com/agentshell/agentshell/internal/marketplace"
+	runtimepkg "github.com/agentshell/agentshell/internal/runtime"
+)
+
+// MCP bağlayıcıları (M2.1): daemon bağlayıcıların tek sahibidir. Bu dosya stdio sürecini görünür bir Run olarak başlatan bağlantıyı, bağlayıcı kayıtlarının Platform uçlarını ve
+// /api/connectors uçlarını taşır. Köprü (agentshell mcp) burada hiçbir şey çalıştırmaz.
+
+// liveLauncher connectors.Launcher'ın gerçek uygulamasıdır: süreç kind "connector" bir Run'dır (Active Runs'ta süreç ağacıyla görünür). stdin/stdout JSON-RPC kanalıdır ve
+// günlüğe yazılmaz; stderr her Run gibi gizli değerler maskelenerek günlüğe gider. Ortam: temiz ortam + PATH + bildirimdeki değerler; gizli ortam Run kaydına yazılmaz (TransientEnv).
+type liveLauncher struct{ s *Server }
+
+func (l liveLauncher) StartStdio(ctx context.Context, spec connectors.StdioSpec) (*connectors.StdioProc, error) {
+	pipes := &domain.StdioPipes{}
+	argv := append([]string{spec.Command}, spec.Args...)
+	run, err := l.s.manager.Start(ctx, domain.StartSpec{
+		Command: strings.Join(argv, " "), Argv: argv, Cwd: spec.Dir, Label: spec.Label, Kind: "connector", Source: "marketplace",
+		Env: spec.Env, TransientEnv: spec.SecretEnv, CleanEnv: true, Pipes: pipes,
+	})
+	if err != nil {
+		return nil, err
+	}
+	runID := run.ID
+	manager := l.s.manager
+	return &connectors.StdioProc{
+		RunID: runID, Stdin: pipes.Stdin, Stdout: pipes.Stdout,
+		Stop: func(stopCtx context.Context) {
+			_, _ = manager.Stop(stopCtx, runID)
+			// Ebeveyn boru uçları açıkça kapatılır (SDK oturumu kapatmadıysa dosya tanıtıcısı sızmasın).
+			_ = pipes.Stdin.Close()
+			_ = pipes.Stdout.Close()
+			for {
+				current, getErr := manager.Store().Run(context.Background(), runID)
+				if getErr != nil || !current.Active() {
+					return
+				}
+				select {
+				case <-stopCtx.Done():
+					return
+				case <-time.After(20 * time.Millisecond):
+				}
+			}
+		},
+	}, nil
+}
+
+func (p livePlatform) CreateConnector(ctx context.Context, rec domain.Connector, shortID string) (string, error) {
+	rec.ID = runtimepkg.NewID("cn")
+	created, err := p.s.connectors.Create(ctx, rec, shortID)
+	if err != nil {
+		return "", err
+	}
+	return created.ID, nil
+}
+
+func (p livePlatform) UpdateConnector(ctx context.Context, id string, rec domain.Connector) error {
+	return p.s.connectors.Update(ctx, id, rec)
+}
+
+func (p livePlatform) ConnectConnector(ctx context.Context, id string) marketplace.ConnectResult {
+	outcome := p.s.connectors.Connect(ctx, id)
+	return marketplace.ConnectResult{Status: outcome.Status, Reason: outcome.Reason}
+}
+
+func (p livePlatform) ConnectorState(_ context.Context, id string) (string, string) {
+	state, reason, _ := p.s.connectors.State(id)
+	return state, reason
+}
+
+func (p livePlatform) DeleteConnector(ctx context.Context, id string) error {
+	return p.s.connectors.Delete(ctx, id)
+}
+
+// attachConnectors bağlayıcı yöneticisini kurar, kapanışa ve açılışa bağlar. Açılışta hazır ve hazır-değil örneklerin bağlayıcıları arka planda yeniden bağlanır.
+func attachConnectors(server *Server, service *marketplace.Service) {
+	server.connectors = connectors.NewManager(connectors.Config{
+		Repo: server.store, Values: service.ConnectorValues, Launcher: liveLauncher{s: server}, Scrub: service.Scrub, OnStatus: server.connectorStatus, Verify: func(ctx context.Context, instanceID string) error {
+			// Yalnız özet UYUŞMAZLIĞI kalıcıdır; okuma hatası geçicidir ve yeniden denenir.
+			err := service.VerifyInstance(ctx, instanceID)
+			if errors.Is(err, marketplace.ErrInstanceChanged) {
+				return connectors.Permanent(err)
+			}
+			return err
+		},
+		InstanceState: func(ctx context.Context, instanceID string) (string, string, bool) {
+			instance, err := server.store.PackageInstance(ctx, instanceID)
+			if err != nil {
+				return "", "", false
+			}
+			return instance.Status, instance.StatusReason, true
+		},
+	})
+	server.manager.OnClose(server.connectors.Close)
+	_ = server.connectors.Resume(context.Background())
+}
+
+// connectorStatus bağlayıcı kendiliğinden bir durum belirlediğinde (açılış denetimi, art arda çökme, yeniden etkinleştirme) örneğin durumunu yazar. Kurulum işi sürerken (installing)
+// işin kendi sonucu yazılır, buradan ezilmez.
+func (s *Server) connectorStatus(instanceID, status, reason string) {
+	// Yalnız durum ve neden, yalnız örnek varsa ve kurulum işi sürmüyorsa yazılır (tüm satırı oku-yaz yapmak eşzamanlı güncellemeyi ezerdi).
+	_, _ = s.store.UpdatePackageInstanceStatus(context.Background(), instanceID, status, s.installs.Scrub(reason))
+}
+
+type connectorView struct {
+	connectors.Info
+	Package    string `json:"package"`
+	InstanceNo string `json:"instance_short_id,omitempty"`
+}
+
+// connectorsAPI /api/connectors: listeleme, araç arama ve çağrı ajanlara da açıktır (ajanın gördüğü tek yüzeydir); etkinleştirme yalnız panelden.
+func (s *Server) connectorsAPI(w http.ResponseWriter, r *http.Request, rest []string) {
+	if s.connectors == nil {
+		writeError(w, http.StatusServiceUnavailable, "bağlayıcılar yapılandırılmadı")
+		return
+	}
+	switch {
+	case len(rest) == 0 && r.Method == http.MethodGet:
+		infos := s.connectors.List()
+		views := make([]connectorView, len(infos))
+		for i, info := range infos {
+			views[i] = connectorView{Info: info}
+			if instance, err := s.store.PackageInstance(r.Context(), info.InstanceID); err == nil {
+				views[i].Package, views[i].InstanceNo = instance.Name, instance.ShortID
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"connectors": views})
+	case len(rest) == 1 && rest[0] == "tools" && r.Method == http.MethodGet:
+		query := r.URL.Query()
+		tools := s.connectors.Tools(query.Get("query"), query.Get("alias"), query.Get("exposure"))
+		if tools == nil {
+			tools = []connectors.ToolInfo{}
+		}
+		// Sorgusuz liste en çok maxUnqueriedTools araç döner (şemalarıyla yanıt büyümesin); kesildiyse truncated true. Ajan sorgu yazarak daraltır.
+		truncated := false
+		if strings.TrimSpace(query.Get("query")) == "" && len(tools) > maxUnqueriedTools {
+			tools, truncated = tools[:maxUnqueriedTools], true
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"tools": tools, "truncated": truncated})
+	case len(rest) == 1 && rest[0] == "call" && r.Method == http.MethodPost:
+		s.connectorCall(w, r)
+	case len(rest) == 2 && rest[1] == "enable" && r.Method == http.MethodPost:
+		if !s.dashboardOnly(w, r) {
+			return
+		}
+		switch err := s.connectors.Enable(rest[0]); {
+		case err == nil:
+			writeJSON(w, http.StatusAccepted, map[string]string{"status": "enabling"})
+		case errors.Is(err, connectors.ErrUnknownConnector):
+			writeError(w, http.StatusNotFound, "bağlayıcı bulunamadı")
+		case errors.Is(err, connectors.ErrNotDisabled):
+			writeError(w, http.StatusConflict, err.Error())
+		default:
+			fail(w, err)
+		}
+	default:
+		writeError(w, http.StatusNotFound, "not found")
+	}
+}
+
+// maxUnqueriedTools sorgusuz GET /api/connectors/tools yanıtındaki araç üst sınırıdır.
+const maxUnqueriedTools = 200
+
+type connectorCallBody struct {
+	Tool      string         `json:"tool"`
+	Arguments map[string]any `json:"arguments"`
+}
+
+// connectorCall POST /api/connectors/call: gösterilen adı çözer, aracı 60 sn zaman aşımıyla çağırır ve MCP sonucunu olduğu gibi döner. Bilinmeyen araç 404, hazır olmayan bağlayıcı 409,
+// zaman aşımı 504 (Türkçe ileti), taşıma hatası 502.
+func (s *Server) connectorCall(w http.ResponseWriter, r *http.Request) {
+	var body connectorCallBody
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body); err != nil || strings.TrimSpace(body.Tool) == "" {
+		writeError(w, http.StatusBadRequest, "tool ve arguments gövdesi gerekli")
+		return
+	}
+	result, err := s.connectors.Call(r.Context(), body.Tool, body.Arguments)
+	var notReady *connectors.NotReadyError
+	var timeout *connectors.TimeoutError
+	var callErr *connectors.CallError
+	switch {
+	case err == nil:
+		writeJSON(w, http.StatusOK, result)
+	case errors.Is(err, connectors.ErrUnknownTool):
+		writeError(w, http.StatusNotFound, err.Error())
+	case errors.As(err, &notReady):
+		writeError(w, http.StatusConflict, err.Error())
+	case errors.As(err, &timeout):
+		writeError(w, http.StatusGatewayTimeout, err.Error())
+	case errors.As(err, &callErr):
+		writeError(w, http.StatusBadGateway, err.Error())
+	default:
+		fail(w, err)
+	}
+}

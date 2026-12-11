@@ -156,9 +156,9 @@ func TestMarketplaceDescribeEndpoint(t *testing.T) {
 	if !secret {
 		t.Errorf("gizli parametre varsayılansız listelenmeli: %s", body)
 	}
-	// mcp: "M2'de kurulabilir" notu ve kurulamaz.
+	// mcp (M2): kurulabilir; not yok.
 	status, body = getWith(t, srv.URL+"/api/marketplace/packages/local/acme/conn?version=1.2.0", nil)
-	if status != http.StatusOK || !strings.Contains(body, "M2'de kurulabilir") || !strings.Contains(body, `"installable":false`) {
+	if status != http.StatusOK || strings.Contains(body, "M2'de kurulabilir") || !strings.Contains(body, `"installable":true`) {
 		t.Fatalf("mcp: %d %s", status, body)
 	}
 	for _, path := range []string{"/packages/builtin/yok/paket", "/packages/local/acme/conn?version=9.9.9", "/packages/builtin/acme/conn"} {

@@ -31,6 +31,8 @@ func attachInstalls(server *Server, service *marketplace.Service) {
 	// Arka plan kurulumları kapanışta iptal edilir; yarım kalanlar açılışta "failed (sunucu yeniden başladı)" olur.
 	server.manager.OnClose(service.Shutdown)
 	_ = service.Reconcile(context.Background())
+	// MCP bağlayıcıları: kurulum hizmetinin gizli değer okuyucusunu ve platformunu kullanır; açılışta hazır örneklerin bağlayıcıları yeniden bağlanır.
+	attachConnectors(server, service)
 }
 
 // instanceView bir örnek ve bağlantı çıktılarıdır. Çıktılar HER ZAMAN maskelidir (gizli parçalar •••, secret: true); gerçek değer yalnız panelin reveal ucundadır.

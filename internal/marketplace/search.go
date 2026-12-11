@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// CapabilitySummary bir paketin bir yeteneğinin özetidir. mcp M1'de ayrıştırılır ve doğrulanır ama kurulamaz.
+// CapabilitySummary bir paketin bir yeteneğinin özetidir. Her tür (app, mcp, catalog) kurulabilir.
 type CapabilitySummary struct {
 	Type        string `json:"type"`
 	ID          string `json:"id"`
@@ -15,9 +15,6 @@ type CapabilitySummary struct {
 	// Note kurulamayan yetenekte nedenini söyler.
 	Note string `json:"note,omitempty"`
 }
-
-// mcpNotInstallable mcp yeteneğinin gösterdiği not.
-const mcpNotInstallable = "M2'de kurulabilir"
 
 // Result arama sonucunun bir satırıdır: bir kaynaktaki bir paket sürümü.
 type Result struct {
@@ -70,10 +67,7 @@ func resolve(e entry) Detail {
 		installable := true
 		seen := map[string]bool{}
 		for _, capability := range pkg.Provides {
-			summary := CapabilitySummary{Type: capability.Type, ID: capability.ID, Installable: capability.Type != CapMCP}
-			if !summary.Installable {
-				summary.Note, installable = mcpNotInstallable, false
-			}
+			summary := CapabilitySummary{Type: capability.Type, ID: capability.ID, Installable: true}
 			result.Capabilities = append(result.Capabilities, summary)
 			if !seen[capability.Type] {
 				seen[capability.Type] = true

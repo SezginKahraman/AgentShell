@@ -436,3 +436,35 @@ describe('Agents strip link', () => {
     expect(open).toHaveBeenCalled()
   })
 })
+
+describe('install sheet for an MCP package', () => {
+  const stdio = { capability: 'jira', transport: 'stdio', command: 'npx', args: ['-y', 'mcp-remote', 'https://jira.example.test/mcp'], env_names: ['JIRA_TOKEN'], allow: ['jira_*'], writes: ['jira_add_comment'], expose: 'on_demand' }
+  const http = { capability: 'web', transport: 'http', url: 'https://api.example.test/mcp', header_names: ['Authorization', 'X-Project'], expose: 'direct' }
+
+  it.each([['stdio', stdio], ['http', http]])('shows what the %s connector will run and never says nothing runs', async (_label, connector) => {
+    const api = agentApi()
+    const base = await api.marketplaceSheet('builtin', 'agentshell/postgres')
+    vi.spyOn(api, 'marketplaceSheet').mockResolvedValue({ ...base, services: [], commands: [], connectors: [connector] })
+    render(<InstallSheet api={api} installID="pi_demo_agent" go={() => undefined} pollMs={15} />)
+    const box = await screen.findByTestId('install-connector')
+    expect(screen.queryByText('Servis ya da komut çalıştırmaz.')).toBeNull()
+    expect(within(box).getByTestId('install-connector-transport')).toHaveTextContent(connector.transport)
+    if (connector.transport === 'stdio') {
+      expect(within(box).getByTestId('install-connector-command')).toHaveTextContent('npx -y mcp-remote https://jira.example.test/mcp')
+      expect(box).toHaveTextContent('JIRA_TOKEN')
+      expect(box).toHaveTextContent('jira_add_comment')
+    } else {
+      expect(within(box).getByTestId('install-connector-url')).toHaveTextContent('https://api.example.test/mcp')
+      expect(box).toHaveTextContent('Authorization, X-Project')
+    }
+  })
+
+  it('refreshes the summary when a non-secret value changes, sending only non-secret values', async () => {
+    const api = agentApi()
+    const spy = vi.spyOn(api, 'marketplaceSheet')
+    render(<InstallSheet api={api} installID="pi_demo_agent" go={() => undefined} pollMs={15} />)
+    fireEvent.change(await screen.findByTestId('param-input-DB_NAME'), { target: { value: 'yeni_ad' } })
+    await waitFor(() => expect(spy.mock.calls.some(call => call[3]?.DB_NAME === 'yeni_ad')).toBe(true), { timeout: 3000 })
+    expect(JSON.stringify(spy.mock.calls)).not.toContain('DB_PASSWORD')
+  })
+})

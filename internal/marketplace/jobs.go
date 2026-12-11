@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -180,12 +182,26 @@ func (s *Service) verifyInstanceDir(instance domain.PackageInstance) error {
 	var digest string
 	var err error
 	if len(instance.Files) > 0 {
+		// Yalnız DEĞİŞİKLİK kalıcıdır (dosya yok, düz dosya değil, özet farklı); geçici bir okuma hatası ErrInstanceChanged olmaz ve normal geri çekilmeye girebilir.
+		for _, rel := range instance.Files {
+			info, statErr := os.Lstat(filepath.Join(dir, filepath.FromSlash(rel)))
+			switch {
+			case statErr == nil && info.Mode().IsRegular():
+			case statErr == nil || errors.Is(statErr, fs.ErrNotExist):
+				return ErrInstanceChanged
+			default:
+				return fmt.Errorf("kurulum klasörü okunamadı: %v", causeOf(statErr))
+			}
+		}
 		digest, err = DigestFiles(dir, instance.Files)
 	} else {
 		digest, err = DigestExcluding(dir, ".env")
 	}
-	if err != nil || digest != instance.Digest {
-		return errors.New("kurulum klasörü değişti")
+	if err != nil {
+		return fmt.Errorf("kurulum klasörü okunamadı: %v", err)
+	}
+	if digest != instance.Digest {
+		return ErrInstanceChanged
 	}
 	return nil
 }

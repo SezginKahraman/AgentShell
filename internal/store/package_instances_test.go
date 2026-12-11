@@ -297,3 +297,44 @@ func TestUpgradingAnOldSchemaAddsTheNewColumnsAndKeepsRows(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestUpdatePackageInstanceStatusTouchesOnlyStatusAndNeverResurrectsOrOverwritesInstalling(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "u.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	ctx := context.Background()
+	a := &domain.PackageInstance{ID: "pi_u", ShortID: "aa11bb", Name: "acme/x", Version: "1", Source: "local", Digest: "sha256:x", Params: map[string]string{"A": "1"}, SecretNames: []string{"S"}, Status: domain.PackageReady}
+	if err = s.SavePackageInstance(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	// Eşzamanlı bir parametre güncellemesi satırı değiştirmiş olsun: durum güncellemesi onu ezmemeli.
+	a.Params = map[string]string{"A": "2"}
+	if err = s.SavePackageInstance(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	if ok, updateErr := s.UpdatePackageInstanceStatus(ctx, "pi_u", domain.PackageDisabled, "art arda çöktü: x"); !ok || updateErr != nil {
+		t.Fatalf("%v %v", ok, updateErr)
+	}
+	got, _ := s.PackageInstance(ctx, "pi_u")
+	if got.Status != domain.PackageDisabled || got.StatusReason != "art arda çöktü: x" || got.Params["A"] != "2" || got.SecretNames[0] != "S" {
+		t.Fatalf("yalnız durum ve neden değişmeli: %+v", got)
+	}
+	// Kurulum işi sürerken yazılmaz.
+	a.Status = domain.PackageInstalling
+	_ = s.SavePackageInstance(ctx, a)
+	if ok, _ := s.UpdatePackageInstanceStatus(ctx, "pi_u", domain.PackageReady, ""); ok {
+		t.Error("installing örnek ezilmemeli")
+	}
+	// Kaldırılmış örnek geri gelmez.
+	if err = s.DeletePackageInstance(ctx, "pi_u"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := s.UpdatePackageInstanceStatus(ctx, "pi_u", domain.PackageReady, ""); ok {
+		t.Error("silinen örnek geri gelmemeli")
+	}
+	if _, err = s.PackageInstance(ctx, "pi_u"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("%v", err)
+	}
+}

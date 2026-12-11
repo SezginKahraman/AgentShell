@@ -20,13 +20,14 @@ export function filterPackages(packages: MarketplacePackage[], query: string, ty
   })
 }
 
-export const instanceStatusLabel: Record<MarketplaceInstanceStatus, string> = { installing: 'Kuruluyor', ready: 'Hazır', not_ready: 'Hazır değil', failed: 'Başarısız' }
+export const instanceStatusLabel: Record<MarketplaceInstanceStatus, string> = { installing: 'Kuruluyor', ready: 'Hazır', not_ready: 'Hazır değil', failed: 'Başarısız', disabled: 'Devre dışı' }
 export const installStatusLabel: Record<MarketplaceInstallStatus, string> = { pending: 'Onay bekliyor', approved: 'Onaylandı', rejected: 'Reddedildi', failed: 'Başarısız' }
 export const statusTone: Record<MarketplaceInstanceStatus, string> = {
   installing: 'border-blue-border bg-blue-soft text-blue-text',
   ready: 'border-green-border bg-green-soft text-green-strong',
   not_ready: 'border-amber-border bg-amber-soft text-amber-text',
   failed: 'border-red-border bg-red-soft text-red-text',
+  disabled: 'border-line bg-chip text-secondary',
 }
 
 // shortDigest özeti "sha256:" önekiyle ve ilk 12 karakterle gösterir.

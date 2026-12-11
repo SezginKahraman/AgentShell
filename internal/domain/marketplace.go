@@ -11,6 +11,8 @@ const (
 	// PackageNotReady "hazır değil": nesneler oluşturuldu ama hazır olma denetimi geçmedi; nesneler kullanıcı kaldırana dek incelenebilir kalır.
 	PackageNotReady = "not_ready"
 	PackageFailed   = "failed"
+	// PackageDisabled bağlayıcı art arda çöktüğü için kapatıldı; panelden yeniden etkinleştirilir (M2).
+	PackageDisabled = "disabled"
 )
 
 // Kurulum isteği durumları.
@@ -75,4 +77,35 @@ type PackageObject struct {
 	Kind       string `json:"kind"` // launcher, stack, collection, command, project
 	ObjectID   string `json:"object_id"`
 	Position   int    `json:"position"`
+}
+
+// Connector bir MCP bağlayıcı kaydıdır; bir örneğe aittir (nesne türü "connector") ve örnekle birlikte silinir. Taşıma yapılandırması onayda parametrelerden üretilir:
+// komut, argümanlar ve adres tam çözülmüş; başlık, ortam ve denetim argümanlarındaki gizli parametre başvuruları ${AD} olarak KALIR (değer hiçbir kayda yazılmaz, her bağlantıda örneğin
+// .env dosyasından okunur). Metin değerlerindeki gerçek "$" işareti "$$" olarak saklanır (bkz. connectors.ResolveStored).
+type Connector struct {
+	ID           string `json:"id"`
+	InstanceID   string `json:"instance_id"`
+	CapabilityID string `json:"capability_id"`
+	// Alias araç adlarının ön ekidir (<alias>__<araç>); yetenek kimliğidir, başka bir bağlayıcı aynısını kullanıyorsa kısa kimliğin ilk 4 karakteri eklenir.
+	Alias     string            `json:"alias"`
+	Transport string            `json:"transport"`
+	Command   string            `json:"command,omitempty"`
+	Args      []string          `json:"args,omitempty"`
+	URL       string            `json:"url,omitempty"`
+	Headers   map[string]string `json:"headers,omitempty"`
+	Env       map[string]string `json:"env,omitempty"`
+	Expose    string            `json:"expose,omitempty"`
+	Allow     []string          `json:"allow,omitempty"`
+	Writes    []string          `json:"writes,omitempty"`
+	Checks    []ConnectorCheck  `json:"checks,omitempty"`
+	// Dir stdio sürecinin çalışma klasörüdür (örnek klasörü).
+	Dir       string    `json:"-"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// ConnectorCheck bir bağlayıcı denetimidir (bağlandıktan sonra aynı çağrı yolundan koşar).
+type ConnectorCheck struct {
+	Tool   string         `json:"tool"`
+	Args   map[string]any `json:"args,omitempty"`
+	Expect string         `json:"expect,omitempty"`
 }

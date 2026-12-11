@@ -180,6 +180,9 @@ CREATE TABLE IF NOT EXISTS package_installs (
  id TEXT PRIMARY KEY, name TEXT NOT NULL, version TEXT NOT NULL, source TEXT NOT NULL, digest TEXT NOT NULL, params TEXT NOT NULL DEFAULT '{}',
  requested_by TEXT NOT NULL, status TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', instance_id TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, decided_at TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS connectors (
+ id TEXT PRIMARY KEY, instance_id TEXT NOT NULL, capability_id TEXT NOT NULL, alias TEXT NOT NULL UNIQUE, config TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS package_objects (
  instance_id TEXT NOT NULL, kind TEXT NOT NULL, object_id TEXT NOT NULL, position INTEGER NOT NULL, PRIMARY KEY (instance_id, kind, object_id)
 );`)

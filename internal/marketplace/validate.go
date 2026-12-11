@@ -311,6 +311,8 @@ func (v *validator) refs(path, text string, services []string, secretOK bool) {
 			v.fail(path, "%s bir parametreye çözülmüyor: %q tanımlı değil (parameters içinde olmalı)", ref.Raw, ref.Name)
 		case parameter.Type == ParamSecret && !secretOK:
 			v.fail(path, "gizli parametre %q komut satırına ya da adrese giremez; env ya da headers kullan", ref.Name)
+		case parameter.Type == ParamSecret && ref.HasDefault:
+			v.fail(path, "gizli parametre %q için varsayılan (${%s:-...}) verilemez: değer yalnız panelde girilir, varsayılan sessizce atılırdı", ref.Name, ref.Name)
 		}
 	}
 }

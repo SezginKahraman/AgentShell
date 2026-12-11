@@ -91,6 +91,17 @@ func (s *Store) PackageInstances(ctx context.Context) ([]domain.PackageInstance,
 	return out, rows.Err()
 }
 
+// UpdatePackageInstanceStatus yalnız durum ve nedeni günceller (satırın öteki alanlarına dokunmaz) ve yalnız örnek hâlâ varsa ve "installing" değilse yazar; güncellenip güncellenmediğini
+// döner. Okuyup bütün satırı yeniden yazmak eşzamanlı parametre güncellemesini ezer ya da kaldırılan örneği geri getirirdi.
+func (s *Store) UpdatePackageInstanceStatus(ctx context.Context, id, status, reason string) (bool, error) {
+	result, err := s.db.ExecContext(ctx, `UPDATE package_instances SET status=?, status_reason=?, updated_at=? WHERE id=? AND status<>'installing'`, status, reason, ts(time.Now().UTC()), id)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n > 0, err
+}
+
 // DeletePackageInstance örneği ve nesne kayıtlarını siler; yoksa ErrNotFound.
 func (s *Store) DeletePackageInstance(ctx context.Context, id string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -99,6 +110,9 @@ func (s *Store) DeletePackageInstance(ctx context.Context, id string) error {
 	}
 	defer tx.Rollback()
 	if _, err = tx.ExecContext(ctx, `DELETE FROM package_objects WHERE instance_id=?`, id); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `DELETE FROM connectors WHERE instance_id=?`, id); err != nil {
 		return err
 	}
 	if err = affected(tx.ExecContext(ctx, `DELETE FROM package_instances WHERE id=?`, id)); err != nil {

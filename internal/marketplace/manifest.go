@@ -147,7 +147,7 @@ type MCPCheck struct {
 	Expect string         `json:"expect,omitempty"`
 }
 
-// MCPCapability bir MCP bağlayıcısıdır. M1'de ayrıştırılır ve doğrulanır, kurulması M2'dedir.
+// MCPCapability bir MCP bağlayıcısıdır. Kurulumda bir bağlayıcı kaydı oluşur; daemon onu çalıştırır (internal/connectors).
 type MCPCapability struct {
 	Transport string            `json:"transport"`
 	Command   string            `json:"command,omitempty"`

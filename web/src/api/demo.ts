@@ -840,7 +840,7 @@ export class DemoApi implements AgentShellApi {
 	}
   marketplaceSearch(query?: string, type?: string, source?: string) { return this.market.search(query, type, source) }
   marketplaceDescribe(source: string, name: string, version?: string) { return this.market.describe(source, name, version) }
-  marketplaceSheet(source: string, name: string) { return this.market.sheet(source, name) }
+  marketplaceSheet(source: string, name: string, _version?: string, _params?: Record<string, string>) { return this.market.sheet(source, name) }
   marketplaceSources() { return this.market.sources() }
   marketplaceRequestInstall(input: MarketplaceRequestInput) { return this.market.requestInstall(input) }
   marketplaceInstalls(status?: string) { return this.market.listInstalls(status) }

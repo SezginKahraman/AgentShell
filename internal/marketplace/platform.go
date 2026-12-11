@@ -26,6 +26,8 @@ const (
 	ObjectStack      = "stack"
 	ObjectCollection = "collection"
 	ObjectCommand    = "command"
+	// ObjectConnector bir MCP bağlayıcı kaydıdır (M2); kaldırmada durdurulup silinir.
+	ObjectConnector = "connector"
 )
 
 // LauncherSpec bir uygulama servisi için oluşturulacak Docker sürücülü launcher'dır. Dir örnek klasörüdür (compose dosyası ve .env orada); Project as-<kısa kimlik>.
@@ -64,6 +66,12 @@ type CreatedObject struct {
 	ID   string
 }
 
+// ConnectResult bir bağlayıcının ilk bağlantısının sonucudur: Status ready, not_ready ya da failed (örnek durumlarıyla aynı), Reason yolsuz ve gizli değersiz bir nedendir.
+type ConnectResult struct {
+	Status string
+	Reason string
+}
+
 // Platform AgentShell'in gerçek işleri yapan tarafıdır (launcher/stack kayıtları, Docker, katalog); testler sahtesini verir. Yalnız as-* compose projelerine dokunur.
 type Platform interface {
 	// DockerAvailable Docker'ın kullanılabilir olup olmadığını denetler.
@@ -80,4 +88,14 @@ type Platform interface {
 	Volumes(ctx context.Context, project string) ([]string, error)
 	ApplyCatalog(ctx context.Context, req CatalogRequest) ([]CreatedObject, error)
 	DeleteCatalogObject(ctx context.Context, kind, id string) error
+	// CreateConnector bağlayıcı kaydını oluşturur (takma adı platform seçer) ve kimliğini döner; bağlanmaz. shortID örnek kısa kimliğidir (takma ad çakışmasında ek olur).
+	CreateConnector(ctx context.Context, rec domain.Connector, shortID string) (string, error)
+	// UpdateConnector kaydın yapılandırmasını (parametre güncellemesinden sonra) yeniler.
+	UpdateConnector(ctx context.Context, id string, rec domain.Connector) error
+	// ConnectConnector bağlayıcıyı (yeniden) bağlar ve initialize, tools/list ve bildirimdeki denetimlerin sonucunu bekler.
+	ConnectConnector(ctx context.Context, id string) ConnectResult
+	// ConnectorState bağlayıcının ŞU ANKİ canlı durumunu verir ("disabled" ya da başka); kurulum işi son sonucu yazarken bağlayıcı bu arada devre dışı kaldıysa örneği eşlemek içindir.
+	ConnectorState(ctx context.Context, id string) (state, reason string)
+	// DeleteConnector bağlayıcıyı durdurur (süreç ve oturum) ve kaydını siler.
+	DeleteConnector(ctx context.Context, id string) error
 }

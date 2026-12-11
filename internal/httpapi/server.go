@@ -16,6 +16,7 @@ import (
 
 	"github.com/agentshell/agentshell/internal/chat"
 	"github.com/agentshell/agentshell/internal/claudeplugin"
+	"github.com/agentshell/agentshell/internal/connectors"
 	"github.com/agentshell/agentshell/internal/domain"
 	"github.com/agentshell/agentshell/internal/events"
 	"github.com/agentshell/agentshell/internal/lifecycle"
@@ -43,6 +44,8 @@ type Server struct {
 	market *marketplace.Registry
 	// installs pazar yeri kurulum hizmetidir (nil ise /api/marketplace/installs ve /instances 503 döner).
 	installs *marketplace.Service
+	// connectors MCP bağlayıcılarının yöneticisidir (kurulum hizmetiyle birlikte kurulur; nil ise /api/connectors 503 döner).
+	connectors *connectors.Manager
 	// folders klasör açma komutunun çalıştırıcısıdır (boşsa gerçek komut kullanılır).
 	folders folderExec
 }
@@ -192,6 +195,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		return
 	case "chats":
 		s.chatsAPI(w, r, parts[2:])
+		return
+	case "connectors":
+		s.connectorsAPI(w, r, parts[2:])
 		return
 	case "marketplace":
 		if s.marketplaceUIAPI(w, r, parts[2:]) {

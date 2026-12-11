@@ -80,6 +80,17 @@ func (f *fakeDocker) ApplyCatalog(context.Context, marketplace.CatalogRequest) (
 }
 func (f *fakeDocker) DeleteCatalogObject(context.Context, string, string) error { return nil }
 
+// Bu sahte platformda bağlayıcı yoktur (stub).
+func (f *fakeDocker) CreateConnector(context.Context, domain.Connector, string) (string, error) {
+	return "cn_fake", nil
+}
+func (f *fakeDocker) UpdateConnector(context.Context, string, domain.Connector) error { return nil }
+func (f *fakeDocker) ConnectConnector(context.Context, string) marketplace.ConnectResult {
+	return marketplace.ConnectResult{Status: domain.PackageReady}
+}
+func (f *fakeDocker) ConnectorState(context.Context, string) (string, string) { return "", "" }
+func (f *fakeDocker) DeleteConnector(context.Context, string) error           { return nil }
+
 const echoManifest = `apiVersion: agentshell.dev/v1
 kind: Package
 name: acme/echo

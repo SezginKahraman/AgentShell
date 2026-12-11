@@ -38,20 +38,42 @@ type RequirementState struct {
 	Detail string `json:"detail,omitempty"`
 }
 
+// SheetConnector bir MCP bağlayıcısının çalıştıracağı şeydir: stdio için komut ve argümanlar, http için adres; başlık ve ortam yalnız ADLARIYLA (değerler asla). Gizli parametre başvurusu
+// "<gizli: AD>" olarak gösterilir; gizli olmayan parametreler verilen (ya da varsayılan) değerle çözülür, değeri olmayan "<AD>" kalır.
+type SheetConnector struct {
+	Capability  string   `json:"capability"`
+	Transport   string   `json:"transport"`
+	Command     string   `json:"command,omitempty"`
+	Args        []string `json:"args,omitempty"`
+	URL         string   `json:"url,omitempty"`
+	HeaderNames []string `json:"header_names,omitempty"`
+	EnvNames    []string `json:"env_names,omitempty"`
+	Allow       []string `json:"allow,omitempty"`
+	Writes      []string `json:"writes,omitempty"`
+	Expose      string   `json:"expose"`
+}
+
 // Sheet paketin kurulum sayfası özetidir.
 type Sheet struct {
 	Requirements []RequirementState `json:"requirements"`
 	Services     []SheetService     `json:"services"`
 	Commands     []SheetCommand     `json:"commands"`
+	Connectors   []SheetConnector   `json:"connectors"`
 }
 
-// Sheet verilen paketin kurulum özetini üretir. Paket geçersizse yine döner (servisler okunabildiği kadar).
+// Sheet verilen paketin kurulum özetini varsayılan parametrelerle üretir (bkz. SheetWith).
 func (s *Service) Sheet(ctx context.Context, source, name, version string) (Sheet, error) {
+	return s.SheetWith(ctx, source, name, version, nil)
+}
+
+// SheetWith kurulum özetini üretir; params gizli olmayan parametre değerleridir (bekleyen isteğin ya da formun değerleri): komut satırı ve adres onayda neye çözüleceğiyle gösterilir.
+// Paket geçersizse yine döner (servisler okunabildiği kadar).
+func (s *Service) SheetWith(ctx context.Context, source, name, version string, params map[string]string) (Sheet, error) {
 	detail, err := s.cfg.Registry.Describe(ctx, name, source, version)
 	if err != nil {
 		return Sheet{}, err
 	}
-	sheet := Sheet{Requirements: []RequirementState{}, Services: []SheetService{}, Commands: []SheetCommand{}}
+	sheet := Sheet{Requirements: []RequirementState{}, Services: []SheetService{}, Commands: []SheetCommand{}, Connectors: []SheetConnector{}}
 	if detail.Manifest == nil {
 		return sheet, nil
 	}
@@ -62,6 +84,8 @@ func (s *Service) Sheet(ctx context.Context, source, name, version string) (Shee
 			sheet.Services = append(sheet.Services, appServices(detail.Dir, capability)...)
 		case CapCatalog:
 			sheet.Commands = append(sheet.Commands, catalogCommands(detail.Dir, capability)...)
+		case CapMCP:
+			sheet.Connectors = append(sheet.Connectors, connectorSummary(detail.Manifest, capability, params))
 		}
 	}
 	return sheet, nil

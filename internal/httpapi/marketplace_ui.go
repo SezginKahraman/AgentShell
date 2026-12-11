@@ -83,7 +83,27 @@ func (s *Server) marketplaceSheet(w http.ResponseWriter, r *http.Request, source
 		writeError(w, http.StatusServiceUnavailable, "pazar yeri kurulumu yapılandırılmadı")
 		return
 	}
-	sheet, err := s.installs.Sheet(r.Context(), source, name, r.URL.Query().Get("version"))
+	// param=AD=değer: gizli olmayan parametre değerleri (komut/adres onayda neye çözüleceğini göstermek için).
+	params := map[string]string{}
+	pairs := r.URL.Query()["param"]
+	if len(pairs) > maxSheetParams {
+		writeError(w, http.StatusBadRequest, "en çok 50 param verilebilir")
+		return
+	}
+	for _, pair := range pairs {
+		if len(pair) > maxSheetParamValue+128 {
+			writeError(w, http.StatusBadRequest, "param değeri en çok 4 KiB olabilir")
+			return
+		}
+		if key, value, ok := strings.Cut(pair, "="); ok {
+			if len(value) > maxSheetParamValue || len(key) > 128 {
+				writeError(w, http.StatusBadRequest, "param değeri en çok 4 KiB olabilir")
+				return
+			}
+			params[key] = value
+		}
+	}
+	sheet, err := s.installs.SheetWith(r.Context(), source, name, r.URL.Query().Get("version"), params)
 	if err != nil {
 		s.marketplaceError(w, err)
 		return
@@ -127,6 +147,12 @@ func (s *Server) marketplaceObjects(w http.ResponseWriter, r *http.Request, id s
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"objects": out})
 }
+
+// Sheet ucunun param sınırları (uç ajanlara açıktır ve değerleri yanıta yansıtır).
+const (
+	maxSheetParams     = 50
+	maxSheetParamValue = 4 << 10
+)
 
 // maxIconBytes paketin .svg simgesi için üst sınırdır.
 const maxIconBytes = 256 << 10

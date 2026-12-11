@@ -58,10 +58,11 @@ func (s *Service) loadPackage(instance domain.PackageInstance) (*Package, string
 // storedValues örneğin .env dosyasındaki parametre değerleridir (gizliler dahil; yalnız panel ve package_env içindir).
 func (s *Service) storedValues(instance domain.PackageInstance, pkg *Package, targets []appTarget) (ResolvedParams, error) {
 	params := ResolvedParams{Values: map[string]string{}, Public: map[string]string{}, SecretNames: instance.SecretNames}
-	if len(targets) == 0 {
+	dirs := envDirs(s.instanceDir(instance.ShortID), pkg, targets)
+	if len(dirs) == 0 {
 		return params, nil
 	}
-	data, err := os.ReadFile(filepath.Join(targets[0].dir, ".env"))
+	data, err := os.ReadFile(filepath.Join(dirs[0], ".env"))
 	if err != nil {
 		return params, fmt.Errorf(".env okunamadı (%s)", instance.ShortID)
 	}
@@ -159,6 +160,8 @@ func (s *Service) removeObjects(ctx context.Context, instanceID string) error {
 			err = s.cfg.Platform.DeleteStack(ctx, object.ObjectID)
 		case ObjectLauncher:
 			err = s.cfg.Platform.DeleteLauncher(ctx, object.ObjectID)
+		case ObjectConnector:
+			err = s.cfg.Platform.DeleteConnector(ctx, object.ObjectID)
 		default:
 			err = s.cfg.Platform.DeleteCatalogObject(ctx, object.Kind, object.ObjectID)
 		}
@@ -314,8 +317,8 @@ func (s *Service) SetParameters(ctx context.Context, id string, params, secrets 
 	if err != nil {
 		return instance, err
 	}
-	for _, target := range targets {
-		if err = writeEnvFile(target.dir, project, &resolved); err != nil {
+	for _, envDir := range envDirs(dir, pkg, targets) {
+		if err = writeEnvFile(envDir, project, &resolved); err != nil {
 			return instance, fmt.Errorf(".env yazılamadı: %v", causeOf(err))
 		}
 	}
@@ -330,8 +333,24 @@ func (s *Service) SetParameters(ctx context.Context, id string, params, secrets 
 		return instance, err
 	}
 	launchers := s.launchersByApp(pkg, objects)
+	// Bağlayıcı kayıtları yeni parametre değerleriyle yeniden üretilir; bağlantı iş içinde yenilenir (parametre güncellemesi yeniden bağlar).
+	connectors := connectorsByCap(pkg, objects)
+	for _, capability := range pkg.Provides {
+		if capability.Type != CapMCP {
+			continue
+		}
+		rec, renderErr := renderConnector(instance, dir, capability, &resolved)
+		if renderErr == nil {
+			renderErr = s.cfg.Platform.UpdateConnector(ctx, connectors[capability.ID], rec)
+		}
+		if renderErr != nil {
+			instance.Status, instance.StatusReason = domain.PackageFailed, s.Scrub("bağlayıcı yapılandırması güncellenemedi: "+renderErr.Error())
+			_ = s.cfg.Repo.SavePackageInstance(ctx, &instance)
+			return instance, renderErr
+		}
+	}
 	s.startJob(instance.ID, func(jobCtx context.Context) {
-		s.run(jobCtx, instance, pkg, &resolved, targets, launchers, true)
+		s.run(jobCtx, instance, pkg, &resolved, targets, launchers, connectors, true)
 	})
 	return instance, nil
 }
@@ -393,4 +412,38 @@ func (s *Service) SecretValuesFor(ctx context.Context, ids []string) ([]string, 
 		values = append(values, s.instanceSecrets(instance)...)
 	}
 	return values, nil
+}
+
+// VerifyInstance örnek klasöründeki ONAYLANAN dosyaların özetini onaylanan özetle karşılaştırır (bağlayıcı yöneticisi her bağlanmadan önce çağırır: stdio sürecini çalıştıran dosyalar
+// onaydan sonra değiştiyse hiçbir şey çalıştırılmaz). Uyuşmazlıkta "kurulum klasörü değişti" hatası döner.
+func (s *Service) VerifyInstance(ctx context.Context, instanceID string) error {
+	instance, err := s.Instance(ctx, instanceID)
+	if err != nil {
+		return err
+	}
+	return s.verifyInstanceDir(instance)
+}
+
+// ConnectorValues bir örneğin parametre değerlerini (gizliler dahil) .env'den okur ve gizli olanların değerlerini ayrıca verir. YALNIZ bağlayıcı yöneticisi içindir: değerler bir sürece ya da
+// isteğe bağlantı anında verilir, hiçbir yanıta ya da kayda yazılmaz.
+func (s *Service) ConnectorValues(ctx context.Context, instanceID string) (map[string]string, []string, error) {
+	instance, err := s.Instance(ctx, instanceID)
+	if err != nil {
+		return nil, nil, err
+	}
+	pkg, dir, err := s.loadPackage(instance)
+	if err != nil {
+		return nil, nil, err
+	}
+	params, err := s.storedValues(instance, pkg, s.appTargets(dir, pkg))
+	if err != nil {
+		return nil, nil, err
+	}
+	var secrets []string
+	for _, name := range instance.SecretNames {
+		if value := params.Values[name]; value != "" {
+			secrets = append(secrets, value)
+		}
+	}
+	return params.Values, secrets, nil
 }
