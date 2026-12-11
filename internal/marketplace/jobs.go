@@ -211,22 +211,7 @@ func (s *Service) SecretValues() []string {
 	var values []string
 	if instances, err := s.cfg.Repo.PackageInstances(context.Background()); err == nil {
 		for _, instance := range instances {
-			if len(instance.SecretNames) == 0 {
-				continue
-			}
-			pkg, dir, loadErr := s.loadPackage(instance)
-			if loadErr != nil {
-				continue
-			}
-			params, readErr := s.storedValues(instance, pkg, s.appTargets(dir, pkg))
-			if readErr != nil {
-				continue
-			}
-			for _, name := range instance.SecretNames {
-				if value := params.Values[name]; value != "" {
-					values = append(values, value)
-				}
-			}
+			values = append(values, s.instanceSecrets(instance)...)
 		}
 	}
 	s.mu.Lock()

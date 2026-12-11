@@ -150,6 +150,13 @@ func registerMarketplaceTools(server *mcp.Server, client *daemonClient) {
 			case "approved":
 				instanceID, _ := install["instance_id"].(string)
 				instance, getErr := client.do(ctx, http.MethodGet, "/api/marketplace/instances/"+url.PathEscape(instanceID), nil, nil)
+				var httpErr *HTTPError
+				if errors.As(getErr, &httpErr) && httpErr.StatusCode == http.StatusNotFound {
+					// Onaylanmış ama sonradan panelden kaldırılmış kurulum: çıplak 404 yerine açık durum.
+					out["status"] = "removed"
+					out["reason"] = "Bu kurulum kaldırıldı (kullanıcı panelden kaldırdı); yeniden kurmak için install_package ile yeni bir istek aç."
+					return out, nil
+				}
 				if getErr != nil {
 					return nil, getErr
 				}

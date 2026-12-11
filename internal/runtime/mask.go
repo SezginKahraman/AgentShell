@@ -2,9 +2,13 @@ package runtime
 
 import (
 	"bytes"
+	"encoding/json"
+	"errors"
+	"html"
 	"io"
 	"net/url"
 	"sort"
+	"strings"
 	"sync"
 )
 
@@ -31,6 +35,14 @@ func maskPatterns(values []string) [][]byte {
 		add(value)
 		add(url.QueryEscape(value))
 		add(url.PathEscape(value))
+		// Yankılayan bir uç değeri JSON gövdesinde (tırnak, ters bölü, <, >, & kaçışlı) ya da HTML olarak geri verebilir.
+		if encoded, err := json.Marshal(value); err == nil && len(encoded) >= 2 {
+			add(string(encoded[1 : len(encoded)-1]))
+		}
+		if encoded, err := jsonNoHTMLEscape(value); err == nil {
+			add(encoded)
+		}
+		add(html.EscapeString(value))
 	}
 	sort.Slice(out, func(i, j int) bool { return len(out[i]) > len(out[j]) })
 	return out
@@ -137,7 +149,9 @@ func (w *maskWriter) Write(p []byte) (int, error) {
 	intervals := matchIntervals(w.buf, w.patterns)
 	for _, iv := range intervals {
 		if iv[0] < cutoff && cutoff < iv[1] {
-			cutoff = iv[1] // eşleşmenin ortasında kesilmez
+			// Kesim bir eşleşmenin ortasına düştü: eşleşmenin BAŞINA çekilir (ileri uzatılırsa, eşleşmenin içinde başlayan ikinci bir gizli değerin tutulan öz öneki yazılıp açıkta kalırdı).
+			// Eşleşme tamamen tutulur; sonraki yazma ya da Close karar verir.
+			cutoff = iv[0]
 		}
 	}
 	if cutoff > 0 {
@@ -159,4 +173,31 @@ func (w *maskWriter) Close() error {
 	_, err := w.out.Write(maskBytes(w.buf, w.patterns))
 	w.buf = nil
 	return err
+}
+
+// jsonNoHTMLEscape değeri JSON dizgesi olarak kaçışlar ama <, >, & karakterlerini \u003c biçimine çevirmez (bazı sunucular böyle yazar).
+func jsonNoHTMLEscape(value string) (string, error) {
+	var buf bytes.Buffer
+	encoder := json.NewEncoder(&buf)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(value); err != nil {
+		return "", err
+	}
+	text := strings.TrimSpace(buf.String())
+	if len(text) < 2 {
+		return "", errors.New("boş")
+	}
+	return text[1 : len(text)-1], nil
+}
+
+// maskTruncatedTail gövde sınırda kesildiyse, sonunda biten ve bir gizli değerin öz öneki olan kuyruğu (en az minMaskLen bayt) maskeler: kesim bir değeri ortadan bölmüş olabilir.
+func maskTruncatedTail(body string, patterns [][]byte) string {
+	if len(patterns) == 0 {
+		return body
+	}
+	tail := heldSuffix([]byte(body), patterns)
+	if tail < minMaskLen {
+		return body
+	}
+	return body[:len(body)-tail] + maskText
 }

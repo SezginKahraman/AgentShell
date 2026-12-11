@@ -129,7 +129,7 @@ func (s *Service) Env(ctx context.Context, ids []string) (map[string]string, err
 			return nil, err
 		}
 		if instance.Status != domain.PackageReady {
-			return nil, fmt.Errorf("%s hazır değil (%s): bağlantı bilgisi verilemez", instance.ShortID, instance.Status)
+			return nil, fmt.Errorf("%w: %s (%s): bağlantı bilgisi verilemez", ErrInstanceNotReady, instance.ShortID, instance.Status)
 		}
 		outputs, err := s.connectionOutputs(instance)
 		if err != nil {
@@ -358,4 +358,39 @@ func (s *Service) launchersByApp(pkg *Package, objects []domain.PackageObject) m
 		}
 	}
 	return out
+}
+
+// instanceSecrets bir örneğin gizli parametre değerlerini .env'den okur.
+func (s *Service) instanceSecrets(instance domain.PackageInstance) []string {
+	if len(instance.SecretNames) == 0 {
+		return nil
+	}
+	pkg, dir, err := s.loadPackage(instance)
+	if err != nil {
+		return nil
+	}
+	params, err := s.storedValues(instance, pkg, s.appTargets(dir, pkg))
+	if err != nil {
+		return nil
+	}
+	var values []string
+	for _, name := range instance.SecretNames {
+		if value := params.Values[name]; value != "" {
+			values = append(values, value)
+		}
+	}
+	return values
+}
+
+// SecretValuesFor verilen örneklerin gizli parametre değerlerini döner (bir HTTP gönderiminde yalnız o gönderime enjekte edilen örneklerin değerleri maskelensin diye).
+func (s *Service) SecretValuesFor(ctx context.Context, ids []string) ([]string, error) {
+	var values []string
+	for _, id := range ids {
+		instance, err := s.Instance(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		values = append(values, s.instanceSecrets(instance)...)
+	}
+	return values, nil
 }

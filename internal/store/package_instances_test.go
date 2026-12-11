@@ -220,3 +220,80 @@ func TestHTTPRequestPackageEnvRoundTripsAndEmptyLoadsAsNil(t *testing.T) {
 		t.Errorf("%v %v", got1.PackageEnv, got2.PackageEnv)
 	}
 }
+
+func TestUpgradingAnOldSchemaAddsTheNewColumnsAndKeepsRows(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	command := &domain.CommandDefinition{ID: "c1", Name: "eski", Command: "true", Cwd: t.TempDir(), Kind: "task", ConcurrencyPolicy: "allow"}
+	if err = s.SaveCommand(ctx, command); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SaveHTTPCollection(ctx, &domain.HTTPCollection{ID: "col", Name: "c"}); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SaveHTTPRequest(ctx, &domain.HTTPRequest{ID: "r1", CollectionID: "col", Name: "eski", Method: "GET", URL: "http://x/"}); err != nil {
+		t.Fatal(err)
+	}
+	instance := &domain.PackageInstance{ID: "pk_1", ShortID: "abcdef", Name: "a/b", Version: "1.0.0", Source: "local", Digest: "sha256:x", Status: domain.PackageReady}
+	if err = s.SavePackageInstance(ctx, instance); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SavePackageInstall(ctx, &domain.PackageInstall{ID: "pi_1", Name: "a/b", Version: "1.0.0", Source: "local", Digest: "sha256:x", RequestedBy: "panel", Status: domain.InstallPending}); err != nil {
+		t.Fatal(err)
+	}
+	// Eski şema: sonradan eklenen kolonlar yok.
+	for _, statement := range []string{
+		`ALTER TABLE commands DROP COLUMN package_env`,
+		`ALTER TABLE http_requests DROP COLUMN package_env`,
+		`ALTER TABLE package_instances DROP COLUMN files`,
+		`ALTER TABLE package_instances DROP COLUMN secret_outputs`,
+		`ALTER TABLE package_installs DROP COLUMN decided_by`,
+	} {
+		if _, err = s.db.Exec(statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	upgraded, err := Open(path)
+	if err != nil {
+		t.Fatalf("yükseltme: %v", err)
+	}
+	t.Cleanup(func() { upgraded.Close() })
+	gotCommand, err := upgraded.Command(ctx, "c1")
+	if err != nil || gotCommand.Name != "eski" || gotCommand.PackageEnv != nil {
+		t.Fatalf("eski komut okunmalı: %+v %v", gotCommand, err)
+	}
+	gotRequest, err := upgraded.HTTPRequest(ctx, "r1")
+	if err != nil || gotRequest.Name != "eski" || gotRequest.PackageEnv != nil {
+		t.Fatalf("eski istek okunmalı: %+v %v", gotRequest, err)
+	}
+	if got, err := upgraded.PackageInstance(ctx, "pk_1"); err != nil || len(got.Files) != 0 || len(got.SecretOutputs) != 0 {
+		t.Fatalf("eski örnek: %+v %v", got, err)
+	}
+	// Yeni kolonlar yazılabilir ve okunur.
+	gotCommand.PackageEnv = []string{"pk_1"}
+	gotRequest.PackageEnv = []string{"pk_1"}
+	if err = upgraded.SaveCommand(ctx, &gotCommand); err != nil {
+		t.Fatal(err)
+	}
+	if err = upgraded.SaveHTTPRequest(ctx, &gotRequest); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := upgraded.Command(ctx, "c1"); len(c.PackageEnv) != 1 {
+		t.Errorf("%+v", c.PackageEnv)
+	}
+	if r, _ := upgraded.HTTPRequest(ctx, "r1"); len(r.PackageEnv) != 1 {
+		t.Errorf("%+v", r.PackageEnv)
+	}
+	install, _ := upgraded.PackageInstall(ctx, "pi_1")
+	install.DecidedBy = "panel"
+	if err = upgraded.SavePackageInstall(ctx, &install); err != nil {
+		t.Fatal(err)
+	}
+}

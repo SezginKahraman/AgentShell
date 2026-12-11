@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentshell/agentshell/internal/domain"
 	"github.com/agentshell/agentshell/internal/events"
 	"github.com/agentshell/agentshell/internal/marketplace"
 	"github.com/agentshell/agentshell/internal/mcpserver"
@@ -118,6 +119,8 @@ const echoCompose = `services:
 `
 
 type agentFlow struct {
+	st        *store.Store
+	lastID    string // son kurulum isteğinin kimliği
 	t         *testing.T
 	api       *httptest.Server
 	session   *mcp.ClientSession
@@ -159,7 +162,7 @@ func newAgentFlow(t *testing.T) *agentFlow {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = session.Close() })
-	return &agentFlow{t: t, api: api, session: session, instances: instances, dir: dir}
+	return &agentFlow{t: t, st: st, api: api, session: session, instances: instances, dir: dir}
 }
 
 func (f *agentFlow) tool(name string, args map[string]any) (string, bool) {
@@ -192,6 +195,7 @@ func (f *agentFlow) installAndApprove(name string) (instanceID, shortID string) 
 	if isErr || requested.Status != "pending_approval" {
 		f.t.Fatalf("install_package: %s", text)
 	}
+	f.lastID = requested.InstallID
 	// Onay yoksa durum bekleyen kalır; onay yalnız panel isteğiyle (Origin) gelir.
 	if status, _ := sendReq(f.t, http.MethodPost, f.api.URL+"/api/marketplace/installs/"+requested.InstallID+"/approve", `{}`, map[string]string{"X-AgentShell-MCP-Client": "flow-agent"}); status != http.StatusForbidden {
 		f.t.Fatalf("ajan onaylayamaz: %d", status)
@@ -272,9 +276,11 @@ func TestAgentToolsNeverExposeTheGeneratedPostgresPassword(t *testing.T) {
 			t.Errorf("maskeli ve secret işaretli çıktı beklenir: %s", text)
 		}
 	}
-	// get_install: örnek bağlantı çıktılarıyla (maskeli).
-	installs, _ := sendReq(t, http.MethodGet, f.api.URL+"/api/marketplace/installs?status=approved", "", nil)
-	_ = installs
+	// get_install gerçek sunucuya karşı: hazır örnek ve maskeli bağlantı çıktıları; parola yok.
+	installText, installErr := f.tool("get_install", map[string]any{"install_id": f.lastID})
+	if installErr || strings.Contains(installText, password) || !strings.Contains(installText, `"status":"ready"`) || !strings.Contains(installText, "postgres://app:•••@127.0.0.1:54321/") || !strings.Contains(installText, `"secret":true`) || !strings.Contains(installText, "/marketplace/installs/"+f.lastID) {
+		t.Fatalf("get_install: %s", installText)
+	}
 	// run + package_env + printenv: araç sonucu ve günlükte değer yok, işlemin kendisi değeri gördü (maskeli çıktı).
 	runText, isErr := f.tool("run", map[string]any{"command": "printenv DATABASE_URL", "cwd": f.dir, "kind": "task", "package_env": []any{instanceID}, "wait_for": "exit", "wait_timeout_ms": 10000})
 	if isErr || strings.Contains(runText, password) {
@@ -360,12 +366,71 @@ func TestHTTPSendWithPackageEnvKeepsOnlyPlaceholdersAndMasks(t *testing.T) {
 	if _, library := sendReq(t, http.MethodGet, f.api.URL+"/api/environments", "", nil); strings.Contains(library, token) || strings.Contains(library, "API_TOKEN") {
 		t.Errorf("ortam kütüphanesi package_env değerini taşımamalı: %s", library)
 	}
-	// Kitaplık değişkeniyle çakışan çıktı adı hata verir; iki adı da söyler.
-	if status, _ = sendReq(t, http.MethodPut, f.api.URL+"/api/environments", `{"names":["local","prod"],"keys":["API_TOKEN"],"values":{"API_TOKEN":{"local":"lib-value"}}}`, map[string]string{"Origin": f.api.URL}); status >= 300 {
-		t.Skipf("ortam kütüphanesi ayarlanamadı: %d", status)
+	// update_http_request: package_env verilmezse liste korunur; boş liste verilirse temizlenir.
+	if text, updateErr := f.tool("update_http_request", map[string]any{"id": request.ID, "name": "Echo 2"}); updateErr {
+		t.Fatalf("update: %s", text)
+	}
+	if _, stored = sendReq(t, http.MethodGet, f.api.URL+"/api/http-requests/"+request.ID, "", nil); !strings.Contains(stored, `"package_env":["`+instanceID+`"]`) {
+		t.Fatalf("alan verilmeyince liste korunmalı: %s", stored)
+	}
+	// Kitaplık değişkeniyle çakışan çıktı adı hata verir; çıktı adını, örneği ve kitaplığı anar. (Kitaplık doğrudan mağazadan kurulur; atlama yok.)
+	if err := f.st.SaveEnvironmentLibrary(context.Background(), domain.EnvironmentLibrary{Names: []string{"local", "prod"}, Keys: []string{"API_TOKEN"}, Values: map[string]map[string]string{"API_TOKEN": {"local": "lib-value"}}}); err != nil {
+		t.Fatal(err)
 	}
 	clash, isErr := f.tool("run_http_request", map[string]any{"id": request.ID})
-	if !isErr || !strings.Contains(clash, "API_TOKEN") || !strings.Contains(clash, "çakışıyor") || strings.Contains(clash, token) {
-		t.Errorf("çakışma hatası iki adı da anmalı ve değer taşımamalı: %s", clash)
+	if !isErr || !strings.Contains(clash, "API_TOKEN") || !strings.Contains(clash, instanceID) || !strings.Contains(clash, "çakışıyor") || strings.Contains(clash, token) {
+		t.Errorf("çakışma hatası çıktı adını ve örneği anmalı, değer taşımamalı: %s", clash)
+	}
+	if err := f.st.SaveEnvironmentLibrary(context.Background(), domain.EnvironmentLibrary{Names: []string{"local", "prod"}}); err != nil {
+		t.Fatal(err)
+	}
+	// Boş liste temizler: artık yer tutucu çözülemez.
+	if text, updateErr := f.tool("update_http_request", map[string]any{"id": request.ID, "package_env": []any{}}); updateErr {
+		t.Fatalf("temizleme: %s", text)
+	}
+	if _, stored = sendReq(t, http.MethodGet, f.api.URL+"/api/http-requests/"+request.ID, "", nil); strings.Contains(stored, "package_env") {
+		t.Errorf("liste temizlenmeli: %s", stored)
+	}
+	if text, sendErr := f.tool("run_http_request", map[string]any{"id": request.ID}); !sendErr || !strings.Contains(text, "API_TOKEN") {
+		t.Errorf("package_env'siz yer tutucu çözülemez: %s", text)
+	}
+	// Kaldırılan örnek: get_install "kaldırıldı" der; package_env'li gönderim ve run 404 verir (500 değil).
+	if status, _ = sendReq(t, http.MethodDelete, f.api.URL+"/api/marketplace/instances/"+instanceID+"?remove_volumes=true", "", map[string]string{"Origin": f.api.URL}); status != http.StatusOK {
+		t.Fatalf("kaldırma: %d", status)
+	}
+	if gone, goneErr := f.tool("get_install", map[string]any{"install_id": f.lastID}); goneErr || !strings.Contains(gone, `"status":"removed"`) || !strings.Contains(gone, "kaldırıldı") {
+		t.Errorf("kaldırılan kurulum açık durum vermeli: %s", gone)
+	}
+	if status, _ = sendReq(t, http.MethodPost, f.api.URL+"/api/http-requests/"+request.ID+"/send", `{"package_env":["`+instanceID+`"]}`, nil); status != http.StatusNotFound {
+		t.Errorf("bilinmeyen örnek: %d, beklenen 404", status)
+	}
+	if status, _ = sendReq(t, http.MethodPost, f.api.URL+"/api/runs", `{"command":"true","cwd":"`+f.dir+`","kind":"task","package_env":["`+instanceID+`"]}`, nil); status != http.StatusNotFound {
+		t.Errorf("run: bilinmeyen örnek %d, beklenen 404", status)
+	}
+}
+
+func TestNotReadyInstanceYields409NotAServerErrorOnSendAndRun(t *testing.T) {
+	f := newAgentFlow(t)
+	notReady := &domain.PackageInstance{ID: "pk_nr", ShortID: "abcdef", Name: "acme/echo", Version: "1.0.0", Source: "local", Digest: "sha256:x", Status: domain.PackageNotReady, StatusReason: "hazır olma denetimi geçmedi"}
+	if err := f.st.SavePackageInstance(context.Background(), notReady); err != nil {
+		t.Fatal(err)
+	}
+	status, body := sendReq(t, http.MethodPost, f.api.URL+"/api/runs", `{"command":"true","cwd":"`+f.dir+`","kind":"task","package_env":["pk_nr"]}`, nil)
+	if status != http.StatusConflict || !strings.Contains(body, "hazır değil") {
+		t.Errorf("run: %d %s", status, body)
+	}
+	_, collectionBody := sendReq(t, http.MethodPost, f.api.URL+"/api/http-collections", `{"name":"nr"}`, map[string]string{"Origin": f.api.URL})
+	var collection struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal([]byte(collectionBody), &collection)
+	_, requestBody := sendReq(t, http.MethodPost, f.api.URL+"/api/http-requests", `{"collection_id":"`+collection.ID+`","name":"r","method":"GET","url":"http://127.0.0.1:1/x"}`, map[string]string{"Origin": f.api.URL})
+	var request struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal([]byte(requestBody), &request)
+	status, body = sendReq(t, http.MethodPost, f.api.URL+"/api/http-requests/"+request.ID+"/send", `{"package_env":["pk_nr"]}`, nil)
+	if status != http.StatusConflict || !strings.Contains(body, "hazır değil") {
+		t.Errorf("send: %d %s", status, body)
 	}
 }

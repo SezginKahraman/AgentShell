@@ -412,16 +412,12 @@ func (s *Server) runs(w http.ResponseWriter, r *http.Request, parts []string) {
 				}
 			}
 			// package_env: örneklerin bağlantı çıktıları (gizliler dahil) yalnız sürecin geçici ortamına yazılır; Run kaydına ve yanıta girmez.
-			if len(spec.PackageEnv) > 20 {
-				writeError(w, http.StatusBadRequest, "package_env en çok 20 örnek alır")
+			normalizedEnv, envIDErr := domain.NormalizePackageEnvIDs(spec.PackageEnv)
+			if envIDErr != nil {
+				writeError(w, http.StatusBadRequest, envIDErr.Error())
 				return
 			}
-			for i, packageID := range spec.PackageEnv {
-				if spec.PackageEnv[i] = strings.TrimSpace(packageID); spec.PackageEnv[i] == "" || len(packageID) > 64 {
-					writeError(w, http.StatusBadRequest, "package_env örnek kimlikleri içermeli")
-					return
-				}
-			}
+			spec.PackageEnv = normalizedEnv
 			if len(spec.PackageEnv) > 0 {
 				packageEnv, envErr := s.manager.ResolvePackageEnv(ctx, spec.PackageEnv)
 				if envErr != nil {
@@ -1987,14 +1983,11 @@ func validateCommand(v *domain.CommandDefinition) error {
 	if strings.TrimSpace(v.Name) == "" || strings.TrimSpace(v.Command) == "" || strings.TrimSpace(v.Cwd) == "" {
 		return errors.New("name, command and cwd are required")
 	}
-	if len(v.PackageEnv) > 20 {
-		return errors.New("package_env allows at most 20 instances")
+	normalizedEnv, envIDErr := domain.NormalizePackageEnvIDs(v.PackageEnv)
+	if envIDErr != nil {
+		return envIDErr
 	}
-	for i, id := range v.PackageEnv {
-		if v.PackageEnv[i] = strings.TrimSpace(id); v.PackageEnv[i] == "" || len(id) > 64 {
-			return errors.New("package_env entries must be instance ids")
-		}
-	}
+	v.PackageEnv = normalizedEnv
 	if len(v.PackageEnv) > 0 && v.Driver == domain.DriverDocker {
 		return errors.New("package_env is not used by the docker driver")
 	}

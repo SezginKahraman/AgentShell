@@ -162,8 +162,8 @@ func (s *Server) httpRequestsAPI(w http.ResponseWriter, r *http.Request, parts [
 		}
 		sent, sendErr := s.manager.SendHTTPRequest(ctx, wire)
 		if sendErr != nil {
-			if s.installs != nil && (errors.Is(sendErr, marketplace.ErrUnknownInstance) || strings.Contains(sendErr.Error(), "hazır değil")) {
-				s.marketplaceError(w, sendErr) // package_env çözümlenemedi: 404/anlamlı ileti, yolsuz
+			if s.installs != nil && (errors.Is(sendErr, marketplace.ErrUnknownInstance) || errors.Is(sendErr, marketplace.ErrInstanceNotReady)) {
+				s.marketplaceError(w, sendErr) // package_env çözümlenemedi: bilinmeyen örnek 404, hazır olmayan 409; ileti yolsuz
 				return
 			}
 			respond(w, nil, sendErr)
@@ -511,7 +511,12 @@ func (s *Server) validateHTTPRequest(ctx context.Context, request *domain.HTTPRe
 		return err
 	}
 	request.Body, request.BodyTemplates, request.ActiveBodyID = domain.NormalizeHTTPBodyTemplates(request.Body, request.BodyTemplates, request.ActiveBodyID)
-	return s.validatePackageEnvIDs(request.PackageEnv)
+	normalizedEnv, err := domain.NormalizePackageEnvIDs(request.PackageEnv)
+	if err != nil {
+		return err
+	}
+	request.PackageEnv = normalizedEnv
+	return nil
 }
 
 type httpCollectionPatch struct {
@@ -847,17 +852,4 @@ func containsString(list []string, value string) bool {
 		}
 	}
 	return false
-}
-
-// validatePackageEnvIDs package_env kimliklerini denetler: en çok 20, boş olmayan, en çok 64 karakter; pazar yeri kurulumu varsa örnekler var olmalı.
-func (s *Server) validatePackageEnvIDs(ids []string) error {
-	if len(ids) > 20 {
-		return errors.New("package_env en çok 20 örnek alır")
-	}
-	for i, id := range ids {
-		if ids[i] = strings.TrimSpace(id); ids[i] == "" || len(ids[i]) > 64 {
-			return errors.New("package_env örnek kimlikleri içermeli")
-		}
-	}
-	return nil
 }

@@ -98,3 +98,32 @@ func (m *Manager) OnClose(hook func()) {
 	m.closeHooks = append(m.closeHooks, hook)
 	m.packageEnvMu.Unlock()
 }
+
+// PackageSecretsResolver verilen pazar yeri örneklerinin gizli parametre değerlerini verir (bir HTTP gönderimine enjekte edilen örneklerin değerleri o gönderimde maskelensin diye).
+type PackageSecretsResolver func(ctx context.Context, ids []string) ([]string, error)
+
+// SetPackageSecretsResolver gönderim maskesi için örnek gizli değerleri kaynağını bağlar.
+func (m *Manager) SetPackageSecretsResolver(resolver PackageSecretsResolver) {
+	m.packageEnvMu.Lock()
+	m.packageSecrets = resolver
+	m.packageEnvMu.Unlock()
+}
+
+// packageMaskPatterns bir HTTP isteğinin `package_env` örneklerinin gizli değerlerinden maske kalıpları üretir. Yalnız o istekle enjekte edilen örnekler maskelenir (package_env'siz bir istek
+// maskelenmez); çözümlenemezse maske uygulanmaz (gönderim zaten aynı kimliklerle hata verir).
+func (m *Manager) packageMaskPatterns(ctx context.Context, ids []string) [][]byte {
+	if len(ids) == 0 {
+		return nil
+	}
+	m.packageEnvMu.RLock()
+	resolver := m.packageSecrets
+	m.packageEnvMu.RUnlock()
+	if resolver == nil {
+		return nil
+	}
+	values, err := resolver(ctx, ids)
+	if err != nil {
+		return nil
+	}
+	return maskPatterns(values)
+}

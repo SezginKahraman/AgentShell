@@ -69,6 +69,8 @@ func (m *Manager) SendHTTPRequest(ctx context.Context, request domain.HTTPReques
 	if err != nil {
 		return request, err
 	}
+	// Maske yalnız bu gönderime enjekte edilen örneklerin gizli değerleriyle çalışır (package_env'siz gönderim maskelenmez).
+	ctx = withHTTPMask(ctx, m.packageMaskPatterns(ctx, request.PackageEnv))
 	method, target, body, headers, err := interpolateHTTPRequest(request, interpolationVars)
 	if err != nil {
 		return request, err
@@ -235,7 +237,7 @@ func (m *Manager) doHTTPRequest(ctx context.Context, method string, target *url.
 
 func (m *Manager) persistHTTPResult(ctx context.Context, request domain.HTTPRequest, result domain.HTTPResult, vars map[string]string, secretKeys []string) (domain.HTTPRequest, error) {
 	domain.RedactHTTPResult(&result, vars, secretKeys)
-	m.maskHTTPResult(&result) // pazar yeri örneklerinin gizli değerleri (yanıtta yankılansa da) kayda ve geçmişe girmeden maskelenir
+	m.maskHTTPResult(&result, httpMaskFrom(ctx)) // enjekte edilen gizli değerler (yanıtta yankılansa da) kayda ve geçmişe girmeden maskelenir
 	stored, err := m.store.HTTPRequest(ctx, request.ID)
 	if err != nil {
 		return request, err
@@ -267,37 +269,63 @@ func validateHTTPClientURL(raw string) (*url.URL, error) {
 	return target, nil
 }
 
-// withPackageEnv kitaplık değişkenlerine, istekte adı geçen pazar yeri örneklerinin bağlantı çıktılarını ekleyerek yeni bir harita döner (girdiyi değiştirmez). Bir çıktı adı kitaplıktaki bir
-// değişkenle çakışırsa hata verir; ikisini de adlandırır. Değerler yalnız dönen geçici haritadadır.
+// withPackageEnv kitaplık değişkenlerine, istekte adı geçen pazar yeri örneklerinin bağlantı çıktılarını ekleyerek yeni bir harita döner (girdiyi değiştirmez). Çıktılar örnek örnek
+// çözülür; bir çıktı adı kitaplıktaki bir değişkenle ya da başka bir örneğin çıktısıyla çakışırsa hata verir ve çakışan örneği adlandırır. Değerler yalnız dönen geçici haritadadır.
 func (m *Manager) withPackageEnv(ctx context.Context, ids []string, vars map[string]string) (map[string]string, error) {
 	if len(ids) == 0 {
 		return vars, nil
 	}
-	packageEnv, err := m.ResolvePackageEnv(ctx, ids)
-	if err != nil {
-		return nil, err
-	}
-	merged := make(map[string]string, len(vars)+len(packageEnv))
+	merged := make(map[string]string, len(vars)+len(ids)*4)
 	for key, value := range vars {
 		merged[key] = value
 	}
-	for key, value := range packageEnv {
-		if _, clash := vars[key]; clash {
-			return nil, fmt.Errorf("%w: package_env çıktısı %s, ortam kütüphanesindeki aynı adlı değişkenle çakışıyor (birini yeniden adlandır ya da bu örneği package_env'den çıkar)", domain.ErrHTTPRequest, key)
+	owners := map[string]string{}
+	for _, id := range ids {
+		outputs, err := m.ResolvePackageEnv(ctx, []string{id})
+		if err != nil {
+			return nil, err
 		}
-		merged[key] = value
+		for key, value := range outputs {
+			if _, clash := vars[key]; clash {
+				return nil, fmt.Errorf("%w: package_env çıktısı %s (örnek %s), ortam kütüphanesindeki aynı adlı değişkenle çakışıyor (birini yeniden adlandır ya da bu örneği package_env'den çıkar)", domain.ErrHTTPRequest, key, id)
+			}
+			if previous, taken := owners[key]; taken && previous != id {
+				return nil, fmt.Errorf("%w: package_env çıktısı %s hem %s hem %s örneğinde var: birini seç", domain.ErrHTTPRequest, key, previous, id)
+			}
+			merged[key] = value
+			owners[key] = id
+		}
 	}
 	return merged, nil
 }
 
-// maskHTTPResult sonucun URL, gövde, başlık, hata ve betik günlüğündeki bilinen gizli değerleri (ve URL kodlu biçimlerini) maskeler.
-func (m *Manager) maskHTTPResult(result *domain.HTTPResult) {
-	patterns := maskPatterns(m.secretValues())
+// httpMaskKey gönderim bağlamında, o gönderime enjekte edilen örneklerin maske kalıplarını taşır.
+type httpMaskKey struct{}
+
+func withHTTPMask(ctx context.Context, patterns [][]byte) context.Context {
+	if len(patterns) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, httpMaskKey{}, patterns)
+}
+
+func httpMaskFrom(ctx context.Context) [][]byte {
+	patterns, _ := ctx.Value(httpMaskKey{}).([][]byte)
+	return patterns
+}
+
+// maskHTTPResult sonucun URL, gövde, başlık, hata ve betik günlüğündeki, bu gönderime package_env ile enjekte edilen örneklerin gizli değerlerini (ve URL, JSON, HTML kaçışlı biçimlerini)
+// maskeler. Gövde sınırda kesilmişse sonunda kalan kısmi değer kuyruğu da maskelenir.
+func (m *Manager) maskHTTPResult(result *domain.HTTPResult, patterns [][]byte) {
 	if len(patterns) == 0 {
 		return
 	}
 	mask := func(text string) string { return string(maskBytes([]byte(text), patterns)) }
-	result.URL, result.Body, result.Error, result.ScriptLog = mask(result.URL), mask(result.Body), mask(result.Error), mask(result.ScriptLog)
+	result.URL, result.Error, result.ScriptLog = mask(result.URL), mask(result.Error), mask(result.ScriptLog)
+	result.Body = mask(result.Body)
+	if result.Truncated {
+		result.Body = maskTruncatedTail(result.Body, patterns)
+	}
 	if result.Headers != nil {
 		masked := make(map[string]string, len(result.Headers))
 		for key, value := range result.Headers {

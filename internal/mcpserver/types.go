@@ -2059,7 +2059,7 @@ type UpdateHTTPRequestInput struct {
 	PostScript    *string                    `json:"post_script,omitempty" jsonschema:"Replacement Go post-response script, package hook. Empty clears it."`
 	TimeoutMS     *int                       `json:"timeout_ms,omitempty" jsonschema:"New timeout in ms"`
 	SortOrder     *int                       `json:"sort_order,omitempty" jsonschema:"New display order"`
-	PackageEnv    *[]string                  `json:"package_env,omitempty" jsonschema:"Replacement pazar yeri örnek kimlik listesi (boş liste kaldırır); örneklerin bağlantı çıktıları gönderimde {{ÇIKTI_ADI}} olur, değer saklanmaz"`
+	PackageEnv    *[]string                  `json:"package_env,omitempty" jsonschema:"Replacement pazar yeri örnek kimlik listesi (list_installed; boş liste kaldırır). Örneklerin bağlantı çıktıları gönderimde {{ÇIKTI_ADI}} olur, değer saklanmaz ve sana dönmez. Bağlantı bilgisini kopyalama, bunu kullan; kullanıcıdan parola/token isteme"`
 }
 
 func (in UpdateHTTPRequestInput) validate() error {
@@ -2223,15 +2223,8 @@ func (in RunHTTPRequestInput) validate() error {
 	return validatePackageEnv(in.PackageEnv)
 }
 
-// validatePackageEnv package_env kimliklerini denetler (en çok 20, boş olmayan, en çok 64 karakter).
+// validatePackageEnv package_env kimliklerini denetler (ortak kural domain.NormalizePackageEnvIDs'tedir).
 func validatePackageEnv(ids []string) error {
-	if len(ids) > 20 {
-		return fmt.Errorf("package_env en çok 20 örnek alır")
-	}
-	for _, id := range ids {
-		if strings.TrimSpace(id) == "" || len(id) > 64 {
-			return fmt.Errorf("package_env örnek kimlikleri içermeli (en çok 64 karakter)")
-		}
-	}
-	return nil
+	_, err := domain.NormalizePackageEnvIDs(ids)
+	return err
 }

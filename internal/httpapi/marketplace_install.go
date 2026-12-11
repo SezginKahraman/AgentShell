@@ -27,6 +27,7 @@ func attachInstalls(server *Server, service *marketplace.Service) {
 	server.manager.SetPackageEnvResolver(service.Env)
 	// Süreç çıktısında ve HTTP yanıtlarında gizli değerler (parolalar) kayda yazılmadan maskelenir.
 	server.manager.SetSecretValuesProvider(service.SecretValues)
+	server.manager.SetPackageSecretsResolver(service.SecretValuesFor)
 	// Arka plan kurulumları kapanışta iptal edilir; yarım kalanlar açılışta "failed (sunucu yeniden başladı)" olur.
 	server.manager.OnClose(service.Shutdown)
 	_ = service.Reconcile(context.Background())
@@ -114,7 +115,7 @@ func (s *Server) marketplaceError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": msg, "missing": missing.Names})
 	case errors.As(err, &notFound), errors.Is(err, marketplace.ErrUnknownInstall), errors.Is(err, marketplace.ErrUnknownInstance):
 		writeError(w, http.StatusNotFound, msg)
-	case errors.Is(err, marketplace.ErrPackageChanged), errors.Is(err, marketplace.ErrNotPending), errors.Is(err, marketplace.ErrBusy):
+	case errors.Is(err, marketplace.ErrPackageChanged), errors.Is(err, marketplace.ErrNotPending), errors.Is(err, marketplace.ErrBusy), errors.Is(err, marketplace.ErrInstanceNotReady):
 		writeError(w, http.StatusConflict, msg)
 	case errors.Is(err, marketplace.ErrTooManyPending):
 		writeError(w, http.StatusTooManyRequests, msg)

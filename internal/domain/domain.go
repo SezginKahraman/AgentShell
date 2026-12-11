@@ -682,3 +682,26 @@ func CommandFingerprint(c CommandDefinition) string {
 	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 	return hex.EncodeToString(sum[:])
 }
+
+// MaxPackageEnvIDs bir istekte, komutta ya da HTTP isteğinde `package_env` ile verilebilecek en çok örnek sayısıdır.
+const MaxPackageEnvIDs = 20
+
+// NormalizePackageEnvIDs `package_env` kimlik listesini denetler ve kırpılmış kopyasını döner: en çok MaxPackageEnvIDs, boş olmayan, en çok 64 karakter. Örneklerin VAR OLUP OLMADIĞINA
+// bakmaz (kimlik çalışma anında çözülür; bilinmeyen kimlik gönderimde/başlatmada hata verir).
+func NormalizePackageEnvIDs(ids []string) ([]string, error) {
+	if len(ids) > MaxPackageEnvIDs {
+		return nil, fmt.Errorf("package_env en çok %d örnek alır", MaxPackageEnvIDs)
+	}
+	if len(ids) == 0 {
+		return ids, nil
+	}
+	out := make([]string, len(ids))
+	for i, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" || len(id) > 64 {
+			return nil, errors.New("package_env örnek kimlikleri içermeli (en çok 64 karakter)")
+		}
+		out[i] = id
+	}
+	return out, nil
+}

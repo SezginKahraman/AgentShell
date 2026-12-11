@@ -97,6 +97,10 @@ func marketHandler(w http.ResponseWriter, r *http.Request, body map[string]any) 
 		writeBody(w, 200, `{"id":"pi_abc","name":"agentshell/postgres","version":"1.0.0","source":"builtin","status":"pending"}`)
 	case r.Method == http.MethodGet && r.URL.Path == "/api/marketplace/installs/pi_ok":
 		writeBody(w, 200, `{"id":"pi_ok","name":"agentshell/postgres","version":"1.0.0","source":"builtin","status":"approved","instance_id":"pk_1"}`)
+	case r.Method == http.MethodGet && r.URL.Path == "/api/marketplace/installs/pi_gone":
+		writeBody(w, 200, `{"id":"pi_gone","name":"agentshell/postgres","version":"1.0.0","source":"builtin","status":"approved","instance_id":"pk_gone"}`)
+	case r.Method == http.MethodPut && r.URL.Path == "/api/http-requests/hr-1":
+		writeBody(w, 200, `{"id":"hr-1"}`)
 	case r.Method == http.MethodGet && r.URL.Path == "/api/marketplace/installs/pi_bad":
 		writeBody(w, 200, `{"id":"pi_bad","name":"x/y","status":"failed","reason":"paket değişti, yeniden incele"}`)
 	case r.Method == http.MethodGet && r.URL.Path == "/api/marketplace/instances/pk_1":
@@ -297,6 +301,45 @@ func TestMCPInstructionsMentionTheMarketplaceFlow(t *testing.T) {
 	for _, phrase := range []string{"search_marketplace", "install_package", "dashboard_url", "package_env", "get_install"} {
 		if !strings.Contains(instructions, phrase) {
 			t.Errorf("talimat %q içermeli", phrase)
+		}
+	}
+}
+
+func TestGetInstallOnARemovedInstanceSaysItWasRemoved(t *testing.T) {
+	session, _, _ := marketSession(t, marketHandler)
+	result := callTool(t, session, "get_install", map[string]any{"install_id": "pi_gone"})
+	text := resultText(result)
+	if result.IsError || !strings.Contains(text, `"status":"removed"`) || !strings.Contains(text, "kaldırıldı") {
+		t.Fatalf("çıplak 404 yerine açık durum beklenir: %s", text)
+	}
+}
+
+func TestUpdateHTTPRequestCanClearPackageEnvAndItsDescriptionWarns(t *testing.T) {
+	session, requests, _ := marketSession(t, marketHandler)
+	if result := callTool(t, session, "update_http_request", map[string]any{"id": "hr-1", "package_env": []any{}}); result.IsError {
+		t.Fatalf("%s", resultText(result))
+	}
+	if result := callTool(t, session, "update_http_request", map[string]any{"id": "hr-1", "name": "yeni"}); result.IsError {
+		t.Fatalf("%s", resultText(result))
+	}
+	cleared, present := (*requests)[0].Body["package_env"]
+	list, _ := cleared.([]any)
+	if !present || len(list) != 0 {
+		t.Errorf("boş liste temizlemek için gönderilmeli (alan var, liste boş): %v", (*requests)[0].Body)
+	}
+	if _, present = (*requests)[1].Body["package_env"]; present {
+		t.Errorf("alan verilmezse gönderilmemeli: %v", (*requests)[1].Body)
+	}
+	for tool, err := range session.Tools(context.Background(), nil) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tool.Name != "update_http_request" {
+			continue
+		}
+		schema, _ := json.Marshal(tool.InputSchema)
+		if !strings.Contains(string(schema), "bunu kullan") || !strings.Contains(string(schema), "parola/token isteme") {
+			t.Errorf("update_http_request package_env açıklaması uyarıyı taşımalı: %s", schema)
 		}
 	}
 }

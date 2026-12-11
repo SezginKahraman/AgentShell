@@ -127,3 +127,49 @@ func TestMaskMergesOverlappingMatchesButKeepsAdjacentOnesSeparate(t *testing.T) 
 		t.Errorf("üst üste binenler birleşir: %q", got)
 	}
 }
+
+func TestMaskCutsBackToTheMatchStartSoASecondSecretsPrefixSurvives(t *testing.T) {
+	// "abcd1234" ve "34wxyz99": ikincinin öz öneki "34", birincinin İÇİNDE başlıyor. Kesim eşleşmenin başına çekilir; sonraki yazma ikisini tek maskede birleştirir.
+	patterns := maskPatterns([]string{"abcd1234", "34wxyz99"})
+	var out bytes.Buffer
+	w := newMaskWriter(&out, patterns)
+	_, _ = w.Write([]byte("x abcd1234"))
+	if out.String() != "x " {
+		t.Fatalf("eşleşme tamamen tutulmalı: %q", out.String())
+	}
+	_, _ = w.Write([]byte("wxyz99!"))
+	if out.String() != "x •••!" {
+		t.Fatalf("ikinci değerin kuyruğu açıkta kalmamalı: %q", out.String())
+	}
+	// Tamamlanmazsa ilk değer sonraki yazmada maskelenir.
+	out.Reset()
+	w = newMaskWriter(&out, patterns)
+	_, _ = w.Write([]byte("x abcd1234"))
+	_, _ = w.Write([]byte(" y\n"))
+	if out.String() != "x ••• y\n" {
+		t.Fatalf("%q", out.String())
+	}
+}
+
+func TestMaskCoversJSONAndHTMLEscapedFormsAndTheTruncatedTail(t *testing.T) {
+	secret := `pa"ss\w<d>&x`
+	patterns := maskPatterns([]string{secret})
+	jsonForm := `{"echo":"pa\"ss\\w<d>&x","escaped":"pa\"ss\\w<d>&x"}`
+	if got := string(maskBytes([]byte(jsonForm), patterns)); strings.Contains(got, `ss\\w`) || strings.Count(got, "•••") != 2 {
+		t.Errorf("JSON kaçışlı biçimler maskelenmeli: %s", got)
+	}
+	if got := string(maskBytes([]byte("<p>pa&#34;ss\\w&lt;d&gt;&amp;x</p>"), patterns)); !strings.Contains(got, "•••") {
+		t.Errorf("HTML kaçışlı biçim maskelenmeli: %s", got)
+	}
+	// Gövde sınırda bir değeri ortadan böldüyse kuyruk maskelenir (kısa rastlantılar değil: en az 4 bayt).
+	plain := maskPatterns([]string{"s3cr3tpw-long"})
+	if got := maskTruncatedTail("body ... s3cr3tpw", plain); got != "body ... "+maskText {
+		t.Errorf("kesik kuyruk maskelenmeli: %q", got)
+	}
+	if got := maskTruncatedTail("body ends s3c", plain); got != "body ends s3c" {
+		t.Errorf("3 baytlık rastlantı maskelenmemeli: %q", got)
+	}
+	if got := maskTruncatedTail("nothing here", plain); got != "nothing here" {
+		t.Errorf("%q", got)
+	}
+}

@@ -100,6 +100,7 @@ type Manager struct {
 	packageEnv      PackageEnvResolver
 	secretsProvider func() []string
 	closeHooks      []func()
+	packageSecrets  PackageSecretsResolver
 	packageEnvMu    sync.RWMutex
 	disk            diskMonitor
 	// observed her Run'ın diske yazılan son gözlemini tutar; observationWrites yazma sayısıdır (testler okur).

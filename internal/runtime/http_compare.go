@@ -74,18 +74,20 @@ func (m *Manager) compareHTTPSide(ctx context.Context, request domain.HTTPReques
 	}
 	// Redaksiyon pre betiğinin eklediği değerleri de kapsasın diye değişken kümesi betik sonrası güncellenir.
 	redactVars := cloneStringMap(vars)
+	var injectedMask [][]byte // package_env örneklerinin gizli değerleri; çözümlendikten sonra dolar
 	finish := func(result domain.HTTPResult, host string) domain.HTTPCompareSide {
 		domain.RedactHTTPResult(&result, redactVars, lib.SecretKeys)
-		m.maskHTTPResult(&result)
+		m.maskHTTPResult(&result, injectedMask)
 		side.URL, side.Status, side.DurationMS, side.Headers = result.URL, result.Status, result.DurationMS, result.Headers
 		side.Body, side.Truncated, side.Error, side.ScriptLog = result.Body, result.Truncated, result.Error, result.ScriptLog
-		side.Host = domain.RedactSecretValues(host, redactVars, lib.SecretKeys)
+		side.Host = string(maskBytes([]byte(domain.RedactSecretValues(host, redactVars, lib.SecretKeys)), injectedMask))
 		return side
 	}
 	interpolationVars, err := m.withPackageEnv(ctx, request.PackageEnv, vars)
 	if err != nil {
 		return finish(domain.HTTPResult{Error: err.Error()}, "")
 	}
+	injectedMask = m.packageMaskPatterns(ctx, request.PackageEnv)
 	method, target, body, headers, err := interpolateHTTPRequest(request, interpolationVars)
 	if err != nil {
 		return finish(domain.HTTPResult{Error: err.Error()}, "")

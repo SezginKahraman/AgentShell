@@ -139,7 +139,7 @@ func (m *Manager) resolveLinkedHTTPCheck(ctx context.Context, check domain.Check
 	if err != nil {
 		return check, identity, err
 	}
-	patterns := maskPatterns(m.secretValues())
+	patterns := m.packageMaskPatterns(ctx, request.PackageEnv)
 	redact := func(text string) string {
 		return string(maskBytes([]byte(domain.RedactSecretValues(text, libVars, lib.SecretKeys)), patterns))
 	}
