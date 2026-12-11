@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -25,16 +26,78 @@ func decodeGeneric(data []byte) (any, error) {
 	}
 	var doc any
 	if trimmed[0] == '{' {
+		if err := checkJSONDuplicates(trimmed); err != nil {
+			return nil, fmt.Errorf("JSON okunamadı: %w", err)
+		}
 		decoder := json.NewDecoder(bytes.NewReader(trimmed))
 		if err := decoder.Decode(&doc); err != nil {
 			return nil, fmt.Errorf("JSON okunamadı: %w", err)
 		}
+		if decoder.More() {
+			return nil, errors.New("JSON okunamadı: nesneden sonra fazladan içerik var")
+		}
 		return doc, nil
 	}
-	if err := yaml.Unmarshal(trimmed, &doc); err != nil {
+	decoder := yaml.NewDecoder(bytes.NewReader(trimmed))
+	if err := decoder.Decode(&doc); err != nil {
 		return nil, fmt.Errorf("YAML okunamadı: %w", err)
 	}
+	// İkinci bir belge (---) sessizce yok sayılmaz: bildirimin ne olduğu belirsizleşir.
+	var extra any
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+		return nil, errors.New("YAML okunamadı: bildirimde tek bir belge olmalı (--- ile ayrılmış ikinci belge var)")
+	}
 	return doc, nil
+}
+
+// checkJSONDuplicates JSON'da aynı nesnede yinelenen anahtarı hata sayar (encoding/json sonuncuyu sessizce kullanır; YAML tarafı zaten reddeder).
+func checkJSONDuplicates(data []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	var walk func(path string) error
+	walk = func(path string) error {
+		token, err := decoder.Token()
+		if err != nil {
+			return err
+		}
+		delim, ok := token.(json.Delim)
+		if !ok {
+			return nil
+		}
+		switch delim {
+		case '{':
+			seen := map[string]bool{}
+			for decoder.More() {
+				keyToken, err := decoder.Token()
+				if err != nil {
+					return err
+				}
+				key, _ := keyToken.(string)
+				child := key
+				if path != "" {
+					child = path + "." + key
+				}
+				if seen[key] {
+					return fmt.Errorf("yinelenen anahtar: %s", child)
+				}
+				seen[key] = true
+				if err = walk(child); err != nil {
+					return err
+				}
+			}
+			_, err = decoder.Token()
+			return err
+		case '[':
+			for i := 0; decoder.More(); i++ {
+				if err := walk(fmt.Sprintf("%s[%d]", path, i)); err != nil {
+					return err
+				}
+			}
+			_, err = decoder.Token()
+			return err
+		}
+		return nil
+	}
+	return walk("")
 }
 
 // ParseManifest bildirim metnini (YAML ya da JSON) katı biçimde ayrıştırır: bilinmeyen alan, yanlış tür ve geçersiz değer alan yollu sorun olur. Sorun yoksa
@@ -72,22 +135,23 @@ func findManifest(dir string) (string, error) {
 	return "", fmt.Errorf("%s bulunamadı", ManifestFileName)
 }
 
-// LoadManifest klasördeki bildirimi okur ve ParseManifest ile ayrıştırır.
+// LoadManifest klasördeki bildirimi okur ve ParseManifest ile ayrıştırır. Sorun iletileri sunucu yolu taşımaz.
 func LoadManifest(dir string) (*Package, []Problem) {
 	path, err := findManifest(dir)
 	if err != nil {
-		return nil, []Problem{{Path: filepath.Base(dir), Message: err.Error()}}
-	}
-	info, err := os.Stat(path)
-	if err != nil {
 		return nil, []Problem{{Message: err.Error()}}
 	}
+	name := filepath.Base(path)
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, []Problem{{Path: name, Message: "okunamadı: " + causeOf(err).Error()}}
+	}
 	if info.Size() > maxManifestBytes {
-		return nil, []Problem{{Path: filepath.Base(path), Message: fmt.Sprintf("bildirim en çok %d KiB olabilir", maxManifestBytes>>10)}}
+		return nil, []Problem{{Path: name, Message: fmt.Sprintf("bildirim en çok %d KiB olabilir", maxManifestBytes>>10)}}
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, []Problem{{Message: err.Error()}}
+		return nil, []Problem{{Path: name, Message: "okunamadı: " + causeOf(err).Error()}}
 	}
 	return ParseManifest(data)
 }

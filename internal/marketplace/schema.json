@@ -60,7 +60,9 @@
         "default": { "description": "Metin, sayı ya da doğru/yanlış; secret türünde olamaz." },
         "description": { "type": "string", "maxLength": 500 },
         "required": { "type": "boolean" },
-        "choices": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
+        "choices": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+        "generate": { "type": "boolean", "description": "Yalnız secret türünde: kurulumda AgentShell rastgele bir değer üretir ve gizli saklar." },
+        "length": { "type": "integer", "minimum": 16, "maximum": 128, "description": "Üretilen gizli değerin uzunluğu (generate ile)." }
       }
     },
     "requires": {

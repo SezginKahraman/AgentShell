@@ -11,7 +11,9 @@ icon: database
 parameters:
   - name: DB_PASSWORD
     type: secret
-    description: Veritabanı parolası (yalnız panelde girilir, komut satırına girmez).
+    generate: true
+    length: 24
+    description: Veritabanı parolası. Kurulumda AgentShell rastgele üretir ve gizli saklar; panelde değiştirilebilir. Komut satırına girmez.
   - name: DB_USER
     type: string
     default: app

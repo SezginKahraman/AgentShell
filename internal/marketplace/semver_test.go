@@ -53,3 +53,37 @@ func TestRangeSatisfies(t *testing.T) {
 		}
 	}
 }
+
+func TestSemverPrereleasePrecedenceAndCaretExcludesNextMajorPrereleases(t *testing.T) {
+	// semver 2.0: sayısal kimlikler sayı olarak karşılaştırılır (rc.2 < rc.10), sayısal kimlik sayısal olmayandan küçüktür, kısa küme küçüktür.
+	order := []string{"1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta", "1.0.0-beta.2", "1.0.0-beta.11", "1.0.0-rc.1", "1.0.0"}
+	for i := 0; i+1 < len(order); i++ {
+		a, _ := ParseVersion(order[i])
+		b, _ := ParseVersion(order[i+1])
+		if a.Compare(b) != -1 || b.Compare(a) != 1 {
+			t.Errorf("%s < %s olmalı", order[i], order[i+1])
+		}
+	}
+	a, _ := ParseVersion("1.0.0-rc.2")
+	b, _ := ParseVersion("1.0.0-rc.10")
+	if a.Compare(b) != -1 {
+		t.Error("rc.2 < rc.10 olmalı (sayısal)")
+	}
+	for _, bad := range []string{"1.0.0-rc..1", "1.0.0-01"} {
+		if _, err := ParseVersion(bad); err == nil {
+			t.Errorf("%q reddedilmeli", bad)
+		}
+	}
+	for _, tc := range []struct {
+		rng, version string
+		want         bool
+	}{
+		{"^1.2.0", "2.0.0-rc.1", false}, {"^1.2.0", "1.9.0-rc.1", true}, {"^0.2.0", "0.3.0-rc.1", false}, {"~1.2.0", "1.3.0-rc.1", false}, {"^1.2.0", "2.0.0", false},
+	} {
+		r, _ := ParseRange(tc.rng)
+		v, _ := ParseVersion(tc.version)
+		if got := r.Satisfies(v); got != tc.want {
+			t.Errorf("%q ? %s: %v, beklenen %v", tc.rng, tc.version, got, tc.want)
+		}
+	}
+}

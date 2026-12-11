@@ -140,3 +140,22 @@ func TestEmbeddedSchemaIsValidJSONWithTheDocumentedShape(t *testing.T) {
 		t.Fatal("gömülü şema dışarıdan değişmemeli")
 	}
 }
+
+func TestParseRejectsDuplicateKeysAndExtraDocuments(t *testing.T) {
+	jsonBase := `{"apiVersion":"agentshell.dev/v1","kind":"Package","name":"a/b","version":"1.0.0","title":"B","provides":[{"type":"catalog","id":"c","bundle":"c.json"}]`
+	for name, tc := range map[string]struct{ text, message string }{
+		"json yinelenen kök": {jsonBase + `,"title":"X"}`, "yinelenen anahtar: title"},
+		"json yinelenen iç":  {strings.Replace(jsonBase, `"bundle":"c.json"`, `"bundle":"c.json","bundle":"d.json"`, 1) + `}`, "yinelenen anahtar: provides[0].bundle"},
+		"json fazladan veri": {jsonBase + `} {"x":1}`, "fazladan içerik"},
+		"yaml yinelenen":     {validManifest + "title: Başka\n", "YAML okunamadı"},
+		"yaml ikinci belge":  {validManifest + "---\nname: acme/other\n", "tek bir belge olmalı"},
+	} {
+		_, problems := ParseManifest([]byte(tc.text))
+		if len(problems) != 1 || !strings.Contains(problems[0].Message, tc.message) {
+			t.Errorf("%s: %v", name, problems)
+		}
+	}
+	if _, problems := ParseManifest([]byte(jsonBase + `}`)); len(problems) != 0 {
+		t.Errorf("geçerli json: %v", problems)
+	}
+}

@@ -1,9 +1,10 @@
 package marketplace
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -42,8 +43,9 @@ func ValidatePackage(dir string, pkg *Package) []Problem {
 	v := &validator{dir: dir, pkg: pkg, params: map[string]Parameter{}}
 	v.parameters()
 	v.requires()
+	v.permissions()
 	v.icon()
-	v.noSymlinks()
+	v.tree()
 	seen := map[string]int{}
 	hasApp := false
 	for i, capability := range pkg.Provides {
@@ -75,6 +77,15 @@ func (v *validator) parameters() {
 			v.fail(path+".name", "yinelenen parametre %q", parameter.Name)
 		}
 		v.params[parameter.Name] = parameter
+		if reserved(parameter.Name) {
+			v.fail(path+".name", "%q ayrılmış bir ad: Docker ve kabuk ortamını belirler (DOCKER_HOST, DOCKER_CONTEXT, COMPOSE_*, PATH, HOME kullanılamaz)", parameter.Name)
+		}
+		if parameter.Generate && parameter.Type != ParamSecret {
+			v.fail(path+".generate", "generate yalnız secret türünde olur")
+		}
+		if parameter.Length != 0 && !parameter.Generate {
+			v.fail(path+".length", "length yalnız generate: true ile birlikte olur")
+		}
 		if parameter.Type != ParamChoice && len(parameter.Choices) > 0 {
 			v.fail(path+".choices", "seçenek listesi yalnız choice türünde olur")
 		}
@@ -106,6 +117,11 @@ func (v *validator) parameters() {
 			}
 		}
 	}
+}
+
+// reserved compose çağrısının ortamını ya da Docker bağlantısını belirleyen adlardır; paket bunları parametre olarak tanımlayamaz.
+func reserved(name string) bool {
+	return name == "DOCKER_HOST" || name == "DOCKER_CONTEXT" || name == "PATH" || name == "HOME" || strings.HasPrefix(name, "COMPOSE_")
 }
 
 func contains(list []string, value string) bool {
@@ -156,6 +172,7 @@ func (v *validator) file(path, rel string) (string, bool) {
 }
 
 // ResolveInside pakete göre göreli bir yolu paket klasörünün içinde çözer: mutlak yol, ".." ve dışarı işaret eden sembolik bağ reddedilir; dosya var ve düz olmalıdır.
+// Özetin atladığı adlara (.git, .DS_Store) değinen yol da reddedilir: özet, başvurulan her dosyayı kapsamalıdır. İletiler yalnız göreli yol taşır.
 func ResolveInside(dir, rel string) (string, error) {
 	if rel == "" || filepath.IsAbs(rel) || strings.HasPrefix(rel, "/") || strings.HasPrefix(rel, "\\") {
 		return "", fmt.Errorf("göreli bir yol olmalı: %q", rel)
@@ -164,9 +181,12 @@ func ResolveInside(dir, rel string) (string, error) {
 	if clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
 		return "", fmt.Errorf("yol paket klasörünün dışına çıkıyor: %q", rel)
 	}
+	if skipped := digestSkippedComponent(clean); skipped != "" {
+		return "", fmt.Errorf("%q özete girmeyen %q altına değiniyor: dosya paketin özetiyle korunmaz", rel, skipped)
+	}
 	root, err := filepath.EvalSymlinks(dir)
 	if err != nil {
-		return "", fmt.Errorf("paket klasörü okunamadı: %v", err)
+		return "", errors.New("paket klasörü okunamadı")
 	}
 	full := filepath.Join(root, clean)
 	info, err := os.Lstat(full)
@@ -189,18 +209,64 @@ func ResolveInside(dir, rel string) (string, error) {
 	return full, nil
 }
 
-// noSymlinks paket klasöründe hiçbir sembolik bağa izin vermez (özet ve kurulum yalnız düz dosyaları kapsar).
-func (v *validator) noSymlinks() {
-	_ = filepath.WalkDir(v.dir, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return nil
+// readInside ResolveInside ile çözülmüş bir dosyayı okur; hata iletisi göreli yol taşır.
+func readInside(dir, rel string) ([]byte, error) {
+	full, err := ResolveInside(dir, rel)
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(full)
+	if err != nil {
+		return nil, fmt.Errorf("%s okunamadı: %v", rel, causeOf(err))
+	}
+	return data, nil
+}
+
+// tree paket klasörünü özetin gördüğü gibi tarar: sınırları aşan paket tek bir sorunla reddedilir, sembolik bağ ve düz olmayan dosya hatadır.
+func (v *validator) tree() {
+	tree, _, err := scanDir(v.dir)
+	if err != nil {
+		var big *TooBigError
+		if errors.As(err, &big) {
+			v.fail("", "%v", err)
+		} else {
+			v.fail("", "paket klasörü taranamadı: %v", err)
 		}
-		if entry.Type()&fs.ModeSymlink != 0 {
-			rel, _ := filepath.Rel(v.dir, path)
-			v.fail(filepath.ToSlash(rel), "sembolik bağ kabul edilmez")
+		return
+	}
+	for _, link := range tree.Symlinks {
+		v.fail(link, "sembolik bağ kabul edilmez")
+	}
+	for _, file := range tree.Files {
+		if filepath.Base(file.Rel) == ".env" {
+			v.fail(file.Rel, ".env paket içinde olamaz: AgentShell kurulumda parametre değerleriyle kendisi yazar ve paketin dosyası onu ezerdi")
 		}
-		return nil
-	})
+	}
+}
+
+// permissions izin listesinin kendisini denetler: dosya sistemi girdileri mutlak (ya da ~ ile başlayan) olmalı ve kök, /etc, /var/run ya da ev klasörünün kendisi olamaz.
+func (v *validator) permissions() {
+	home, _ := os.UserHomeDir()
+	for i, entry := range v.pkg.Permissions.Filesystem {
+		path := fmt.Sprintf("permissions.filesystem[%d]", i)
+		expanded := entry
+		if home != "" && (entry == "~" || strings.HasPrefix(entry, "~/")) {
+			expanded = filepath.Join(home, strings.TrimPrefix(entry, "~"))
+		}
+		if !filepath.IsAbs(expanded) {
+			v.fail(path, "mutlak bir yol (ya da ~/ ile başlayan) olmalı: %q", entry)
+			continue
+		}
+		clean := filepath.Clean(expanded)
+		for _, denied := range alwaysDeniedHostPaths {
+			if clean == denied {
+				v.fail(path, "%q çok geniş: izin verilemez", entry)
+			}
+		}
+		if home != "" && clean == filepath.Clean(home) {
+			v.fail(path, "%q çok geniş: ev klasörünün kendisi izin verilemez", entry)
+		}
+	}
 }
 
 // refs bir metindeki şablon başvurularını denetler. services boşsa ${port:...} kullanılamaz; secretOK kapalıysa gizli parametre başvurusu hatadır (argv ve URL).
@@ -229,7 +295,7 @@ func (v *validator) refs(path, text string, services []string, secretOK bool) {
 }
 
 func (v *validator) app(path string, app *AppCapability) {
-	compose, ok := v.file(path+".compose", app.Compose)
+	_, ok := v.file(path+".compose", app.Compose)
 	for _, key := range sortedStringKeys(app.Connection) {
 		v.refs(fmt.Sprintf("%s.connection.%s", path, key), app.Connection[key], app.Services, true)
 	}
@@ -255,40 +321,36 @@ func (v *validator) app(path string, app *AppCapability) {
 	if !ok {
 		return
 	}
-	data, err := os.ReadFile(compose)
+	data, err := readInside(v.dir, app.Compose)
 	if err != nil {
-		v.fail(path+".compose", "okunamadı: %v", err)
+		v.fail(path+".compose", "%v", err)
 		return
 	}
-	var doc struct {
-		Services map[string]any `yaml:"services"`
-	}
-	if err = yaml.Unmarshal(data, &doc); err != nil {
+	var doc map[string]any
+	if err = yaml.NewDecoder(bytes.NewReader(data)).Decode(&doc); err != nil {
 		v.fail(path+".compose", "compose dosyası ayrıştırılamadı: %v", err)
 		return
 	}
-	if len(doc.Services) == 0 {
+	services, _ := doc["services"].(map[string]any)
+	if len(services) == 0 {
 		v.fail(path+".compose", "compose dosyasında services yok")
 		return
 	}
 	for i, service := range app.Services {
-		if _, present := doc.Services[service]; !present {
-			v.fail(fmt.Sprintf("%s.services[%d]", path, i), "compose dosyasında böyle bir servis yok: %q (var olanlar: %s)", service, strings.Join(sortedAnyKeys(doc.Services), ", "))
+		if _, present := services[service]; !present {
+			v.fail(fmt.Sprintf("%s.services[%d]", path, i), "compose dosyasında böyle bir servis yok: %q (var olanlar: %s)", service, strings.Join(sortedAnyKeys(services), ", "))
 		}
 	}
-	// Compose metnindeki başvurular parametrelere çözülmeli ("${DB_PASSWORD}"); port başvurusu compose'ta anlamsızdır.
-	// "$$" compose kaçışıdır ($${VAR} konteynerin kendi kabuğuna bırakılır): şablon başvurusu sayılmaz.
-	v.refs(path+".compose", strings.ReplaceAll(string(data), "$$", ""), nil, true)
+	v.checkCompose(app.Compose, doc)
 }
 
 func (v *validator) catalog(path string, catalog *CatalogCapability) {
-	full, ok := v.file(path+".bundle", catalog.Bundle)
-	if !ok {
+	if _, ok := v.file(path+".bundle", catalog.Bundle); !ok {
 		return
 	}
-	data, err := os.ReadFile(full)
+	data, err := readInside(v.dir, catalog.Bundle)
 	if err != nil {
-		v.fail(path+".bundle", "okunamadı: %v", err)
+		v.fail(path+".bundle", "%v", err)
 		return
 	}
 	if !json.Valid(data) {
@@ -315,9 +377,9 @@ func (v *validator) mcp(path string, mcp *MCPCapability) {
 	}
 	if mcp.Command != "" {
 		v.refs(path+".command", mcp.Command, nil, false)
-		base := filepath.Base(mcp.Command)
-		if !contains(v.pkg.Permissions.Exec, mcp.Command) && !contains(v.pkg.Permissions.Exec, base) {
-			v.fail(path+".command", "%q permissions.exec içinde yok: çalıştırılan komutlar izinlerde listelenmeli", mcp.Command)
+		// Tam eşleşme: kullanıcı onay ekranında listelenen komutu görür; "npx" iznine "/tmp/x/npx" yol komutu sığmaz.
+		if !contains(v.pkg.Permissions.Exec, mcp.Command) {
+			v.fail(path+".command", "%q permissions.exec içinde yok: çalıştırılan komutlar izinlerde tam olarak (ad ya da yol) listelenmeli", mcp.Command)
 		}
 	}
 	for i, arg := range mcp.Args {

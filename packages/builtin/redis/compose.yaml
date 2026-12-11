@@ -1,7 +1,7 @@
 services:
   cache:
     image: redis:7.4.1-alpine
-    restart: unless-stopped
+    restart: "no"
     command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "${REDIS_MAXMEMORY}", "--maxmemory-policy", "allkeys-lru"]
     ports:
       - "127.0.0.1::6379"

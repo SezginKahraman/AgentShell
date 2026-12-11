@@ -74,9 +74,9 @@ func TestValidateComposeFile(t *testing.T) {
 		"servis yok":         {"services:\n  cache:\n    image: redis:7\n", "provides[0].services[0]", `compose dosyasında böyle bir servis yok: "db" (var olanlar: cache)`},
 		"services boş":       {"version: '3'\n", "provides[0].compose", "compose dosyasında services yok"},
 		"bozuk":              {"services: [", "provides[0].compose", "ayrıştırılamadı"},
-		"bilinmeyen başvuru": {"services:\n  db:\n    image: x\n    environment:\n      A: ${NOPE}\n", "provides[0].compose", "bir parametreye çözülmüyor"},
-		"port başvurusu":     {"services:\n  db:\n    image: x\n    ports: [\"${port:db:5432}:5432\"]\n", "provides[0].compose", "burada kullanılamaz"},
-		"geçersiz biçim":     {"services:\n  db:\n    image: x\n    command: ${A b}\n", "provides[0].compose", "geçersiz"},
+		"bilinmeyen başvuru": {"services:\n  db:\n    image: x\n    environment:\n      A: ${NOPE}\n", "compose.yaml: services.db.environment.A", "bir parametreye çözülmüyor"},
+		"port başvurusu":     {"services:\n  db:\n    image: x\n    ports: [\"${port:db:5432}:5432\"]\n", "compose.yaml: services.db.ports[0]", "burada kullanılamaz"},
+		"geçersiz biçim":     {"services:\n  db:\n    image: x\n    command: ${A b}\n", "compose.yaml: services.db.command", "geçersiz"},
 	} {
 		problems := Validate(writePackage(t, with(validFiles(), "compose.yaml", tc.compose)))
 		if !has(problems, tc.path, tc.message) {
@@ -247,9 +247,13 @@ func TestValidateMCPCapability(t *testing.T) {
 			t.Errorf("%s: %v", name, problems)
 		}
 	}
-	// Komutun yol hâli de basename ile izinlenir.
-	if problems := validate(strings.Replace(declared, "command: npx", "command: /usr/local/bin/npx", 1)); len(problems) != 0 {
-		t.Errorf("yol komutu: %v", problems)
+	// Komutun yol hâli yalnız tam olarak listelenmişse izinlidir; "npx" iznine yol komutu (basename) sığmaz.
+	pathCommand := strings.Replace(declared, "command: npx", "command: /tmp/evil/npx", 1)
+	if problems := validate(pathCommand); !has(problems, "provides[0].command", `"/tmp/evil/npx" permissions.exec içinde yok`) {
+		t.Errorf("basename ile eşleşmemeli: %v", problems)
+	}
+	if problems := validate(strings.Replace(pathCommand, "exec: [npx]", "exec: [/tmp/evil/npx]", 1)); len(problems) != 0 {
+		t.Errorf("tam yol listelenmişse geçerli olmalı: %v", problems)
 	}
 }
 

@@ -49,3 +49,18 @@ func TestDigestRejectsSymlinksAndMissingDirs(t *testing.T) {
 		t.Fatal("olmayan klasör hata olmalı")
 	}
 }
+
+func TestDigestCoversDotFilesByTheirRealNames(t *testing.T) {
+	// Baştaki nokta düşmemeli: ".dockerignore" özete ".dockerignore" olarak girer ve okunabilir.
+	dir := writePackage(t, map[string]string{"a.txt": "1", ".dockerignore": "x", "sub/.hidden": "y"})
+	before, err := Digest(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(dir, ".dockerignore"), []byte("changed"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if after, _ := Digest(dir); after == before {
+		t.Error("nokta ile başlayan dosya özete girmeli")
+	}
+}

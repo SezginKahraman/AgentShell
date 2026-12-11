@@ -126,9 +126,7 @@ func sortedKeys(m map[string]any) []string {
 func (c *checker) check(node map[string]any, v any, path string) {
 	node = c.resolve(node)
 	if disc, ok := node["x-discriminator"].(map[string]any); ok {
-		if !c.discriminate(disc, v, path) {
-			return
-		}
+		c.discriminate(disc, v, path)
 		return
 	}
 	if want, ok := node["type"].(string); ok {
@@ -185,28 +183,27 @@ func (c *checker) check(node map[string]any, v any, path string) {
 }
 
 // discriminate x-discriminator'lu bir düğümde varyantı type alanından seçer ve değeri onunla denetler.
-func (c *checker) discriminate(disc map[string]any, v any, path string) bool {
+func (c *checker) discriminate(disc map[string]any, v any, path string) {
 	object, ok := v.(map[string]any)
 	if !ok {
 		_, name := kindOf(v)
 		c.fail(path, "nesne olmalı (şu an: %s)", name)
-		return false
+		return
 	}
 	property, _ := disc["property"].(string)
 	variants, _ := disc["variants"].(map[string]any)
 	raw, present := object[property]
 	if !present {
 		c.fail(join(path, property), "zorunlu alan eksik (%s)", strings.Join(sortedKeys(variants), ", "))
-		return false
+		return
 	}
 	name, isString := raw.(string)
 	variant, known := variants[name].(map[string]any)
 	if !isString || !known {
 		c.fail(join(path, property), "bilinmeyen tür %q (%s); bu AgentShell sürümü yalnız bu yetenek türlerini tanır", fmt.Sprint(raw), strings.Join(sortedKeys(variants), ", "))
-		return false
+		return
 	}
 	c.check(variant, v, path)
-	return true
 }
 
 func (c *checker) checkString(node map[string]any, value, path string) {

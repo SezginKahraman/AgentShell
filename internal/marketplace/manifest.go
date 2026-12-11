@@ -65,6 +65,9 @@ type Parameter struct {
 	Description string   `json:"description,omitempty"`
 	Required    *bool    `json:"required,omitempty"`
 	Choices     []string `json:"choices,omitempty"`
+	// Generate secret türünde kurulumda AgentShell'in rastgele bir değer üretip gizli olarak saklamasını ister (Length uzunluk; boşsa 24). Kullanıcı panelde değeri yine de kendisi girebilir.
+	Generate bool `json:"generate,omitempty"`
+	Length   int  `json:"length,omitempty"`
 }
 
 // IsRequired parametrenin kurulumda zorunlu olup olmadığını söyler: açıkça belirtilmediyse varsayılanı olmayan parametre zorunludur.
@@ -72,7 +75,18 @@ func (p Parameter) IsRequired() bool {
 	if p.Required != nil {
 		return *p.Required
 	}
-	return p.Default == nil
+	return p.Default == nil && !p.Generate
+}
+
+// DefaultSecretLength üretilen gizli değerin varsayılan uzunluğudur.
+const DefaultSecretLength = 24
+
+// SecretLength üretilecek gizli değerin uzunluğunu verir.
+func (p Parameter) SecretLength() int {
+	if p.Length > 0 {
+		return p.Length
+	}
+	return DefaultSecretLength
 }
 
 // Requires paketin ihtiyaçlarıdır; kurulumdan önce denetlenir.

@@ -105,8 +105,8 @@ func TestPostgresPasswordIsASecretDeliveredThroughEnvOnly(t *testing.T) {
 			password = &detail.Manifest.Parameters[i]
 		}
 	}
-	if password == nil || password.Type != ParamSecret || password.Default != nil || !password.IsRequired() {
-		t.Fatalf("DB_PASSWORD gizli ve zorunlu olmalı: %+v", password)
+	if password == nil || password.Type != ParamSecret || password.Default != nil || password.IsRequired() || !password.Generate || password.SecretLength() != 24 {
+		t.Fatalf("DB_PASSWORD gizli, varsayılansız ve AgentShell tarafından üretilmeli: %+v", password)
 	}
 	// Compose'ta parola yalnız environment altında bir değişken olarak geçer; command/entrypoint/healthcheck komut satırında yoktur.
 	compose, _ := os.ReadFile(filepath.Join(cache, "builtin", "postgres", "compose.yaml"))

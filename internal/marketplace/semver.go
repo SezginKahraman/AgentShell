@@ -24,7 +24,64 @@ func ParseVersion(s string) (Version, error) {
 	major, _ := strconv.Atoi(m[1])
 	minor, _ := strconv.Atoi(m[2])
 	patch, _ := strconv.Atoi(m[3])
+	if m[4] != "" {
+		for _, id := range strings.Split(m[4], ".") {
+			if id == "" || (len(id) > 1 && id[0] == '0' && isNumeric(id)) {
+				return Version{}, fmt.Errorf("geçersiz sürüm %q (ön sürüm kimlikleri boş olamaz, sayısal kimlik 0 ile başlayamaz)", s)
+			}
+		}
+	}
 	return Version{major, minor, patch, m[4]}, nil
+}
+
+func isNumeric(s string) bool {
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return s != ""
+}
+
+// comparePre semver 2.0 ön sürüm önceliğini uygular: kimlikler tek tek karşılaştırılır; sayısal kimlikler sayı olarak, sayısal olmayanlar metin olarak; sayısal kimlik
+// sayısal olmayandan küçüktür; önekleri eşit olan kümede kısa olan küçüktür.
+func comparePre(a, b string) int {
+	as, bs := strings.Split(a, "."), strings.Split(b, ".")
+	for i := 0; i < len(as) && i < len(bs); i++ {
+		x, y := as[i], bs[i]
+		if x == y {
+			continue
+		}
+		xn, yn := isNumeric(x), isNumeric(y)
+		switch {
+		case xn && yn:
+			if len(x) != len(y) { // baştaki sıfır yok: uzun olan büyük
+				if len(x) < len(y) {
+					return -1
+				}
+				return 1
+			}
+			if x < y {
+				return -1
+			}
+			return 1
+		case xn:
+			return -1
+		case yn:
+			return 1
+		case x < y:
+			return -1
+		default:
+			return 1
+		}
+	}
+	switch {
+	case len(as) < len(bs):
+		return -1
+	case len(as) > len(bs):
+		return 1
+	}
+	return 0
 }
 
 // Compare a<b için -1, eşitse 0, a>b için 1 döner; ön sürüm (rc) aynı numaralı kararlı sürümden küçüktür.
@@ -44,10 +101,8 @@ func (a Version) Compare(b Version) int {
 		return 1
 	case b.Pre == "":
 		return -1
-	case a.Pre < b.Pre:
-		return -1
 	}
-	return 1
+	return comparePre(a.Pre, b.Pre)
 }
 
 func (a Version) String() string {
@@ -120,14 +175,23 @@ func (r Range) Satisfies(v Version) bool {
 			if part.version.Major == 0 {
 				upper = Version{Minor: part.version.Minor + 1}
 			}
-			if c < 0 || v.Compare(upper) >= 0 {
+			if c < 0 || !belowUpper(v, upper) {
 				return false
 			}
 		case "~":
-			if c < 0 || v.Compare(Version{Major: part.version.Major, Minor: part.version.Minor + 1}) >= 0 {
+			if c < 0 || !belowUpper(v, Version{Major: part.version.Major, Minor: part.version.Minor + 1}) {
 				return false
 			}
 		}
 	}
 	return true
+}
+
+// belowUpper ^ ve ~ aralıklarının üst sınırını denetler: sürüm sınırdan küçük olmalı ve sınırın kendi ön sürümü (2.0.0-rc.1) de aralığın dışında kalmalıdır
+// (ön sürüm kararlı sürümden küçük sayılsa da sonraki ana sürümün bir parçasıdır).
+func belowUpper(v, upper Version) bool {
+	if v.Major == upper.Major && v.Minor == upper.Minor && v.Patch == upper.Patch {
+		return false
+	}
+	return v.Compare(upper) < 0
 }

@@ -54,14 +54,19 @@ type Filters struct {
 	Source string
 }
 
-// resolve bir paket klasörünü okur, doğrular ve özetler. Okunamayan ya da geçersiz paket de listelenir: Valid false, Problems dolu, ad klasör adıdır.
+// resolve bir paket klasörünü okur, doğrular ve özetler. Okunamayan ya da geçersiz paket de listelenir: Valid false, Problems dolu, ad klasör adıdır. Sonuç parmak iziyle
+// önbelleklenir (inspect); sorun iletileri yalnız göreli yol taşır.
 func resolve(e entry) Detail {
 	result := Result{Source: e.source.ID, SourceLabel: e.source.Label, Verified: e.source.Verified, Name: e.name, Title: e.name, Dir: e.dir}
-	pkg, problems := LoadManifest(e.dir)
+	if e.problem != "" {
+		result.Problems = []Problem{{Message: e.problem}}
+		return Detail{Result: result}
+	}
+	insp := inspect(e.dir)
+	pkg, problems := insp.pkg, insp.problems
 	if pkg != nil {
 		result.Name, result.Version, result.Title, result.Description, result.Publisher = pkg.Name, pkg.Version, pkg.Title, pkg.Description, pkg.Publisher
 		result.Tags, result.Icon = pkg.Tags, pkg.Icon
-		problems = ValidatePackage(e.dir, pkg)
 		installable := true
 		seen := map[string]bool{}
 		for _, capability := range pkg.Provides {
@@ -77,10 +82,14 @@ func resolve(e entry) Detail {
 		}
 		result.Installable = installable
 	}
-	if digest, err := Digest(e.dir); err == nil {
-		result.Digest = digest
+	if insp.digestErr == "" {
+		result.Digest = insp.digest
 	} else if len(problems) == 0 {
-		problems = append(problems, Problem{Message: err.Error()})
+		problems = append(problems, Problem{Message: insp.digestErr})
+	}
+	// Yerleşik paketin özeti gömülüyle eşit olmalı: açıldıktan sonra değiştirilmiş bir kopya "Yerleşik" rozeti taşımaz (geçersiz sayılır).
+	if e.wantDigest != "" && result.Digest != e.wantDigest {
+		problems = append(append([]Problem(nil), problems...), Problem{Message: "yerleşik paketin özeti gömülü sürümle eşleşmiyor"})
 	}
 	result.Problems = problems
 	result.Valid = pkg != nil && len(problems) == 0
@@ -213,7 +222,8 @@ func (r *Registry) Describe(ctx context.Context, name, source, version string) (
 			continue
 		}
 		detail := resolve(e)
-		if detail.Name != name && e.name != name {
+		// Yalnız bildirimdeki ad eşleşir (bildirimi okunamayan paketin adı zaten klasör adıdır): klasör adı başka bir paketin adını taklit edemez.
+		if detail.Name != name {
 			continue
 		}
 		if version != "" && detail.Version != version {

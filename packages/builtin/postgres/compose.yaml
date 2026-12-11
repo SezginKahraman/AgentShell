@@ -2,7 +2,7 @@
 services:
   db:
     image: postgres:16.6-alpine
-    restart: unless-stopped
+    restart: "no"
     environment:
       POSTGRES_USER: ${DB_USER}
       POSTGRES_PASSWORD: ${DB_PASSWORD}

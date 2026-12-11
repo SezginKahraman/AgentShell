@@ -45,9 +45,14 @@ type Config struct {
 
 // Registry kaynakları birleştirir: arama ve ayrıntı bunun üzerinden yapılır.
 type Registry struct {
-	cfg  Config
-	once sync.Once
-	err  error
+	cfg Config
+
+	mu sync.Mutex
+	// Yerleşik tarifler: gömülü dosya sisteminden sayılır (önbellek klasöründen DEĞİL); her paketin gömülü özeti bir kez hesaplanır.
+	builtinNames   []string
+	builtinDigests map[string]string
+	builtinReady   bool
+	builtinErr     error
 }
 
 // NewRegistry bir kayıt kurar. Dosya sistemine dokunmaz; yerleşik tarifler ilk kullanımda CacheDir'e açılır.
@@ -69,66 +74,116 @@ type entry struct {
 	dir    string
 	// name klasör adıdır (bildirim okunamazsa listelemede ad olarak kullanılır).
 	name string
+	// problem doluysa klasör okunmaz, bu sorunla geçersiz listelenir (ör. kök klasörde bildirim).
+	problem string
+	// wantDigest yerleşik paketin gömülü özetidir; açılmış kopyanın özeti buna eşit olmalıdır.
+	wantDigest string
 }
 
-// extractBuiltin gömülü tarifleri CacheDir/builtin/<ad> altına açar: dosyalar gömülü içerikle aynı olur, fazlalık dosyalar kaldırılır (özet gömülü içerikle eşleşir).
-func (r *Registry) extractBuiltin() error {
-	r.once.Do(func() {
-		if r.cfg.CacheDir == "" || !filepath.IsAbs(r.cfg.CacheDir) {
-			r.err = fmt.Errorf("pazar yeri önbellek klasörü mutlak bir yol olmalı: %q", r.cfg.CacheDir)
-			return
-		}
-		root := filepath.Join(r.cfg.CacheDir, "builtin")
-		if r.err = os.MkdirAll(root, 0o755); r.err != nil {
-			return
-		}
-		entries, err := fs.ReadDir(r.cfg.Builtin, "builtin")
+// BuiltinError yerleşik tariflerin hazırlanamadığını bildirir (ör. önbellek klasörü oluşturulamadı); nil ise sorun yok. Bu durumda kayıt yalnız yerel kaynaklarla çalışır.
+func (r *Registry) BuiltinError() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.builtinErr
+}
+
+// prepareBuiltin gömülü tarifleri sayar ve CacheDir/builtin altındaki açılmış kopyaları gömülüyle doğrular: özet eşit değilse (elle değişmiş, eksik, fazladan dosya, bağ) kopya silinip yeniden
+// açılır; gömülüde olmayan klasörler silinir. Yalnız gömülüde bulunan paketler döner. Önbellek klasörü kurulamazsa yerleşik liste boş kalır (yerel kaynaklar çalışmaya devam eder).
+func (r *Registry) prepareBuiltin() ([]entry, error) {
+	if r.cfg.CacheDir == "" || !filepath.IsAbs(r.cfg.CacheDir) {
+		return nil, fmt.Errorf("pazar yeri önbellek klasörü mutlak bir yol olmalı: %q", r.cfg.CacheDir)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.builtinReady {
+		r.builtinReady = true
+		r.builtinDigests = map[string]string{}
+		items, err := fs.ReadDir(r.cfg.Builtin, "builtin")
 		if err != nil {
-			r.err = err
-			return
+			r.builtinErr = fmt.Errorf("gömülü yerleşik tarifler okunamadı: %w", err)
+			return nil, nil
 		}
-		for _, item := range entries {
+		for _, item := range items {
 			if !item.IsDir() {
 				continue
 			}
-			if r.err = syncDir(r.cfg.Builtin, "builtin/"+item.Name(), filepath.Join(root, item.Name())); r.err != nil {
-				return
+			digest, err := DigestFS(r.cfg.Builtin, "builtin/"+item.Name())
+			if err != nil {
+				r.builtinErr = fmt.Errorf("yerleşik %s özeti alınamadı: %w", item.Name(), err)
+				continue
 			}
+			r.builtinNames = append(r.builtinNames, item.Name())
+			r.builtinDigests[item.Name()] = digest
 		}
-	})
-	return r.err
+		sort.Strings(r.builtinNames)
+	}
+	root := filepath.Join(r.cfg.CacheDir, "builtin")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		r.builtinErr = fmt.Errorf("yerleşik tarif klasörü oluşturulamadı: %w", causeOf(err))
+		return nil, nil
+	}
+	removeUnknown(root, r.builtinDigests)
+	var out []entry
+	for _, name := range r.builtinNames {
+		dest := filepath.Join(root, name)
+		if err := r.ensureExtracted(name, dest); err != nil {
+			r.builtinErr = err
+			continue
+		}
+		out = append(out, entry{source: builtinSource, dir: dest, name: name, wantDigest: r.builtinDigests[name]})
+	}
+	return out, nil
 }
 
-// syncDir bir gömülü klasörü hedefe yazar ve hedefte gömülüde olmayan dosyaları siler.
-func syncDir(source fs.FS, from, to string) error {
-	want := map[string]bool{}
-	err := fs.WalkDir(source, from, func(path string, d fs.DirEntry, err error) error {
+// removeUnknown önbellekte gömülüde olmayan her şeyi siler (eski sürümden kalan ya da elle eklenen klasörler yerleşik sayılmaz).
+func removeUnknown(root string, known map[string]string) {
+	children, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	for _, child := range children {
+		if _, ok := known[child.Name()]; !ok {
+			_ = os.RemoveAll(filepath.Join(root, child.Name()))
+		}
+	}
+}
+
+// ensureExtracted açılmış kopyanın özetini gömülüyle karşılaştırır; eşit değilse kopyayı silip yeniden açar.
+func (r *Registry) ensureExtracted(name, dest string) error {
+	want := r.builtinDigests[name]
+	if info, err := os.Lstat(dest); err == nil && info.IsDir() {
+		if got, err := Digest(dest); err == nil && got == want {
+			return nil
+		}
+	}
+	if err := os.RemoveAll(dest); err != nil {
+		return fmt.Errorf("yerleşik %s kopyası temizlenemedi: %w", name, causeOf(err))
+	}
+	if err := extractEmbedded(r.cfg.Builtin, "builtin/"+name, dest); err != nil {
+		return fmt.Errorf("yerleşik %s açılamadı: %w", name, causeOf(err))
+	}
+	if got, err := Digest(dest); err != nil || got != want {
+		return fmt.Errorf("yerleşik %s açıldıktan sonra özeti gömülüyle eşleşmiyor", name)
+	}
+	return nil
+}
+
+// extractEmbedded gömülü bir klasörü hedefe yazar.
+func extractEmbedded(source fs.FS, from, to string) error {
+	return fs.WalkDir(source, from, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		rel := strings.TrimPrefix(strings.TrimPrefix(path, from), "/")
+		rel := strings.TrimPrefix(strings.TrimPrefix(p, from), "/")
 		target := filepath.Join(to, filepath.FromSlash(rel))
 		if d.IsDir() {
 			return os.MkdirAll(target, 0o755)
 		}
-		data, err := fs.ReadFile(source, path)
+		data, err := fs.ReadFile(source, p)
 		if err != nil {
 			return err
 		}
-		want[target] = true
-		if current, readErr := os.ReadFile(target); readErr == nil && string(current) == string(data) {
-			return nil
-		}
 		return os.WriteFile(target, data, 0o644)
-	})
-	if err != nil {
-		return err
-	}
-	return filepath.WalkDir(to, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || want[path] {
-			return nil
-		}
-		return os.Remove(path)
 	})
 }
 
@@ -138,11 +193,17 @@ func hasManifest(dir string) bool {
 	return err == nil
 }
 
-// scanRoot bir yerel kök klasörü tarar: klasörün kendisi bir paketse o, ayrıca bildirimi olan her alt klasör bir pakettir. Gizli klasörler atlanır.
+// scanRoot bir yerel kök klasörü tarar. Kök bir paket DEĞİL, paketlerin kabıdır: her alt klasör bir paket adayıdır. Kökün kendisinde bildirim varsa o yok sayılır ve bunu söyleyen
+// geçersiz bir satır listelenir (kullanıcı yanlış klasörü eklediğini görür). Gizli klasörler atlanır; sembolik bağ olan alt klasör "sembolik bağ kabul edilmez" sorunuyla listelenir.
 func scanRoot(source sourceInfo, root string) []entry {
 	var out []entry
+	// Kök klasörün kendisi sembolik bağ olabilir (geliştirme klasörü): çözülür, içindeki bağlar yine reddedilir.
+	if real, err := filepath.EvalSymlinks(root); err == nil {
+		root = real
+	}
 	if hasManifest(root) {
-		out = append(out, entry{source: source, dir: root, name: filepath.Base(root)})
+		out = append(out, entry{source: source, dir: root, name: filepath.Base(root),
+			problem: "yerel kaynak klasörünün kendisinde paket bildirimi var ve yok sayıldı: kaynak klasör paketlerin kabıdır, paketi bir alt klasöre koy"})
 	}
 	children, err := os.ReadDir(root)
 	if err != nil {
@@ -150,11 +211,14 @@ func scanRoot(source sourceInfo, root string) []entry {
 	}
 	sort.Slice(children, func(i, j int) bool { return children[i].Name() < children[j].Name() })
 	for _, child := range children {
-		if !child.IsDir() || strings.HasPrefix(child.Name(), ".") {
+		if strings.HasPrefix(child.Name(), ".") {
 			continue
 		}
 		dir := filepath.Join(root, child.Name())
-		if hasManifest(dir) {
+		switch {
+		case child.Type()&fs.ModeSymlink != 0:
+			out = append(out, entry{source: source, dir: dir, name: child.Name(), problem: "sembolik bağ kabul edilmez: paket klasörü gerçek bir klasör olmalı"})
+		case child.IsDir() && hasManifest(dir):
 			out = append(out, entry{source: source, dir: dir, name: child.Name()})
 		}
 	}
@@ -163,19 +227,9 @@ func scanRoot(source sourceInfo, root string) []entry {
 
 // entries tüm kaynaklardaki paket klasörlerini döner (yerleşik, varsayılan yerel klasör, kullanıcının eklediği klasörler; aynı klasör iki kez sayılmaz).
 func (r *Registry) entries(ctx context.Context) ([]entry, error) {
-	var out []entry
-	if err := r.extractBuiltin(); err != nil {
-		return nil, err
-	}
-	builtinRoot := filepath.Join(r.cfg.CacheDir, "builtin")
-	children, err := os.ReadDir(builtinRoot)
+	out, err := r.prepareBuiltin()
 	if err != nil {
 		return nil, err
-	}
-	for _, child := range children {
-		if child.IsDir() {
-			out = append(out, entry{source: builtinSource, dir: filepath.Join(builtinRoot, child.Name()), name: child.Name()})
-		}
 	}
 	roots := []string{}
 	if r.cfg.LocalDir != "" {
@@ -186,8 +240,7 @@ func (r *Registry) entries(ctx context.Context) ([]entry, error) {
 	}
 	seen := map[string]bool{}
 	for _, root := range roots {
-		clean := filepath.Clean(root)
-		for _, e := range scanRoot(localSource, clean) {
+		for _, e := range scanRoot(localSource, filepath.Clean(root)) {
 			if seen[e.dir] {
 				continue
 			}
