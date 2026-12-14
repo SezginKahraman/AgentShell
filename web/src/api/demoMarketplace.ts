@@ -1,5 +1,5 @@
 import { DemoConnectors } from './demoConnectors'
-import type { MarketplaceApproveInput, MarketplaceDetail, MarketplaceInstall, MarketplaceInstance, MarketplaceObject, MarketplaceOutput, MarketplaceParameter, MarketplaceRequestInput, MarketplaceSearch, MarketplaceSheet, MarketplaceSource } from '../types'
+import type { MarketplaceApproveInput, MarketplaceRegistry, MarketplaceRegistryInput, MarketplaceSources, MarketplaceDetail, MarketplaceInstall, MarketplaceInstance, MarketplaceObject, MarketplaceOutput, MarketplaceParameter, MarketplaceRequestInput, MarketplaceSearch, MarketplaceSheet, MarketplaceSource } from '../types'
 
 // Demo pazar yeri: sunucusuz çalışır (Playwright ve demo kipi). Kurulum "installing" durumuna girer ve kısa süre sonra "ready" olur; gizli değerler yalnız bu sınıfta tutulur,
 // ajan tarafı çağrılarına (istek açma) asla verilmez. Gerçek sunucunun hata biçimlerini (409 paket değişti, 422 eksik parametre) taklit eder.
@@ -44,6 +44,16 @@ const packages: MarketplaceDetail[] = [
   },
 ]
 
+// teamPackages bir ekip kayıt defterinin (demo) iki paketidir: biri gizli anahtar ister, öteki istemez (kendiliğinden onay denemesi).
+const teamPackages = (registry: string, source: string): MarketplaceDetail[] => {
+  const extra = { source, source_label: `Ekip: ${registry}`, publisher: 'hotel' }
+  const remote = (item: MarketplaceDetail): MarketplaceDetail => ({ ...item, manifest: item.manifest && { ...item.manifest, provides: item.manifest.provides.map(capability => ({ ...capability, transport: 'http' })) } })
+  return [
+    pkg('hotel/jira-mcp', 'Jira bağlayıcısı', 'Otel ekibinin Jira bağlayıcısı: kayıt arar ve yorum ekler. Erişim anahtarı ister.', ['mcp', 'jira'], 'issues', [{ name: 'TOKEN', type: 'secret', description: 'Jira erişim anahtarı' }], 'mcp', extra),
+    pkg('hotel/aciklama', 'Açıklama aracı', 'Anahtar istemeyen küçük bir ekip bağlayıcısı (uzak MCP).', ['mcp', 'demo'], 'terminal', [], 'mcp', extra),
+  ].map(remote)
+}
+
 const services: Record<string, MarketplaceSheet['services']> = {
   'agentshell/postgres': [{ capability: 'postgres', name: 'db', image: 'postgres:16.6-alpine', ports: ['Yalnız bu makineden · port kurulumda atanır → 5432'], volumes: ['Veri birimi pgdata → /var/lib/postgresql/data'] }],
   'agentshell/redis': [{ capability: 'redis', name: 'cache', image: 'redis:7.4.1-alpine', ports: ['Yalnız bu makineden · port kurulumda atanır → 6379'], volumes: [] }],
@@ -86,6 +96,8 @@ export class DemoMarketplace {
   // Demo kipi adresteki ?agent_install=<paket> ile verir (varsayılan demo Agents sayısını değiştirmez).
   // connectors demo MCP bağlayıcılarıdır (kurulu mcp örneklerinin araçları, çağrı kaydı, yazma onayları).
   readonly connectors: DemoConnectors
+  // Ekip kayıt defterleri (git): demoda çekme sahtedir; adresteki "bozuk" sözcüğü hatalı çekmeyi taklit eder.
+  private registries: MarketplaceRegistry[] = []
   constructor(private emit: (event?: string) => void, seedAgentInstall = '') {
     this.connectors = new DemoConnectors(event => this.emit(event))
     this.installs = []
@@ -99,15 +111,20 @@ export class DemoMarketplace {
     (target as { __agentshellDemo?: unknown }).__agentshellDemo = { callConnector: (tool: string, args?: Record<string, unknown>, caller?: string) => this.connectors.call(tool, args, caller), disableConnector: (alias: string) => this.connectors.disable(alias) }
   }
 
+  // all yerleşik, yerel ve (çekilmiş) ekip kayıt defteri paketlerinin hepsidir.
+  private all(): MarketplaceDetail[] {
+    return [...packages, ...this.registries.filter(reg => reg.name).flatMap(reg => teamPackages(reg.name, reg.source))]
+  }
+
   private find(source: string, name: string, version?: string) {
-    const found = packages.find(item => item.name === name && (!source || item.source === source) && (!version || item.version === version))
+    const found = this.all().find(item => item.name === name && (!source || item.source === source) && (!version || item.version === version))
     if (!found) throw demoError(`paket bulunamadı: ${name}`, 404)
     return found
   }
 
   async search(query = '', type = '', source = ''): Promise<MarketplaceSearch> {
     const q = query.trim().toLowerCase()
-    const matches = packages.filter(item => (!source || item.source === source) && (!type || item.types?.includes(type)) && (!q || `${item.name} ${item.title} ${item.description ?? ''} ${(item.tags ?? []).join(' ')}`.toLowerCase().includes(q)))
+    const matches = this.all().filter(item => (!source || item.source === source) && (!type || item.types?.includes(type)) && (!q || `${item.name} ${item.title} ${item.description ?? ''} ${(item.tags ?? []).join(' ')}`.toLowerCase().includes(q)))
     return { packages: structuredClone(matches.map(({ manifest: _manifest, ...rest }) => rest)), warnings: [] }
   }
   async describe(source: string, name: string, version?: string): Promise<MarketplaceDetail> { return structuredClone(this.find(source, name, version)) }
@@ -120,12 +137,80 @@ export class DemoMarketplace {
       commands: name === 'acme/takim-araclari' ? [{ capability: 'takim-araclari', name: 'Temizle', command: 'rm -rf build dist' }, { capability: 'takim-araclari', name: 'Lint', command: 'npm run lint' }] : [],
     }
   }
-  async sources(): Promise<{ sources: MarketplaceSource[]; warnings: string[] }> {
+  async sources(): Promise<MarketplaceSources> {
+    const teams = this.registries.filter(reg => reg.name).map(reg => ({ id: reg.source, label: `Ekip: ${reg.name}`, verified: true, description: `Ekip kayıt defteri (git): ${reg.url}`, package_count: reg.package_count, roots: [] as string[] }))
     return { sources: [
       { id: 'builtin', label: 'Yerleşik', verified: true, description: 'AgentShell ile birlikte gelen tarifler.', package_count: packages.filter(item => item.source === 'builtin').length, roots: [] },
       { id: 'local', label: 'Yerel', verified: true, description: 'Bu makinedeki klasörlerden okunan paketler.', package_count: packages.filter(item => item.source === 'local').length, roots: ['/Users/demo/.agentshell/packages'] },
-    ], warnings: [] }
+      ...teams,
+    ], registries: structuredClone(this.registries), warnings: this.registries.filter(reg => reg.status === 'error').map(reg => `Ekip kayıt defteri ${reg.name || reg.url} çekilemedi (son iyi önbellek kullanılıyor): ${reg.error}`) }
   }
+
+  // Ekip kayıt defterleri (demo): sunucudaki adres kurallarının sadeleştirilmiş hâli.
+  private checkRegistryURL(raw: string): string {
+    const url = raw.trim()
+    const reject = (why: string) => { throw demoError(`geçersiz git adresi: ${why}`, 400) }
+    if (!url) reject('adres boş')
+    if (url.startsWith('-')) reject('adres "-" ile başlayamaz (seçenek gibi görünüyor)')
+    if (/[\s\x00-\x1f]/.test(url) || url.includes('::')) reject('adres boşluk, denetim karakteri ya da "::" içeremez')
+    const https = /^https:\/\/[A-Za-z0-9.-]+(:\d+)?\/[^\s?#]+$/.test(url)
+    const ssh = /^ssh:\/\/([A-Za-z0-9_][A-Za-z0-9._-]*@)?[A-Za-z0-9.-]+(:\d+)?\/[^\s?#]+$/.test(url)
+    const scp = /^[A-Za-z0-9_][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9.-]*:[^\s-][^\s]*$/.test(url)
+    if (!https && !ssh && !scp) reject('yalnız https://, ssh:// ya da kullanıcı@ana-makine:yol biçimleri kabul edilir (yerel yol ve file:// kabul edilmez)')
+    return url
+  }
+  private checkRegistryRef(raw = ''): string {
+    const ref = raw.trim()
+    if (ref && (!/^[A-Za-z0-9_][A-Za-z0-9._/+-]*$/.test(ref) || ref.includes('..'))) throw demoError('geçersiz ref', 400)
+    return ref
+  }
+  async registryPreview(input: MarketplaceRegistryInput): Promise<{ command: string }> {
+    const url = this.checkRegistryURL(input.url)
+    const ref = this.checkRegistryRef(input.ref)
+    return { command: `git -c protocol.file.allow=never -c core.hooksPath=/dev/null -c core.sshCommand=ssh -o BatchMode=yes -c submodule.recurse=false clone --depth 1 --no-tags --single-branch --no-recurse-submodules${ref ? ` --branch=${ref}` : ''} -- ${url} <önbellek>` }
+  }
+  async registryAdd(input: MarketplaceRegistryInput): Promise<MarketplaceRegistry> {
+    const url = this.checkRegistryURL(input.url)
+    const ref = this.checkRegistryRef(input.ref)
+    if (input.auth && input.auth !== 'system') throw demoError('kimlik doğrulama kipi yalnız "system" olabilir', 400)
+    if (this.registries.some(reg => reg.url === url && reg.ref === ref)) throw demoError('bu adres ve ref ile bir ekip kayıt defteri zaten ekli', 409)
+    const broken = url.includes('bozuk')
+    const slug = (url.split(/[/:]/).pop() ?? 'ekip').replace(/\.git$/, '').replace(/-registry$/, '').toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/^[^a-z]+/, '')
+    const name = broken ? '' : (slug.length >= 2 ? slug.slice(0, 41) : 'ekip')
+    const now = new Date().toISOString()
+    const id = `tr_demo_${++this.counter}`
+    const reg: MarketplaceRegistry = {
+      id, name, url, ref, auth: 'system', auto_approve: false, status: broken ? 'error' : 'ok', error: broken ? "git çekilemedi: Repository not found. | Please make sure you have the correct access rights | and the repository exists." : undefined,
+      last_fetch_at: broken ? undefined : now, last_attempt_at: now, package_count: broken ? 0 : 2, created_at: now, source: name ? `team:${id}` : '',
+    }
+    this.registries.push(reg)
+    this.emit()
+    return structuredClone(reg)
+  }
+  async registryRefresh(id: string): Promise<MarketplaceRegistry> {
+    const reg = this.registries.find(item => item.id === id)
+    if (!reg) throw demoError('ekip kayıt defteri bulunamadı', 404)
+    const now = new Date().toISOString()
+    reg.last_attempt_at = now
+    if (reg.url.includes('bozuk')) { reg.status = 'error'; reg.error = 'git çekilemedi: Repository not found.' } else { reg.status = 'ok'; reg.error = undefined; reg.last_fetch_at = now }
+    this.emit()
+    return structuredClone(reg)
+  }
+  async registryRemove(id: string): Promise<void> {
+    const index = this.registries.findIndex(item => item.id === id)
+    if (index < 0) throw demoError('ekip kayıt defteri bulunamadı', 404)
+    this.registries.splice(index, 1)
+    this.emit()
+  }
+  async registryAutoApprove(id: string, on: boolean): Promise<MarketplaceRegistry> {
+    const reg = this.registries.find(item => item.id === id)
+    if (!reg) throw demoError('ekip kayıt defteri bulunamadı', 404)
+    reg.auto_approve = on
+    this.emit()
+    return structuredClone(reg)
+  }
+  // sourceRemoved kaynağı kaldırılmış bir ekip kayıt defterine ait örnekler için true verir.
+  private sourceRemoved(source: string) { return source.startsWith('team:') && !this.registries.some(reg => reg.source === source) }
 
   async requestInstall(input: MarketplaceRequestInput): Promise<MarketplaceInstall> {
     const found = this.find(input.source ?? '', input.name, input.version)
@@ -137,6 +222,15 @@ export class DemoMarketplace {
     const created: MarketplaceInstall = { id: `pi_demo_${++this.counter}`, name: found.name, version: found.version, source: found.source, digest: found.digest ?? '', params: input.params, requested_by: 'panel', status: 'pending', created_at: new Date().toISOString() }
     this.installs.unshift(created)
     this.emit()
+    // Kendiliğinden onay yalnız yerel süreç başlatmayan ve imaj çekmeyen (katalog, uzak MCP) paketler içindir; ajan parametre verdiyse ya da gizli değer gerekiyorsa panelden onay beklenir.
+    const registry = this.registries.find(reg => reg.source === found.source)
+    const params = found.manifest?.parameters ?? []
+    const needsInput = params.some(param => (param.type === 'secret' ? !param.generate : param.default === undefined && param.required !== false))
+    const localOrImage = (found.manifest?.provides ?? []).some(capability => !(capability.type === 'catalog' || (capability.type === 'mcp' && capability.transport === 'http')))
+    if (registry?.auto_approve && !needsInput && !localOrImage && Object.keys(input.params ?? {}).length === 0) {
+      await this.approve(created.id, {}, `auto:${registry.id}`)
+      return structuredClone(this.installs.find(item => item.id === created.id) ?? created)
+    }
     return structuredClone(created)
   }
   async listInstalls(status?: string) { return structuredClone(this.installs.filter(item => !status || item.status === status)) }
@@ -146,7 +240,7 @@ export class DemoMarketplace {
     return structuredClone(found)
   }
 
-  async approve(id: string, input: MarketplaceApproveInput): Promise<MarketplaceInstance> {
+  async approve(id: string, input: MarketplaceApproveInput, decidedBy = 'panel'): Promise<MarketplaceInstance> {
     const install = this.installs.find(item => item.id === id)
     if (!install) throw demoError('kurulum isteği bulunamadı', 404)
     if (install.status !== 'pending') throw demoError('bu kurulum isteği artık beklemiyor', 409)
@@ -177,7 +271,7 @@ export class DemoMarketplace {
     install.status = 'approved'
     install.instance_id = instance.id
     install.decided_at = now
-    install.decided_by = 'panel'
+    install.decided_by = decidedBy
     this.emit()
     setTimeout(() => this.finish(instance.id), 900)
     return this.view(instance)
@@ -198,7 +292,7 @@ export class DemoMarketplace {
   private view(instance: DemoInstance): MarketplaceInstance {
     const { _secrets, _removeAfter, ...rest } = instance
     void _removeAfter
-    return structuredClone({ ...rest, connection: instance.status === 'ready' ? connectionFor(instance.name, instance.ports ?? {}, _secrets, true) : [] })
+    return structuredClone({ ...rest, ...(this.sourceRemoved(instance.source) ? { source_removed: true } : {}), connection: instance.status === 'ready' ? connectionFor(instance.name, instance.ports ?? {}, _secrets, true) : [] })
   }
   async listInstances() { return this.instances.map(instance => this.view(instance)) }
   async getInstance(id: string): Promise<MarketplaceInstance> {

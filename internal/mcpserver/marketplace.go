@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -31,7 +32,7 @@ func (in SearchMarketplaceInput) validate() error {
 
 type DescribePackageInput struct {
 	Name    string `json:"name" jsonschema:"Paket adı, <yayıncı>/<ad> (ör. agentshell/postgres)"`
-	Source  string `json:"source,omitempty" jsonschema:"Kaynak: builtin ya da local; boşsa önce yerleşik, sonra yerel aranır"`
+	Source  string `json:"source,omitempty" jsonschema:"Kaynak: builtin, local ya da team:<kayıt defteri kimliği> (search_marketplace sonucundaki source); boşsa önce yerleşik, yerel, sonra ekip kayıt defterleri aranır"`
 	Version string `json:"version,omitempty" jsonschema:"Sürüm; boşsa kaynaktaki en yüksek geçerli sürüm"`
 }
 
@@ -39,12 +40,12 @@ func (in DescribePackageInput) validate() error {
 	if err := required("name", in.Name); err != nil {
 		return err
 	}
-	return oneOf("source", in.Source, "", "builtin", "local")
+	return validSource(in.Source)
 }
 
 type InstallPackageInput struct {
 	Name       string            `json:"name" jsonschema:"Paket adı, <yayıncı>/<ad>"`
-	Source     string            `json:"source,omitempty" jsonschema:"Kaynak: builtin ya da local"`
+	Source     string            `json:"source,omitempty" jsonschema:"Kaynak: builtin, local ya da team:<kayıt defteri kimliği> (search_marketplace sonucundaki source)"`
 	Version    string            `json:"version,omitempty" jsonschema:"Sürüm; boşsa en yüksek geçerli sürüm"`
 	Parameters map[string]string `json:"parameters,omitempty" jsonschema:"YALNIZ gizli olmayan parametre değerleri (describe_package'ta secret işaretli olanlar verilmez). Gizli değeri (parola, token) burada verme ve kullanıcıdan sohbette isteme: kullanıcı onay sayfasında girer"`
 }
@@ -53,7 +54,7 @@ func (in InstallPackageInput) validate() error {
 	if err := required("name", in.Name); err != nil {
 		return err
 	}
-	return oneOf("source", in.Source, "", "builtin", "local")
+	return validSource(in.Source)
 }
 
 type GetInstallInput struct {
@@ -62,8 +63,18 @@ type GetInstallInput struct {
 
 func (in GetInstallInput) validate() error { return identifier("install_id", in.InstallID) }
 
+var teamSourcePattern = regexp.MustCompile(`^team:tr_[0-9a-f]{12}$`)
+
+// validSource bir kaynak kimliğini denetler: boş, builtin, local ya da team:<kayıt defteri kimliği> (search_marketplace sonucundaki source).
+func validSource(source string) error {
+	if source == "" || source == "builtin" || source == "local" || teamSourcePattern.MatchString(source) {
+		return nil
+	}
+	return fmt.Errorf("source must be one of builtin, local or team:<registry-id> (as returned by search_marketplace)")
+}
+
 func registerMarketplaceTools(server *mcp.Server, client *daemonClient) {
-	addTool(server, "search_marketplace", "Search marketplace", toolIntent+"Pazar yerinde (yerleşik ve yerel kaynaklar) paket ara: Postgres, Redis, Mailpit gibi uygulamalar, MCP bağlayıcıları, katalog paketleri. Her sonuçta ad, sürüm, tür, kaynak, güven rozeti, geçerlilik, kısa açıklama ve sorun sayısı vardır; uyarılar ayrı döner. Bu araç yalnız okur. "+marketplaceNote,
+	addTool(server, "search_marketplace", "Search marketplace", toolIntent+"Pazar yerinde (yerleşik, yerel ve kullanıcının eklediği ekip kayıt defterleri) paket ara: Postgres, Redis, Mailpit gibi uygulamalar, MCP bağlayıcıları, katalog paketleri. Her sonuçta ad, sürüm, tür, kaynak, güven rozeti, geçerlilik, kısa açıklama ve sorun sayısı vardır; uyarılar ayrı döner. Bu araç yalnız okur. "+marketplaceNote,
 		readOnly("Search marketplace"), SearchMarketplaceInput.validate,
 		func(ctx context.Context, input SearchMarketplaceInput) (map[string]any, error) {
 			query := make(url.Values)
@@ -84,24 +95,56 @@ func registerMarketplaceTools(server *mcp.Server, client *daemonClient) {
 				sources = []string{input.Source}
 			}
 			var lastErr error
-			for _, source := range sources {
+			tried := map[string]bool{}
+			try := func(source string) (map[string]any, bool, error) {
+				tried[source] = true
 				query := make(url.Values)
 				setQuery(query, "version", input.Version)
-				raw, err := client.do(ctx, http.MethodGet, "/api/marketplace/packages/"+source+"/"+packageNamePath(input.Name), query, nil)
+				raw, err := client.do(ctx, http.MethodGet, "/api/marketplace/packages/"+url.PathEscape(source)+"/"+packageNamePath(input.Name), query, nil)
 				if err == nil {
-					return summarizeDetail(raw), nil
+					return summarizeDetail(raw), true, nil
 				}
 				var httpErr *HTTPError
 				if errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusNotFound {
 					lastErr = err
-					continue
+					return nil, false, nil
 				}
-				return nil, err
+				return nil, false, err
+			}
+			for _, source := range sources {
+				result, found, err := try(source)
+				if err != nil {
+					return nil, err
+				}
+				if found {
+					return result, nil
+				}
+			}
+			// Kaynak verilmediyse yerleşik ve yerelde bulunamayan paket, ekip kayıt defterlerinin arama sonuçlarından bulunur (ad tam eşleşir).
+			if input.Source == "" {
+				query := make(url.Values)
+				setQuery(query, "q", input.Name)
+				if raw, err := client.do(ctx, http.MethodGet, "/api/marketplace/packages", query, nil); err == nil {
+					list, _ := raw["packages"].([]any)
+					for _, item := range list {
+						pkg, _ := item.(map[string]any)
+						source, _ := pkg["source"].(string)
+						if name, _ := pkg["name"].(string); name == input.Name && teamSourcePattern.MatchString(source) && !tried[source] {
+							result, found, err := try(source)
+							if err != nil {
+								return nil, err
+							}
+							if found {
+								return result, nil
+							}
+						}
+					}
+				}
 			}
 			return nil, lastErr
 		})
 
-	addTool(server, "install_package", "Request package install", toolIntent+"Bir paket için kurulum İSTEĞİ aç. Kurulum kullanıcının panelden onayını ister: bu araç yalnız bekleyen bir istek kaydeder (hiçbir şey indirilmez, kopyalanmaz, başlatılmaz) ve {install_id, status: pending_approval, dashboard_url} döner; dashboard_url bağlantısını kullanıcıya ver, durumu get_install ile izle. parameters yalnız gizli olmayan değerleri alır; gizli değeri (parola, token) verme ve kullanıcıdan sohbette isteme, onay sayfasında kendisi girer (Postgres parolası gibi bazıları AgentShell tarafından üretilir). Bağlantı bilgisi gerektiğinde değeri kopyalama: kurulum hazır olunca run, save_command ve HTTP istek araçlarında package_env ile enjekte et.",
+	addTool(server, "install_package", "Request package install", toolIntent+"Bir paket için kurulum İSTEĞİ aç. Kurulum normalde kullanıcının panelden onayını ister: bu araç bekleyen bir istek kaydeder (onaydan önce hiçbir şey indirilmez, kopyalanmaz, başlatılmaz) ve {install_id, status: pending_approval, dashboard_url} döner; dashboard_url bağlantısını kullanıcıya ver, durumu get_install ile izle. İSTİSNA: kullanıcının kendiliğinden onayı AÇTIĞI bir ekip kayıt defterinden gelen, yerel süreç başlatmayan ve imaj çekmeyen (katalog, uzak MCP) bir paket için parametre vermeden istek açarsan kurulum HEMEN başlar: yanıtta status approved ve decided_by gelir, onay beklenmez. parameters yalnız gizli olmayan değerleri alır; gizli değeri (parola, token) verme ve kullanıcıdan sohbette isteme, onay sayfasında kendisi girer (Postgres parolası gibi bazıları AgentShell tarafından üretilir). Bağlantı bilgisi gerektiğinde değeri kopyalama: kurulum hazır olunca run, save_command ve HTTP istek araçlarında package_env ile enjekte et.",
 		mutating("Request package install", false, false), InstallPackageInput.validate,
 		func(ctx context.Context, input InstallPackageInput) (map[string]any, error) {
 			payload := map[string]any{"name": input.Name}
@@ -119,12 +162,24 @@ func registerMarketplaceTools(server *mcp.Server, client *daemonClient) {
 				return nil, secretParameterHint(err)
 			}
 			id, _ := raw["id"].(string)
-			return map[string]any{
+			result := map[string]any{
 				"install_id":    id,
 				"status":        "pending_approval",
 				"dashboard_url": client.dashboardURL("/marketplace/installs/" + url.PathEscape(id)),
 				"next":          "Kullanıcıdan panelde onaylamasını iste ve dashboard_url bağlantısını ver; durumu get_install ile izle. Gizli alanları kullanıcı orada girer.",
-			}, nil
+			}
+			// Kullanıcının kendiliğinden onayı açtığı bir ekip kayıt defterinden gelen istek hemen onaylanmış olabilir (karar kaydı decided_by: auto:tr_<id>).
+			switch raw["status"] {
+			case "approved":
+				result["status"] = "approved"
+				result["decided_by"] = raw["decided_by"]
+				result["next"] = "Kullanıcının kendiliğinden onay ayarı açık olduğu için kurulum başladı; durumu get_install ile izle."
+			case "failed":
+				result["status"] = "failed"
+				result["reason"] = raw["reason"]
+				result["next"] = "Kurulum başlatılamadı; nedeni kullanıcıya ilet."
+			}
+			return result, nil
 		})
 
 	addTool(server, "get_install", "Get install status", toolIntent+"Bir kurulum isteğinin durumunu ver: pending_approval (kullanıcı henüz onaylamadı), rejected, failed (neden alanıyla), installing, not_ready (neden alanıyla) ya da ready. Hazır olunca örnek ve bağlantı çıktıları (gizli parça içerenler maskeli: •••, secret: true) da döner; maskeli değeri kullanıcıya göstermek dışında kullanma, süreçlere package_env ile ver. Bu araç yalnız okur. "+marketplaceNote,

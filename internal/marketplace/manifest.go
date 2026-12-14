@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+
+	"github.com/agentshell/agentshell/internal/domain"
 )
 
 // Sabitler: manifest dosyası adı, API sürümü ve tür adı.
@@ -136,17 +138,15 @@ type CatalogCapability struct {
 	Bundle string `json:"bundle"`
 }
 
-// SelfCommand bir mcp yeteneğinin komutu olarak "bu agentshell ikilisi" anlamına gelen ayrılmış değerdir. Kurulumda os.Executable() mutlak yoluna çözülür. Yalnız selfSubcommands
-// içindeki gizli alt komutlarla kullanılabilir (komut tek argüman alır); başka hiçbir şey bu yolla çalıştırılamaz.
-const SelfCommand = "agentshell"
+// SelfCommand bir mcp yeteneğinin komutu olarak "bu agentshell ikilisi" anlamına gelen ayrılmış değerdir (bkz. domain.SelfCommand): her bağlantıda os.Executable() yoluna çözülür, yalnız izinli
+// gizli alt komutlarla ve ortam değişkeni olmadan kullanılabilir.
+const SelfCommand = domain.SelfCommand
 
 // selfSubcommands SelfCommand ile çalıştırılabilen gizli alt komutlardır.
-var selfSubcommands = []string{"connector-notes"}
+var selfSubcommands = domain.SelfSubcommands
 
 // selfArgsAllowed SelfCommand için argümanların izinli olup olmadığını söyler: tam olarak bir argüman, o da izinli alt komutlardan biri.
-func selfArgsAllowed(args []string) bool {
-	return len(args) == 1 && contains(selfSubcommands, args[0])
-}
+func selfArgsAllowed(args []string) bool { return domain.SelfArgsAllowed(args) }
 
 // MCPTools bağlayıcının araç süzgeçleridir: allow glob listesi (boşsa hepsi), writes onay isteyebilen yazan araçlar.
 type MCPTools struct {

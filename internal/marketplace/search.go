@@ -85,9 +85,20 @@ func resolve(e entry) Detail {
 	if pkg != nil && e.source.ID != SourceBuiltin && strings.HasPrefix(pkg.Name, "agentshell/") {
 		problems = append(append([]Problem(nil), problems...), Problem{Path: "name", Message: "agentshell/ yayıncısı yerleşik paketlere ayrılmıştır; başka bir yayıncı adı kullan"})
 	}
-	// Yerleşik paketin özeti gömülüyle eşit olmalı: açıldıktan sonra değiştirilmiş bir kopya "Yerleşik" rozeti taşımaz (geçersiz sayılır).
+	// Yerleşik paketin özeti gömülüyle eşit olmalı: açıldıktan sonra değiştirilmiş bir kopya "Yerleşik" rozeti taşımaz (geçersiz sayılır). Ekip dizinindeki girdi için de aynı: içerik dizindeki
+	// özetle, bildirimin adı ve sürümü dizindeki girdiyle uyuşmalı.
 	if e.wantDigest != "" && result.Digest != e.wantDigest {
-		problems = append(append([]Problem(nil), problems...), Problem{Message: "yerleşik paketin özeti gömülü sürümle eşleşmiyor"})
+		message := e.digestMessage
+		if message == "" {
+			message = "yerleşik paketin özeti gömülü sürümle eşleşmiyor"
+		}
+		problems = append(append([]Problem(nil), problems...), Problem{Message: message})
+	}
+	if pkg != nil && e.wantName != "" && pkg.Name != e.wantName {
+		problems = append(append([]Problem(nil), problems...), Problem{Path: "name", Message: fmt.Sprintf("bildirimdeki ad (%s) dizindeki girdiyle (%s) uyuşmuyor", pkg.Name, e.wantName)})
+	}
+	if pkg != nil && e.wantVersion != "" && pkg.Version != e.wantVersion {
+		problems = append(append([]Problem(nil), problems...), Problem{Path: "version", Message: fmt.Sprintf("bildirimdeki sürüm (%s) dizindeki girdiyle (%s) uyuşmuyor", pkg.Version, e.wantVersion)})
 	}
 	result.Problems = problems
 	// Geçersiz simge adı ya da yolu sonuçlara taşınmaz: panel yalnız bilinen sabit adı ya da doğrulanmış .svg yolunu görür.
@@ -153,6 +164,10 @@ func hasType(r Result, kind string) bool {
 // eşitlikte kaynak sırası (yerleşik, yerel) ve ad. Sorgu boşsa hepsi doğrulanmış-önce, kaynak ve ada göre listelenir. Geçersiz yerel paketler sorunlarıyla birlikte listelenir
 // (yalnız sorgu boşsa ya da adlarıyla eşleşiyorsa). Her sonuç kaynağını ve içerik özetini taşır.
 func (r *Registry) Search(ctx context.Context, query string, filters Filters) ([]Result, error) {
+	// Ekip kayıt defterleri bir saatten eskiyse arka planda yenilenir; arama bu arada önbellekle sürer.
+	if r.cfg.Teams != nil {
+		r.cfg.Teams.RefreshStale(ctx)
+	}
 	entries, err := r.entries(ctx)
 	if err != nil {
 		return nil, err
@@ -236,15 +251,23 @@ func (r *Registry) Describe(ctx context.Context, name, source, version string) (
 	if len(candidates) == 0 {
 		return Detail{}, ErrNotFound{Name: name, Source: source, Version: version}
 	}
-	rank := map[string]int{SourceBuiltin: 0, SourceLocal: 1}
+	rank := func(source string) int {
+		switch {
+		case source == SourceBuiltin:
+			return 0
+		case source == SourceLocal:
+			return 1
+		}
+		return 2 // ekip kayıt defterleri
+	}
 	sort.SliceStable(candidates, func(i, j int) bool {
 		a, b := candidates[i], candidates[j]
 		// Geçerli aday geçersiz olandan önce gelir (daha yüksek sürümlü bozuk paket sürüm belirtilmeden seçilmez).
 		if a.Valid != b.Valid {
 			return a.Valid
 		}
-		if rank[a.Source] != rank[b.Source] {
-			return rank[a.Source] < rank[b.Source]
+		if rank(a.Source) != rank(b.Source) {
+			return rank(a.Source) < rank(b.Source)
 		}
 		va, ea := ParseVersion(a.Version)
 		vb, eb := ParseVersion(b.Version)

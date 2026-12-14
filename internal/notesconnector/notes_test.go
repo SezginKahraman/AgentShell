@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -126,5 +127,56 @@ func TestNotesEnforceTheLimitsAndReportACorruptFile(t *testing.T) {
 	}
 	if out, isErr := call(t, s, "notes_list", nil); !isErr || !strings.Contains(out, "bozuk") {
 		t.Errorf("%q", out)
+	}
+}
+
+// Açılışta önceki bir çökmeden kalan geçici dosyalar silinir; not dosyasına ve başka dosyalara dokunulmaz. Yazımdan sonra klasörde geçici dosya kalmaz.
+func TestStaleTempFilesAreRemovedOnStartAndNoneRemainAfterWrites(t *testing.T) {
+	dir := t.TempDir()
+	stale := []string{".notes-123.tmp", ".notes-abc.tmp"}
+	keep := []string{"notes.json", "baska.tmp", ".notes-x.txt"}
+	for _, name := range append(append([]string{}, stale...), keep...) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Yalnız 10 dakikadan eski olanlar silinir: taze geçici dosya başka bir sürecin sürmekte olan yazımı olabilir.
+	old := time.Now().Add(-time.Hour)
+	for _, name := range stale {
+		if err := os.Chtimes(filepath.Join(dir, name), old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fresh := filepath.Join(dir, ".notes-taze.tmp")
+	if err := os.WriteFile(fresh, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := connect(t, dir)
+	if _, err := os.Stat(fresh); err != nil {
+		t.Errorf("taze geçici dosya silinmemeli: %v", err)
+	}
+	_ = os.Remove(fresh)
+	for _, name := range stale {
+		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			t.Errorf("%s silinmeliydi: %v", name, err)
+		}
+	}
+	for _, name := range keep {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Errorf("%s kalmalıydı: %v", name, err)
+		}
+	}
+	for i := 0; i < 3; i++ {
+		if _, isErr := call(t, s, "notes_add", map[string]any{"title": "t", "body": "b"}); isErr {
+			t.Fatal("ekleme başarısız")
+		}
+	}
+	leftovers, _ := filepath.Glob(filepath.Join(dir, ".notes-*.tmp"))
+	if len(leftovers) != 0 {
+		t.Errorf("yazımdan sonra geçici dosya kalmamalı: %v", leftovers)
+	}
+	info, err := os.Stat(filepath.Join(dir, FileName))
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("not dosyası 0600 olmalı: %v %v", info, err)
 	}
 }

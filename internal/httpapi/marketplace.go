@@ -55,10 +55,10 @@ func (s *Server) marketplaceSearch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "type app, mcp ya da catalog olmalı")
 		return
 	}
-	switch query.Get("source") {
-	case "", marketplace.SourceBuiltin, marketplace.SourceLocal:
+	switch source := query.Get("source"); {
+	case source == "", source == marketplace.SourceBuiltin, source == marketplace.SourceLocal, marketplace.IsTeamSource(source):
 	default:
-		writeError(w, http.StatusBadRequest, "source builtin ya da local olmalı")
+		writeError(w, http.StatusBadRequest, "source builtin, local ya da team:tr_<id> olmalı")
 		return
 	}
 	results, err := s.market.Search(r.Context(), query.Get("q"), marketplace.Filters{Type: query.Get("type"), Source: query.Get("source")})
@@ -74,6 +74,8 @@ func (s *Server) marketplaceSearch(w http.ResponseWriter, r *http.Request) {
 	if builtinErr := s.market.BuiltinError(); builtinErr != nil {
 		warnings = append(warnings, "Yerleşik paketler yüklenemedi: "+builtinErr.Error())
 	}
+	// Çekilemeyen ekip kayıt defterleri (son iyi önbellekle aramaya devam edilir) arama uyarısıdır.
+	warnings = append(warnings, s.market.TeamWarnings(r.Context())...)
 	writeJSON(w, http.StatusOK, map[string]any{"packages": results, "warnings": warnings})
 }
 

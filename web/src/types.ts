@@ -633,6 +633,25 @@ export interface MarketplaceSheetConnector {
   expose: 'direct' | 'on_demand' | string
 }
 export interface MarketplaceSource { id: string; label: string; verified: boolean; description: string; package_count: number; roots: string[] }
+export type MarketplaceRegistryStatus = 'pending' | 'ok' | 'error'
+// MarketplaceRegistry kullanıcının eklediği bir ekip kayıt defteridir (git). Kimlik bilgisi yoktur: kimlik doğrulama kullanıcının kendi git kimlik bilgileridir ("system").
+export interface MarketplaceRegistry {
+  id: string
+  name: string
+  url: string
+  ref: string
+  auth: 'system' | string
+  auto_approve: boolean
+  status: MarketplaceRegistryStatus
+  error?: string
+  last_fetch_at?: string
+  last_attempt_at?: string
+  package_count: number
+  created_at: string
+  source: string
+}
+export interface MarketplaceSources { sources: MarketplaceSource[]; registries: MarketplaceRegistry[]; warnings: string[] }
+export interface MarketplaceRegistryInput { url: string; ref?: string; auth?: string }
 export type MarketplaceInstallStatus = 'pending' | 'approved' | 'rejected' | 'failed'
 export interface MarketplaceInstall {
   id: string
@@ -666,6 +685,8 @@ export interface MarketplaceInstance {
   created_at: string
   updated_at: string
   connection: MarketplaceOutput[]
+  // Ekip kayıt defteri kaldırıldıysa true: örnek kendi kopyasıyla çalışmaya devam eder.
+  source_removed?: boolean
 }
 export interface MarketplaceObject { kind: 'launcher' | 'stack' | 'collection' | 'command' | string; id: string; name?: string }
 export interface MarketplaceRequestInput { name: string; source?: string; version?: string; params?: Record<string, string> }

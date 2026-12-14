@@ -209,6 +209,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		s.connectorApprovalsAPI(w, r, parts[2:])
 		return
 	case "marketplace":
+		if s.marketplaceRegistriesAPI(w, r, parts[2:]) {
+			return
+		}
 		if s.marketplaceUIAPI(w, r, parts[2:]) {
 			return
 		}

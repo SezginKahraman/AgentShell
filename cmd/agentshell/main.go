@@ -194,7 +194,15 @@ func serverCommand(args []string) error {
 	apiOptions = append(apiOptions, httpapi.WithChats(chatRunner))
 	// Pazar yeri: yerleşik tarifler veri klasörüne açılır; yerel kaynaklar ~/.agentshell/packages ve marketplace_local_dirs ayarındaki klasörlerdir.
 	marketCache, _ := filepath.Abs(filepath.Join(*dataDir, "marketplace"))
-	marketRegistry := marketplace.NewRegistry(marketplace.Config{CacheDir: marketCache, LocalDirs: st.MarketplaceLocalDirs})
+	// Ekip kayıt defterleri (git): önbellek <veri klasörü>/registries, kimlik doğrulama kullanıcının kendi git kimlik bilgileri. Yerel depo (test) anahtarı burada ASLA ayarlanmaz.
+	registriesDir, _ := filepath.Abs(filepath.Join(*dataDir, "registries"))
+	teams := marketplace.NewTeams(marketplace.TeamsConfig{Repo: st, Dir: registriesDir})
+	defer teams.Close()
+	teams.SweepAll(context.Background())
+	if gitErr := teams.CheckGit(); gitErr != nil {
+		fmt.Fprintln(os.Stderr, "uyarı: ekip kayıt defterleri kapalı:", gitErr)
+	}
+	marketRegistry := marketplace.NewRegistry(marketplace.Config{CacheDir: marketCache, LocalDirs: st.MarketplaceLocalDirs, Teams: teams})
 	apiOptions = append(apiOptions, httpapi.WithMarketplace(marketRegistry), httpapi.WithMarketplaceInstalls(marketRegistry, filepath.Join(marketCache, "instances"), version))
 	srv := &http.Server{Addr: listenAddress, Handler: httpapi.New(manager, webFS, apiOptions...), ReadHeaderTimeout: 5 * time.Second}
 	errCh := make(chan error, 1)

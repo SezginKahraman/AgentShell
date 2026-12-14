@@ -39,12 +39,18 @@ func attachInstalls(server *Server, service *marketplace.Service) {
 type instanceView struct {
 	domain.PackageInstance
 	Connection []marketplace.Output `json:"connection"`
+	// SourceRemoved ekip kayıt defteri kaldırıldıysa doğrudur: örnek kendi klasöründeki kopyasıyla çalışmaya devam eder, panel "kaynak kaldırıldı" gösterir.
+	SourceRemoved bool `json:"source_removed,omitempty"`
 }
 
 // viewOf örneği ve çıktılarını görünüme çevirir; durum nedeni okuma anında da süzülür (eski kayıtlar ya da başka yollarla yazılmış metinler yol taşımasın).
 func (s *Server) viewOf(instance domain.PackageInstance) instanceView {
 	instance.StatusReason = s.installs.Scrub(instance.StatusReason)
-	return instanceView{PackageInstance: instance, Connection: marketplace.Outputs(instance)}
+	view := instanceView{PackageInstance: instance, Connection: marketplace.Outputs(instance)}
+	if s.market != nil && !s.market.SourceExists(context.Background(), instance.Source) {
+		view.SourceRemoved = true
+	}
+	return view
 }
 
 // requestedBy isteği kimin yaptığını SUNUCU tarafında çıkarır (istemci beyanına ve gövdeye güvenilmez): panel korumasından geçen istek "panel", MCP istemcisi başlığı taşıyan "ajan:<istemci>",

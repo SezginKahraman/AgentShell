@@ -188,6 +188,10 @@ CREATE TABLE IF NOT EXISTS connector_calls (
  duration_ms INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL, is_error INTEGER NOT NULL DEFAULT 0, result_bytes INTEGER NOT NULL DEFAULT 0, args TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS connector_settings (connector_id TEXT PRIMARY KEY, write_approval INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS team_registries (
+ id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', url TEXT NOT NULL, ref TEXT NOT NULL DEFAULT '', auth TEXT NOT NULL DEFAULT 'system', auto_approve INTEGER NOT NULL DEFAULT 0,
+ status TEXT NOT NULL DEFAULT 'pending', error TEXT NOT NULL DEFAULT '', last_fetch_at TEXT NOT NULL DEFAULT '', last_attempt_at TEXT NOT NULL DEFAULT '', package_count INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS package_objects (
  instance_id TEXT NOT NULL, kind TEXT NOT NULL, object_id TEXT NOT NULL, position INTEGER NOT NULL, PRIMARY KEY (instance_id, kind, object_id)
 );`)

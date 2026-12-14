@@ -59,6 +59,7 @@ type connectorEnv struct {
 	local     string
 	instances string
 	registry  *marketplace.Registry
+	teams     *marketplace.Teams
 }
 
 func newConnectorEnv(t *testing.T) *connectorEnv {
@@ -70,8 +71,10 @@ func newConnectorEnv(t *testing.T) *connectorEnv {
 	}
 	e.st = st
 	e.instances = filepath.Join(e.dir, "marketplace", "instances")
-	e.registry = marketplace.NewRegistry(marketplace.Config{CacheDir: filepath.Join(e.dir, "marketplace"), LocalDir: e.local})
-	t.Cleanup(func() { e.shutdown(); st.Close() })
+	// Ekip kayıt defterleri: yerel (file://) depolar yalnız bu test ortamında açıktır (üretimde bu alan hiç ayarlanmaz).
+	e.teams = marketplace.NewTeams(marketplace.TeamsConfig{Repo: st, Dir: filepath.Join(e.dir, "registries"), AllowLocalForTests: true})
+	e.registry = marketplace.NewRegistry(marketplace.Config{CacheDir: filepath.Join(e.dir, "marketplace"), LocalDir: e.local, Teams: e.teams})
+	t.Cleanup(func() { e.shutdown(); e.teams.Close(); st.Close() })
 	e.boot()
 	return e
 }

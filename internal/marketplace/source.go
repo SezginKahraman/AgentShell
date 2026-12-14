@@ -40,6 +40,8 @@ type Config struct {
 	// LocalDir varsayılan yerel kaynaktır (boşsa ~/.agentshell/packages). LocalDirs kullanıcının eklediği ek klasörleri döner (marketplace_local_dirs ayarı).
 	LocalDir  string
 	LocalDirs func(ctx context.Context) []string
+	// Teams ekip kayıt defterleridir (git); nil ise yalnız yerleşik ve yerel kaynaklar vardır.
+	Teams *Teams
 	// Builtin yerleşik tarif dosya sistemidir (kökü "builtin" klasörünü içerir); boşsa ikiliye gömülü olan kullanılır (testler içindir).
 	Builtin fs.FS
 }
@@ -78,8 +80,12 @@ type entry struct {
 	name string
 	// problem doluysa klasör okunmaz, bu sorunla geçersiz listelenir (ör. kök klasörde bildirim).
 	problem string
-	// wantDigest yerleşik paketin gömülü özetidir; açılmış kopyanın özeti buna eşit olmalıdır.
-	wantDigest string
+	// wantDigest yerleşik paketin gömülü özetidir (ya da ekip dizinindeki özet); klasörün özeti buna eşit olmalıdır. digestMessage uyuşmazlıkta gösterilen sorundur (boşsa yerleşik iletisi).
+	wantDigest    string
+	digestMessage string
+	// wantName ve wantVersion ekip dizinindeki girdinin adı ve sürümüdür; paket bildirimi bunlarla aynı olmalıdır.
+	wantName    string
+	wantVersion string
 }
 
 // BuiltinError yerleşik tariflerin hazırlanamadığını bildirir (ör. önbellek klasörü oluşturulamadı); nil ise sorun yok. Bu durumda kayıt yalnız yerel kaynaklarla çalışır.
@@ -257,7 +263,37 @@ func (r *Registry) entries(ctx context.Context) ([]entry, error) {
 			out = append(out, e)
 		}
 	}
+	if r.cfg.Teams != nil {
+		out = append(out, r.cfg.Teams.entries(ctx)...)
+	}
 	return out, nil
+}
+
+// Teams ekip kayıt defteri yöneticisidir (yapılandırılmadıysa nil).
+func (r *Registry) Teams() *Teams { return r.cfg.Teams }
+
+// TeamWarnings son çekmesi başarısız olan ekip kayıt defterlerinin uyarılarıdır; ajanların gördüğü arama yanıtı için SABİT iletilerdir (ayrıntı yalnız panelde: Teams.Warnings(ctx, true)).
+func (r *Registry) TeamWarnings(ctx context.Context) []string {
+	if r.cfg.Teams == nil {
+		return nil
+	}
+	return r.cfg.Teams.Warnings(ctx, false)
+}
+
+// SourceExists bir kaynak kimliğinin hâlâ yapılandırılmış olup olmadığını söyler (kaldırılan ekip kayıt defterinin kurulu örnekleri "kaynak kaldırıldı" gösterir).
+func (r *Registry) SourceExists(ctx context.Context, source string) bool {
+	if r.cfg.Teams == nil {
+		return !IsTeamSource(source)
+	}
+	return r.cfg.Teams.SourceExists(ctx, source)
+}
+
+// AutoApproveFor kaynağın ekip kayıt defterinde kendiliğinden onay açıksa kayıt defteri KİMLİĞİNİ (tr_<12 hex>) ve true döner.
+func (r *Registry) AutoApproveFor(ctx context.Context, source string) (string, bool) {
+	if r.cfg.Teams == nil {
+		return "", false
+	}
+	return r.cfg.Teams.AutoApprove(ctx, source)
 }
 
 // Roots yerel kaynak klasörlerini (varsayılan ve kullanıcının eklediği) temizlenmiş mutlak yollarıyla döner. Yollar yalnız panele verilir (ajan uçlarına değil).

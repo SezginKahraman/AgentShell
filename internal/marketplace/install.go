@@ -147,7 +147,47 @@ func (s *Service) RequestInstall(ctx context.Context, req InstallRequest) (domai
 	if err = s.cfg.Repo.SavePackageInstall(ctx, &install); err != nil {
 		return domain.PackageInstall{}, err
 	}
+	// Kayıt defteri için kendiliğinden onay açıksa ve paket koşulları taşıyorsa onay hemen verilir (kayda decided_by "auto:<kayıt defteri kimliği>" (tr_<12 hex>) yazılır; adlar tekrar edebildiği için ad yazılmaz). Onay başarısız olursa istek
+	// kayıtlı durumunda kalır (bekleyen ya da başarısız) ve kullanıcı panelden karar verir.
+	if registry, ok := s.autoApprovable(ctx, detail, req.Params); ok {
+		_, _ = s.Approve(ctx, install.ID, ApproveInput{DecidedBy: "auto:" + registry})
+		if current, getErr := s.Install(ctx, install.ID); getErr == nil {
+			install = current
+		}
+	}
 	return install, nil
+}
+
+// autoApprovable bir isteğin kendiliğinden onaylanıp onaylanamayacağını söyler ve kayıt defteri adını verir. Kural bilinçli olarak dar: kendiliğinden onay yalnız YEREL SÜREÇ BAŞLATMAYAN ve İMAJ
+// ÇEKMEYEN paketler içindir. Koşullar (hepsi gerekir):
+//   - kaynak, kendiliğinden onayı AÇIK bir ekip kayıt defteridir (yerleşik ve yerel kaynaklarda kendiliğinden onay yoktur; doğrulanmamış kaynaklar asla);
+//   - bildirimdeki her yetenek `catalog` ya da `transport: http` olan `mcp`'dir (app/compose ve stdio mcp her zaman panelden onay bekler);
+//   - bildirim permissions.filesystem ve permissions.exec istemez;
+//   - istek ajan tarafından verilmiş parametre taşımaz (yalnız bildirimdeki varsayılanlar kullanılır: ajan adrese, argümana ya da başlığa girecek değeri insan görmeden seçemez);
+//   - girilmemiş zorunlu gizli ya da eksik zorunlu parametre yoktur (üretilen gizli değerler sayılmaz).
+//
+// Yazma onayı ayrı bir karardır ve kurulumla değişmez: yazan araçlar çağrı başına onay istemeye devam eder.
+func (s *Service) autoApprovable(ctx context.Context, detail Detail, params map[string]string) (string, bool) {
+	registry, on := s.cfg.Registry.AutoApproveFor(ctx, detail.Source)
+	if !on || !detail.Verified || detail.Manifest == nil || len(params) > 0 {
+		return "", false
+	}
+	manifest := detail.Manifest
+	if len(manifest.Permissions.Filesystem) > 0 || len(manifest.Permissions.Exec) > 0 || len(manifest.Provides) == 0 {
+		return "", false
+	}
+	for _, capability := range manifest.Provides {
+		switch {
+		case capability.Type == CapCatalog:
+		case capability.Type == CapMCP && capability.MCP != nil && capability.MCP.Transport == "http":
+		default:
+			return "", false
+		}
+	}
+	if _, err := resolveParams(manifest, nil, nil, nil); err != nil {
+		return "", false
+	}
+	return registry, true
 }
 
 func notInstallableNote(d Detail) string {

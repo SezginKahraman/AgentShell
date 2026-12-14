@@ -193,3 +193,53 @@ test('a crashed connector shows its reason and the enable button brings it back'
   await expect(page.getByTestId('connector-status')).toHaveText('Hazır', { timeout: 4000 })
   await expect(page.getByTestId('connector-enable')).toHaveCount(0)
 })
+
+test('adds a demo team registry from Kaynaklar, finds its package with the team badge, installs with and without auto-approve, and removes the registry', async ({ page }) => {
+  await page.goto('/marketplace')
+  await nav(page).getByRole('button', { name: 'Kaynaklar', exact: true }).click()
+  await expect(page.getByTestId('registries-empty')).toBeVisible()
+  // Güvensiz adres önizlemede reddedilir; geçerli adres çalışacak komutu gösterir.
+  await page.getByTestId('registry-url').fill('file:///tmp/depo')
+  await expect(page.getByTestId('registry-preview-error')).toBeVisible()
+  await expect(page.getByTestId('registry-add')).toBeDisabled()
+  await page.getByTestId('registry-url').fill('https://git.sirket.example/hotel/enuygun-hotel-registry.git')
+  await page.getByTestId('registry-ref').fill('main')
+  await expect(page.getByTestId('registry-command')).toContainText('--branch=main -- https://git.sirket.example/hotel/enuygun-hotel-registry.git')
+  await page.getByTestId('registry-add').click()
+  const card = page.locator('[data-testid^="registry-tr_demo_"]').first()
+  await expect(card).toHaveAttribute('data-status', 'ok')
+  await expect(card).toContainText('Ekip: enuygun-hotel')
+  await expect(page.locator('[data-testid^="source-team:tr_"]')).toContainText('2 paket')
+
+  // Paket Keşfet'te ekip rozetiyle görünür; kendiliğinden onay kapalıyken kurulum onay bekler.
+  await nav(page).getByRole('button', { name: 'Keşfet', exact: true }).click()
+  await page.getByTestId('marketplace-search').fill('aciklama')
+  const packageCard = page.getByTestId('package-card-hotel/aciklama')
+  await expect(packageCard.getByTestId('source-badge')).toContainText('Ekip: enuygun-hotel')
+  await packageCard.click()
+  await page.getByTestId('package-install').click()
+  await expect(page).toHaveURL(/\/marketplace\/installs\/pi_demo_/)
+  await expect(page.getByTestId('install-result')).toHaveCount(0)
+  await page.getByTestId('install-approve').click()
+  await expect(page.getByTestId('install-result')).toHaveAttribute('data-status', 'ready', { timeout: 6000 })
+
+  // Kendiliğinden onay açılınca uygun paket onay beklemeden kurulur.
+  await nav(page).getByRole('button', { name: 'Kaynaklar', exact: true }).click()
+  await page.locator('[data-testid^="registry-auto-"]').check()
+  await expect(page.locator('[data-testid^="registry-auto-"]')).toBeChecked()
+  await nav(page).getByRole('button', { name: 'Keşfet', exact: true }).click()
+  await page.getByTestId('marketplace-search').fill('aciklama')
+  await page.getByTestId('package-card-hotel/aciklama').click()
+  await page.getByTestId('package-install').click()
+  await expect(page.getByTestId('install-result')).toHaveAttribute('data-status', 'ready', { timeout: 6000 })
+
+  // Kayıt defteri kaldırılınca örnekler durur ve "kaynak kaldırıldı" der.
+  await nav(page).getByRole('button', { name: 'Kaynaklar', exact: true }).click()
+  await page.locator('[data-testid^="registry-remove-tr_demo_"]').click()
+  await expect(page.getByTestId('registry-remove-dialog')).toContainText('kaynak kaldırıldı')
+  await page.getByTestId('registry-remove-confirm').click()
+  await expect(page.getByTestId('registries-empty')).toBeVisible()
+  await nav(page).getByRole('button', { name: 'Kurulu', exact: true }).click()
+  await expect(page.locator('[data-testid^="installed-row-"]')).toHaveCount(2)
+  await expect(page.locator('[data-testid^="source-removed-"]')).toHaveCount(2)
+})

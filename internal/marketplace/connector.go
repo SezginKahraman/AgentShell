@@ -2,6 +2,7 @@ package marketplace
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 
@@ -98,13 +99,13 @@ func renderConnector(instance domain.PackageInstance, dir string, capability Cap
 	if rec.Command, err = renderPlain(mcp.Command, params.Values, secret); err != nil {
 		return rec, fmt.Errorf("komut: %v", err)
 	}
-	// Ayrılmış komut: bu agentshell ikilisinin kurulum anındaki mutlak yolu; yalnız izinli gizli alt komutlarla.
+	// Ayrılmış komut: kayıtta "agentshell" olarak KALIR (bağlayıcı yöneticisi her bağlantıda os.Executable() yoluna çözer); yalnız izinli gizli alt komutlarla ve ortam değişkeni olmadan.
 	if mcp.Command == SelfCommand {
 		if !selfArgsAllowed(mcp.Args) {
 			return rec, fmt.Errorf("komut: %q yalnız %s alt komutlarıyla kullanılabilir", SelfCommand, strings.Join(selfSubcommands, ", "))
 		}
-		if rec.Command, err = os.Executable(); err != nil {
-			return rec, fmt.Errorf("komut: agentshell ikilisinin yolu bulunamadı: %v", err)
+		if len(mcp.Env) > 0 {
+			return rec, fmt.Errorf("komut: %q ortam değişkeni (env) alamaz", SelfCommand)
 		}
 	}
 	for i, arg := range mcp.Args {
@@ -117,9 +118,12 @@ func renderConnector(instance domain.PackageInstance, dir string, capability Cap
 	if rec.URL, err = renderPlain(mcp.URL, params.Values, secret); err != nil {
 		return rec, fmt.Errorf("adres: %v", err)
 	}
-	// Adres bir parametreden gelebilir (url: "${MCP_URL}"); çözülmüş adres her zaman http(s) olmalı (manifest deseni parametreyi sınırlamayı unutsa bile).
-	if rec.URL != "" && !strings.HasPrefix(rec.URL, "http://") && !strings.HasPrefix(rec.URL, "https://") {
-		return rec, fmt.Errorf("adres: http:// ya da https:// ile başlamalı")
+	// Adres bir parametreden gelebilir (url: "${MCP_URL}"); çözülmüş adres her zaman http(s) olmalı, bir ana makine adı taşımalı ve kullanıcı bilgisi (user:pass@) içermemeli
+	// (manifest deseni parametreyi sınırlamayı unutsa bile). Anahtar başlıkla gider, adrese gömülmez.
+	if rec.URL != "" {
+		if err = checkConnectorURL(rec.URL); err != nil {
+			return rec, fmt.Errorf("adres: %v", err)
+		}
 	}
 	if len(mcp.Headers) > 0 {
 		rec.Headers = map[string]string{}
@@ -149,6 +153,21 @@ func renderConnector(instance domain.PackageInstance, dir string, capability Cap
 		rec.Checks = append(rec.Checks, domain.ConnectorCheck{Tool: check.Tool, Args: args, Expect: check.Expect})
 	}
 	return rec, nil
+}
+
+// checkConnectorURL çözülmüş bağlayıcı adresini denetler: http ya da https, ana makine adı var, kullanıcı bilgisi yok.
+func checkConnectorURL(raw string) error {
+	if !strings.HasPrefix(raw, "http://") && !strings.HasPrefix(raw, "https://") {
+		return fmt.Errorf("http:// ya da https:// ile başlamalı")
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Hostname() == "" {
+		return fmt.Errorf("geçerli bir adres olmalı")
+	}
+	if parsed.User != nil {
+		return fmt.Errorf("kullanıcı bilgisi (kullanıcı:parola@) içeremez: erişim anahtarı gizli parametreyle başlıkta verilir")
+	}
+	return nil
 }
 
 // connectorsByCap bağlayıcı nesnelerini mcp yeteneklerine oluşturulma sırasıyla dağıtır (her mcp yeteneği için bir bağlayıcı).

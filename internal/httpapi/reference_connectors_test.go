@@ -15,6 +15,7 @@ import (
 
 	"github.com/agentshell/agentshell/internal/connectors"
 	"github.com/agentshell/agentshell/internal/connectors/connectortest"
+	"github.com/agentshell/agentshell/internal/domain"
 	"github.com/agentshell/agentshell/internal/mcpserver"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -111,8 +112,19 @@ func TestBuiltinNotesPackageRunsTheWholeConnectorPathAndUninstallsCleanly(t *tes
 	// Kayıt: komut bu ikilinin mutlak yolu, çalışma klasörü örnek klasörü, yazan araçlar işaretli, gösterim doğrudan.
 	rec, ok := e.server.connectorRecord(context.Background(), "notes")
 	self, _ := os.Executable()
-	if !ok || rec.Command != self || len(rec.Args) != 1 || rec.Args[0] != "connector-notes" || rec.Expose != "direct" || strings.Join(rec.Writes, ",") != "notes_add,notes_delete" || !strings.HasPrefix(rec.Dir, e.instances) {
+	if !ok || rec.Command != domain.SelfCommand || len(rec.Args) != 1 || rec.Args[0] != "connector-notes" || rec.Expose != "direct" || strings.Join(rec.Writes, ",") != "notes_add,notes_delete" || !strings.HasPrefix(rec.Dir, e.instances) {
 		t.Fatalf("%+v", rec)
+	}
+	// Süreç, bağlantı anında çözülen bu ikilinin yoluyla başladı (kayıtta değil).
+	runs, _ := e.m.Store().Runs(context.Background(), 500)
+	found := false
+	for _, run := range runs {
+		if run.Kind == "connector" && strings.HasPrefix(run.Command, self+" connector-notes") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("bağlayıcı süreci %s ile başlamalı: %+v", self, runs)
 	}
 	// Manifest denetimi (notes_list) bağlayıcı hazır olmadan çalıştı ve kayda geçti.
 	if rows, _ := e.st.ConnectorCalls(context.Background(), rec.ID, 50, 0); len(rows) == 0 || rows[len(rows)-1].RealTool != "notes_list" {
@@ -232,7 +244,7 @@ func TestBuiltinNotesPackageRunsTheWholeConnectorPathAndUninstallsCleanly(t *tes
 	if len(notesFile()) != 0 {
 		t.Errorf("örnek klasörü silinmeli: %v", notesFile())
 	}
-	runs, _ := e.m.Store().Runs(context.Background(), 500)
+	runs, _ = e.m.Store().Runs(context.Background(), 500)
 	for _, run := range runs {
 		if run.Kind == "connector" && run.Active() {
 			t.Errorf("bağlayıcı süreci durmalı: %+v", run)

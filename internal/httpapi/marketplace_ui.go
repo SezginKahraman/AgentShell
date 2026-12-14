@@ -64,13 +64,26 @@ func (s *Server) marketplaceSources(w http.ResponseWriter, r *http.Request) {
 	if roots == nil {
 		roots = []string{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"sources": []map[string]any{
-			{"id": marketplace.SourceBuiltin, "label": "Yerleşik", "verified": true, "description": "AgentShell ile birlikte gelen tarifler.", "package_count": count(marketplace.SourceBuiltin), "roots": []string{}},
-			{"id": marketplace.SourceLocal, "label": "Yerel", "verified": true, "description": "Bu makinedeki klasörlerden okunan paketler.", "package_count": count(marketplace.SourceLocal), "roots": roots},
-		},
-		"warnings": warnings,
-	})
+	sources := []map[string]any{
+		{"id": marketplace.SourceBuiltin, "label": "Yerleşik", "verified": true, "description": "AgentShell ile birlikte gelen tarifler.", "package_count": count(marketplace.SourceBuiltin), "roots": []string{}},
+		{"id": marketplace.SourceLocal, "label": "Yerel", "verified": true, "description": "Bu makinedeki klasörlerden okunan paketler.", "package_count": count(marketplace.SourceLocal), "roots": roots},
+	}
+	registries := []registryView{}
+	if teams := s.market.Teams(); teams != nil {
+		list, _ := teams.List(r.Context())
+		for _, reg := range list {
+			view := viewOfRegistry(reg)
+			registries = append(registries, view)
+			if reg.Name == "" {
+				continue // henüz hiç çekilmedi: arama kaynağı değil, yalnız yönetim satırı
+			}
+			sources = append(sources, map[string]any{
+				"id": view.Source, "label": "Ekip: " + reg.Name, "verified": true, "description": "Ekip kayıt defteri (git): " + reg.URL, "package_count": count(view.Source), "roots": []string{},
+			})
+		}
+		warnings = append(warnings, teams.Warnings(r.Context(), true)...)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"sources": sources, "registries": registries, "warnings": warnings})
 }
 
 // marketplaceSheet GET /api/marketplace/packages/{kaynak}/{yayıncı}/{ad}/sheet?version=: kurulum sayfası özeti.

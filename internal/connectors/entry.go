@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -703,6 +704,17 @@ func (e *entry) connectError(ctx context.Context, err error, stdio bool, httpc *
 
 func (e *entry) stdioSpec(values map[string]string) (StdioSpec, error) {
 	spec := StdioSpec{Label: "connector " + e.rec.Alias, Command: e.rec.Command, Args: e.rec.Args, Dir: e.rec.Dir, Env: map[string]string{}, SecretEnv: map[string]string{}}
+	// Ayrılmış komut her bağlantıda bu ikilinin yoluna çözülür; yalnız izinli gizli alt komutla ve ortam değişkeni olmadan (kayıt başka yolla yazılsa bile başka bir şey çalışmaz).
+	if e.rec.Command == domain.SelfCommand {
+		if !domain.SelfArgsAllowed(e.rec.Args) || len(e.rec.Env) > 0 {
+			return spec, fmt.Errorf("%q yalnız izinli gizli alt komutlarla ve ortam değişkeni olmadan çalıştırılabilir", domain.SelfCommand)
+		}
+		self, err := os.Executable()
+		if err != nil {
+			return spec, fmt.Errorf("agentshell ikilisinin yolu bulunamadı: %v", err)
+		}
+		spec.Command = self
+	}
 	for name, template := range e.rec.Env {
 		resolved, err := ResolveStored(template, values)
 		if err != nil {

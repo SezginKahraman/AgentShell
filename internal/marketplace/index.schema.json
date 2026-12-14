@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "agentshell-registry-index-v1",
+  "title": "AgentShell ekip kayıt defteri dizini (index.yaml)",
+  "description": "Bir git deposunun kökündeki index.yaml: kayıt defteri adı ve paket klasörleri. Bilinmeyen alanlar hatadır.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["registry", "packages"],
+  "properties": {
+    "registry": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,40}$", "x-message": "küçük harfle başlamalı; küçük harf, rakam ve tire içeren 2-41 karakter olmalı" },
+    "packages": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "version", "path", "digest"],
+        "properties": {
+          "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9-]*$", "maxLength": 100, "x-message": "<yayıncı>/<ad> biçiminde olmalı (küçük harf, rakam ve tire)" },
+          "version": { "type": "string", "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$", "x-message": "semver olmalı (ör. 1.2.0)" },
+          "path": { "type": "string", "minLength": 1, "maxLength": 300, "description": "Paket klasörü: depo köküne göre göreli, depo içinde." },
+          "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$", "x-message": "sha256:<64 onaltılık karakter> olmalı" }
+        }
+      }
+    }
+  }
+}

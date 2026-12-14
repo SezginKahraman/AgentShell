@@ -44,8 +44,17 @@ func TestSelfCommandOnlyRunsTheHiddenSubcommands(t *testing.T) {
 	good := Capability{Type: CapMCP, ID: "x", MCP: &MCPCapability{Transport: "stdio", Command: SelfCommand, Args: []string{"connector-notes"}}}
 	rec, err := renderConnector(instance, t.TempDir(), good, &ResolvedParams{Values: map[string]string{}})
 	self, _ := os.Executable()
-	if err != nil || rec.Command != self || len(rec.Args) != 1 || rec.Args[0] != "connector-notes" {
+	// Kayıtta ayrılmış değer KALIR (her bağlantıda çözülür; ikili taşınırsa kayıt eskimez).
+	if err != nil || rec.Command != SelfCommand || len(rec.Args) != 1 || rec.Args[0] != "connector-notes" {
 		t.Fatalf("%+v %v", rec, err)
+	}
+	// Ayrılmış komut ortam değişkeni alamaz (doğrulayıcıda ve çözümde).
+	withEnv := Capability{Type: CapMCP, ID: "x", MCP: &MCPCapability{Transport: "stdio", Command: SelfCommand, Args: []string{"connector-notes"}, Env: map[string]string{"X": "1"}}}
+	if _, err = renderConnector(instance, t.TempDir(), withEnv, &ResolvedParams{Values: map[string]string{}}); err == nil || !strings.Contains(err.Error(), "ortam değişkeni") {
+		t.Fatalf("%v", err)
+	}
+	if problems := mcpPackage(t, "", "    transport: stdio\n    command: agentshell\n    args: [connector-notes]\n    env:\n      X: \"1\"\n"); !has(problems, "provides[0].env", "ortam değişkeni") {
+		t.Errorf("env reddedilmeli: %v", problems)
 	}
 	// Onay ekranı da çalışacak mutlak yolu gösterir.
 	pkg := &Package{Provides: []Capability{good}}
@@ -89,12 +98,12 @@ func TestHTTPMCPURLPattern(t *testing.T) {
 	}
 	pkg := detail.Manifest
 	secrets := map[string]string{"TOKEN": "s3cret-token-value"}
-	for _, ok := range []string{"https://mcp.example.com", "https://mcp.example.com/v1/mcp?x=1", "http://127.0.0.1:8080/mcp", "http://127.0.0.1/mcp", "http://localhost:3000", "http://localhost/a/b"} {
+	for _, ok := range []string{"https://mcp.example.com", "https://mcp.example.com/v1/mcp?x=1", "https://mcp.example.com/p@th", "https://mcp.example.com:8443/x?e=a@b", "http://127.0.0.1:8080/mcp", "http://127.0.0.1/mcp", "http://localhost:3000", "http://localhost/a/b"} {
 		if _, err := resolveParams(pkg, map[string]string{"MCP_URL": ok}, secrets, nil); err != nil {
 			t.Errorf("%q kabul edilmeli: %v", ok, err)
 		}
 	}
-	for _, bad := range []string{"http://example.com/mcp", "http://localhost.evil.com/mcp", "http://127.0.0.1.evil.com/mcp", "http://127.0.0.1@evil.com/mcp", "ftp://x.test/mcp", "javascript:alert(1)", "https://", "http://localhost:abc/x", "//evil.com", "https://a b"} {
+	for _, bad := range []string{"http://example.com/mcp", "http://localhost.evil.com/mcp", "http://127.0.0.1.evil.com/mcp", "http://127.0.0.1@evil.com/mcp", "ftp://x.test/mcp", "javascript:alert(1)", "https://", "http://localhost:abc/x", "//evil.com", "https://a b", "https://user:pass@mcp.example.com/mcp", "https://user@mcp.example.com", "https://@mcp.example.com", "http://user:pass@127.0.0.1:8080/mcp", "http://user@localhost/x"} {
 		if _, err := resolveParams(pkg, map[string]string{"MCP_URL": bad}, secrets, nil); !errors.Is(err, ErrBadParameter) {
 			t.Errorf("%q reddedilmeli: %v", bad, err)
 		}
@@ -118,5 +127,11 @@ func TestHTTPMCPURLPattern(t *testing.T) {
 	loose := Capability{Type: CapMCP, ID: "x", MCP: &MCPCapability{Transport: "http", URL: "${U}"}}
 	if _, err := renderConnector(domain.PackageInstance{}, t.TempDir(), loose, &ResolvedParams{Values: map[string]string{"U": "ftp://x"}}); err == nil || !strings.Contains(err.Error(), "http://") {
 		t.Errorf("%v", err)
+	}
+	// Kullanıcı bilgisi çözümde de reddedilir (desen unutulsa bile); ana makine adı zorunlu.
+	for _, bad := range []string{"https://u:p@host/mcp", "https://u@host/mcp", "https:///mcp", "http://"} {
+		if _, err := renderConnector(domain.PackageInstance{}, t.TempDir(), loose, &ResolvedParams{Values: map[string]string{"U": bad}}); err == nil {
+			t.Errorf("%q reddedilmeli", bad)
+		}
 	}
 }

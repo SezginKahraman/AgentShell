@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { AgentShellApi } from './api/client'
 import { describeError, filterPackages, packagePath, permissionRows, shortDigest, trustLabel, typeLabel } from './marketplaceKit'
 import type { TrustFilter, TypeFilter } from './marketplaceKit'
-import type { MarketplaceDetail, MarketplacePackage, MarketplaceSource } from './types'
+import type { MarketplaceDetail, MarketplacePackage } from './types'
 import { button, buttonPrimary, card, chip, field, kindBadge, segmentItem, segmentItemActive, segmented, cn } from './ui'
 
 // Sabit simge kümesi panelin kendi çizimidir; pakete ait .svg yalnız <img src> ile (sunucu uçtan zararsız SVG verir) gösterilir, hiçbir zaman satır içi çizilmez.
@@ -146,28 +146,5 @@ export function PackageDetail({ api, source, name, go }: { api: AgentShellApi; s
     </Section>
     <Section title="Gereksinimler" testId="package-requirements">{requirementLines.length === 0 ? <span className="text-[13px] text-muted">Gereksinim yok.</span> : <ul className="m-0 list-disc pl-5 text-[13px] text-secondary">{requirementLines.map(line => <li key={line}>{line}</li>)}</ul>}</Section>
     <Section title="İzinler" testId="package-permissions"><dl className="m-0 flex flex-col gap-1.5 text-[13px]">{permissionRows(manifest).map(row => <div key={row.label} className="flex flex-wrap gap-2"><dt className="w-36 shrink-0 font-semibold text-secondary">{row.label}</dt><dd className="m-0 min-w-0 text-muted">{row.items.length ? row.items.join(', ') : 'Yok'}</dd></div>)}</dl></Section>
-  </section>
-}
-
-export function Sources({ api }: { api: AgentShellApi }) {
-  const [sources, setSources] = useState<MarketplaceSource[] | null>(null)
-  const [warnings, setWarnings] = useState<string[]>([])
-  const [error, setError] = useState('')
-  useEffect(() => {
-    let cancelled = false
-    Promise.all([api.marketplaceSources(), api.marketplaceSearch().catch(() => ({ packages: [], warnings: [] as string[] }))])
-      .then(([result, search]) => { if (!cancelled) { setSources(result.sources); setWarnings([...new Set([...result.warnings, ...search.warnings])]) } })
-      .catch(e => { if (!cancelled) setError(e instanceof Error ? e.message : 'Kaynaklar alınamadı') })
-    return () => { cancelled = true }
-  }, [api])
-  return <section className="mx-auto flex w-full max-w-[860px] flex-col gap-4 pb-6" data-testid="marketplace-sources">
-    {error && <ErrorBox error={{ message: error, details: [] }} />}
-    {warnings.map(warning => <div key={warning} className="rounded-lg border border-amber-border bg-amber-soft px-3 py-2 text-[13px] text-amber-text" data-testid="source-warning">{warning}</div>)}
-    {(sources ?? []).map(source => <div key={source.id} className={cn(card, 'flex flex-col gap-2 p-4')} data-testid={`source-${source.id}`}>
-      <div className="flex flex-wrap items-center gap-2"><strong className="text-[15px]">{source.label}</strong><SourceBadge item={{ source_label: source.label, verified: source.verified }} /><span className="text-[13px] text-muted">{source.package_count} paket</span></div>
-      <span className="text-[13px] text-secondary">{source.description}</span>
-      {source.roots.length > 0 && <ul className="m-0 flex list-none flex-col gap-1 p-0" data-testid={`source-roots-${source.id}`}>{source.roots.map(root => <li key={root} className="font-mono text-[12px] break-all text-muted">{root}</li>)}</ul>}
-    </div>)}
-    {sources === null && !error && <div className={cn(card, 'p-6 text-center text-[13px] text-muted')}>Yükleniyor…</div>}
   </section>
 }

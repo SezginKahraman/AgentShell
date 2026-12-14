@@ -13,9 +13,10 @@ icon: cloud
 
 parameters:
   # Sunucu adresi. Desen tüm değere uygulanır: https:// herhangi bir adres, düz http:// yalnız bu makine (127.0.0.1 ya da localhost).
+  # Kullanıcı bilgisi (kullanıcı:parola@) kabul edilmez: anahtar adrese değil TOKEN parametresine yazılır.
   - name: MCP_URL
     type: string
-    pattern: 'https://\S+|http://(127\.0\.0\.1|localhost)(:[0-9]+)?(/\S*)?'
+    pattern: 'https://[^\s/@]+(/\S*)?|http://(127\.0\.0\.1|localhost)(:[0-9]+)?(/\S*)?'
     description: MCP sunucusunun adresi (https://... ya da yerel için http://127.0.0.1:PORT/...).
   # Authorization başlığının şeması. Sunucu çıplak anahtar istiyorsa kurulumda boş bırak.
   - name: AUTH_SCHEME

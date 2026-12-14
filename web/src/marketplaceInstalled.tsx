@@ -41,7 +41,7 @@ export function Installed({ api, go }: { api: AgentShellApi; go: (rest: string) 
     {instances !== null && instances.length === 0 && <div className={cn(card, 'flex min-h-40 flex-col items-center justify-center gap-1.5 text-faint [&_svg]:size-5')} data-testid="installed-empty"><Package /><strong className="text-[13px] text-ink">Kurulu paket yok</strong><button type="button" className={cn(button, buttonSmall)} onClick={() => go('')}>Keşfet</button></div>}
     {instances !== null && instances.length > 0 && <div className={cn(card, 'overflow-hidden')}><div className={tableWrap}><table data-testid="installed-table"><thead><tr><th>Paket</th><th>Kimlik</th><th>Durum</th><th>Neden</th><th>Oluşturulma</th></tr></thead><tbody>
       {instances.map(item => <tr key={item.id} className="cursor-pointer" data-testid={`installed-row-${item.id}`} onClick={() => go(`installed/${encodeURIComponent(item.id)}`)}>
-        <td><strong>{item.name}</strong> <span className="text-muted">v{item.version}</span></td>
+        <td><strong>{item.name}</strong> <span className="text-muted">v{item.version}</span>{item.source_removed && <span className={cn(chip, 'ml-2')} data-testid={`source-removed-${item.id}`}>kaynak kaldırıldı</span>}</td>
         <td className="font-mono">{item.short_id}</td>
         <td><StatusPill status={item.status} /></td>
         <td className="max-w-[320px] truncate">{item.status_reason || 'yok'}</td>
@@ -188,7 +188,7 @@ export function InstanceView({ api, id, go, onOpenObject, onOpenLogs, pollMs = 1
       <div className="flex min-w-0 flex-[1_1_320px] flex-col gap-1">
         <h2 className="m-0 text-[22px] leading-7 font-bold" data-testid="instance-title">{detail?.title ?? instance.name}</h2>
         <span className="font-mono text-[12px] text-muted">{instance.name} · v{instance.version} · {instance.short_id} · {shortDigest(instance.digest)}</span>
-        <span className="flex flex-wrap items-center gap-2"><StatusPill status={instance.status} />{instance.status_reason && <span className="text-[13px] text-secondary" data-testid="instance-reason">{instance.status_reason}</span>}</span>
+        <span className="flex flex-wrap items-center gap-2"><StatusPill status={instance.status} />{instance.source_removed && <span className={chip} data-testid="instance-source-removed" title="Bu paketin geldiği ekip kayıt defteri kaldırıldı; örnek kendi klasöründeki kopyayla çalışmaya devam eder.">kaynak kaldırıldı</span>}{instance.status_reason && <span className="text-[13px] text-secondary" data-testid="instance-reason">{instance.status_reason}</span>}</span>
       </div>
       <button type="button" className={cn(button, buttonDanger)} data-testid="uninstall-open" onClick={() => { setUninstallError(null); setConfirming(true) }}>Kaldır</button>
     </div>

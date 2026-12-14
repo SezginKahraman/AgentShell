@@ -349,3 +349,29 @@ func TestFinalOutcomeIsReconciledWithALiveDisabledConnector(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 }
+
+// Başlık değerleri bağlantıda kırpılır; bu yüzden gizli değerin kırpılmış biçimi de maskelenecek değerlerdedir (ham biçim de).
+func TestSecretMaskingIncludesTheTrimmedForm(t *testing.T) {
+	h := newHarness(t)
+	h.addPackage("jira", map[string]string{"agentshell-package.yaml": jiraMCPManifest})
+	install := h.request("acme/jira", map[string]string{"PROJECT": "OPS"})
+	instance := h.approve(install.ID, ApproveInput{Secrets: map[string]string{"JIRA_TOKEN": "  bosluklu-anahtar-9  "}})
+	if instance.Status != domain.PackageReady {
+		t.Fatalf("%+v", instance)
+	}
+	_, secrets, err := h.svc.ConnectorValues(h.ctx, instance.ID)
+	if err != nil || len(secrets) != 2 || secrets[0] != "  bosluklu-anahtar-9  " || secrets[1] != "bosluklu-anahtar-9" {
+		t.Errorf("%v %v", secrets, err)
+	}
+	if masked := h.svc.SecretValues(); len(masked) != 2 || masked[1] != "bosluklu-anahtar-9" {
+		t.Errorf("maskeleme kaynağı kırpılmış biçimi de içermeli: %q", masked)
+	}
+	// Süreç çıktısı ve çağrı özeti maskeleri bu listeyi kullanır: kırpılmış biçim metinden silinir.
+	text := "Authorization: bosluklu-anahtar-9"
+	for _, secret := range h.svc.SecretValues() {
+		text = strings.ReplaceAll(text, secret, "•••")
+	}
+	if strings.Contains(text, "bosluklu-anahtar-9") {
+		t.Errorf("%s", text)
+	}
+}

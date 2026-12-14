@@ -126,3 +126,54 @@ type ConnectorCall struct {
 	ResultBytes int       `json:"result_bytes"`
 	Args        string    `json:"args"`
 }
+
+// SelfCommand bir bağlayıcı komutu olarak "bu agentshell ikilisi" anlamına gelen ayrılmış değerdir. Kayıtta sabit "agentshell" olarak saklanır ve HER BAĞLANTIDA os.Executable() yoluna
+// çözülür (ikili sonradan taşınır ya da güncellenirse kayıt eskimez). Yalnız SelfSubcommands içindeki gizli alt komutlarla kullanılabilir ve ortam değişkeni (env) alamaz: başka hiçbir şey
+// bu yolla çalıştırılamaz.
+const SelfCommand = "agentshell"
+
+// SelfSubcommands SelfCommand ile çalıştırılabilen gizli alt komutlardır.
+var SelfSubcommands = []string{"connector-notes"}
+
+// SelfArgsAllowed SelfCommand için argümanların izinli olup olmadığını söyler: tam olarak bir argüman, o da izinli alt komutlardan biri.
+func SelfArgsAllowed(args []string) bool {
+	if len(args) != 1 {
+		return false
+	}
+	for _, sub := range SelfSubcommands {
+		if args[0] == sub {
+			return true
+		}
+	}
+	return false
+}
+
+// Ekip kayıt defteri (git) durumları.
+const (
+	// RegistryPending henüz bir kez bile başarıyla çekilmedi.
+	RegistryPending = "pending"
+	RegistryOK      = "ok"
+	// RegistryError son çekme başarısız; son iyi önbellek (varsa) kullanılmaya devam eder.
+	RegistryError = "error"
+)
+
+// TeamRegistry kullanıcının panelden eklediği bir git kayıt defteridir (kök dizinde index.yaml). Kimlik bilgisi tutulmaz: kimlik doğrulama kullanıcının kendi git kimlik bilgileridir (auth "system").
+type TeamRegistry struct {
+	ID string `json:"id"`
+	// Name index.yaml'daki registry adıdır (ilk başarılı çekmeden sonra dolar); kaynak kimliği ADA değil kayıt defteri kimliğine bağlıdır: "team:tr_<id>".
+	Name string `json:"name"`
+	URL  string `json:"url"`
+	// Ref dal ya da etiket; boşsa uzak HEAD.
+	Ref  string `json:"ref"`
+	Auth string `json:"auth"`
+	// AutoApprove bu kayıt defterinden gelen kurulum isteklerinin koşullar uygunsa kendiliğinden onaylanmasıdır (varsayılan kapalı; yalnız panelden değişir).
+	AutoApprove bool   `json:"auto_approve"`
+	Status      string `json:"status"`
+	// Error son çekmenin (yolsuz) hata iletisidir.
+	Error string `json:"error,omitempty"`
+	// LastFetchAt son BAŞARILI çekme; LastAttemptAt son deneme (başarısız olsa da).
+	LastFetchAt   *time.Time `json:"last_fetch_at,omitempty"`
+	LastAttemptAt *time.Time `json:"last_attempt_at,omitempty"`
+	PackageCount  int        `json:"package_count"`
+	CreatedAt     time.Time  `json:"created_at"`
+}

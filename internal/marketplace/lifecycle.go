@@ -394,9 +394,20 @@ func (s *Service) instanceSecrets(instance domain.PackageInstance) []string {
 	}
 	var values []string
 	for _, name := range instance.SecretNames {
-		if value := params.Values[name]; value != "" {
-			values = append(values, value)
-		}
+		values = appendSecret(values, params.Values[name])
+	}
+	return values
+}
+
+// appendSecret gizli değeri ve (farklıysa) baştaki/sondaki boşlukları atılmış biçimini maskelenecek değerlere ekler: başlık değerleri bağlantıda kırpıldığı için yanıtta ve
+// günlükte kırpılmış biçim görünebilir.
+func appendSecret(values []string, value string) []string {
+	if value == "" {
+		return values
+	}
+	values = append(values, value)
+	if trimmed := strings.TrimSpace(value); trimmed != "" && trimmed != value {
+		values = append(values, trimmed)
 	}
 	return values
 }
@@ -441,9 +452,7 @@ func (s *Service) ConnectorValues(ctx context.Context, instanceID string) (map[s
 	}
 	var secrets []string
 	for _, name := range instance.SecretNames {
-		if value := params.Values[name]; value != "" {
-			secrets = append(secrets, value)
-		}
+		secrets = appendSecret(secrets, params.Values[name])
 	}
 	return params.Values, secrets, nil
 }

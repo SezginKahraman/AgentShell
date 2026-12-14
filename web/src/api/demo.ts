@@ -1,5 +1,5 @@
 import type { AgentShellApi } from './client'
-import type { ChatCapabilities, ChatMode, ChatDecision, ChatEvent, ChatStartInput, AgentEvent, AgentEventKind, AgentSession, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, ComposeInspectInput, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, MarketplaceApproveInput, MarketplaceRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, SprintOverride, WorkItemPatch, WorkPhase, WorkSprint, WorkStep, WorkspaceSettings } from '../types'
+import type { ChatCapabilities, ChatMode, ChatDecision, ChatEvent, ChatStartInput, AgentEvent, AgentEventKind, AgentSession, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, ComposeInspectInput, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, MarketplaceApproveInput, MarketplaceRegistryInput, MarketplaceRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, SprintOverride, WorkItemPatch, WorkPhase, WorkSprint, WorkStep, WorkspaceSettings } from '../types'
 import { httpCollectionVars, interpolateTemplate } from '../httpInterpolate'
 import { exportPostmanCollectionDocument, parseHTTPCollectionDocument } from '../httpCollectionTransfer'
 import { importPostmanEnvironmentDocument, postmanEnvironmentDocument } from '../environmentTransfer'
@@ -842,6 +842,11 @@ export class DemoApi implements AgentShellApi {
   marketplaceDescribe(source: string, name: string, version?: string) { return this.market.describe(source, name, version) }
   marketplaceSheet(source: string, name: string, _version?: string, _params?: Record<string, string>) { return this.market.sheet(source, name) }
   marketplaceSources() { return this.market.sources() }
+  marketplaceRegistryPreview(input: MarketplaceRegistryInput) { return this.market.registryPreview(input) }
+  marketplaceRegistryAdd(input: MarketplaceRegistryInput) { return this.market.registryAdd(input) }
+  marketplaceRegistryRefresh(id: string) { return this.market.registryRefresh(id) }
+  marketplaceRegistryRemove(id: string) { return this.market.registryRemove(id) }
+  marketplaceRegistryAutoApprove(id: string, autoApprove: boolean) { return this.market.registryAutoApprove(id, autoApprove) }
   marketplaceRequestInstall(input: MarketplaceRequestInput) { return this.market.requestInstall(input) }
   marketplaceInstalls(status?: string) { return this.market.listInstalls(status) }
   marketplaceInstall(id: string) { return this.market.getInstall(id) }

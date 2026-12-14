@@ -68,23 +68,65 @@ func (s *store) save(doc document) error {
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(s.path), ".notes-*.tmp")
+	dir := filepath.Dir(s.path)
+	tmp, err := os.CreateTemp(dir, tempPrefix+"*"+tempSuffix)
 	if err != nil {
 		return fmt.Errorf("not dosyası yazılamadı: %v", err)
 	}
 	defer os.Remove(tmp.Name())
 	if _, err = tmp.Write(data); err == nil {
-		err = tmp.Close()
-	} else {
-		_ = tmp.Close()
+		err = tmp.Chmod(0o600)
+	}
+	// Geçici dosyanın içeriği diske inmeden yeniden adlandırılmaz: çökme, yeni adla boş ya da yarım dosya bırakmasın.
+	if err == nil {
+		err = tmp.Sync()
+	}
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
 	}
 	if err != nil {
 		return fmt.Errorf("not dosyası yazılamadı: %v", err)
 	}
-	if err = os.Chmod(tmp.Name(), 0o600); err != nil {
+	// Klasör kaydı rename'den önce ve sonra diske iner (geçici dosya girdisi ve yeni ad kalıcı olsun).
+	if err = syncDir(dir); err != nil {
+		return fmt.Errorf("not klasörü eşitlenemedi: %v", err)
+	}
+	if err = os.Rename(tmp.Name(), s.path); err != nil {
+		return fmt.Errorf("not dosyası yazılamadı: %v", err)
+	}
+	if err = syncDir(dir); err != nil {
+		return fmt.Errorf("not klasörü eşitlenemedi: %v", err)
+	}
+	return nil
+}
+
+// Geçici dosya adı: .notes-<rastgele>.tmp (yarım kalan yazımların artıkları açılışta silinir).
+const (
+	tempPrefix = ".notes-"
+	tempSuffix = ".tmp"
+)
+
+// syncDir bir klasörün girdilerini diske indirir.
+func syncDir(dir string) error {
+	handle, err := os.Open(dir)
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), s.path)
+	defer handle.Close()
+	return handle.Sync()
+}
+
+// staleTempAge açılışta silinecek geçici dosyanın en küçük yaşıdır: başka bir sürecin (örtüşen yeniden başlatma) sürmekte olan yazımının geçici dosyası silinmez.
+const staleTempAge = 10 * time.Minute
+
+// removeStaleTemps açılışta önceki bir çökmeden kalan ESKİ geçici dosyaları siler (yalnız düz dosyalar ve en az staleTempAge yaşında olanlar; not dosyasına dokunulmaz).
+func removeStaleTemps(dir string) {
+	matches, _ := filepath.Glob(filepath.Join(dir, tempPrefix+"*"+tempSuffix))
+	for _, path := range matches {
+		if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() && time.Since(info.ModTime()) >= staleTempAge {
+			_ = os.Remove(path)
+		}
+	}
 }
 
 type none struct{}
@@ -105,6 +147,7 @@ func text(value any) *mcp.CallToolResult {
 
 // NewServer dir klasöründe not tutan MCP sunucusunu kurur. Araçlar: notes_list, notes_get (okur), notes_add, notes_delete (yazar).
 func NewServer(dir string) *mcp.Server {
+	removeStaleTemps(dir)
 	st := &store{path: filepath.Join(dir, FileName)}
 	server := mcp.NewServer(&mcp.Implementation{Name: "agentshell-notes", Version: "1"}, nil)
 	readOnly := &mcp.ToolAnnotations{ReadOnlyHint: true}

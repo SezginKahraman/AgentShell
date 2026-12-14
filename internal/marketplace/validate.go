@@ -428,6 +428,9 @@ func (v *validator) mcp(path string, mcp *MCPCapability) {
 	if mcp.Command == SelfCommand && (mcp.Transport != "stdio" || !selfArgsAllowed(mcp.Args)) {
 		v.fail(path+".command", "%q ayrılmış bir değerdir (bu agentshell ikilisi): yalnız stdio taşımasında ve tek argüman olarak şu yerleşik alt komutlardan biriyle kullanılır: %s", SelfCommand, strings.Join(selfSubcommands, ", "))
 	}
+	if mcp.Command == SelfCommand && len(mcp.Env) > 0 {
+		v.fail(path+".env", "%q ayrılmış komutu ortam değişkeni (env) alamaz", SelfCommand)
+	}
 	if mcp.Command != "" {
 		v.refs(path+".command", mcp.Command, nil, false)
 		// Tam eşleşme: kullanıcı onay ekranında listelenen komutu görür; "npx" iznine "/tmp/x/npx" yol komutu sığmaz.
