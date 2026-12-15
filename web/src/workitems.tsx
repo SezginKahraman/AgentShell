@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, ChevronRight, Copy, ClipboardList, Clock, Columns3, Diamond, ExternalLink, FileCode, FileText, GitMerge, Hammer, Hourglass, Link2, List, MessageSquare, MessageSquarePlus, OctagonAlert, Plus, Server } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { AgentShellApi } from './api/client'
@@ -926,32 +926,97 @@ export function RecordRefs({ refs, save }: { refs: WorkRef[]; save: SaveFn }) {
 }
 
 const STEP_STYLES: Record<WorkStepStatus, { dot: string; text: string; label: string }> = {
-  done: { dot: 'bg-accent text-on-primary', text: 'text-secondary', label: 'tamam' },
-  current: { dot: 'bg-orange text-on-primary ring-4 ring-orange-soft', text: 'font-bold text-strong', label: 'şu an' },
-  todo: { dot: 'border border-line-strong bg-surface text-muted', text: 'text-muted', label: 'sırada' },
+  done: { dot: 'bg-green-soft text-green-strong', text: 'text-muted', label: 'tamam' },
+  current: { dot: 'bg-orange text-on-primary ring-4 ring-orange-soft', text: 'font-bold text-orange-text', label: 'şu an' },
+  todo: { dot: 'border border-line-strong bg-surface text-muted', text: 'text-secondary', label: 'sırada' },
   skipped: { dot: 'bg-chip text-muted', text: 'text-muted line-through', label: 'atlandı' },
   blocked: { dot: 'bg-red text-on-primary', text: 'font-semibold text-red-text', label: 'bloklu' },
 }
 
-// StepsBar maddenin kendi planıdır (Jira fazından bağımsız): adımlar sırayla, şu anki adım turuncu ve kalın; adresi olan adım yeni sekmede açılır.
+// STEP_COLLAPSE_AFTER bir gruptaki baştan tamamlanmış adım sayısı bunu aşarsa o adımlar tek satırda ("N adım tamamlandı") toplanır.
+export const STEP_COLLAPSE_AFTER = 3
+const STEP_GROUP_SEPARATOR = ' · '
+const STEP_GROUP_MAX = 24
+
+export interface StepRow { step: WorkStep; index: number; title: string }
+export interface StepGroup { name: string; rows: StepRow[] }
+
+// groupSteps adımları ardışık "<grup> · " öneklerine göre gruplar ("Faz 1 · Branch sync" -> grup "Faz 1", başlık "Branch sync"). Önek ilk " · "ten bölünür; aynı önekli en az
+// iki ardışık adım grup olur, tek kalan ya da öneksiz adım adını olduğu gibi korur ve adsız ("") grupta durur. index adımın planındaki 0 tabanlı sırasıdır.
+export function groupSteps(steps: WorkStep[]): StepGroup[] {
+  const parsed = steps.map((step, index) => {
+    const at = step.title.indexOf(STEP_GROUP_SEPARATOR)
+    const prefix = at > 0 ? step.title.slice(0, at).trim() : ''
+    const rest = at > 0 ? step.title.slice(at + STEP_GROUP_SEPARATOR.length).trim() : ''
+    return { step, index, prefix: prefix && rest && prefix.length <= STEP_GROUP_MAX ? prefix : '', rest }
+  })
+  const groups: StepGroup[] = []
+  for (let i = 0; i < parsed.length;) {
+    let end = i + 1
+    if (parsed[i].prefix) while (end < parsed.length && parsed[end].prefix === parsed[i].prefix) end++
+    const run = parsed.slice(i, end)
+    if (run[0].prefix && run.length >= 2) groups.push({ name: run[0].prefix, rows: run.map(row => ({ step: row.step, index: row.index, title: row.rest })) })
+    else {
+      const rows = run.map(row => ({ step: row.step, index: row.index, title: row.step.title }))
+      const last = groups[groups.length - 1]
+      if (last && last.name === '') last.rows.push(...rows)
+      else groups.push({ name: '', rows })
+    }
+    i = end
+  }
+  return groups
+}
+
+// leadingDone baştan kesintisiz tamamlanmış adım sayısıdır.
+const leadingDone = (rows: StepRow[]) => { let n = 0; while (n < rows.length && rows[n].step.status === 'done') n++; return n }
+
+function StepItem({ row, last }: { row: StepRow; last: boolean }) {
+  const { step, index, title } = row
+  const style = STEP_STYLES[step.status]
+  const href = step.url ? safeHref(step.url) : null
+  const text = <span className={cn('text-[13px] leading-[18px] [overflow-wrap:anywhere]', style.text)}>{title}</span>
+  return <li className={cn('relative min-w-0 rounded-lg py-1.5 pr-3 pl-10', step.status === 'current' && 'bg-orange-soft/60')} data-testid={`work-step-${step.id}`} data-status={step.status} aria-current={step.status === 'current' ? 'step' : undefined} title={step.note || style.label}>
+    {!last && <span className="absolute top-[30px] -bottom-1.5 left-[19px] w-px bg-line-strong" aria-hidden="true" data-testid="work-step-connector" />}
+    <span className={cn('absolute top-1.5 left-2 flex size-6 items-center justify-center rounded-full text-[11px] font-bold', style.dot)} aria-hidden="true">{step.status === 'done' ? '✓' : index + 1}</span>
+    <span className="block">{href ? <a href={href} target="_blank" rel="noopener noreferrer" className="hover:underline">{text}</a> : text}{step.status === 'current' && <span className="ml-2 rounded-full border border-orange-border bg-orange-soft px-1.5 py-px align-middle text-[10px] leading-4 font-bold text-orange-text" data-testid="work-step-now">şu an</span>}</span>
+    <span className="sr-only"> ({style.label})</span>
+  </li>
+}
+
+function StepGroupList({ group }: { group: StepGroup }) {
+  const [open, setOpen] = useState(false)
+  const uid = useId()
+  const headingId = `${uid}-heading`
+  const listId = `${uid}-list`
+  const done = group.rows.filter(row => row.step.status === 'done').length
+  const lead = leadingDone(group.rows)
+  const foldable = lead > STEP_COLLAPSE_AFTER
+  const collapsed = foldable && !open
+  const visible = collapsed ? group.rows.slice(lead) : group.rows
+  return <div className="flex flex-col gap-1" data-testid={group.name ? `work-step-group-${group.name}` : undefined}>
+    {group.name && <h3 id={headingId} className="m-0 flex items-baseline gap-1.5 text-[12px] font-bold text-strong" data-testid="work-step-group-heading">{group.name}<span className="font-semibold text-muted"> · {done}/{group.rows.length}</span></h3>}
+    <ol id={listId} className="m-0 flex list-none flex-col p-0" aria-labelledby={group.name ? headingId : undefined} aria-label={group.name ? undefined : 'Adımlar'}>
+      {foldable && <li className="relative min-w-0 py-1.5 pr-3 pl-10">
+        {visible.length > 0 && <span className="absolute top-[30px] -bottom-1.5 left-[19px] w-px bg-line-strong" aria-hidden="true" data-testid="work-step-connector" />}
+        <span className={cn('absolute top-1.5 left-2 flex size-6 items-center justify-center rounded-full text-[11px] font-bold', STEP_STYLES.done.dot)} aria-hidden="true">✓</span>
+        <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-[13px] leading-[18px] text-muted hover:text-strong hover:underline focus-visible:outline-2 focus-visible:outline-blue" aria-expanded={!collapsed} aria-controls={listId} data-testid="work-steps-toggle" onClick={() => setOpen(value => !value)}>{collapsed ? `${lead} adım tamamlandı` : 'tamamlananları gizle'}</button>
+      </li>}
+      {visible.map((row, i) => <StepItem key={row.step.id} row={row} last={i === visible.length - 1} />)}
+    </ol>
+  </div>
+}
+
+// StepsBar maddenin kendi planıdır (Jira fazından bağımsız): dikey bir adım listesi; "<grup> · " önekli adımlar başlık altında toplanır, şu anki adım turuncu ve etiketli,
+// çok sayıda tamamlanmış adım tek satıra katlanır; adresi olan adım yeni sekmede açılır. Liste tek sütundur (en çok 720 px): grupların adım sayısı farklıdır, iki sütun
+// hizasızlık ve bağlantı çizgisi karışıklığı getirirdi, uzun başlıklar da dar sütunda fazla kırılırdı.
 export function StepsBar({ steps }: { steps: WorkStep[] }) {
   if (!steps.length) return null
   const current = steps.find(step => step.status === 'current')
-  return <section className="flex flex-col gap-2" aria-label="Adımlar" data-testid="work-steps">
+  return <section className="flex max-w-[720px] flex-col gap-2" aria-label="Adımlar" data-testid="work-steps">
     <div className="flex items-baseline gap-2 text-[12px] font-bold tracking-[.04em] text-muted uppercase">Adımlar{current && <span className="font-semibold tracking-normal text-orange-text normal-case" data-testid="work-steps-summary">Adım {current.position}/{steps.length} · {current.title}</span>}</div>
-    <ol className="m-0 flex list-none flex-wrap items-center gap-x-1 gap-y-2 p-0">
-      {steps.map((step, index) => {
-        const style = STEP_STYLES[step.status]
-        const href = step.url ? safeHref(step.url) : null
-        const title = <span className={cn('text-[13px] leading-[18px]', style.text)}>{step.title}</span>
-        return <li key={step.id} className="flex items-center gap-1" data-testid={`work-step-${step.id}`} data-status={step.status} aria-current={step.status === 'current' ? 'step' : undefined} title={step.note || style.label}>
-          {index > 0 && <span className="mr-1 h-px w-6 bg-line-strong" aria-hidden="true" />}
-          <span className={cn('flex size-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold', style.dot)} aria-hidden="true">{step.status === 'done' ? '✓' : index + 1}</span>
-          {href ? <a href={href} target="_blank" rel="noopener noreferrer" className="hover:underline">{title}</a> : title}
-          <span className="sr-only"> ({style.label})</span>
-        </li>
-      })}
-    </ol>
+    <div className="flex flex-col gap-3">
+      {groupSteps(steps).map((group, i) => <StepGroupList key={`${group.name}:${i}`} group={group} />)}
+    </div>
   </section>
 }
 

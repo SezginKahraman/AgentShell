@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PAGE_ACTIONS_ID } from './pageKit'
 import { journeyLanes, refTreeOrder } from './workNetwork'
-import { RecordRefs, StepsBar, WorkBoardPage, WorkItemPage } from './workitems'
+import { groupSteps, RecordRefs, STEP_COLLAPSE_AFTER, StepsBar, WorkBoardPage, WorkItemPage } from './workitems'
 import type { BoardItem, WorkItemDetail, WorkItemPatch, WorkRef, WorkStep } from './types'
 
 beforeEach(() => { window.localStorage.setItem('agentshell.work.view', 'list'); const host = document.createElement('div'); host.id = PAGE_ACTIONS_ID; document.body.appendChild(host) })
@@ -91,5 +91,146 @@ describe('nested links in Linkler', () => {
     fireEvent.click(screen.getByTestId('ref-save'))
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1))
     expect(save.mock.calls[0][0].add_refs?.[0]).toMatchObject({ url: 'https://jira.example.com/browse/HOT-5', label: 'HOT-5', parent: 'HOT-41748' })
+  })
+})
+
+describe('grouped stepper', () => {
+  const step = (position: number, title: string, status: WorkStep['status'] = 'todo'): WorkStep => ({ id: String(position), position, title, status })
+
+  it('splits titles on the first " · " into groups and strips the prefix', () => {
+    const groups = groupSteps([step(1, 'Faz 1 · Branch sync · ve merge'), step(2, 'Faz 1 · Analiz'), step(3, 'Faz 2 · Deploy'), step(4, 'Faz 2 · Test')])
+    expect(groups.map(group => group.name)).toEqual(['Faz 1', 'Faz 2'])
+    expect(groups[0].rows.map(row => row.title)).toEqual(['Branch sync · ve merge', 'Analiz'])
+    expect(groups[1].rows.map(row => row.index)).toEqual([2, 3])
+  })
+
+  it('keeps titles without a prefix flat, and a lone prefixed step keeps its full title', () => {
+    expect(groupSteps([step(1, 'SQL Request 1'), step(2, 'Deployment')])).toEqual([expect.objectContaining({ name: '' })])
+    const mixed = groupSteps([step(1, 'Hazırlık'), step(2, 'Faz 1 · A'), step(3, 'Faz 1 · B'), step(4, 'Tek · Başına'), step(5, 'Kapanış')])
+    expect(mixed.map(group => [group.name, group.rows.map(row => row.title)])).toEqual([['', ['Hazırlık']], ['Faz 1', ['A', 'B']], ['', ['Tek · Başına', 'Kapanış']]])
+    expect(groupSteps([step(1, ' · boş önek'), step(2, ' · boş önek')]).map(group => group.name)).toEqual([''])
+  })
+
+  const twelve: WorkStep[] = [
+    ...Array.from({ length: 7 }, (_, i) => step(i + 1, `Faz 1 · Adım ${i + 1} çok uzun bir başlık ${'x'.repeat(i)}`, 'done')),
+    step(8, 'Faz 2 · Prod SQL', 'done'), step(9, 'Faz 2 · Prod deploy', 'current'), step(10, 'Faz 2 · Doğrulama'), step(11, 'Faz 2 · Kapanış notu'), step(12, 'Faz 2 · Arşiv'),
+  ]
+
+  it('renders group headings with done counts, highlights the current step and keeps the summary header', () => {
+    render(<StepsBar steps={twelve} />)
+    const headings = screen.getAllByTestId('work-step-group-heading')
+    expect(headings.map(heading => heading.textContent)).toEqual(['Faz 1 · 7/7', 'Faz 2 · 1/5'])
+    expect(screen.getByTestId('work-steps-summary')).toHaveTextContent('Adım 9/12 · Faz 2 · Prod deploy')
+    const now = screen.getByTestId('work-step-9')
+    expect(now).toHaveAttribute('aria-current', 'step')
+    expect(now).toHaveTextContent('Prod deploy')
+    expect(now).not.toHaveTextContent('Faz 2')
+    expect(within(now).getByTestId('work-step-now')).toHaveTextContent('şu an')
+    expect(now.className).toContain('bg-orange-soft')
+    expect(screen.getAllByTestId('work-step-now')).toHaveLength(1)
+    expect(screen.getByTestId('work-step-10').className).not.toContain('bg-orange-soft')
+    expect(screen.getByTestId('work-step-10')).toHaveAttribute('data-status', 'todo')
+  })
+
+  it('collapses more than three leading done steps of a group into one row and expands on click', () => {
+    expect(STEP_COLLAPSE_AFTER).toBe(3)
+    render(<StepsBar steps={twelve} />)
+    // Faz 1: yedi tamamlanmış adım tek satırda; Faz 2'deki tamamlanmış adım olduğu gibi görünür.
+    const toggle = screen.getByRole('button', { name: '7 adım tamamlandı' })
+    expect(screen.queryByTestId('work-step-1')).not.toBeInTheDocument()
+    expect(screen.getByTestId('work-step-8')).toBeInTheDocument()
+    expect(screen.getByTestId('work-step-9')).toBeInTheDocument()
+    fireEvent.click(toggle)
+    for (let id = 1; id <= 7; id++) expect(screen.getByTestId(`work-step-${id}`)).toHaveAttribute('data-status', 'done')
+    expect(screen.queryByRole('button', { name: '7 adım tamamlandı' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'tamamlananları gizle' }))
+    expect(screen.queryByTestId('work-step-1')).not.toBeInTheDocument()
+  })
+
+  it('uses one native toggle button (Enter and Space activate it as a click) that keeps focus, mirrors its state in aria-expanded and points at the list it controls', () => {
+    render(<StepsBar steps={twelve} />)
+    const toggle = screen.getByRole('button', { name: '7 adım tamamlandı' })
+    // Yerel <button type="button">: tarayıcı Enter ve Boşluk'u tıklamaya çevirir (jsdom bunu yapmaz, tıklama olayı burada onun yerine geçer).
+    expect(toggle.tagName).toBe('BUTTON')
+    expect(toggle).toHaveAttribute('type', 'button')
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    const list = document.getElementById(toggle.getAttribute('aria-controls') as string)
+    expect(list?.tagName).toBe('OL')
+    toggle.focus()
+    fireEvent.click(toggle)
+    const open = screen.getByRole('button', { name: 'tamamlananları gizle' })
+    expect(open).toBe(toggle) // aynı düğme, odak onda kalır
+    expect(open).toHaveAttribute('aria-expanded', 'true')
+    expect(document.activeElement).toBe(toggle)
+    expect(list).toContainElement(screen.getByTestId('work-step-1'))
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(document.activeElement).toBe(toggle)
+    expect(screen.queryByTestId('work-step-1')).not.toBeInTheDocument()
+  })
+
+  it('labels each group list with its heading, which is an h3', () => {
+    render(<StepsBar steps={twelve} />)
+    expect(screen.getByRole('heading', { level: 3, name: /^Faz 1\s*·\s*7\/7$/ })).toBeInTheDocument()
+    expect(screen.getByRole('list', { name: /^Faz 2\s*·\s*1\/5$/ })).toBeInTheDocument()
+    expect(screen.getByRole('list', { name: /^Faz 1\s*·\s*7\/7$/ })).toBeInTheDocument()
+  })
+
+  it('treats an unprefixed flat list as one implicit group: its leading done steps collapse too', () => {
+    const flat = [step(1, 'a', 'done'), step(2, 'b', 'done'), step(3, 'c', 'done'), step(4, 'd', 'done'), step(5, 'e', 'current'), step(6, 'f')]
+    render(<StepsBar steps={flat} />)
+    expect(screen.queryByRole('heading')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '4 adım tamamlandı' })).toBeInTheDocument()
+    expect(screen.queryByTestId('work-step-1')).not.toBeInTheDocument()
+    expect(screen.getByTestId('work-step-5')).toBeInTheDocument()
+  })
+
+  it('draws no dangling connector under a collapsed last row (an all-done group), and joins rows once expanded', () => {
+    const allDone = [step(1, 'Faz 1 · a', 'done'), step(2, 'Faz 1 · b', 'done'), step(3, 'Faz 1 · c', 'done'), step(4, 'Faz 1 · d', 'done'), step(5, 'Faz 1 · e', 'done')]
+    render(<StepsBar steps={allDone} />)
+    expect(screen.queryAllByTestId('work-step-connector')).toHaveLength(0)
+    fireEvent.click(screen.getByRole('button', { name: '5 adım tamamlandı' }))
+    // toggle + beş satır = altı satır, altı satırın beşinde bağlayıcı (sonuncuda yok)
+    expect(screen.getAllByTestId('work-step-connector')).toHaveLength(5)
+    expect(screen.getAllByRole('listitem')).toHaveLength(6)
+    fireEvent.click(screen.getByRole('button', { name: 'tamamlananları gizle' }))
+    expect(screen.queryAllByTestId('work-step-connector')).toHaveLength(0)
+  })
+
+  it('handles a plan without a current step, a single step and an empty plan', () => {
+    const { unmount } = render(<StepsBar steps={[step(1, 'a', 'done'), step(2, 'b'), step(3, 'c')]} />)
+    expect(screen.queryByTestId('work-steps-summary')).not.toBeInTheDocument()
+    expect(screen.queryByText('şu an')).not.toBeInTheDocument()
+    expect(screen.queryByRole('listitem', { current: 'step' })).not.toBeInTheDocument()
+    unmount()
+    const single = render(<StepsBar steps={[step(1, 'Tek adım', 'current')]} />)
+    expect(screen.getAllByRole('listitem')).toHaveLength(1)
+    expect(screen.queryAllByTestId('work-step-connector')).toHaveLength(0)
+    expect(screen.getByTestId('work-steps-summary')).toHaveTextContent('Adım 1/1 · Tek adım')
+    single.unmount()
+    const empty = render(<StepsBar steps={[]} />)
+    expect(empty.container).toBeEmptyDOMElement()
+  })
+
+  it('shows the current-step tag with a readable colour pair (dark orange text on the soft orange token, not white on bright orange)', () => {
+    render(<StepsBar steps={twelve} />)
+    const tag = screen.getByText('şu an')
+    expect(tag.className).toContain('text-orange-text')
+    expect(tag.className).toContain('bg-orange-soft')
+    expect(tag.className).not.toContain('text-on-primary')
+  })
+
+  it('does not collapse three or fewer done steps and shows future steps of the current group', () => {
+    render(<StepsBar steps={[step(1, 'a', 'done'), step(2, 'b', 'done'), step(3, 'c', 'done'), step(4, 'd', 'current'), step(5, 'e')]} />)
+    expect(screen.queryByTestId('work-steps-expand')).not.toBeInTheDocument()
+    expect(screen.getAllByRole('listitem')).toHaveLength(5)
+    expect(screen.queryByTestId('work-step-group-heading')).not.toBeInTheDocument()
+  })
+
+  it('has no inline dash connectors and wraps long titles inside their own row', () => {
+    const { container } = render(<StepsBar steps={twelve} />)
+    expect(container.querySelector('ol.flex-wrap')).toBeNull()
+    expect(screen.getByTestId('work-step-9').className).toContain('pl-10')
+    expect(screen.getByTestId('work-steps').className).toContain('max-w-[720px]')
   })
 })

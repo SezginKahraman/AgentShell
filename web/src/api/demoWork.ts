@@ -343,6 +343,17 @@ export function demoRecords(now: Date): Map<string, DemoRecordState> {
       { id: '3', position: 3, title: 'SQL Request 2', status: 'todo', ref: sql2.ref_id },
     ],
   })
+  // HOT-40480: iki fazlı, on iki adımlı plan ("Faz 1 · ..." / "Faz 2 · ..."); Faz 1 neredeyse bitti, şu anki adım Faz 2'de.
+  const phase = (group: string, titles: string[], from: number, status: (index: number) => WorkStep['status']): WorkStep[] => titles.map((title, i) => ({ id: String(from + i), position: from + i, title: `${group} · ${title}`, status: status(from + i) }))
+  states.set('HOT-40480', {
+    record: emptyRecord(),
+    refs: [],
+    updates: [],
+    steps: [
+      ...phase('Faz 1', ['Branch master sync, yeni MR !1101, onaylar ve merge', 'Kök neden analizi', 'Affiliate kuralları şeması', 'Vault anahtarlarının eklenmesi', 'PHP tarafı: kayıt ve ödeme akışı', 'Next tarafı: landing middleware', 'Stage deploy ve duman testi'], 1, () => 'done'),
+      ...phase('Faz 2', ['Prod SQL Request ve DevOps onayı', 'Prod deploy (hot-core, hot-next-js)', 'Meta kampanya bağlantılarının güncellenmesi, tüm landing adreslerinde etiket kontrolü', 'İlk gerçek rezervasyonda affiliate alanının doğrulanması', 'Kullanıcıya kapanış notu'], 8, position => (position < 9 ? 'done' : position === 9 ? 'current' : 'todo')),
+    ],
+  })
   // HOT-41171: MR ve ortam linkleri var ama hiç MR/deploy olayı görülmedi; Yolculuk şeritleri linklerden dolar.
   const mr = (repo: string, number: number, minutes: number, extra: Partial<WorkRef> = {}) => refSeed('HOT-41171', `https://git.example.com/EnuygunCom/${repo}/-/merge_requests/${number}`, `${repo} !${number}`, 'mr', `${repo} değişikliği`, at(minutes), '', extra)
   states.set('HOT-41171', {
