@@ -148,9 +148,10 @@ func (s *Service) Reconcile(ctx context.Context) error {
 }
 
 // sweepOrphanBackups açılışta sahipsiz artıkları siler: (1) güncelleme işareti taşımayan örneklerin (ya da artık olmayan örneklerin) <kısa kimlik>.bak yedekleri (eski gizli değerleri taşır),
-// (2) yarım kalmış kaldırmadan <kısa kimlik>.rm klasörleri, (3) kaydı olmayan ve adı 6 onaltılık hane olan örnek klasörleri (kayıt silinmiş, klasör silinememiş; .env ve gizli değerler taşır).
-// Üçüncüsü güvenlidir çünkü Reconcile httpapi.New içinde, dinleyici Serve başlamadan ve hiçbir onay (Approve) mümkün değilken çalışır: o süreçte kurulum için ayrılmış (kayıttan önce oluşturulan)
-// bir klasör uçuşta olamaz; kaydı olmayan her kısa kimlikli klasör sahipsizdir. İşaretli örneğin yedeğine ve kayıtlı örneklerin klasörüne dokunulmaz.
+// (2) yarım kalmış kaldırmadan <kısa kimlik>.rm klasörleri, (3) kaydı olmayan ve adı 6 onaltılık hane olan örnek klasörlerindeki .env dosyaları (kayıt silinmiş, klasör silinememiş; .env gizli değerleri
+// taşır). Üçüncüde klasörün TAMAMI silinmez (içinde kullanıcı verisi olabilir), yalnız .env dosyaları. Bu güvenlidir çünkü Reconcile httpapi.New içinde, dinleyici Serve başlamadan ve hiçbir onay
+// (Approve) mümkün değilken çalışır: o süreçte kurulum için ayrılmış (kayıttan önce oluşturulan) bir klasör uçuşta olamaz; kaydı olmayan her kısa kimlikli klasör sahipsizdir. İşaretli örneğin
+// yedeğine ve kayıtlı örneklerin klasörüne dokunulmaz. Silinen her yol sunucu günlüğüne yazılır (ajanlara dönmez).
 func (s *Service) sweepOrphanBackups(instances []domain.PackageInstance) {
 	entries, err := os.ReadDir(s.cfg.InstancesDir)
 	if err != nil {
@@ -165,18 +166,39 @@ func (s *Service) sweepOrphanBackups(instances []domain.PackageInstance) {
 	}
 	for _, entry := range entries {
 		name := entry.Name()
-		remove := false
+		full := filepath.Join(s.cfg.InstancesDir, name)
 		if short, ok := strings.CutSuffix(name, ".bak"); ok && short != "" {
-			remove = !inProgress[short]
+			if !inProgress[short] {
+				s.sweepRemove(full)
+			}
 		} else if short, ok = strings.CutSuffix(name, ".rm"); ok && shortIDPattern.MatchString(short) {
-			remove = true
-		} else if entry.IsDir() && shortIDPattern.MatchString(name) {
-			remove = !known[name]
-		}
-		if remove {
-			_ = os.RemoveAll(filepath.Join(s.cfg.InstancesDir, name))
+			s.sweepRemove(full)
+		} else if entry.IsDir() && shortIDPattern.MatchString(name) && !known[name] {
+			s.sweepEnvFiles(full)
 		}
 	}
+}
+
+// sweepRemove bir yolu (klasörse tamamını) siler ve günlüğe yazar.
+func (s *Service) sweepRemove(path string) {
+	if err := os.RemoveAll(path); err != nil {
+		s.cfg.Logf("pazar yeri: açılış temizliği %s silinemedi: %v", path, err)
+		return
+	}
+	s.cfg.Logf("pazar yeri: açılış temizliği sahipsiz yolu sildi: %s", path)
+}
+
+// sweepEnvFiles kaydı olmayan bir örnek klasöründeki .env dosyalarını siler (klasörün geri kalanına dokunmaz); sembolik bağlar izlenmez.
+func (s *Service) sweepEnvFiles(root string) {
+	_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if entry.Type().IsRegular() && entry.Name() == ".env" {
+			s.sweepRemove(path)
+		}
+		return nil
+	})
 }
 
 var socketPath = regexp.MustCompile(`(?:unix://)?(?:~|/)[^\s"'<>]*\.sock\b`)

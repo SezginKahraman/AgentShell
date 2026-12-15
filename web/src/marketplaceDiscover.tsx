@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { AgentShellApi } from './api/client'
 import { describeError, filterPackages, packagePath, permissionRows, shortDigest, trustLabel, typeLabel } from './marketplaceKit'
 import type { TrustFilter, TypeFilter } from './marketplaceKit'
-import type { MarketplaceDetail, MarketplacePackage } from './types'
+import type { MarketplaceDetail, MarketplaceExternalSource, MarketplacePackage, MarketplaceUnverifiedError } from './types'
 import { button, buttonPrimary, card, chip, field, kindBadge, segmentItem, segmentItemActive, segmented, cn } from './ui'
 
 // Sabit simge kümesi panelin kendi çizimidir; pakete ait .svg yalnız <img src> ile (sunucu uçtan zararsız SVG verir) gösterilir, hiçbir zaman satır içi çizilmez.
@@ -25,7 +25,7 @@ export function PackageIcon({ item, size = 'md' }: { item: Pick<MarketplacePacka
 
 export function SourceBadge({ item }: { item: Pick<MarketplacePackage, 'source_label' | 'verified'> }) {
   return <span className={cn('inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold [&_svg]:size-3', item.verified ? 'border-green-border bg-green-soft text-green-strong' : 'border-amber-border bg-amber-soft text-amber-text')} data-testid="source-badge" title={trustLabel(item.verified)}>
-    {item.verified ? <ShieldCheck /> : <ShieldAlert />}{item.source_label}<span className="font-normal">· {trustLabel(item.verified)}</span>
+    {item.verified ? <ShieldCheck /> : <ShieldAlert />}{item.source_label}{!item.source_label.includes('(doğrulanmamış)') && <span className="font-normal">· {trustLabel(item.verified)}</span>}
   </span>
 }
 
@@ -67,12 +67,32 @@ export function Discover({ api, go }: { api: AgentShellApi; go: (rest: string) =
   const [query, setQuery] = useState('')
   const [type, setType] = useState<TypeFilter>('')
   const [trust, setTrust] = useState<TrustFilter>('')
+  // Doğrulanmamış kaynaklar (Docker Hub, MCP Registry): varsayılan kapalı. Anahtarlar Kaynaklar'dadır; açıksa ve sorgu doluysa sunucu o kaynakları da arar (sonuçlar doğrulanmış olanların ardından gelir).
+  const [external, setExternal] = useState<MarketplaceExternalSource[] | null>(null)
+  const [unverified, setUnverified] = useState<MarketplacePackage[]>([])
+  const [unverifiedErrors, setUnverifiedErrors] = useState<MarketplaceUnverifiedError[]>([])
   useEffect(() => {
     let cancelled = false
     api.marketplaceSearch().then(result => { if (!cancelled) { setPackages(result.packages); setWarnings(result.warnings) } }).catch(e => { if (!cancelled) setError(e instanceof Error ? e.message : 'Paketler alınamadı') })
+    api.marketplaceSources().then(result => { if (!cancelled) setExternal(result.external ?? []) }).catch(() => { if (!cancelled) setExternal([]) })
     return () => { cancelled = true }
   }, [api])
-  const shown = useMemo(() => filterPackages(packages ?? [], query, type, trust), [packages, query, type, trust])
+  const anyExternalOn = (external ?? []).some(source => source.enabled)
+  const text = query.trim()
+  useEffect(() => {
+    if (!text || !anyExternalOn) { setUnverified([]); setUnverifiedErrors([]); return }
+    let cancelled = false
+    const timer = window.setTimeout(() => {
+      api.marketplaceSearch(text).then(result => { if (!cancelled) { setUnverified(result.packages.filter(item => !item.verified)); setUnverifiedErrors(result.unverified_errors ?? []) } })
+        .catch(() => { if (!cancelled) { setUnverified([]); setUnverifiedErrors([]) } })
+    }, 400)
+    return () => { cancelled = true; window.clearTimeout(timer) }
+  }, [api, text, anyExternalOn])
+  const verified = useMemo(() => filterPackages(packages ?? [], query, type, trust), [packages, query, type, trust])
+  const shown = useMemo(() => [...verified, ...filterPackages(unverified, '', type, trust)], [verified, unverified, type, trust])
+  // Az doğrulanmış sonuç çıktıysa ve doğrulanmamış kaynaklardan biri kapalıysa tek satırlık ipucu Kaynaklar'a bağlanır.
+  const offSources = (external ?? []).filter(source => !source.enabled)
+  const showHint = !!text && verified.filter(item => item.verified).length < 3 && offSources.length > 0
   const types: [TypeFilter, string][] = [['', 'Tümü'], ['app', 'Uygulama'], ['mcp', 'MCP'], ['catalog', 'Katalog']]
   const trusts: [TrustFilter, string][] = [['', 'Hepsi'], ['verified', 'Doğrulanmış'], ['unverified', 'Doğrulanmamış']]
   return <section className="mx-auto flex w-full max-w-[1120px] flex-col gap-5 pb-6" data-testid="marketplace-discover">
@@ -86,6 +106,8 @@ export function Discover({ api, go }: { api: AgentShellApi; go: (rest: string) =
       </div>
     </div>
     {warnings.map(warning => <div key={warning} className="rounded-lg border border-amber-border bg-amber-soft px-3 py-2 text-[13px] text-amber-text" data-testid="marketplace-warning">{warning}</div>)}
+    {unverifiedErrors.map(item => <div key={item.source} className="rounded-lg border border-amber-border bg-amber-soft px-3 py-2 text-[13px] text-amber-text" data-testid="marketplace-unverified-error" data-source={item.source}>{item.message}</div>)}
+    {showHint && <div className="flex flex-wrap items-center gap-1.5 text-[13px] text-secondary" data-testid="marketplace-external-hint">Az sonuç çıktı: {offSources.map(source => source.toggle_label).join(' ve ')} için <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-[13px] font-semibold text-blue-text hover:underline" data-testid="marketplace-external-hint-link" onClick={() => go('sources')}>Kaynaklar'dan aç</button>.</div>}
     {error && <ErrorBox error={{ message: error, details: [] }} />}
     {packages === null && !error
       ? <div className={cn(card, 'p-6 text-center text-[13px] text-muted')}>Yükleniyor…</div>
@@ -103,12 +125,15 @@ export function PackageDetail({ api, source, name, go }: { api: AgentShellApi; s
   const [detail, setDetail] = useState<MarketplaceDetail | null>(null)
   const [error, setError] = useState<{ message: string; details: string[] } | null>(null)
   const [busy, setBusy] = useState(false)
+  // Docker Hub ham imajlarında kullanıcı etiketi (sürümü) burada seçer; varsayılan, latest olmayan en yeni etikettir.
+  const [chosenVersion, setChosenVersion] = useState('')
   useEffect(() => {
     let cancelled = false
     setDetail(null)
-    api.marketplaceDescribe(source, name).then(result => { if (!cancelled) setDetail(result) }).catch(e => { if (!cancelled) setError(describeError(e)) })
+    setError(null)
+    api.marketplaceDescribe(source, name, chosenVersion || undefined).then(result => { if (!cancelled) setDetail(result) }).catch(e => { if (!cancelled) setError(describeError(e)) })
     return () => { cancelled = true }
-  }, [api, source, name])
+  }, [api, source, name, chosenVersion])
   const install = useCallback(async () => {
     if (!detail) return
     setBusy(true)
@@ -135,6 +160,9 @@ export function PackageDetail({ api, source, name, go }: { api: AgentShellApi; s
       <button type="button" className={cn(button, buttonPrimary)} disabled={!detail.installable || busy} data-testid="package-install" onClick={() => void install()}>{busy ? 'Hazırlanıyor…' : 'Kur'}</button>
     </div>
     {error && <ErrorBox error={error} />}
+    {(detail.warnings ?? []).length > 0 && <div role="alert" className="flex flex-col gap-1 rounded-lg border-2 border-red-border bg-red-soft px-4 py-3 text-[13px] text-red-text" data-testid="package-warnings">{detail.warnings!.map(warning => <span key={warning}>{warning}</span>)}</div>}
+    {detail.valid && !detail.installable && <div className="rounded-lg border border-amber-border bg-amber-soft px-3 py-2 text-[13px] text-amber-text" data-testid="package-not-installable">Bu paket kurulamaz: {(detail.capabilities ?? []).filter(item => !item.installable).map(item => item.note || 'desteklenmiyor').join('; ') || 'kurulabilir yetenek yok'}.</div>}
+    {(detail.versions ?? []).length > 0 && <Section title="Sürüm (imaj etiketi)" testId="package-versions"><select className={cn(field, 'w-fit min-w-48')} aria-label="İmaj etiketi" data-testid="package-version" value={detail.version} onChange={event => setChosenVersion(event.target.value)}>{detail.versions!.map(version => <option key={version} value={version}>{version}</option>)}</select><span className="text-[12px] text-muted">İmaj, seçilen etiketin özetine sabitlenir. Kurulum sayfasında ne çalışacağını görürsün.</span></Section>}
     {!detail.valid && <ErrorBox testId="package-problems-box" error={{ message: 'Bu paket geçersiz, kurulamaz.', details: (detail.problems ?? []).map(problem => problem.path ? `${problem.path}: ${problem.message}` : problem.message) }} />}
     {detail.description && <Section title="Açıklama"><p className="m-0 text-[14px] leading-[22px] text-secondary">{detail.description}</p></Section>}
     {(manifest?.provides ?? []).length > 0 && <Section title="Sağladıkları" testId="package-provides"><ul className="m-0 flex list-none flex-col gap-1.5 p-0">{manifest!.provides.map(item => <li key={`${item.type}-${item.id}`} className="flex items-center gap-2 text-[13px]"><span className={kindBadge}>{typeLabel[item.type] ?? item.type}</span><span className="font-mono text-secondary">{item.id}</span>{item.services && item.services.length > 0 && <span className="text-muted">servis: {item.services.join(', ')}</span>}</li>)}</ul></Section>}

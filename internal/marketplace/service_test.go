@@ -49,7 +49,9 @@ type fakePlatform struct {
 	// connectQueue doluysa bağlanma sonuçları sırayla bundan verilir (güncelleme testleri: yeni sürüm başarısız, geri yüklenen başarılı).
 	connectQueue []ConnectResult
 	// connectHold doluysa bağlanma, kanal kapanana ya da bağlam iptal edilene dek bekler (yarım kalan güncelleme testleri).
-	connectHold    chan struct{}
+	connectHold chan struct{}
+	// capabilityErr doluysa ConnectorCapability bu hatayı döner (geçici okuma hatası testleri).
+	capabilityErr  error
 	updatedIDs     []string
 	createdConns   int
 	connectedIDs   []string
@@ -933,8 +935,16 @@ func TestEnvFileRoundTripsAwkwardValuesAndRejectsBadInput(t *testing.T) {
 			t.Errorf("%s: %q != %q", k, back[k], v)
 		}
 	}
-	if _, err = FormatEnvFile(map[string]string{"A": "x\ny"}); err == nil {
-		t.Error("satır sonu reddedilmeli")
+	// Satır sonu çift tırnakla kaçışlanır ve geri okunur (çok satırlı parametreler); NUL reddedilir.
+	multi, err := FormatEnvFile(map[string]string{"A": "x\ny\r\\n$z\"q'"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back, err = ParseEnvFile(multi); err != nil || back["A"] != "x\ny\r\\n$z\"q'" {
+		t.Errorf("çok satırlı değer geri okunmalı: %q %v", back["A"], err)
+	}
+	if _, err = FormatEnvFile(map[string]string{"A": "x\x00y"}); err == nil {
+		t.Error("NUL reddedilmeli")
 	}
 	if _, err = FormatEnvFile(map[string]string{"1A": "x"}); err == nil {
 		t.Error("geçersiz ad reddedilmeli")

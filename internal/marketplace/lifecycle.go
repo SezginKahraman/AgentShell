@@ -27,6 +27,17 @@ func (s *Service) Instance(ctx context.Context, id string) (domain.PackageInstan
 	return instance, err
 }
 
+// InstanceManifest bir örneğin KENDİ klasöründeki (kurulumda kopyalanan) bildirimidir. Parametre formu gibi örnek ekranları canlı kaynaktan değil bundan kurulur: doğrulanmamış bir kaynak kapalıyken de çalışır ve
+// üçüncü tarafa hiçbir istek atmaz.
+func (s *Service) InstanceManifest(ctx context.Context, id string) (*Package, error) {
+	instance, err := s.Instance(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	pkg, _, err := s.loadPackage(instance)
+	return pkg, err
+}
+
 // Outputs örneğin bağlantı çıktılarını sıralı döner; gizli parametre içerenler maskelidir ve Secret işaretlidir (ajanlara dönen biçim).
 func Outputs(instance domain.PackageInstance) []Output {
 	secret := map[string]bool{}
@@ -324,6 +335,11 @@ func (s *Service) SetParameters(ctx context.Context, id string, params, secrets 
 	}
 	if instance.UpdateMarker != nil {
 		return instance, fmt.Errorf("%w: güncelleme sürüyor", ErrBusy)
+	}
+	// Ham imajın PORTS, ENV ve VOLUME_PATH değerleri compose dosyasına yazılıdır: kurulumdan sonra değiştirmek hiçbir şeyi değiştirmez, bu yüzden reddedilir. Ret, çalışan işi İPTAL ETMEDEN önce yapılır
+	// (sürmekte olan kurulum ya da güncelleme yarıda kesilip örnek "installing"de bırakılmasın).
+	if instance.Source == SourceDockerHub {
+		return instance, fmt.Errorf("%w: ham imajın parametreleri kurulumdan sonra değiştirilemez; paketi kaldırıp yeniden kur ya da tarife çevir", ErrBadParameter)
 	}
 	s.cancelJob(instance.ID)
 	instance, err = s.Instance(ctx, id)

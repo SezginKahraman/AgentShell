@@ -84,12 +84,13 @@ func computeUpdate(instance domain.PackageInstance, details []Detail) (UpdateSta
 	if best == nil {
 		return UpdateStatus{}, nil
 	}
-	installed, err := ParseVersion(instance.Version)
-	if err != nil {
-		return UpdateStatus{}, nil
-	}
-	offered, err := ParseVersion(best.Version)
-	if err != nil {
+	installed, installedErr := ParseVersion(instance.Version)
+	offered, offeredErr := ParseVersion(best.Version)
+	if installedErr != nil || offeredErr != nil {
+		// Semver olmayan sürüm (Docker Hub etiketi): yalnız AYNI etiketin içeriği (imaj özeti) değiştiyse güncelleme vardır; başka etiket kullanıcının seçimidir, güncelleme sayılmaz.
+		if best.Version == instance.Version && best.Digest != "" && best.Digest != instance.Digest {
+			return UpdateStatus{Available: &UpdateInfo{Version: best.Version, Digest: best.Digest, SameVersion: true}}, best
+		}
 		return UpdateStatus{}, nil
 	}
 	switch cmp := offered.Compare(installed); {
@@ -109,10 +110,25 @@ func (s *Service) UpdateStatuses(ctx context.Context, instances []domain.Package
 	}
 	details := s.cfg.Registry.details(ctx)
 	for _, instance := range instances {
-		status, _ := computeUpdate(instance, details)
+		status, _ := computeUpdate(instance, s.updateDetails(ctx, instance, details))
+		if IsExternalSource(instance.Source) && status.SourceGone {
+			status = UpdateStatus{} // dış kaynak kapalıysa ya da ulaşılamıyorsa "kaynakta yok" denmez: bilinmiyor
+		}
 		out[instance.ID] = status
 	}
 	return out
+}
+
+// updateDetails bir örnek için güncelleme adayı paketleridir: doğrulanmış kaynaklarda taranmış liste, doğrulanmamış dış kaynaklarda örneğin kendi parametreleriyle üretilen aday (kaynak açıksa;
+// kapalıysa hiç istek atılmaz ve aday yoktur).
+func (s *Service) updateDetails(ctx context.Context, instance domain.PackageInstance, details []Detail) []Detail {
+	if !IsExternalSource(instance.Source) {
+		return details
+	}
+	if candidate, ok := s.cfg.Registry.updateCandidate(ctx, instance.Source, instance.Name, instance.Version, instance.Params); ok {
+		return []Detail{candidate}
+	}
+	return nil
 }
 
 // FileDiff bir dosyanın metin farkıdır.
@@ -242,7 +258,7 @@ func manifestText(dir string) (string, string) {
 
 // updateTarget örneğin hedef paketini ve durumunu verir; güncelleme yoksa ErrNoUpdate.
 func (s *Service) updateTarget(ctx context.Context, instance domain.PackageInstance) (*Detail, UpdateStatus, error) {
-	status, target := computeUpdate(instance, s.cfg.Registry.details(ctx))
+	status, target := computeUpdate(instance, s.updateDetails(ctx, instance, s.cfg.Registry.details(ctx)))
 	if target == nil || status.Available == nil {
 		return nil, status, ErrNoUpdate
 	}
@@ -561,9 +577,7 @@ func (s *Service) syncObjects(ctx context.Context, instance domain.PackageInstan
 		}
 		// Yetenek kimliği paketle uyuşmayan (yarım kalan eski güncellemeden) bağlayıcılar silinir; eksik olan aşağıda oluşturulur.
 		for _, id := range s.foreignConnectors(ctx, to, objects) {
-			if err = s.cfg.Platform.DeleteConnector(ctx, id); err != nil {
-				return nil, nil, fmt.Errorf("bağlayıcı silinemedi: %v", err)
-			}
+			_ = s.cfg.Platform.DeleteConnector(ctx, id) // kaydı zaten yoksa hata önemsizdir: nesne satırı yine de kaldırılır
 			if err = s.cfg.Repo.RemovePackageObject(ctx, instance.ID, ObjectConnector, id); err != nil {
 				return nil, nil, err
 			}
@@ -777,6 +791,11 @@ func (s *Service) ApplyUpdate(ctx context.Context, id string, in UpdateInput) (d
 	if in.TargetDigest != target.Digest || disk != target.Digest {
 		return instance, ErrUpdateStale
 	}
+	// Hedef sürümün uzak adresi de kurulumdaki gibi çözülüp genel adrese çözüldüğü doğrulanır: kaynakta sonradan iç bir adrese çevrilen sürüm uygulanmaz.
+	// Çözülen adres genel değilse "Desteklenmeyen uzak adres" (422); DNS hatası kurulumdaki geçici hatadır (biraz sonra yeniden dene).
+	if err = s.checkRemoteHosts(ctx, *target); err != nil {
+		return instance, err
+	}
 	oldPkg, dir, err := s.loadPackage(instance)
 	if err != nil {
 		return instance, err
@@ -976,6 +995,9 @@ func (s *Service) restorePrevious(ctx context.Context, rs restoreSpec, errorText
 	restored.UpdateError = errorText
 	restored.Status, restored.StatusReason = domain.PackageInstalling, "önceki sürüm geri yükleniyor"
 	fail := func(cause error) {
+		if ctx.Err() != nil {
+			return // kapanış ya da kaldırma: başarısızlık yazılmaz (işaret ve yedek kalır; açılışta kurtarma yeniden dener, kaldırma her şeyi siler)
+		}
 		failed := rs.instance
 		failed.UpdateError = errorText
 		failed.Status, failed.StatusReason = domain.PackageFailed, s.Scrub(redact("önceki sürüm geri yüklenemedi: "+cause.Error()))

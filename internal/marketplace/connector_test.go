@@ -66,10 +66,13 @@ func (f *fakePlatform) ConnectConnector(ctx context.Context, id string) ConnectR
 	return f.connectResult
 }
 
-func (f *fakePlatform) ConnectorCapability(_ context.Context, id string) string {
+func (f *fakePlatform) ConnectorCapability(_ context.Context, id string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.connectors[id].CapabilityID
+	if f.capabilityErr != nil {
+		return "", f.capabilityErr
+	}
+	return f.connectors[id].CapabilityID, nil
 }
 
 func (f *fakePlatform) ConnectorState(_ context.Context, id string) (string, string) {

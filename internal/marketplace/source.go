@@ -42,13 +42,16 @@ type Config struct {
 	LocalDirs func(ctx context.Context) []string
 	// Teams ekip kayıt defterleridir (git); nil ise yalnız yerleşik ve yerel kaynaklar vardır.
 	Teams *Teams
+	// External doğrulanmamış dış kaynakların (Docker Hub, MCP Registry) ayarlarıdır; sıfır değer: ikisi de kapalı.
+	External ExternalConfig
 	// Builtin yerleşik tarif dosya sistemidir (kökü "builtin" klasörünü içerir); boşsa ikiliye gömülü olan kullanılır (testler içindir).
 	Builtin fs.FS
 }
 
 // Registry kaynakları birleştirir: arama ve ayrıntı bunun üzerinden yapılır.
 type Registry struct {
-	cfg Config
+	cfg       Config
+	externals *externals
 
 	mu sync.Mutex
 	// Yerleşik tarifler: gömülü dosya sisteminden sayılır (önbellek klasöründen DEĞİL); her paketin gömülü özeti bir kez hesaplanır.
@@ -69,7 +72,7 @@ func NewRegistry(cfg Config) *Registry {
 	if cfg.Builtin == nil {
 		cfg.Builtin = packages.Builtin
 	}
-	return &Registry{cfg: cfg}
+	return &Registry{cfg: cfg, externals: newExternals(cfg.External, cfg.CacheDir)}
 }
 
 // entry bir kaynaktaki tek bir paket klasörüdür.

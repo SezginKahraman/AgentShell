@@ -7,6 +7,8 @@ export type TrustFilter = '' | 'verified' | 'unverified'
 
 export const typeLabel: Record<string, string> = { app: 'Uygulama', mcp: 'MCP', catalog: 'Katalog' }
 export const trustLabel = (verified: boolean) => (verified ? 'Doğrulanmış' : 'Doğrulanmamış')
+// UNVERIFIED_WARNING doğrulanmamış bir paketin kurulum sayfasındaki belirgin uyarısıdır (sunucu da aynı metni sabit gönderir).
+export const UNVERIFIED_WARNING = 'Doğrulanmamış kaynak: bu paketi AgentShell ya da ekibin denetlemedi. Ne çalışacağını aşağıda kontrol et.'
 
 // filterPackages arama kutusunu (ad, başlık, açıklama, etiket), tür ve güven süzgecini birlikte uygular.
 export function filterPackages(packages: MarketplacePackage[], query: string, type: TypeFilter, trust: TrustFilter): MarketplacePackage[] {
@@ -51,9 +53,17 @@ export const packagePath = (source: string, name: string) => `packages/${encodeU
 // safeDecode biçimsiz % dizisinde (elle yazılmış adres) hata atmaz; çözülemeyen parça olduğu gibi kalır.
 const safeDecode = (value: string) => { try { return decodeURIComponent(value) } catch { return value } }
 
+// Doğrulanmamış dış kaynaklarda (dockerhub, mcpregistry) paket adı üç parçalıdır (dockerhub/<ad alanı>/<imaj>); diğer kaynaklarda iki parçalı (<yayıncı>/<ad>).
+export const externalSources = ['dockerhub', 'mcpregistry']
+export const isExternalSource = (source: string) => externalSources.includes(source)
+
 export function parsePackagePath(rest: string): { source: string; name: string } | null {
-  const match = rest.match(/^packages\/([^/]+)\/([^/]+)\/([^/]+)$/)
-  return match ? { source: safeDecode(match[1]), name: `${safeDecode(match[2])}/${safeDecode(match[3])}` } : null
+  const parts = rest.split('/')
+  if (parts.length < 4 || parts[0] !== 'packages' || parts.some(part => part === '')) return null
+  const source = safeDecode(parts[1])
+  const segments = parts.slice(2).map(safeDecode)
+  if (segments.length !== (isExternalSource(source) ? 3 : 2)) return null
+  return { source, name: segments.join('/') }
 }
 
 export type MarketplaceView =

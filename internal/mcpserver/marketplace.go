@@ -32,7 +32,7 @@ func (in SearchMarketplaceInput) validate() error {
 
 type DescribePackageInput struct {
 	Name    string `json:"name" jsonschema:"Paket adı, <yayıncı>/<ad> (ör. agentshell/postgres)"`
-	Source  string `json:"source,omitempty" jsonschema:"Kaynak: builtin, local ya da team:<kayıt defteri kimliği> (search_marketplace sonucundaki source); boşsa önce yerleşik, yerel, sonra ekip kayıt defterleri aranır"`
+	Source  string `json:"source,omitempty" jsonschema:"Kaynak: builtin, local, dockerhub, mcpregistry ya da team:<kayıt defteri kimliği> (search_marketplace sonucundaki source); boşsa önce yerleşik, yerel, sonra ekip kayıt defterleri aranır (dockerhub/ ve mcpregistry/ adları kendi kaynağına gider)"`
 	Version string `json:"version,omitempty" jsonschema:"Sürüm; boşsa kaynaktaki en yüksek geçerli sürüm"`
 }
 
@@ -45,7 +45,7 @@ func (in DescribePackageInput) validate() error {
 
 type InstallPackageInput struct {
 	Name       string            `json:"name" jsonschema:"Paket adı, <yayıncı>/<ad>"`
-	Source     string            `json:"source,omitempty" jsonschema:"Kaynak: builtin, local ya da team:<kayıt defteri kimliği> (search_marketplace sonucundaki source)"`
+	Source     string            `json:"source,omitempty" jsonschema:"Kaynak: builtin, local, dockerhub, mcpregistry ya da team:<kayıt defteri kimliği> (search_marketplace sonucundaki source)"`
 	Version    string            `json:"version,omitempty" jsonschema:"Sürüm; boşsa en yüksek geçerli sürüm"`
 	Parameters map[string]string `json:"parameters,omitempty" jsonschema:"YALNIZ gizli olmayan parametre değerleri (describe_package'ta secret işaretli olanlar verilmez). Gizli değeri (parola, token) burada verme ve kullanıcıdan sohbette isteme: kullanıcı onay sayfasında girer"`
 }
@@ -57,6 +57,18 @@ func (in InstallPackageInput) validate() error {
 	return validSource(in.Source)
 }
 
+type PackageFromInstanceInput struct {
+	InstanceID string `json:"instance_id" jsonschema:"Hazır bir Docker Hub ham imaj örneğinin kimliği (list_installed'dan; paket adı dockerhub/... ile başlar)"`
+	Name       string `json:"name" jsonschema:"Yeni yerel tarifin adı, <yayıncı>/<ad> (küçük harf, rakam ve tire; ör. acme/redis-dev). Var olan bir ad kullanılamaz"`
+}
+
+func (in PackageFromInstanceInput) validate() error {
+	if err := identifier("instance_id", in.InstanceID); err != nil {
+		return err
+	}
+	return required("name", in.Name)
+}
+
 type GetInstallInput struct {
 	InstallID string `json:"install_id" jsonschema:"install_package'ın döndürdüğü istek kimliği"`
 }
@@ -65,16 +77,16 @@ func (in GetInstallInput) validate() error { return identifier("install_id", in.
 
 var teamSourcePattern = regexp.MustCompile(`^team:tr_[0-9a-f]{12}$`)
 
-// validSource bir kaynak kimliğini denetler: boş, builtin, local ya da team:<kayıt defteri kimliği> (search_marketplace sonucundaki source).
+// validSource bir kaynak kimliğini denetler: boş, builtin, local, team:<kayıt defteri kimliği> ya da doğrulanmamış dockerhub / mcpregistry (search_marketplace sonucundaki source).
 func validSource(source string) error {
-	if source == "" || source == "builtin" || source == "local" || teamSourcePattern.MatchString(source) {
+	if source == "" || source == "builtin" || source == "local" || source == "dockerhub" || source == "mcpregistry" || teamSourcePattern.MatchString(source) {
 		return nil
 	}
-	return fmt.Errorf("source must be one of builtin, local or team:<registry-id> (as returned by search_marketplace)")
+	return fmt.Errorf("source must be one of builtin, local, dockerhub, mcpregistry or team:<registry-id> (as returned by search_marketplace)")
 }
 
 func registerMarketplaceTools(server *mcp.Server, client *daemonClient) {
-	addTool(server, "search_marketplace", "Search marketplace", toolIntent+"Pazar yerinde (yerleşik, yerel ve kullanıcının eklediği ekip kayıt defterleri) paket ara: Postgres, Redis, Mailpit gibi uygulamalar, MCP bağlayıcıları, katalog paketleri. Her sonuçta ad, sürüm, tür, kaynak, güven rozeti, geçerlilik, kısa açıklama ve sorun sayısı vardır; uyarılar ayrı döner. Bu araç yalnız okur. "+marketplaceNote,
+	addTool(server, "search_marketplace", "Search marketplace", toolIntent+"Pazar yerinde (yerleşik, yerel, kullanıcının eklediği ekip kayıt defterleri ve kullanıcı AÇTIYSA doğrulanmamış Docker Hub ham imajları ile topluluk MCP Registry sunucuları) paket ara: Postgres, Redis, Mailpit gibi uygulamalar, MCP bağlayıcıları, katalog paketleri. Her sonuçta ad, sürüm, tür, kaynak, güven rozeti, geçerlilik, kısa açıklama ve sorun sayısı vardır; uyarılar ayrı döner; doğrulanmamış (trust alanı doğrulanmamış diyorsa) bir kaynak ulaşılamazsa unverified_errors sabit bir iletiyle bunu söyler. Doğrulanmamış kaynaklar kullanıcı Kaynaklar sayfasında açmadıkça aranmaz ve bu paketler HER ZAMAN kullanıcı onayı bekler. Bu araç yalnız okur. "+marketplaceNote,
 		readOnly("Search marketplace"), SearchMarketplaceInput.validate,
 		func(ctx context.Context, input SearchMarketplaceInput) (map[string]any, error) {
 			query := make(url.Values)
@@ -91,8 +103,13 @@ func registerMarketplaceTools(server *mcp.Server, client *daemonClient) {
 		readOnly("Describe package"), DescribePackageInput.validate,
 		func(ctx context.Context, input DescribePackageInput) (map[string]any, error) {
 			sources := []string{"builtin", "local"}
-			if input.Source != "" {
+			switch {
+			case input.Source != "":
 				sources = []string{input.Source}
+			case strings.HasPrefix(input.Name, "dockerhub/"):
+				sources = []string{"dockerhub"}
+			case strings.HasPrefix(input.Name, "mcpregistry/"):
+				sources = []string{"mcpregistry"}
 			}
 			var lastErr error
 			tried := map[string]bool{}
@@ -182,6 +199,16 @@ func registerMarketplaceTools(server *mcp.Server, client *daemonClient) {
 			return result, nil
 		})
 
+	addTool(server, "package_from_instance", "Turn a raw image into a local recipe", toolIntent+"Çalışan (ready) bir Docker Hub ham imaj örneğini yerel bir tarife çevir: örneğin imaj özetini, portlarını, ortam değişkenlerini, birimini ve (port varsa) hazır olma denetimini yerel pakete yazar. ENV değerleri parametre varsayılanı olur; gizli görünen anahtarlar (parola, token...) varsayılansız gizli parametre olur ve değerleri HİÇBİR yere yazılmaz. Yalnız yerel kaynağa yazar: hiçbir şey kurmaz, yayınlamaz, itmez; var olan bir adın üzerine yazmaz. Tarifi kurmak için kullanıcı onayı gerekir (install_package yeni bir istek açar). Yalnız ham imaj (dockerhub) örneklerinde ve hazır durumda çalışır. "+marketplaceNote,
+		mutating("Turn a raw image into a local recipe", false, false), PackageFromInstanceInput.validate,
+		func(ctx context.Context, input PackageFromInstanceInput) (map[string]any, error) {
+			raw, err := client.do(ctx, http.MethodPost, "/api/marketplace/instances/"+url.PathEscape(input.InstanceID)+"/recipe", nil, map[string]any{"name": input.Name})
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"name": raw["name"], "version": raw["version"], "source": raw["source"], "message": raw["message"]}, nil
+		})
+
 	addTool(server, "get_install", "Get install status", toolIntent+"Bir kurulum isteğinin durumunu ver: pending_approval (kullanıcı henüz onaylamadı), rejected, failed (neden alanıyla), installing, not_ready (neden alanıyla) ya da ready. Hazır olunca örnek ve bağlantı çıktıları (gizli parça içerenler maskeli: •••, secret: true) da döner; maskeli değeri kullanıcıya göstermek dışında kullanma, süreçlere package_env ile ver. Hazır örnekte update_available varsa kaynakta güncelleme vardır: güncellemeyi yalnız kullanıcı panelde uygular. Bu araç yalnız okur. "+marketplaceNote,
 		readOnly("Get install status"), GetInstallInput.validate,
 		func(ctx context.Context, input GetInstallInput) (map[string]any, error) {
@@ -229,7 +256,7 @@ func registerMarketplaceTools(server *mcp.Server, client *daemonClient) {
 			default:
 				out["status"] = status
 				if reason != "" {
-					out["reason"] = reason
+					out["reason"] = untrustedInstallReason(install["source"], status, reason)
 				}
 				return out, nil
 			}
@@ -278,6 +305,24 @@ func (c *daemonClient) dashboardURL(path string) string {
 	return base.String()
 }
 
+// untrustedInstallReasonText doğrulanmamış kaynağın başarısız kurulumunda ajana verilen sabit nedendir.
+const untrustedInstallReasonText = "Kurulum tamamlanamadı; ayrıntı panelde."
+
+// untrustedInstallReason doğrulanmamış kaynağın (dockerhub, mcpregistry) başarısız kurulum nedenini, sunucu ham metin gönderse bile, sabit metne indirger: yalnız sabit "Desteklenmeyen ..." ve kaynak-kapalı
+// nedenleri korunur.
+func untrustedInstallReason(source any, status, reason string) string {
+	if source != "dockerhub" && source != "mcpregistry" || status != "failed" {
+		return reason
+	}
+	if strings.HasPrefix(reason, "Desteklenmeyen ") || reason == "Kaynak kapalı; Kaynaklar'dan açın" {
+		return reason
+	}
+	return untrustedInstallReasonText
+}
+
+// untrustedDescription doğrulanmamış kaynaklarda açıklama yerine ajana verilen sabit metindir.
+const untrustedDescription = "Doğrulanmamış kaynak; açıklama gösterilmiyor."
+
 func shortText(value any, max int) string {
 	text, _ := value.(string)
 	text = strings.TrimSpace(text)
@@ -305,6 +350,11 @@ func summarizeSearch(raw map[string]any) map[string]any {
 			}
 		}
 		problems, _ := pkg["problems"].([]any)
+		// Doğrulanmamış kaynağın açıklaması üçüncü tarafın metnidir (prompt enjeksiyonu): ajana hiç verilmez, yerine sabit metin gelir.
+		description := shortText(pkg["description"], 160)
+		if pkg["verified"] != true {
+			description = untrustedDescription
+		}
 		out = append(out, map[string]any{
 			"name":           pkg["name"],
 			"version":        pkg["version"],
@@ -314,7 +364,7 @@ func summarizeSearch(raw map[string]any) map[string]any {
 			"verified":       pkg["verified"],
 			"valid":          pkg["valid"],
 			"installable":    pkg["installable"],
-			"description":    shortText(pkg["description"], 160),
+			"description":    description,
 			"problems_count": len(problems),
 		})
 	}
@@ -322,12 +372,23 @@ func summarizeSearch(raw map[string]any) map[string]any {
 	if warnings == nil {
 		warnings = []any{}
 	}
-	return map[string]any{"packages": out, "warnings": warnings}
+	// Doğrulanmamış kaynakların başarısızlığı: yalnız sabit Türkçe metin (kaynak ayrıntısı ajana gitmez).
+	unverified := []any{}
+	if list, _ := raw["unverified_errors"].([]any); list != nil {
+		for _, item := range list {
+			if entry, ok := item.(map[string]any); ok {
+				unverified = append(unverified, map[string]any{"source": entry["source"], "message": entry["message"]})
+			}
+		}
+	}
+	return map[string]any{"packages": out, "warnings": warnings, "unverified_errors": unverified}
 }
 
 // summarizeDetail paket ayrıntısını özetler: gizli parametreler yalnız adla ve secret işaretiyle verilir (varsayılan ve değer yok).
 func summarizeDetail(raw map[string]any) map[string]any {
 	manifest, _ := raw["manifest"].(map[string]any)
+	// Doğrulanmamış kaynakta açıklama, başlık, yayıncı ve parametre açıklamaları üçüncü tarafın metnidir: ajana verilmez.
+	untrusted := raw["verified"] != true
 	out := map[string]any{
 		"name":        raw["name"],
 		"version":     raw["version"],
@@ -351,7 +412,10 @@ func summarizeDetail(raw map[string]any) map[string]any {
 			if !ok {
 				continue
 			}
-			entry := map[string]any{"name": parameter["name"], "type": parameter["type"], "description": parameter["description"]}
+			entry := map[string]any{"name": parameter["name"], "type": parameter["type"], "secret": false}
+			if !untrusted {
+				entry["description"] = parameter["description"]
+			}
 			if parameter["type"] == "secret" {
 				entry["secret"] = true
 				entry["note"] = "Gizli: kullanıcı onay sayfasında girer (generate: true ise AgentShell üretir); araca verilmez."
@@ -359,11 +423,14 @@ func summarizeDetail(raw map[string]any) map[string]any {
 					entry["generated"] = true
 				}
 			} else {
-				if value, present := parameter["default"]; present {
-					entry["default"] = value
-				}
-				if choices, present := parameter["choices"]; present {
-					entry["choices"] = choices
+				// Doğrulanmamış kaynakta varsayılan ve seçenekler üçüncü tarafın serbest metnidir: ajana yalnız ad, tür, zorunluluk ve gizlilik verilir.
+				if !untrusted {
+					if value, present := parameter["default"]; present {
+						entry["default"] = value
+					}
+					if choices, present := parameter["choices"]; present {
+						entry["choices"] = choices
+					}
 				}
 				entry["required"] = parameter["default"] == nil && parameter["required"] != false
 			}
@@ -382,6 +449,17 @@ func summarizeDetail(raw map[string]any) map[string]any {
 		problems = []any{}
 	}
 	out["problems"] = problems
+	if untrusted {
+		out["title"], out["description"], out["publisher"] = raw["name"], untrustedDescription, nil
+		delete(out, "publisher")
+	}
+	// Doğrulanmamış kaynak uyarıları ve seçilebilir sürümler (Docker Hub etiketleri).
+	if warnings, ok := raw["warnings"].([]any); ok && len(warnings) > 0 {
+		out["warnings"] = warnings
+	}
+	if versions, ok := raw["versions"].([]any); ok && len(versions) > 0 {
+		out["versions"] = versions
+	}
 	return out
 }
 

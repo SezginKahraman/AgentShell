@@ -14,6 +14,7 @@ import (
 	"github.com/agentshell/agentshell/internal/events"
 	"github.com/agentshell/agentshell/internal/marketplace"
 	runtimepkg "github.com/agentshell/agentshell/internal/runtime"
+	"github.com/agentshell/agentshell/internal/store"
 )
 
 // MCP bağlayıcıları (M2.1): daemon bağlayıcıların tek sahibidir. Bu dosya stdio sürecini görünür bir Run olarak başlatan bağlantıyı, bağlayıcı kayıtlarının Platform uçlarını ve
@@ -23,11 +24,28 @@ import (
 // günlüğe yazılmaz; stderr her Run gibi gizli değerler maskelenerek günlüğe gider. Ortam: temiz ortam + PATH + bildirimdeki değerler; gizli ortam Run kaydına yazılmaz (TransientEnv).
 type liveLauncher struct{ s *Server }
 
+// shellQuoteJoin argv'yi kabuk-tırnaklı tek bir gösterim dizgesine çevirir: boşluk, $, ;, | gibi karakterler taşıyan her öğe tek tırnaklanır, böylece dizge yanlışlıkla bile bir kabuğa verilse argümanlar
+// yorumlanmaz. Dizge YALNIZ gösterimdir; çalıştırma her zaman Argv ile doğrudan exec'tir.
+func shellQuoteJoin(argv []string) string {
+	parts := make([]string, len(argv))
+	for i, arg := range argv {
+		parts[i] = shellQuote(arg)
+	}
+	return strings.Join(parts, " ")
+}
+
+func shellQuote(arg string) string {
+	if arg != "" && strings.Trim(arg, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@%+=:,./-") == "" {
+		return arg
+	}
+	return "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
+}
+
 func (l liveLauncher) StartStdio(ctx context.Context, spec connectors.StdioSpec) (*connectors.StdioProc, error) {
 	pipes := &domain.StdioPipes{}
 	argv := append([]string{spec.Command}, spec.Args...)
 	run, err := l.s.manager.Start(ctx, domain.StartSpec{
-		Command: strings.Join(argv, " "), Argv: argv, Cwd: spec.Dir, Label: spec.Label, Kind: "connector", Source: "marketplace",
+		Command: shellQuoteJoin(argv), Argv: argv, Cwd: spec.Dir, Label: spec.Label, Kind: "connector", Source: "marketplace",
 		Env: spec.Env, TransientEnv: spec.SecretEnv, CleanEnv: true, Pipes: pipes,
 	})
 	if err != nil {
@@ -80,12 +98,15 @@ func (p livePlatform) ConnectorState(_ context.Context, id string) (string, stri
 	return state, reason
 }
 
-func (p livePlatform) ConnectorCapability(ctx context.Context, id string) string {
+func (p livePlatform) ConnectorCapability(ctx context.Context, id string) (string, error) {
 	rec, err := p.s.store.Connector(ctx, id)
-	if err != nil {
-		return ""
+	if errors.Is(err, store.ErrNotFound) {
+		return "", nil
 	}
-	return rec.CapabilityID
+	if err != nil {
+		return "", err
+	}
+	return rec.CapabilityID, nil
 }
 
 func (p livePlatform) DeleteConnector(ctx context.Context, id string) error {

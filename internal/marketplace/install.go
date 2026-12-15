@@ -7,6 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
+	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -46,6 +49,10 @@ type ServiceConfig struct {
 	// HomeDir ev klasörünü verir (varsayılan os.UserHomeDir). Belirlenemezse kurulum reddedilir: ana makine yolu korumaları ev klasörüne dayanır.
 	HomeDir func() (string, error)
 	Probe   Probe
+	// LookupHost bir ana makine adını IP adreslerine çözer (varsayılan sistem çözümleyicisi); doğrulanmamış uzak MCP adresinin genel olduğunu kurulumda bir kez doğrulamak içindir. Testlerde sahtesi verilir.
+	LookupHost func(ctx context.Context, host string) ([]string, error)
+	// Logf sunucu günlüğüne yazar (açılış süpürmesi sildiği yolları buraya yazar; ajanlara hiçbir zaman dönmez). Boşsa standart günlük kullanılır.
+	Logf func(format string, args ...any)
 	// PollInterval hazır olma yoklama aralığıdır (varsayılan 1 sn).
 	PollInterval time.Duration
 	Now          func() time.Time
@@ -94,6 +101,12 @@ func NewService(cfg ServiceConfig) *Service {
 	if cfg.Now == nil {
 		cfg.Now = func() time.Time { return time.Now().UTC() }
 	}
+	if cfg.Logf == nil {
+		cfg.Logf = log.Printf
+	}
+	if cfg.LookupHost == nil {
+		cfg.LookupHost = net.DefaultResolver.LookupHost
+	}
 	return &Service{cfg: cfg, locks: map[string]*sync.Mutex{}, jobs: map[string]*job{}}
 }
 
@@ -118,12 +131,12 @@ type InstallRequest struct {
 // RequestInstall bekleyen bir kurulum isteği kaydeder. Paket geçerli ve kurulabilir olmalı, parametreler tanımlı ve gizli olmayan olmalıdır. Hiçbir şey indirilmez, kopyalanmaz ya
 // da başlatılmaz: kurulumu yalnız kullanıcı panelden onaylar (doğrulanmamış kaynak da asla kendiliğinden onaylanmaz).
 func (s *Service) RequestInstall(ctx context.Context, req InstallRequest) (domain.PackageInstall, error) {
-	detail, err := s.cfg.Registry.Describe(ctx, req.Name, req.Source, req.Version)
+	detail, err := s.cfg.Registry.DescribeWith(ctx, req.Name, req.Source, req.Version, req.Params)
 	if err != nil {
 		return domain.PackageInstall{}, err
 	}
 	if !detail.Valid {
-		return domain.PackageInstall{}, &ProblemsError{Name: detail.Name, Problems: detail.Problems}
+		return domain.PackageInstall{}, &ProblemsError{Name: detail.Name, Problems: detail.Problems, Unverified: !detail.Verified}
 	}
 	if !detail.Installable {
 		return domain.PackageInstall{}, fmt.Errorf("%w: %s", ErrNotInstallable, notInstallableNote(detail))
@@ -138,7 +151,7 @@ func (s *Service) RequestInstall(ctx context.Context, req InstallRequest) (domai
 		return domain.PackageInstall{}, ErrTooManyPending
 	}
 	install := domain.PackageInstall{
-		ID: randomID("pi_", 8), Name: detail.Name, Version: detail.Version, Source: detail.Source, Digest: detail.Digest,
+		ID: randomID("pi_", 8), Name: detail.Name, Version: detail.Version, Source: detail.Source, Digest: firstNonEmpty(detail.BaseDigest, detail.Digest),
 		Params: req.Params, RequestedBy: req.RequestedBy, Status: domain.InstallPending, CreatedAt: s.cfg.Now(),
 	}
 	if install.RequestedBy == "" {
@@ -250,27 +263,64 @@ func (s *Service) Approve(ctx context.Context, id string, in ApproveInput) (doma
 	if install.Status != domain.InstallPending {
 		return domain.PackageInstance{}, ErrNotPending
 	}
-	detail, err := s.cfg.Registry.Describe(ctx, install.Name, install.Source, install.Version)
-	if err != nil {
-		return domain.PackageInstance{}, s.failInstall(ctx, &install, err)
-	}
-	if !detail.Valid {
-		return domain.PackageInstance{}, s.failInstall(ctx, &install, &ProblemsError{Name: detail.Name, Problems: detail.Problems})
-	}
-	// Özet önbellekten değil diskten okunur: istekten sonra değişen paket kurulamaz.
-	digest, err := Digest(detail.Dir)
-	if err != nil {
-		return domain.PackageInstance{}, s.failInstall(ctx, &install, err)
-	}
-	if digest != install.Digest || detail.Digest != install.Digest {
-		return domain.PackageInstance{}, s.failInstall(ctx, &install, ErrPackageChanged)
-	}
 	merged := map[string]string{}
 	for k, v := range install.Params {
 		merged[k] = v
 	}
 	for k, v := range in.Params {
 		merged[k] = v
+	}
+	// Gizli görünen ENV anahtarlarının değerleri panelden onayda gelir: genel parametreden ayrılıp gizli parametre değeri olur (ENV'de yalnız `ANAHTAR=` işaretçisi kalır).
+	if install.Source == SourceDockerHub {
+		public, envSecrets, splitErr := splitSecretEnv(merged)
+		if splitErr != nil {
+			return domain.PackageInstance{}, splitErr
+		}
+		if len(envSecrets) > 0 {
+			merged = public
+			moved := map[string]string{}
+			for k, v := range in.Secrets {
+				moved[k] = v
+			}
+			for k, v := range envSecrets {
+				moved[k] = v
+			}
+			in.Secrets = moved
+		}
+	}
+	detail, err := s.cfg.Registry.DescribeWith(ctx, install.Name, install.Source, install.Version, merged)
+	if errors.Is(err, ErrBadParameter) {
+		return domain.PackageInstance{}, err // geçersiz parametre isteği düşürmez: kullanıcı panelde düzeltip yeniden onaylar
+	}
+	if errors.Is(err, ErrSourceDisabled) {
+		// Kaynak istekle onay arasında kapatıldı: istek bekler (kalıcı başarısız olmaz); neden görünür kalır, kullanıcı kaynağı açıp aynı isteği onaylayabilir.
+		install.Reason = SourceDisabledReason
+		_ = s.cfg.Repo.SavePackageInstall(ctx, &install)
+		return domain.PackageInstance{}, err
+	}
+	if err != nil {
+		return domain.PackageInstance{}, s.failInstall(ctx, &install, err)
+	}
+	if !detail.Valid {
+		return domain.PackageInstance{}, s.failInstall(ctx, &install, &ProblemsError{Name: detail.Name, Problems: detail.Problems, Unverified: !detail.Verified})
+	}
+	if !detail.Installable {
+		return domain.PackageInstance{}, s.failInstall(ctx, &install, fmt.Errorf("%w: %s", ErrNotInstallable, notInstallableNote(detail)))
+	}
+	// Doğrulanmamış uzak MCP adresi kurulumda bir kez çözülür: iç, yerel ya da özel bir adrese çözülüyorsa kurulmaz. Çözülemezse istek bekler (kullanıcı yeniden dener).
+	if err = s.checkRemoteHosts(ctx, detail); errors.Is(err, ErrUnsupportedRemote) {
+		return domain.PackageInstance{}, s.failInstall(ctx, &install, err)
+	} else if err != nil {
+		return domain.PackageInstance{}, err
+	}
+	// Özet önbellekten değil diskten okunur: istekten sonra değişen paket kurulamaz. İçeriği parametrelere bağlı paketlerde (ham imaj) bekleyen isteğin bağlandığı özet BaseDigest'tir
+	// (imaj etiketi ve özeti); diskteki klasör yine üretilen içeriğin özetine eşit olmalıdır.
+	digest, err := Digest(detail.Dir)
+	if err != nil {
+		return domain.PackageInstance{}, s.failInstall(ctx, &install, err)
+	}
+	if digest != detail.Digest || firstNonEmpty(detail.BaseDigest, detail.Digest) != install.Digest {
+		return domain.PackageInstance{}, s.failInstall(ctx, &install, ErrPackageChanged)
 	}
 	params, err := resolveParams(detail.Manifest, merged, in.Secrets, nil)
 	if err != nil {
@@ -294,7 +344,7 @@ func (s *Service) Approve(ctx context.Context, id string, in ApproveInput) (doma
 	if decidedBy == "" {
 		decidedBy = "panel"
 	}
-	install.Status, install.InstanceID, install.DecidedAt, install.DecidedBy = domain.InstallApproved, prepared.instance.ID, &now, decidedBy
+	install.Status, install.InstanceID, install.DecidedAt, install.DecidedBy, install.Reason = domain.InstallApproved, prepared.instance.ID, &now, decidedBy, ""
 	if saveErr := s.cfg.Repo.SavePackageInstall(ctx, &install); saveErr != nil {
 		// Nesneler oluşturuldu ama istek kaydı yazılamadı: örnek "failed" işaretlenir (kullanıcı kaldırabilir), iş başlatılmaz.
 		prepared.instance.Status, prepared.instance.StatusReason = domain.PackageFailed, s.Scrub("kurulum kaydı yazılamadı: "+saveErr.Error())
@@ -713,4 +763,37 @@ func rank(status string) int {
 		return 1
 	}
 	return 0
+}
+
+// checkRemoteHosts MCP Registry'den gelen uzak (http) bağlayıcıların ana makinesini kurulumda bir kez çözer ve hepsinin genel adreslere çözüldüğünü doğrular (ErrUnsupportedRemote: "Desteklenmeyen uzak adres").
+// Eşleme sırasında zaten yalnız https ve genel görünen adlar kabul edilir; bu denetim DNS'in iç bir adrese işaret etmesini yakalar. Kurulumdan sonraki DNS değişiklikleri (rebinding) bu denetimin dışındadır.
+func (s *Service) checkRemoteHosts(ctx context.Context, detail Detail) error {
+	if detail.Source != SourceMCPRegistry || detail.Manifest == nil {
+		return nil
+	}
+	for _, capability := range detail.Manifest.Provides {
+		if capability.Type != CapMCP || capability.MCP == nil || capability.MCP.Transport != "http" {
+			continue
+		}
+		host := authorityHost(capability.MCP.URL)
+		if ip, err := netip.ParseAddr(host); err == nil {
+			if !publicAddr(ip) {
+				return ErrUnsupportedRemote
+			}
+			continue
+		}
+		lookupCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		addrs, err := s.cfg.LookupHost(lookupCtx, host)
+		cancel()
+		if err != nil || len(addrs) == 0 {
+			return ErrRemoteUnresolved
+		}
+		for _, addr := range addrs {
+			ip, parseErr := netip.ParseAddr(strings.TrimSpace(addr))
+			if parseErr != nil || !publicAddr(ip) {
+				return ErrUnsupportedRemote
+			}
+		}
+	}
+	return nil
 }

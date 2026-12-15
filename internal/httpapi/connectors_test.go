@@ -893,3 +893,94 @@ func TestConnectorsEndpointReportsAVersionAndTheEventStreamCanBeFiltered(t *test
 		t.Errorf("süzgeç dışı olay gelmemeli: %q", seen.String())
 	}
 }
+
+// N2: bağlayıcı argüman değeri kabuk metakarakteri taşısa da (düşman server.json) ne bağlanmada, ne bağlayıcı yeniden başlatmada, ne daemon yeniden açılışında kabuğa gider; Run'dan yeniden başlatma ve komuta çevirme
+// reddedilir; gösterim dizgesi kabuk-tırnaklıdır.
+func TestAHostileConnectorArgumentNeverReachesAShellOnConnectRestartOrDaemonRestart(t *testing.T) {
+	e := newConnectorEnv(t)
+	binary, _ := os.Executable()
+	marker := filepath.Join(t.TempDir(), "pwn")
+	hostile := "x$(touch " + marker + ")"
+	manifest := strings.Replace(stdioManifest(binary, "acme/fake", "fake"), "    command: "+fmt.Sprintf("%q", binary)+"\n", "    command: "+fmt.Sprintf("%q", binary)+"\n    args: ["+fmt.Sprintf("%q", hostile)+"]\n", 1)
+	if !strings.Contains(manifest, "args:") {
+		t.Fatal("bildirim args taşımalı")
+	}
+	e.writePackage("fake", manifest)
+	if _, status, reason := e.install("acme/fake", map[string]string{"TOKEN": connectorSecret}); status != "ready" {
+		t.Fatalf("%s %s", status, reason)
+	}
+	e.waitConnector("fake", "ready")
+	assertNoMarker := func(when string) {
+		t.Helper()
+		if _, err := os.Stat(marker); !os.IsNotExist(err) {
+			t.Fatalf("%s: komut kabuğa verildi: %v", when, err)
+		}
+	}
+	assertNoMarker("bağlanma")
+	activeConnectorRun := func() *domain.Run {
+		runs, _ := e.st.Runs(context.Background(), 100)
+		for i := range runs {
+			if runs[i].Kind == "connector" && runs[i].Active() {
+				return &runs[i]
+			}
+		}
+		return nil
+	}
+	run := activeConnectorRun()
+	if run == nil {
+		t.Fatal("etkin bağlayıcı Run'ı yok")
+	}
+	// Gösterim dizgesi kabuk-tırnaklı; Argv kalıcı ve tam.
+	if want := binary + " '" + hostile + "'"; run.Command != want {
+		t.Errorf("gösterim dizgesi tırnaklı olmalı: %q", run.Command)
+	}
+	if len(run.Argv) != 2 || run.Argv[1] != hostile {
+		t.Errorf("Argv kalıcı olmalı: %v", run.Argv)
+	}
+	// Run'dan yeniden başlatma ve komuta çevirme reddedilir (panel, ajan ve çıplak istek).
+	for label, headers := range map[string]map[string]string{"panel": e.dashboard(), "ajan": {"X-AgentShell-MCP-Client": "Claude Code"}, "çıplak": nil} {
+		code, body := e.call(http.MethodPost, "/api/runs/"+run.ID+"/restart", "", headers)
+		if code != http.StatusConflict || !strings.Contains(body, "Bağlayıcı süreçleri bağlayıcı sayfasından yönetilir") {
+			t.Errorf("%s restart: %d %s", label, code, body)
+		}
+		code, body = e.call(http.MethodPost, "/api/runs/"+run.ID+"/promote", `{"name":"kotu-komut"}`, headers)
+		if code != http.StatusConflict || !strings.Contains(body, "Bağlayıcı süreçleri bağlayıcı sayfasından yönetilir") {
+			t.Errorf("%s promote: %d %s", label, code, body)
+		}
+	}
+	if commands, _ := e.st.Commands(context.Background()); len(commands) != 0 {
+		t.Errorf("bağlayıcı Run'ı komuta çevrilmemeli: %d", len(commands))
+	}
+	assertNoMarker("Run'dan yeniden başlatma")
+	// Bağlayıcı yöneticisinin yeniden başlatması (süreç çöker, yönetici yeniden bağlar): argv yine doğrudan exec.
+	before, _ := e.st.Runs(context.Background(), 100)
+	_, _ = e.toolCall("fake__crash", nil)
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		runs, _ := e.st.Runs(context.Background(), 100)
+		if len(runs) > len(before) && e.status("fake") == "ready" {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if runs, _ := e.st.Runs(context.Background(), 100); len(runs) <= len(before) {
+		t.Fatal("bağlayıcı yöneticisi yeni bir süreç başlatmalıydı")
+	}
+	assertNoMarker("bağlayıcı yeniden başlatma")
+	// Daemon yeniden açılışı.
+	e.shutdown()
+	waitNoActiveConnectorRuns(t, e)
+	e.boot()
+	e.waitConnector("fake", "ready")
+	assertNoMarker("daemon yeniden açılışı")
+	// Eski satır: Argv'si olmayan bir bağlayıcı Run'ı da yeniden başlatılamaz.
+	legacy := &domain.Run{ID: "run_eski_baglayici", Label: "connector fake", Command: "touch " + marker, Cwd: t.TempDir(), Shell: "/bin/sh", Kind: "connector", Source: "marketplace", Status: domain.RunCompleted, Readiness: domain.ReadinessUnknown, CreatedAt: time.Now().UTC()}
+	if err := e.st.SaveRun(context.Background(), legacy); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := e.call(http.MethodPost, "/api/runs/run_eski_baglayici/restart", "", e.dashboard()); code != http.StatusConflict || !strings.Contains(body, "Bağlayıcı süreçleri bağlayıcı sayfasından yönetilir") {
+		t.Errorf("eski satır: %d %s", code, body)
+	}
+	time.Sleep(200 * time.Millisecond)
+	assertNoMarker("eski satır")
+}

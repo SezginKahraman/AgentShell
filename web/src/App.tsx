@@ -34,6 +34,7 @@ import { ComposeImportDialog, ConvertDockerButton, DockerBanner, DockerContainer
 import { HTTPCollectionsPage, methodTone, StackHTTPPanel } from './httpCollections'
 import { collectTags, hasAllTags, TagFilter, toggleTag } from './tags'
 import type { MarketplaceInstall, MarketplaceObject, PendingApproval, AgentEvent, AgentSession, BoardItem, CheckAssertion, CheckDefinition, CheckInput, Collection, CollectionInput, CommandParameter, EnvironmentLibrary, ExpectedPort, HTTPCollection, HTTPRequest, Listener, NeededStack, PortVerification, Project, ProjectInput, PromoteRunInput, PromoteRunResult, DockerStatus, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, StackMember, StackPrerequisite, WorkAgent, WorkBoard } from './types'
+import { ConnectorManaged, ConnectorPageContext, isConnectorRun } from './connectorRun'
 import { type AppPage, buildPath, parseLocation, projectForSlug, projectSlug, scopeSnapshot } from './workspace'
 import { WorkspaceCreateDialog, WorkspaceManageDialog, WorkspacePicker } from './workspacePicker'
 import { button, buttonCopied, buttonDanger, buttonDangerSubtle, buttonPrimary, buttonSmall, card, chip, cn, iconButton, iconButtonGhost, modalControl, modalCopy, modalFoot, modalIcon, modalIconDanger, modalIconSafe, modalLabel, modalScrim, modalShell, modalTitle } from './ui'
@@ -444,7 +445,7 @@ const liveEdge = (state?: string) =>
   : ['failed', 'unhealthy'].includes(state ?? '') ? 'border-l-red'
   : 'border-l-transparent'
 
-function RunCard({ run, select, act, busy, accepting = true }: { run: Run; select: (tab?: DetailTab) => void; act: (action: 'stop' | 'restart') => void; busy: boolean; accepting?: boolean }) {
+export function RunCard({ run, select, act, busy, accepting = true }: { run: Run; select: (tab?: DetailTab) => void; act: (action: 'stop' | 'restart') => void; busy: boolean; accepting?: boolean }) {
 	const actor = mcpSourceLabel(run.source)
   // Docker sürücüsünün Run'ında process yok; PID/CPU yerine container sayısı, sorunlu container ve sağlık gösterilir.
   const docker = run.shell === 'native/docker' || !!run.containers?.length
@@ -474,7 +475,7 @@ function RunCard({ run, select, act, busy, accepting = true }: { run: Run; selec
     <div className={cn(dashRowActions, 'w-[248px]')}>
       {ports[0] && <PortAction port={ports[0]} />}
       <IconButton ghost label={`View logs for ${run.label}`} onClick={() => select('Logs')}><ScrollText /></IconButton>
-      <IconButton ghost testId={`restart-run-${run.id}`} label={`Restart ${run.label}`} onClick={() => act('restart')} disabled={busy || !accepting}><RotateCcw /></IconButton>
+      {isConnectorRun(run) ? <ConnectorManaged testId={`run-connector-managed-${run.id}`} className="px-1" /> : <IconButton ghost testId={`restart-run-${run.id}`} label={`Restart ${run.label}`} onClick={() => act('restart')} disabled={busy || !accepting}><RotateCcw /></IconButton>}
       <IconButton ghost className={cn(iconButtonDangerSubtle, 'hover:text-red-text')} testId={`stop-run-${run.id}`} label={`Stop ${run.label}`} onClick={() => act('stop')} disabled={busy}><Square /></IconButton>
     </div>
   </article>
@@ -487,7 +488,7 @@ function RunStatusMark({ status }: { status?: string }) {
 }
 
 // Geçmiş, çalışma klasörüne göre gruplanmış kartlar: her grup bir klasör başlığı ve komut satırlarıdır.
-function HistoryTable({ runs, onSelect, onRunAgain, onPromote, full = false, accepting = true }: { runs: Run[]; onSelect: (r: Run, tab?: DetailTab) => void; onRunAgain?: (r: Run) => void; onPromote?: (r: Run) => void; full?: boolean; accepting?: boolean }) {
+export function HistoryTable({ runs, onSelect, onRunAgain, onPromote, full = false, accepting = true }: { runs: Run[]; onSelect: (r: Run, tab?: DetailTab) => void; onRunAgain?: (r: Run) => void; onPromote?: (r: Run) => void; full?: boolean; accepting?: boolean }) {
   const shown = full ? runs : runs.slice(0, 5)
   const showActions = full || !!onPromote
   if (!shown.length) return <div className={card}><Empty title="No commands yet" detail="Commands run through AgentShell appear here." /></div>
@@ -513,8 +514,8 @@ function HistoryTable({ runs, onSelect, onRunAgain, onPromote, full = false, acc
         <span className="min-w-10 shrink-0 text-right text-[12px] leading-[18px] font-semibold text-secondary tabular-nums">{duration(run.started_at, run.ended_at)}</span>
         {showActions && <div className="flex shrink-0 items-center gap-0.5">
           {full && <button type="button" className={rowAction} data-testid={`history-logs-${run.id}`} aria-label={`Open complete logs for ${run.command}`} title="Open complete logs" onClick={() => onSelect(run, 'Logs')}><ScrollText /></button>}
-          {full && (running(run.status) ? <span className="size-[34px]" /> : <button type="button" className={cn(rowAction, 'text-green hover:text-green')} data-testid={`history-rerun-${run.id}`} aria-label={`Run ${run.command} again`} title="Run again" onClick={() => onRunAgain?.(run)} disabled={!accepting}><Play /></button>)}
-          {run.command_definition_id ? <span className="flex size-[34px] items-center justify-center text-green [&_svg]:size-4" role="img" aria-label="Saved as a launcher" title="Saved as a launcher"><Check /></span> : <button type="button" className={rowAction} data-testid={`history-promote-${run.id}`} aria-label={`Save ${run.command} as a launcher`} title="Save launcher" onClick={() => onPromote?.(run)}><BookmarkPlus /></button>}
+          {full && !isConnectorRun(run) && (running(run.status) ? <span className="size-[34px]" /> : <button type="button" className={cn(rowAction, 'text-green hover:text-green')} data-testid={`history-rerun-${run.id}`} aria-label={`Run ${run.command} again`} title="Run again" onClick={() => onRunAgain?.(run)} disabled={!accepting}><Play /></button>)}
+          {isConnectorRun(run) ? <ConnectorManaged testId={`history-connector-managed-${run.id}`} /> : run.command_definition_id ? <span className="flex size-[34px] items-center justify-center text-green [&_svg]:size-4" role="img" aria-label="Saved as a launcher" title="Saved as a launcher"><Check /></span> : <button type="button" className={rowAction} data-testid={`history-promote-${run.id}`} aria-label={`Save ${run.command} as a launcher`} title="Save launcher" onClick={() => onPromote?.(run)}><BookmarkPlus /></button>}
         </div>}
       </div>
     })}
@@ -526,7 +527,7 @@ const sourceBadge = (source?: string, extra = '') => cn('max-w-28 shrink-0 trunc
 
 // Pano için tek satırlık komut listesi; çıktı ve ayrıntı satıra tıklayınca açılan run panelinde.
 // Tam liste History sayfasında kalır.
-function RecentRunsList({ runs, onSelect, onPromote, onRunAgain, accepting = true, limit = 6 }: { runs: Run[]; onSelect: (r: Run, tab?: DetailTab) => void; onPromote?: (r: Run) => void; onRunAgain?: (r: Run) => void; accepting?: boolean; limit?: number }) {
+export function RecentRunsList({ runs, onSelect, onPromote, onRunAgain, accepting = true, limit = 6 }: { runs: Run[]; onSelect: (r: Run, tab?: DetailTab) => void; onPromote?: (r: Run) => void; onRunAgain?: (r: Run) => void; accepting?: boolean; limit?: number }) {
   const shown = runs.slice(0, limit)
   if (!shown.length) return <p className="m-0 border-t border-line-soft px-5 py-4 text-[13px] text-muted">No commands yet.</p>
   return <ul className="m-0 list-none border-t border-line-soft p-0">{shown.map(run => <li key={run.id} className="flex min-h-12 items-center gap-3.5 border-b border-line-soft py-1.5 pr-3 pl-5 last:border-b-0 hover:bg-hover max-[620px]:gap-2.5 max-[620px]:pl-3.5" data-testid={`recent-run-${run.id}`}>
@@ -536,8 +537,8 @@ function RecentRunsList({ runs, onSelect, onPromote, onRunAgain, accepting = tru
     <span className="min-w-9 shrink-0 text-right text-[12px] text-faint tabular-nums max-[620px]:hidden">{duration(run.started_at, run.ended_at)}</span>
     <span className={sourceBadge(run.source, 'max-[620px]:hidden')}>{run.source ?? 'User'}</span>
     <div className="flex shrink-0 items-center">
-      {onRunAgain && !running(run.status) ? <button type="button" className={iconButtonGhost} data-testid={`recent-rerun-${run.id}`} aria-label={`Run ${run.command} again`} title="Run again" onClick={() => onRunAgain(run)} disabled={!accepting}><Play /></button> : <span className="size-8" />}
-      {run.command_definition_id ? <span className="flex size-8 items-center justify-center text-green [&_svg]:size-4" role="img" aria-label="Saved as a launcher" title="Saved as a launcher"><Check /></span> : <button type="button" className={iconButtonGhost} data-testid={`history-promote-${run.id}`} aria-label={`Save ${run.command} as a launcher`} title="Save launcher" onClick={() => onPromote?.(run)}><BookmarkPlus /></button>}
+      {isConnectorRun(run) ? <ConnectorManaged testId={`recent-connector-managed-${run.id}`} className="px-1" /> : onRunAgain && !running(run.status) ? <button type="button" className={iconButtonGhost} data-testid={`recent-rerun-${run.id}`} aria-label={`Run ${run.command} again`} title="Run again" onClick={() => onRunAgain(run)} disabled={!accepting}><Play /></button> : <span className="size-8" />}
+      {isConnectorRun(run) ? null : run.command_definition_id ? <span className="flex size-8 items-center justify-center text-green [&_svg]:size-4" role="img" aria-label="Saved as a launcher" title="Saved as a launcher"><Check /></span> : <button type="button" className={iconButtonGhost} data-testid={`history-promote-${run.id}`} aria-label={`Save ${run.command} as a launcher`} title="Save launcher" onClick={() => onPromote?.(run)}><BookmarkPlus /></button>}
     </div>
   </li>)}</ul>
 }
@@ -959,7 +960,7 @@ function PromoteDialog({ run, projects, collections, close, submit, createProjec
   const [name, setName] = useState(run.label || run.command)
   const [projectID, setProjectID] = useState(run.project_id ?? projects[0]?.id ?? '')
   const [collectionID, setCollectionID] = useState('')
-  const [kind, setKind] = useState<'service' | 'task'>(run.kind ?? (running(run.status) ? 'service' : 'task'))
+  const [kind, setKind] = useState<'service' | 'task'>(run.kind === 'service' || run.kind === 'task' ? run.kind : running(run.status) ? 'service' : 'task')
   const [tags, setTags] = useState('')
   const [favorite, setFavorite] = useState(false)
   const [ports, setPorts] = useState<number[]>([])
@@ -1570,7 +1571,7 @@ function StackExtrasEditor({ stack, envName, save, busy }: { stack: Stack; envNa
 	return <fieldset className={cn(stackExtras, envEdge(envTone(envName)))} data-testid="stack-extras-editor"><legend>Stack extras for {envName}</legend><span>Override keys for this stack only. The environment profile is in the header.</span>{keys.map(key => <label className={stackExtraRow} key={`${key}:${envName}`}><code>{key}</code><input aria-label={`${key} ${envName} extra`} defaultValue={extras[key]?.[envName] ?? ''} onBlur={event => setCell(key, event.target.value)} disabled={busy} /></label>)}<div className={stackExtrasAdd}><input data-testid="stack-extra-key" value={draft} onChange={event => setDraft(event.target.value)} placeholder="FEATURE_FLAG" onKeyDown={event => { if (event.key === 'Enter' && draft.trim()) { const key = draft.trim(); setDraft(''); setCell(key, extras[key]?.[envName] ?? '', true) } }} /><button className={cn(button, buttonSmall)} data-testid="stack-extra-add" disabled={busy || !draft.trim()} onClick={() => { const key = draft.trim(); setDraft(''); setCell(key, extras[key]?.[envName] ?? '', true) }}>Add key</button></div></fieldset>
 }
 
-function DetailDrawer({ run, tab, setTab, close, back, checks, commands, api, action, runCheck, busy, globalBusy, accepting, refresh }: { run: Run; tab: DetailTab; setTab: (t: DetailTab) => void; close: () => void; back?: { label: string; action: () => void }; checks: CheckDefinition[]; commands: SavedCommand[]; api: AgentShellApi; action: (a: 'stop' | 'restart') => void; runCheck: (check: CheckDefinition, draft?: Partial<CheckInput>) => void; busy: boolean; globalBusy: string; accepting: boolean; refresh: () => Promise<void> }) {
+export function DetailDrawer({ run, tab, setTab, close, back, checks, commands, api, action, runCheck, busy, globalBusy, accepting, refresh }: { run: Run; tab: DetailTab; setTab: (t: DetailTab) => void; close: () => void; back?: { label: string; action: () => void }; checks: CheckDefinition[]; commands: SavedCommand[]; api: AgentShellApi; action: (a: 'stop' | 'restart') => void; runCheck: (check: CheckDefinition, draft?: Partial<CheckInput>) => void; busy: boolean; globalBusy: string; accepting: boolean; refresh: () => Promise<void> }) {
   const listeners = run.listeners ?? []
   const tabs: DetailTab[] = ['Overview', 'Logs', 'Processes', 'Ports', 'Details', ...(checks.length ? ['Checks & Tests'] as DetailTab[] : [])]
 	const initialPreview = outputTail(run.output_preview ?? '')
@@ -1596,7 +1597,7 @@ function DetailDrawer({ run, tab, setTab, close, back, checks, commands, api, ac
     {tab === 'Ports' && <div className="-mx-5"><PortsTable ports={listeners} full /></div>}
     {tab === 'Details' && <Definition rows={[['Run ID', run.id], ['Root PID', run.root_pid?.toString() ?? '—'], ['Process Group', run.process_group_id?.toString() ?? '—'], ['Kind', run.kind ?? 'service'], ['Readiness', run.readiness ?? 'unknown'], ['Command Definition', run.command_definition_id ?? '—'], ['Stack Run', run.stack_run_id ?? '—']]} />}
 	{tab === 'Checks & Tests' && <ChecksPanel checks={checks} commands={commands} api={api} run={runCheck} busy={globalBusy} accepting={accepting} refresh={refresh} onEmpty={() => setTab('Overview')} />}
-  </div><footer className={cn(drawerActions, 'flex-wrap items-center justify-end [&>*]:flex-none')}>{listeners[0] && <PortAction port={listeners[0]} className="min-h-9 px-3 text-[13px] [&_svg]:size-3" />}<button className={cn(button, buttonSmall)} data-testid="drawer-restart" onClick={() => action('restart')} disabled={busy || !accepting}><RefreshCw /> Restart</button>{running(run.status) && <button className={cn(button, buttonSmall, buttonDanger)} data-testid="drawer-stop" onClick={() => action('stop')} disabled={busy}><CircleStop /> Stop</button>}</footer></aside></>
+  </div><footer className={cn(drawerActions, 'flex-wrap items-center justify-end [&>*]:flex-none')}>{listeners[0] && <PortAction port={listeners[0]} className="min-h-9 px-3 text-[13px] [&_svg]:size-3" />}{isConnectorRun(run) ? <ConnectorManaged testId="drawer-connector-managed" className="px-2" /> : <button className={cn(button, buttonSmall)} data-testid="drawer-restart" onClick={() => action('restart')} disabled={busy || !accepting}><RefreshCw /> Restart</button>}{running(run.status) && <button className={cn(button, buttonSmall, buttonDanger)} data-testid="drawer-stop" onClick={() => action('stop')} disabled={busy}><CircleStop /> Stop</button>}</footer></aside></>
 }
 
 type DefinitionRow = [string, string] | [string, string, { copy?: boolean; testId?: string }]
@@ -2308,7 +2309,7 @@ export default function App() {
     return next
   })
 
-  return <div className={cn('app-shell group/shell min-h-screen', `runtime-${runtime?.status ?? 'loading'}`, sidebarOpen ? 'sidebar-pinned' : 'sidebar-collapsed')} data-testid="app-shell">
+  return <ConnectorPageContext.Provider value={() => openMarketplace('installed')}><div className={cn('app-shell group/shell min-h-screen', `runtime-${runtime?.status ?? 'loading'}`, sidebarOpen ? 'sidebar-pinned' : 'sidebar-collapsed')} data-testid="app-shell">
     <Sidebar agentCount={activeAgentCount(agents)} workCount={board?.waiting_count ?? 0} page={page} setPage={setPage} open={sidebar} close={() => setSidebar(false)} runtime={runtime} mode={api?.mode ?? 'live'} pinned={sidebarOpen} onTogglePin={toggleSidebarPin} data={data} workspaceID={workspaceID} onWorkspace={id => setWorkspace(id)} onNewWorkspace={() => setWorkspaceCreateOpen(true)} onManageWorkspaces={() => setWorkspaceManageOpen(true)} marketRest={marketRest} pendingInstalls={pendingInstalls.length} pendingApprovals={pendingApprovals.length} onMarketplace={openMarketplace} />
     <main className={cn('main ml-0 min-h-screen min-[881px]:group-[.sidebar-pinned]/shell:ml-60 min-[881px]:group-[.sidebar-collapsed]/shell:ml-16', chatFull && 'flex h-screen flex-col')}>
       {!chatFull && <PageHeader
@@ -2378,5 +2379,5 @@ export default function App() {
 	{composeOpen && api && <ComposeImportDialog api={api} projects={data.projects} collections={data.collections} selectedProject={workspaceID ?? undefined} close={() => setComposeOpen(false)} created={() => { setComposeOpen(false); void reload() }} />}
     {parameterRequest && <ParameterDialog request={parameterRequest} close={() => setParameterRequest(null)} />}
 	{prereqRequest && <StackPrerequisitesDialog request={prereqRequest} close={() => setPrereqRequest(null)} />}
-  </div>
+  </div></ConnectorPageContext.Provider>
 }

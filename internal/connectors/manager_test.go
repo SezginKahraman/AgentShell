@@ -640,3 +640,35 @@ func TestHookRunsAfterResolutionAndBeforeTheCall(t *testing.T) {
 		t.Errorf("%+v", seen)
 	}
 }
+
+// Doğrulanmamış MCP (M3.3): araç listesi sunucu çalışmadan bilinmez; tools.writes ["*"] her aracı yazan sayar ve her çağrı onay kancasına yazan olarak gider.
+func TestWritesStarMarksEveryToolAsAWriteAndGatesEveryCall(t *testing.T) {
+	h := newHarness(t)
+	rec := h.create(t, domain.Connector{CapabilityID: "fake", Allow: []string{"*"}, Writes: []string{"*"}}, "wwww66")
+	if h.m.Connect(context.Background(), rec.ID).Status != domain.PackageReady {
+		t.Fatal("bağlanamadı")
+	}
+	tools := h.m.Tools("", "fake", "")
+	if len(tools) < 3 {
+		t.Fatalf("araçlar beklenirdi: %+v", tools)
+	}
+	for _, tool := range tools {
+		if !tool.Writes {
+			t.Errorf("writes: [\"*\"] her aracı yazan saymalı: %+v", tool)
+		}
+	}
+	var seen []CallInfo
+	h.m.SetHook(func(_ context.Context, call CallInfo) error {
+		seen = append(seen, call)
+		return nil
+	})
+	if _, err := h.m.Call(context.Background(), "fake__echo", map[string]any{"text": "a"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.m.Call(context.Background(), "fake__add", map[string]any{"a": 1, "b": 2}); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 2 || !seen[0].Write || !seen[1].Write {
+		t.Errorf("her çağrı yazan olarak onay kancasına gitmeli: %+v", seen)
+	}
+}

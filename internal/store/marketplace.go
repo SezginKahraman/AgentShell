@@ -62,3 +62,50 @@ func (s *Store) SetMarketplaceLocalDirs(ctx context.Context, dirs []string) erro
 	_, err = s.db.ExecContext(ctx, `INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, marketplaceLocalDirsKey, string(raw))
 	return err
 }
+
+const marketplaceExternalKey = "marketplace_external_sources"
+
+// ErrMarketplaceExternal geçersiz dış kaynak ayarıdır (bilinmeyen kaynak).
+var ErrMarketplaceExternal = errors.New("bilinmeyen dış kaynak")
+
+// ExternalSources doğrulanmamış dış kaynakların (dockerhub, mcpregistry) açık olanlarını döner (marketplace_external_sources ayarı, JSON harita); yazılmamışsa her kaynak KAPALIDIR.
+func (s *Store) ExternalSources(ctx context.Context) map[string]bool {
+	out := map[string]bool{}
+	var raw string
+	if err := s.db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key=?`, marketplaceExternalKey).Scan(&raw); err != nil {
+		return out
+	}
+	var stored map[string]bool
+	if json.Unmarshal([]byte(raw), &stored) != nil {
+		return out
+	}
+	for source, on := range stored {
+		if on {
+			out[source] = true
+		}
+	}
+	return out
+}
+
+// SetExternalSource bir dış kaynağı açar ya da kapatır. Yalnız bilinen iki kaynak kabul edilir.
+func (s *Store) SetExternalSource(ctx context.Context, source string, enabled bool) error {
+	if source != "dockerhub" && source != "mcpregistry" {
+		return fmt.Errorf("%w: %q", ErrMarketplaceExternal, source)
+	}
+	current := s.ExternalSources(ctx)
+	if enabled {
+		current[source] = true
+	} else {
+		delete(current, source)
+	}
+	if len(current) == 0 {
+		_, err := s.db.ExecContext(ctx, `DELETE FROM settings WHERE key=?`, marketplaceExternalKey)
+		return err
+	}
+	raw, err := json.Marshal(current)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, marketplaceExternalKey, string(raw))
+	return err
+}

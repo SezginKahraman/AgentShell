@@ -340,7 +340,7 @@ export class DemoApi implements AgentShellApi {
     if (!run) throw new Error('Run not found')
     const reused = commands.find(item => item.fingerprint === `run:${id}`)
     if (reused) return { action: 'reused', command: structuredClone(reused) }
-    const command: SavedCommand = { id: `cmd-promoted-${id}`, name: input.name, command: run.command, cwd: run.cwd, kind: input.kind ?? run.kind ?? 'task', project_id: input.project_id, collection_id: input.collection_id, tags: input.tags ?? [], favorite: input.favorite ?? false, expected_ports: input.expected_ports ?? [], status: 'stopped', created_by: 'User', created_from_run_id: id, fingerprint: `run:${id}` }
+    const command: SavedCommand = { id: `cmd-promoted-${id}`, name: input.name, command: run.command, cwd: run.cwd, kind: input.kind ?? (run.kind === 'service' ? 'service' : 'task'), project_id: input.project_id, collection_id: input.collection_id, tags: input.tags ?? [], favorite: input.favorite ?? false, expected_ports: input.expected_ports ?? [], status: 'stopped', created_by: 'User', created_from_run_id: id, fingerprint: `run:${id}` }
     commands.push(command); this.emit(); return { action: 'created', command: structuredClone(command) }
   }
   async updateCommand(id: string, input: Partial<SavedCommand>) { const item = commands.find(value => value.id === id); if (!item) throw new Error('Command not found'); Object.assign(item, input); this.emit(); return structuredClone(item) }
@@ -840,7 +840,10 @@ export class DemoApi implements AgentShellApi {
 	}
   marketplaceSearch(query?: string, type?: string, source?: string) { return this.market.search(query, type, source) }
   marketplaceDescribe(source: string, name: string, version?: string) { return this.market.describe(source, name, version) }
-  marketplaceSheet(source: string, name: string, _version?: string, _params?: Record<string, string>) { return this.market.sheet(source, name) }
+  marketplaceSheet(source: string, name: string, version?: string, params?: Record<string, string>) { return this.market.sheet(source, name, version, params) }
+  marketplaceSetExternalSource(source: string, enabled: boolean) { return this.market.setExternal(source, enabled) }
+  marketplaceRecipe(instanceID: string, name: string) { return this.market.recipe(instanceID, name) }
+  marketplaceInstanceManifest(id: string) { return this.market.instanceManifest(id) }
   marketplaceSources() { return this.market.sources() }
   marketplaceRegistryPreview(input: MarketplaceRegistryInput) { return this.market.registryPreview(input) }
   marketplaceRegistryAdd(input: MarketplaceRegistryInput) { return this.market.registryAdd(input) }

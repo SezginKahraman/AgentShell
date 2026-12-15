@@ -109,3 +109,74 @@ func TestTeamRegistryRoundTrip(t *testing.T) {
 		t.Errorf("%v", err)
 	}
 }
+
+func TestMarketplaceExternalSourcesAreOffByDefaultAndToggleIndependently(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "s.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	ctx := context.Background()
+	if got := s.ExternalSources(ctx); len(got) != 0 {
+		t.Fatalf("varsayılan: hepsi kapalı olmalı: %v", got)
+	}
+	if err = s.SetExternalSource(ctx, "dockerhub", true); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.ExternalSources(ctx); !got["dockerhub"] || got["mcpregistry"] {
+		t.Fatalf("%v", got)
+	}
+	if err = s.SetExternalSource(ctx, "mcpregistry", true); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SetExternalSource(ctx, "dockerhub", false); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.ExternalSources(ctx); got["dockerhub"] || !got["mcpregistry"] {
+		t.Fatalf("%v", got)
+	}
+	if err = s.SetExternalSource(ctx, "mcpregistry", false); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.ExternalSources(ctx); len(got) != 0 {
+		t.Fatalf("%v", got)
+	}
+	for _, bad := range []string{"", "builtin", "team:tr_abcdef012345", "DockerHub"} {
+		if err = s.SetExternalSource(ctx, bad, true); !errors.Is(err, ErrMarketplaceExternal) {
+			t.Errorf("%q reddedilmeli: %v", bad, err)
+		}
+	}
+}
+
+// Run'ın Argv'si kalıcıdır (yeniden başlatma onu kullanır); eski satırlarda boştur.
+func TestRunArgvPersistsAndLegacyRowsReadAsEmpty(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "r.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	ctx := context.Background()
+	now := time.Now().UTC()
+	run := &domain.Run{ID: "run_argv", Label: "x", Command: "'a b' c", Cwd: "/tmp", Shell: "/bin/sh", Kind: "connector", Source: "marketplace", Status: domain.RunCompleted, Readiness: domain.ReadinessUnknown, CreatedAt: now, Argv: []string{"a b", "x$(touch /tmp/p)"}}
+	if err = s.SaveRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Run(ctx, "run_argv")
+	if err != nil || len(got.Argv) != 2 || got.Argv[1] != "x$(touch /tmp/p)" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	legacy := &domain.Run{ID: "run_legacy", Label: "x", Command: "echo", Cwd: "/tmp", Shell: "/bin/sh", Kind: "task", Source: "api", Status: domain.RunCompleted, Readiness: domain.ReadinessUnknown, CreatedAt: now}
+	if err = s.SaveRun(ctx, legacy); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = s.Run(ctx, "run_legacy"); err != nil || len(got.Argv) != 0 {
+		t.Fatalf("%+v %v", got, err)
+	}
+	// Eski veritabanı: argv sütunu sonradan eklenir (migrasyon) ve mevcut satırlar boş okunur.
+	if _, err = s.db.ExecContext(ctx, `UPDATE runs SET argv='' WHERE id='run_legacy'`); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = s.Run(ctx, "run_legacy"); err != nil || len(got.Argv) != 0 {
+		t.Fatalf("%+v %v", got, err)
+	}
+}

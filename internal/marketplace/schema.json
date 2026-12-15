@@ -63,7 +63,8 @@
         "choices": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
         "generate": { "type": "boolean", "description": "Yalnız secret türünde: kurulumda AgentShell rastgele bir değer üretir ve gizli saklar." },
         "length": { "type": "integer", "minimum": 16, "maximum": 128, "description": "Üretilen gizli değerin uzunluğu (generate ile)." },
-        "pattern": { "type": "string", "minLength": 1, "maxLength": 300, "description": "Yalnız string ve path türünde: değerin tamamının uyması gereken düzenli ifade (Go RE2)." }
+        "pattern": { "type": "string", "minLength": 1, "maxLength": 300, "description": "Yalnız string ve path türünde: değerin tamamının uyması gereken düzenli ifade (Go RE2)." },
+        "multiline": { "type": "boolean", "description": "Yalnız string türünde: değer birden çok satır olabilir (panelde çok satırlı alan)." }
       }
     },
     "requires": {

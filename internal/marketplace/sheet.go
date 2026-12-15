@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -59,6 +60,12 @@ type Sheet struct {
 	Services     []SheetService     `json:"services"`
 	Commands     []SheetCommand     `json:"commands"`
 	Connectors   []SheetConnector   `json:"connectors"`
+	// Unverified kaynağın doğrulanmamış olduğunu söyler; Warnings kurulum sayfasında belirgin gösterilen sabit uyarılardır (doğrulanmamış kaynak, latest etiketi, parametre sorunu).
+	Unverified bool     `json:"unverified"`
+	Warnings   []string `json:"warnings"`
+	// Versions seçilebilir sürümlerdir (Docker Hub etiketleri), Version şu an seçili olandır.
+	Versions []string `json:"versions"`
+	Version  string   `json:"version,omitempty"`
 }
 
 // Sheet verilen paketin kurulum özetini varsayılan parametrelerle üretir (bkz. SheetWith).
@@ -69,11 +76,27 @@ func (s *Service) Sheet(ctx context.Context, source, name, version string) (Shee
 // SheetWith kurulum özetini üretir; params gizli olmayan parametre değerleridir (bekleyen isteğin ya da formun değerleri): komut satırı ve adres onayda neye çözüleceğiyle gösterilir.
 // Paket geçersizse yine döner (servisler okunabildiği kadar).
 func (s *Service) SheetWith(ctx context.Context, source, name, version string, params map[string]string) (Sheet, error) {
-	detail, err := s.cfg.Registry.Describe(ctx, name, source, version)
+	// Gizli görünen ENV anahtarlarının değerleri özete hiç girmez (ayrılır ve atılır): özet yalnız anahtar adlarını bilir.
+	if public, _, splitErr := splitSecretEnv(params); splitErr == nil {
+		params = public
+	}
+	detail, err := s.cfg.Registry.DescribeWith(ctx, name, source, version, params)
+	sheet := Sheet{Requirements: []RequirementState{}, Services: []SheetService{}, Commands: []SheetCommand{}, Connectors: []SheetConnector{}, Warnings: []string{}, Versions: []string{}}
+	if errors.Is(err, ErrBadParameter) {
+		// Girilen değerler geçersiz: özet varsayılanlarla gösterilir ve sorun uyarı olur (kullanıcı formu düzeltebilir).
+		sheet.Warnings = append(sheet.Warnings, s.Scrub(err.Error()))
+		detail, err = s.cfg.Registry.DescribeWith(ctx, name, source, version, nil)
+	}
 	if err != nil {
 		return Sheet{}, err
 	}
-	sheet := Sheet{Requirements: []RequirementState{}, Services: []SheetService{}, Commands: []SheetCommand{}, Connectors: []SheetConnector{}}
+	sheet.Unverified, sheet.Warnings, sheet.Version = !detail.Verified, append(sheet.Warnings, detail.Warnings...), detail.Version
+	if len(detail.Versions) > 0 {
+		sheet.Versions = detail.Versions
+	}
+	if keys := sensitiveEnvKeys(params); len(keys) > 0 && source == SourceDockerHub {
+		sheet.Warnings = append(sheet.Warnings, "ENV içinde gizli görünen anahtar var ("+strings.Join(keys, ", ")+"): değeri gizli saklanır (yalnız örneğin .env dosyasında), ajanlara ve compose dosyasına yazılmaz.")
+	}
 	if detail.Manifest == nil {
 		return sheet, nil
 	}

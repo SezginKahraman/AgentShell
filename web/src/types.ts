@@ -43,7 +43,7 @@ export interface Run {
   command: string
   cwd: string
   shell?: string
-  kind?: 'service' | 'task'
+  kind?: 'service' | 'task' | 'connector'
   source?: string
 	output_preview?: string
   status: RunStatus
@@ -600,7 +600,7 @@ export interface MarketplacePackage {
   capabilities?: MarketplaceCapability[]
   installable: boolean
 }
-export interface MarketplaceParameter { name: string; type: 'string' | 'secret' | 'int' | 'bool' | 'choice' | 'path'; default?: string | number | boolean; description?: string; required?: boolean; choices?: string[]; generate?: boolean; length?: number; pattern?: string }
+export interface MarketplaceParameter { name: string; type: 'string' | 'secret' | 'int' | 'bool' | 'choice' | 'path'; default?: string | number | boolean; description?: string; required?: boolean; choices?: string[]; generate?: boolean; length?: number; pattern?: string; multiline?: boolean }
 export interface MarketplaceManifest {
   name: string
   version: string
@@ -611,14 +611,22 @@ export interface MarketplaceManifest {
   permissions?: { network?: string[]; filesystem?: string[]; exec?: string[] }
   provides: { type: string; id: string; compose?: string; services?: string[]; connection?: Record<string, string>; bundle?: string; transport?: string }[]
 }
-export interface MarketplaceDetail extends MarketplacePackage { manifest?: MarketplaceManifest }
-export interface MarketplaceSearch { packages: MarketplacePackage[]; warnings: string[] }
+// Doğrulanmamış kaynaklar (Docker Hub, MCP Registry): versions seçilebilir sürümlerdir (Docker Hub etiketleri), warnings kurulum sayfasında gösterilen sabit uyarılardır.
+export interface MarketplaceDetail extends MarketplacePackage { manifest?: MarketplaceManifest; versions?: string[]; warnings?: string[] }
+// MarketplaceUnverifiedError doğrulanmamış bir kaynağın aramada başarısız olduğunu söyler (sabit Türkçe metin; arama yine de sürer).
+export interface MarketplaceUnverifiedError { source: string; message: string }
+export interface MarketplaceSearch { packages: MarketplacePackage[]; warnings: string[]; unverified_errors?: MarketplaceUnverifiedError[] }
 export interface MarketplaceSheet {
   requirements: { label: string; met: boolean; detail?: string }[]
   services: { capability: string; name: string; image?: string; ports?: string[]; volumes?: string[] }[]
   commands: { capability: string; name: string; command: string }[]
   // MCP bağlayıcıları: stdio için komut ve argümanlar, http için adres (gizli başvuru "<gizli: AD>"); başlık ve ortam yalnız adlarıyla.
   connectors?: MarketplaceSheetConnector[]
+  // Doğrulanmamış kaynak: unverified true ise warnings (sabit uyarı, latest etiketi, parametre sorunu) belirgin gösterilir; versions seçilebilir etiketler, version seçili olandır.
+  unverified?: boolean
+  warnings?: string[]
+  versions?: string[]
+  version?: string
 }
 export interface MarketplaceSheetConnector {
   capability: string
@@ -650,7 +658,10 @@ export interface MarketplaceRegistry {
   created_at: string
   source: string
 }
-export interface MarketplaceSources { sources: MarketplaceSource[]; registries: MarketplaceRegistry[]; warnings: string[] }
+// MarketplaceExternalSource Kaynaklar'daki doğrulanmamış kaynak anahtarıdır (Docker Hub, MCP Registry); varsayılan kapalı, kendiliğinden onay ayarı yoktur.
+export interface MarketplaceExternalSource { id: 'dockerhub' | 'mcpregistry' | string; label: string; enabled: boolean; description: string; toggle_label: string }
+export interface MarketplaceSources { sources: MarketplaceSource[]; registries: MarketplaceRegistry[]; warnings: string[]; external?: MarketplaceExternalSource[] }
+export interface MarketplaceRecipeResult { name: string; version: string; source: string; message: string }
 export interface MarketplaceRegistryInput { url: string; ref?: string; auth?: string }
 export type MarketplaceInstallStatus = 'pending' | 'approved' | 'rejected' | 'failed'
 export interface MarketplaceInstall {

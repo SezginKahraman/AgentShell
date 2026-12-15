@@ -89,6 +89,9 @@ func (v *validator) parameters() {
 		if parameter.Generate && parameter.Type != ParamSecret {
 			v.fail(path+".generate", "generate yalnız secret türünde olur")
 		}
+		if parameter.Multiline && parameter.Type != ParamString {
+			v.fail(path+".multiline", "multiline yalnız string türünde olur")
+		}
 		if parameter.Length != 0 && !parameter.Generate {
 			v.fail(path+".length", "length yalnız generate: true ile birlikte olur")
 		}

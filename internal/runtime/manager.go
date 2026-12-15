@@ -26,6 +26,9 @@ import (
 
 var ErrAlreadyRunning = errors.New("command is already running")
 
+// ErrConnectorRun bağlayıcı süreçlerinin Run kaydından yeniden başlatılamayacağını ya da komuta çevrilemeyeceğini söyler: bunlar yalnız bağlayıcı yöneticisince yönetilir.
+var ErrConnectorRun = errors.New("Bağlayıcı süreçleri bağlayıcı sayfasından yönetilir")
+
 type NeededStack struct {
 	ID            string `json:"id"`
 	Name          string `json:"name"`
@@ -236,7 +239,7 @@ func (m *Manager) Start(ctx context.Context, spec domain.StartSpec) (*domain.Run
 		source = "user"
 	}
 	now := time.Now().UTC()
-	r := &domain.Run{ID: NewID("run"), Label: label, Command: spec.Command, Cwd: cwd, Shell: shell, Kind: kind, Source: source, Status: domain.RunStarting, Readiness: domain.ReadinessUnknown, CreatedAt: now, ExpectedPorts: spec.ExpectedPorts, Env: spec.Env, CommandDefinitionID: spec.CommandDefinitionID, StackRunID: spec.StackRunID, ProjectID: spec.ProjectID, LifecycleAction: spec.LifecycleAction, CheckDefinitionID: spec.CheckDefinitionID, CheckOwnerType: spec.CheckOwnerType, CheckOwnerID: spec.CheckOwnerID}
+	r := &domain.Run{ID: NewID("run"), Label: label, Command: spec.Command, Cwd: cwd, Shell: shell, Kind: kind, Source: source, Status: domain.RunStarting, Readiness: domain.ReadinessUnknown, CreatedAt: now, ExpectedPorts: spec.ExpectedPorts, Env: spec.Env, CommandDefinitionID: spec.CommandDefinitionID, StackRunID: spec.StackRunID, ProjectID: spec.ProjectID, LifecycleAction: spec.LifecycleAction, CheckDefinitionID: spec.CheckDefinitionID, CheckOwnerType: spec.CheckOwnerType, CheckOwnerID: spec.CheckOwnerID, Argv: append([]string(nil), spec.Argv...)}
 	if len(spec.ExpectedPorts) > 0 {
 		r.Readiness = domain.ReadinessWaiting
 	}
@@ -656,6 +659,10 @@ func (m *Manager) Restart(ctx context.Context, id string) (*domain.Run, error) {
 		}
 		return run, restartErr
 	}
+	// Bağlayıcı süreçleri yalnız bağlayıcı yöneticisince (bağlayıcı sayfasından) başlatılır ve yeniden başlatılır: Run kaydından yeniden çalıştırma yolu yoktur (Command yalnız gösterim dizgesidir).
+	if old.Kind == "connector" {
+		return nil, ErrConnectorRun
+	}
 	if old.CommandDefinitionID != "" {
 		if command, commandErr := m.store.Command(ctx, old.CommandDefinitionID); commandErr == nil && len(command.Parameters) > 0 {
 			return nil, errors.New("saved launcher requires runtime parameters; restart it through the command action")
@@ -672,7 +679,7 @@ func (m *Manager) Restart(ctx context.Context, id string) (*domain.Run, error) {
 			}
 		}
 	}
-	r, err := m.Start(ctx, domain.StartSpec{Command: old.Command, Cwd: old.Cwd, Label: old.Label, Shell: old.Shell, Env: old.Env, ExpectedPorts: old.ExpectedPorts, Kind: old.Kind, Source: RunSource(ctx, old.Source), CommandDefinitionID: old.CommandDefinitionID, StackRunID: old.StackRunID, ProjectID: old.ProjectID, LifecycleAction: old.LifecycleAction})
+	r, err := m.Start(ctx, domain.StartSpec{Command: old.Command, Cwd: old.Cwd, Label: old.Label, Shell: old.Shell, Env: old.Env, ExpectedPorts: old.ExpectedPorts, Kind: old.Kind, Source: RunSource(ctx, old.Source), CommandDefinitionID: old.CommandDefinitionID, StackRunID: old.StackRunID, ProjectID: old.ProjectID, LifecycleAction: old.LifecycleAction, Argv: old.Argv})
 	if r != nil {
 		r.RestartOfRunID = id
 		_ = m.store.SaveRun(ctx, r)

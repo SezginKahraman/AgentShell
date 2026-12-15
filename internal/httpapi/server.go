@@ -828,6 +828,11 @@ func (s *Server) promoteRun(w http.ResponseWriter, r *http.Request, id string) {
 		writeError(w, http.StatusBadRequest, "docker Runs already belong to a launcher")
 		return
 	}
+	// Bağlayıcı süreçleri kayıtlı komuta çevrilemez (Command yalnız gösterim dizgesidir); yalnız bağlayıcı yöneticisince yönetilir.
+	if run.Kind == "connector" {
+		writeError(w, http.StatusConflict, runtimepkg.ErrConnectorRun.Error())
+		return
+	}
 	c := domain.CommandDefinition{Name: run.Label, Command: run.Command, Cwd: canonicalPath(run.Cwd), Shell: run.Shell, Kind: run.Kind, ConcurrencyPolicy: "forbid", ExpectedPorts: append([]domain.ExpectedPort(nil), run.ExpectedPorts...), ProjectID: run.ProjectID, CreatedFromRunID: run.ID, DiscoverySource: "run", Env: map[string]string{}}
 	if c.Name == "" {
 		c.Name = run.Command
@@ -1942,6 +1947,8 @@ func fail(w http.ResponseWriter, e error) {
 	if errors.Is(e, store.ErrNotFound) {
 		status = 404
 	} else if errors.Is(e, store.ErrConflict) {
+		status = http.StatusConflict
+	} else if errors.Is(e, runtimepkg.ErrConnectorRun) {
 		status = http.StatusConflict
 	} else if errors.Is(e, runtimepkg.ErrDiskCritical) {
 		status = http.StatusInsufficientStorage

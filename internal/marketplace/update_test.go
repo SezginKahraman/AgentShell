@@ -697,15 +697,14 @@ func TestRegistryAutoApproveNeverAppliesUpdates(t *testing.T) {
 	}
 	deadline := time.Now().Add(10 * time.Second)
 	var instance domain.PackageInstance
-	for time.Now().Before(deadline) {
+	for time.Now().Before(deadline) && instance.Status != domain.PackageReady {
 		instance, _ = svc.Instance(e.ctx, install.InstanceID)
-		if instance.Status == domain.PackageReady {
-			break
+		if instance.Status != domain.PackageReady {
+			time.Sleep(10 * time.Millisecond)
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
 	if instance.Status != domain.PackageReady {
-		t.Fatalf("%+v", instance)
+		t.Fatalf("süre içinde hazır olmadı: %+v", instance)
 	}
 	// Kayıt defterine yeni sürüm gelir ve çekilir: sunulur ama kendiliğinden UYGULANMAZ.
 	_, v2 := indexFor(t, "ekip", simplePkg("hotel/jira", "1.1.0", "packages/jira", ""))
@@ -1095,13 +1094,14 @@ func TestARestartMidUpdateRestoresTheOldVersionAndFilesWithAFixedError(t *testin
 		t.Fatal(err)
 	}
 	// Başlatma doğrulaması (özet denetimi) geçip iş hazır olma beklemesine takılana dek beklenir (yeniden oluşturarak başlatma çağrısı görülür): aşağıda dosyalar bilerek bozulur ve iş bunu görürse geri alma yoluna girerdi.
-	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+	started := false
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end) && !started; time.Sleep(5 * time.Millisecond) {
 		h.platform.mu.Lock()
-		started := countStarts(h.platform.calls) > startsBefore
+		started = countStarts(h.platform.calls) > startsBefore
 		h.platform.mu.Unlock()
-		if started {
-			break
-		}
+	}
+	if !started {
+		t.Fatal("yeniden oluşturarak başlatma çağrısı süre içinde görülmedi")
 	}
 	// Güncelleme sürerken: kayıt ESKİ sürüm ve özette, işaret yazılı, dosyalar yeni, yedek var.
 	mid, _ := h.svc.Instance(h.ctx, instance.ID)
@@ -1147,12 +1147,15 @@ func TestARestartMidUpdateRestoresTheOldVersionAndFilesWithAFixedError(t *testin
 	svc2.ResumeUpdates(h.ctx)
 	deadline := time.Now().Add(15 * time.Second)
 	var done domain.PackageInstance
-	for time.Now().Before(deadline) {
+	finished := false
+	for time.Now().Before(deadline) && !finished {
 		done, _ = svc2.Instance(h.ctx, instance.ID)
-		if done.UpdateMarker == nil && done.Status != domain.PackageInstalling && !svc2.hasJob(instance.ID) {
-			break
+		if finished = done.UpdateMarker == nil && done.Status != domain.PackageInstalling && !svc2.hasJob(instance.ID); !finished {
+			time.Sleep(10 * time.Millisecond)
 		}
-		time.Sleep(10 * time.Millisecond)
+	}
+	if !finished {
+		t.Fatalf("kurtarma süre içinde bitmedi: %+v", done)
 	}
 	if done.Version != "1.0.0" || done.Digest != instance.Digest || done.UpdateMarker != nil || done.Status != domain.PackageReady || done.UpdateError != restartedUpdateText {
 		t.Fatalf("eski sürüme dönülmeli: %+v", done)
@@ -1778,8 +1781,8 @@ func TestUninstallDeletesTheRowFirstAndKeepsFilesWhenTheRowDeleteFails(t *testin
 	if _, err = os.Stat(bak); !os.IsNotExist(err) {
 		t.Errorf("açılış süpürmesi kalan yedeği silmeli: %v", err)
 	}
-	if _, err := os.Stat(dir); !os.IsNotExist(err) {
-		t.Errorf("açılış süpürmesi kaydı olmayan klasörü silmeli: %v", err)
+	if _, err := os.Stat(filepath.Join(dir, ".env")); !os.IsNotExist(err) {
+		t.Errorf("açılış süpürmesi kaydı olmayan klasörün .env dosyasını silmeli: %v", err)
 	}
 }
 
@@ -1955,40 +1958,58 @@ func TestAnUninstallWhoseDeleteFailsAfterTheRenameLeavesATrashDirThatStartupRemo
 	}
 }
 
-// Açılış süpürmesi kaydı olmayan 6 onaltılık klasörü ve .rm artığını siler; kaydı olan örneğin klasörüne ve başka adlı klasörlere ASLA dokunmaz.
-func TestStartupSweepRemovesRowlessShortDirsAndTrashButNeverADirWithARow(t *testing.T) {
+// Açılış süpürmesi kaydı olmayan 6 onaltılık klasörlerde YALNIZ .env dosyalarını siler (klasörün geri kalanına dokunmaz), .rm artığını bütün siler; kaydı olan örneğin klasörüne ve başka adlı klasörlere
+// ASLA dokunmaz. Silinen her yol sunucu günlüğüne yazılır.
+func TestStartupSweepRemovesOnlyDotEnvFilesInRowlessShortDirsAndTrashWholeButNeverADirWithARow(t *testing.T) {
 	h := newHarness(t)
+	var logged []string
+	h.svc.cfg.Logf = func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) }
 	h.addPackage("pg", map[string]string{"agentshell-package.yaml": updateAppManifest("1.0.0"), "compose.yaml": validCompose})
 	h.approve(h.request("acme/postgres", nil).ID, ApproveInput{Secrets: map[string]string{"DB_PASSWORD": "parola-123456"}})
 	instance := h.installedInstance("acme/postgres")
-	mk := func(name string) string {
+	mk := func(name string, files ...string) string {
 		path := filepath.Join(h.instances, name)
-		if err := os.MkdirAll(path, 0o700); err != nil {
+		if err := os.MkdirAll(filepath.Join(path, "veri"), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(path, ".env"), []byte("GIZLI=1\n"), 0o600); err != nil {
-			t.Fatal(err)
+		for _, file := range files {
+			if err := os.WriteFile(filepath.Join(path, file), []byte("GIZLI=1\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
 		}
 		return path
 	}
-	rowless, trash := mk("a1b2c3"), mk("d4e5f6.rm")
-	other, upper, seven := mk("baska-klasor"), mk("zzzzzz"), mk("a1b2c3d")
+	rowless := mk("a1b2c3", ".env", "veri/.env", "veri/kullanici.db")
+	trash := mk("d4e5f6.rm", ".env", "veri/kullanici.db")
+	other, nonHex, seven := mk("baska-klasor", ".env"), mk("zzzzzz", ".env"), mk("a1b2c3d", ".env")
 	ownDir := filepath.Join(h.instances, instance.ShortID)
 	if err := h.svc.Reconcile(h.ctx); err != nil {
 		t.Fatal(err)
 	}
-	for _, gone := range []string{rowless, trash} {
-		if _, err := os.Stat(gone); !os.IsNotExist(err) {
-			t.Errorf("%s silinmeli: %v", gone, err)
+	for _, env := range []string{filepath.Join(rowless, ".env"), filepath.Join(rowless, "veri", ".env")} {
+		if _, err := os.Stat(env); !os.IsNotExist(err) {
+			t.Errorf("%s silinmeli: %v", env, err)
 		}
 	}
-	for _, kept := range []string{ownDir, other, upper, seven} {
+	if _, err := os.Stat(filepath.Join(rowless, "veri", "kullanici.db")); err != nil {
+		t.Errorf("klasörün geri kalanı (kullanıcı verisi) KALMALI: %v", err)
+	}
+	if _, err := os.Stat(trash); !os.IsNotExist(err) {
+		t.Errorf(".rm bütün silinmeli: %v", err)
+	}
+	for _, kept := range []string{ownDir, filepath.Join(ownDir, ".env"), filepath.Join(other, ".env"), filepath.Join(nonHex, ".env"), filepath.Join(seven, ".env")} {
 		if _, err := os.Stat(kept); err != nil {
 			t.Errorf("%s KALMALI: %v", kept, err)
 		}
 	}
 	if left, err := h.svc.Instance(h.ctx, instance.ID); err != nil || left.Status != domain.PackageReady {
 		t.Errorf("kayıtlı örnek bozulmamalı: %+v %v", left, err)
+	}
+	joined := strings.Join(logged, "\n")
+	for _, removed := range []string{filepath.Join(rowless, ".env"), filepath.Join(rowless, "veri", ".env"), trash} {
+		if !strings.Contains(joined, removed) {
+			t.Errorf("silinen yol sunucu günlüğüne yazılmalı: %s\n%s", removed, joined)
+		}
 	}
 }
 
@@ -2060,4 +2081,68 @@ func countStarts(lines []string) int {
 		}
 	}
 	return n
+}
+
+// K3: kimliği bilinmeyen bir bağlayıcı pakete yabancı sayılır ve yerinde güncellemede silinir (yenisi oluşturulur); kayıt satırı olmayan bağlayıcı kayıtları açılışta sahipsiz bulunur.
+func TestAConnectorWithAnUnknownCapabilityIDIsRemovedDuringAnInPlaceUpdate(t *testing.T) {
+	h := newHarness(t)
+	h.addPackage("remote", map[string]string{"agentshell-package.yaml": httpManifest("1.0.0", "", "")})
+	h.approve(h.request("acme/remote", nil).ID, ApproveInput{})
+	instance := h.installedInstance("acme/remote")
+	objects, _ := h.repo.PackageObjects(h.ctx, instance.ID)
+	var oldID string
+	for _, object := range objects {
+		if object.Kind == ObjectConnector {
+			oldID = object.ObjectID
+		}
+	}
+	h.platform.mu.Lock()
+	rec := h.platform.connectors[oldID]
+	rec.CapabilityID = "" // kaydı okunamayan / kimliği boş bağlayıcı
+	h.platform.connectors[oldID] = rec
+	h.platform.createdConns = 0
+	h.platform.deleted = nil
+	h.platform.mu.Unlock()
+	h.addPackage("remote-11", map[string]string{"agentshell-package.yaml": httpManifest("1.1.0", "", "")})
+	if _, err := h.svc.ApplyUpdate(h.ctx, instance.ID, UpdateInput{TargetDigest: h.targetDigest(instance)}); err != nil {
+		t.Fatal(err)
+	}
+	done := h.waitUpdate(instance.ID)
+	if done.Status != domain.PackageReady || done.Version != "1.1.0" {
+		t.Fatalf("%+v", done)
+	}
+	h.platform.mu.Lock()
+	defer h.platform.mu.Unlock()
+	if !containsString(h.platform.deleted, oldID) || h.platform.createdConns != 1 || len(h.platform.connectors) != 1 {
+		t.Errorf("bilinmeyen kimlikli bağlayıcı silinip yenisi oluşturulmalı: silinen=%v oluşturulan=%d kayıtlar=%d", h.platform.deleted, h.platform.createdConns, len(h.platform.connectors))
+	}
+	for _, c := range h.platform.connectors {
+		if c.CapabilityID != "remote" {
+			t.Errorf("%+v", c)
+		}
+	}
+}
+
+func TestOrphanConnectorRecordsWithoutAnObjectRowAreFoundAtStartup(t *testing.T) {
+	h := newHarness(t)
+	h.addPackage("remote", map[string]string{"agentshell-package.yaml": httpManifest("1.0.0", "", "")})
+	h.approve(h.request("acme/remote", nil).ID, ApproveInput{})
+	instance := h.installedInstance("acme/remote")
+	objects, _ := h.repo.PackageObjects(h.ctx, instance.ID)
+	var live string
+	for _, object := range objects {
+		if object.Kind == ObjectConnector {
+			live = object.ObjectID
+		}
+	}
+	records := []domain.Connector{
+		{ID: live, InstanceID: instance.ID, CapabilityID: "remote"},
+		{ID: "cn_sahipsiz", InstanceID: instance.ID, CapabilityID: "remote"},
+		{ID: "cn_silinmis_ornek", InstanceID: "pk_yok", CapabilityID: "remote"},
+		{ID: "cn_ornek_kimliksiz", CapabilityID: "x"},
+	}
+	orphans := h.svc.OrphanConnectors(h.ctx, records)
+	if strings.Join(orphans, ",") != "cn_sahipsiz,cn_silinmis_ornek" {
+		t.Errorf("%v", orphans)
+	}
 }

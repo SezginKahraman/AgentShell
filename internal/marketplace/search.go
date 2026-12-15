@@ -43,6 +43,11 @@ type Result struct {
 type Detail struct {
 	Result
 	Manifest *Package `json:"manifest,omitempty"`
+	// Versions seçilebilir sürümlerdir (Docker Hub etiketleri; en yeni önce). Warnings doğrulanmamış kaynak uyarısı gibi kurulum sayfasında gösterilen sabit uyarılardır.
+	Versions []string `json:"versions,omitempty"`
+	Warnings []string `json:"warnings,omitempty"`
+	// BaseDigest içeriği parametrelere bağlı paketlerde (ham imaj) bekleyen isteğin bağlandığı özettir: yalnız imaja (ad, etiket, özet) bağlıdır. Boşsa Digest kullanılır.
+	BaseDigest string `json:"-"`
 }
 
 // Filters arama süzgeçleridir: Type yetenek türü (app, mcp, catalog), Source kaynak kimliği (builtin, local).
@@ -84,6 +89,13 @@ func resolve(e entry) Detail {
 	// "agentshell/" yayıncısı yerleşik paketlere ayrılmıştır: başka bir kaynaktaki paket bu adı taşıyıp yerleşik bir paketin yerine geçemez.
 	if pkg != nil && e.source.ID != SourceBuiltin && strings.HasPrefix(pkg.Name, "agentshell/") {
 		problems = append(append([]Problem(nil), problems...), Problem{Path: "name", Message: "agentshell/ yayıncısı yerleşik paketlere ayrılmıştır; başka bir yayıncı adı kullan"})
+	}
+	// dockerhub/ ve mcpregistry/ yayıncıları doğrulanmamış dış kaynaklara ayrılmıştır: başka kaynaktaki paket bu adlarla onların yerine geçemez, dış kaynak da başka bir ad kullanamaz.
+	if pkg != nil && !IsExternalSource(e.source.ID) && isExternalName(pkg.Name) {
+		problems = append(append([]Problem(nil), problems...), Problem{Path: "name", Message: "dockerhub/ ve mcpregistry/ yayıncıları doğrulanmamış dış kaynaklara ayrılmıştır; başka bir yayıncı adı kullan"})
+	}
+	if pkg != nil && IsExternalSource(e.source.ID) && externalSourceOfName(pkg.Name) != e.source.ID {
+		problems = append(append([]Problem(nil), problems...), Problem{Path: "name", Message: "paket adı kaynağının yayıncı önekiyle başlamalı"})
 	}
 	// Yerleşik paketin özeti gömülüyle eşit olmalı: açıldıktan sonra değiştirilmiş bir kopya "Yerleşik" rozeti taşımaz (geçersiz sayılır). Ekip dizinindeki girdi için de aynı: içerik dizindeki
 	// özetle, bildirimin adı ve sürümü dizindeki girdiyle uyuşmalı.
@@ -229,6 +241,18 @@ func (e ErrNotFound) Error() string {
 // Describe bir paketin ayrıntısını döner. source boşsa kaynak sırasına göre ilk eşleşen kullanılır; version boşsa o kaynaktaki en yüksek sürüm. Geçersiz paket de
 // sorunlarıyla döner (hata değildir).
 func (r *Registry) Describe(ctx context.Context, name, source, version string) (Detail, error) {
+	return r.DescribeWith(ctx, name, source, version, nil)
+}
+
+// DescribeWith Describe'dır; params içeriği parametrelere bağlı paketlerde (Docker Hub ham imajı: PORTS, ENV, VOLUME_PATH) üretilen paketin içeriğini belirler. Dış kaynak adları (dockerhub/...,
+// mcpregistry/...) kaynak boşsa kendi kaynağına yönlenir; kaynak kapalıysa ErrSourceDisabled döner ve hiçbir istek atılmaz.
+func (r *Registry) DescribeWith(ctx context.Context, name, source, version string, params map[string]string) (Detail, error) {
+	if source == "" {
+		source = externalSourceOfName(name)
+	}
+	if IsExternalSource(source) {
+		return r.externalDescribe(ctx, name, source, version, params)
+	}
 	entries, err := r.entries(ctx)
 	if err != nil {
 		return Detail{}, err

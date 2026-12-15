@@ -202,7 +202,7 @@ func serverCommand(args []string) error {
 	if gitErr := teams.CheckGit(); gitErr != nil {
 		fmt.Fprintln(os.Stderr, "uyarı: ekip kayıt defterleri kapalı:", gitErr)
 	}
-	marketRegistry := marketplace.NewRegistry(marketplace.Config{CacheDir: marketCache, LocalDirs: st.MarketplaceLocalDirs, Teams: teams})
+	marketRegistry := marketplace.NewRegistry(marketplace.Config{CacheDir: marketCache, LocalDirs: st.MarketplaceLocalDirs, Teams: teams, External: marketplace.ExternalConfig{Settings: st}})
 	apiOptions = append(apiOptions, httpapi.WithMarketplace(marketRegistry), httpapi.WithMarketplaceInstalls(marketRegistry, filepath.Join(marketCache, "instances"), version))
 	srv := &http.Server{Addr: listenAddress, Handler: httpapi.New(manager, webFS, apiOptions...), ReadHeaderTimeout: 5 * time.Second}
 	errCh := make(chan error, 1)

@@ -1,5 +1,5 @@
 import { DemoConnectors } from './demoConnectors'
-import type { MarketplaceUpdateInput, MarketplaceUpdatePlan, MarketplaceApproveInput, MarketplaceRegistry, MarketplaceRegistryInput, MarketplaceSources, MarketplaceDetail, MarketplaceInstall, MarketplaceInstance, MarketplaceObject, MarketplaceOutput, MarketplaceParameter, MarketplaceRequestInput, MarketplaceSearch, MarketplaceSheet, MarketplaceSource } from '../types'
+import type { MarketplaceExternalSource, MarketplaceManifest, MarketplaceRecipeResult, MarketplaceUpdateInput, MarketplaceUpdatePlan, MarketplaceApproveInput, MarketplaceRegistry, MarketplaceRegistryInput, MarketplaceSources, MarketplaceDetail, MarketplaceInstall, MarketplaceInstance, MarketplaceObject, MarketplaceOutput, MarketplaceParameter, MarketplaceRequestInput, MarketplaceSearch, MarketplaceSheet, MarketplaceSource } from '../types'
 
 // Demo pazar yeri: sunucusuz çalışır (Playwright ve demo kipi). Kurulum "installing" durumuna girer ve kısa süre sonra "ready" olur; gizli değerler yalnız bu sınıfta tutulur,
 // ajan tarafı çağrılarına (istek açma) asla verilmez. Gerçek sunucunun hata biçimlerini (409 paket değişti, 422 eksik parametre) taklit eder.
@@ -54,6 +54,38 @@ const teamPackages = (registry: string, source: string): MarketplaceDetail[] => 
   ].map(remote)
 }
 
+// Doğrulanmamış dış kaynaklar (demo): Docker Hub ham imajları ve MCP Registry sunucuları. Kaynak kapalıyken hiçbir sonuç gelmez; açıkken yalnız sorgu doluyken aranır. Sorguda "hata" sözcüğü
+// başarısız kaynağı taklit eder (sabit Türkçe metin).
+const dockerHubSource = { source: 'dockerhub', source_label: 'Ham imaj (doğrulanmamış)', verified: false, valid: true, installable: true, problems: [] as { path: string; message: string }[] }
+const mcpRegistrySource = { source: 'mcpregistry', source_label: 'Topluluk (doğrulanmamış)', verified: false, valid: true, installable: true, problems: [] as { path: string; message: string }[] }
+const dockerParams: MarketplaceParameter[] = [
+  { name: 'PORTS', type: 'string', default: '', multiline: true, required: false, description: 'Yayınlanacak portlar, her satıra bir eşleme: <ana makine portu>:<konteyner portu> (ör. 8080:80). Yalnız 127.0.0.1 üzerinden yayınlanır; boş bırakırsan port açılmaz.' },
+  { name: 'ENV', type: 'string', default: '', multiline: true, required: false, description: 'Ortam değişkenleri, her satıra bir ANAHTAR=değer (anahtar BÜYÜK_HARF olmalı). Gizli görünen anahtarların (parola, token, anahtar...) değeri gizli saklanır: yalnız örneğin .env dosyasında (0600) durur, ajanlara ve compose dosyasına yazılmaz. Diğerleri gizli DEĞİLDİR.' },
+  { name: 'VOLUME_PATH', type: 'string', default: '', required: false, description: 'İsteğe bağlı kalıcı birim: konteyner içindeki bağlama yolu (ör. /data). Ana makine klasörü bağlanamaz; boşsa veri kalıcı olmaz.' },
+]
+const dockerTags: Record<string, string[]> = { 'dockerhub/library/redis': ['7.4.1-alpine', '7.4.0-alpine', 'latest'], 'dockerhub/bitnami/redis': ['latest'] }
+const dockerPackage = (name: string, title: string, description: string, version?: string): MarketplaceDetail => {
+  const tags = dockerTags[name]
+  const tag = version ?? tags.find(item => item !== 'latest') ?? tags[0]
+  return {
+    ...dockerHubSource, name, version: tag, title, description, publisher: 'Docker Hub', tags: ['docker-hub', 'ham-imaj'], icon: 'package', types: ['app'], digest: `sha256:${'d0c4e2'.repeat(10)}${tag.length.toString(16).padStart(4, '0')}`.slice(0, 71),
+    capabilities: [{ type: 'app', id: 'app', installable: true }], versions: tags, warnings: [UNVERIFIED_TEXT, ...(tag === 'latest' ? ['latest etiketi sabit değil'] : [])],
+    manifest: { name, version: tag, title, description, parameters: dockerParams, requires: { docker: true }, permissions: { network: ['127.0.0.1 (yayınlanan portlar)', 'konteyner internete erişebilir'] }, provides: [{ type: 'app', id: 'app', compose: 'compose.yaml', services: ['app'] }] },
+  }
+}
+const mcpRegistryPackages = (): MarketplaceDetail[] => [
+  {
+    ...mcpRegistrySource, name: 'mcpregistry/io.example.tools/notes-server', version: '1.4.2', title: 'notes-server', description: 'Not alma sunucusu (topluluk MCP sunucusu).', publisher: 'io.example.tools', tags: ['mcp', 'mcp-registry'], icon: 'terminal', types: ['mcp'], digest: `sha256:${'9a8b7c'.repeat(10)}0001`.slice(0, 71),
+    capabilities: [{ type: 'mcp', id: 'notes-server', installable: true }], warnings: [UNVERIFIED_TEXT],
+    manifest: { name: 'mcpregistry/io.example.tools/notes-server', version: '1.4.2', title: 'notes-server', parameters: [{ name: 'NOTES_API_TOKEN', type: 'secret', description: 'Erişim anahtarı' }], requires: { binaries: ['npx'] }, permissions: { exec: ['npx'] }, provides: [{ type: 'mcp', id: 'notes-server', transport: 'stdio' }] },
+  },
+  {
+    ...mcpRegistrySource, name: 'mcpregistry/io.example.cloud/legacy-server', version: '1.0.0', title: 'legacy-server', description: 'Yalnız SSE sunan eski sunucu.', publisher: 'io.example.cloud', tags: ['mcp', 'mcp-registry'], icon: 'terminal', types: ['mcp'], installable: false,
+    capabilities: [{ type: 'mcp', id: 'legacy-server', installable: false, note: 'Desteklenmeyen sunucu türü' }], warnings: [UNVERIFIED_TEXT],
+  },
+]
+const UNVERIFIED_TEXT = 'Doğrulanmamış kaynak: bu paketi AgentShell ya da ekibin denetlemedi. Ne çalışacağını aşağıda kontrol et.'
+
 const services: Record<string, MarketplaceSheet['services']> = {
   'agentshell/postgres': [{ capability: 'postgres', name: 'db', image: 'postgres:16.6-alpine', ports: ['Yalnız bu makineden · port kurulumda atanır → 5432'], volumes: ['Veri birimi pgdata → /var/lib/postgresql/data'] }],
   'agentshell/redis': [{ capability: 'redis', name: 'cache', image: 'redis:7.4.1-alpine', ports: ['Yalnız bu makineden · port kurulumda atanır → 6379'], volumes: [] }],
@@ -80,11 +112,23 @@ const connectionFor = (name: string, ports: Record<string, number>, secrets: Rec
     case 'agentshell/redis': return [{ name: 'REDIS_URL', value: `redis://127.0.0.1:${port('cache:6379')}/0` }, { name: 'REDIS_HOST', value: '127.0.0.1' }, { name: 'REDIS_PORT', value: port('cache:6379') }]
     case 'agentshell/mailpit': return [{ name: 'SMTP_HOST', value: '127.0.0.1' }, { name: 'SMTP_PORT', value: port('mail:1025') }, { name: 'MAILPIT_URL', value: `http://127.0.0.1:${port('mail:8025')}` }]
     case 'acme/echo-api': return [{ name: 'API_TOKEN', value: secret('API_TOKEN'), secret: true }, { name: 'ECHO_PORT', value: port('web:8080') }]
-    default: return []
+    default: return name.startsWith('dockerhub/') ? Object.entries(ports).map(([key, value]) => ({ name: `PORT_${key.split(':')[1]}`, value: String(value) })) : []
   }
 }
 
-type DemoInstance = MarketplaceInstance & { _secrets: Record<string, string>; _removeAfter?: boolean }
+// Gizli görünen ENV anahtarları (M2.3 kuralının sadeleştirilmiş hâli): değerleri genel parametrelerde saklanmaz, yalnız bu sınıftaki gizli değerlerde durur.
+const sensitiveEnvKey = (key: string) => /(PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY|CREDENTIAL)S?$/.test(key.toUpperCase())
+const splitEnv = (text: string) => {
+  const secrets: Record<string, string> = {}
+  const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean).map(line => {
+    const [key, ...rest] = line.split('=')
+    if (sensitiveEnvKey(key) && rest.join('=') !== '') { secrets[`ENV_${key}`] = rest.join('='); return `${key}=` }
+    return line
+  })
+  return { text: lines.join('\n'), secrets }
+}
+
+type DemoInstance = MarketplaceInstance & { _secrets: Record<string, string>; _removeAfter?: boolean; _manifest?: MarketplaceManifest }
 
 export class DemoMarketplace {
   private installs: MarketplaceInstall[]
@@ -100,6 +144,9 @@ export class DemoMarketplace {
   readonly connectors: DemoConnectors
   // Ekip kayıt defterleri (git): demoda çekme sahtedir; adresteki "bozuk" sözcüğü hatalı çekmeyi taklit eder.
   private registries: MarketplaceRegistry[] = []
+  // Doğrulanmamış kaynak anahtarları (varsayılan kapalı) ve yazılan yerel tarifler.
+  private externalOn: Record<string, boolean> = { dockerhub: false, mcpregistry: false }
+  private recipes: MarketplaceDetail[] = []
   constructor(private emit: (event?: string) => void, seedAgentInstall = '') {
     this.connectors = new DemoConnectors(event => this.emit(event))
     this.installs = []
@@ -115,10 +162,28 @@ export class DemoMarketplace {
 
   // all yerleşik, yerel ve (çekilmiş) ekip kayıt defteri paketlerinin hepsidir.
   private all(): MarketplaceDetail[] {
-    return [...packages, ...this.registries.filter(reg => reg.name).flatMap(reg => teamPackages(reg.name, reg.source))]
+    return [...packages, ...this.recipes, ...this.registries.filter(reg => reg.name).flatMap(reg => teamPackages(reg.name, reg.source))]
+  }
+
+  // externalAll açık doğrulanmamış kaynakların paketleridir (sıra: mcpregistry, dockerhub).
+  private externalAll(): MarketplaceDetail[] {
+    return [
+      ...(this.externalOn.mcpregistry ? mcpRegistryPackages() : []),
+      ...(this.externalOn.dockerhub ? [dockerPackage('dockerhub/library/redis', 'redis', 'Redis, dünyanın en hızlı bellek içi veri platformu (Docker resmi imajı).'), dockerPackage('dockerhub/bitnami/redis', 'bitnami/redis', 'Bitnami Redis imajı.')] : []),
+    ]
   }
 
   private find(source: string, name: string, version?: string) {
+    if (source === 'dockerhub' || source === 'mcpregistry') {
+      if (!this.externalOn[source]) throw demoError('bu kaynak kapalı: Kaynaklar sayfasından aç', 409)
+      const found = this.externalAll().find(item => item.name === name && item.source === source)
+      if (!found) throw demoError(`paket bulunamadı: ${name}`, 404)
+      if (source === 'dockerhub' && version) {
+        if (!dockerTags[name]?.includes(version)) throw demoError(`paket bulunamadı: ${name}`, 404)
+        return dockerPackage(name, found.title, found.description ?? '', version)
+      }
+      return found
+    }
     const found = this.all().find(item => item.name === name && (!source || item.source === source) && (!version || item.version === version))
     if (!found) throw demoError(`paket bulunamadı: ${name}`, 404)
     return found
@@ -127,11 +192,23 @@ export class DemoMarketplace {
   async search(query = '', type = '', source = ''): Promise<MarketplaceSearch> {
     const q = query.trim().toLowerCase()
     const matches = this.all().filter(item => (!source || item.source === source) && (!type || item.types?.includes(type)) && (!q || `${item.name} ${item.title} ${item.description ?? ''} ${(item.tags ?? []).join(' ')}`.toLowerCase().includes(q)))
-    return { packages: structuredClone(matches.map(({ manifest: _manifest, ...rest }) => rest)), warnings: [] }
+    // Doğrulanmamış kaynaklar yalnız açıksa ve sorgu doluysa aranır; "hata" sözcüğü başarısız kaynağı taklit eder (sabit metin, arama bozulmaz).
+    const external: MarketplaceDetail[] = []
+    const unverifiedErrors: { source: string; message: string }[] = []
+    if (q && (!source || source === 'dockerhub' || source === 'mcpregistry')) {
+      for (const id of ['mcpregistry', 'dockerhub']) {
+        if (!this.externalOn[id] || (source && source !== id) || (type && ((id === 'dockerhub' && type !== 'app') || (id === 'mcpregistry' && type !== 'mcp')))) continue
+        if (q.includes('hata')) { unverifiedErrors.push({ source: id, message: id === 'dockerhub' ? "Docker Hub'a ulaşılamadı; ham imaj sonuçları eksik olabilir" : "MCP Registry'ye ulaşılamadı; topluluk sonuçları eksik olabilir" }); continue }
+        external.push(...this.externalAll().filter(item => item.source === id && (id !== 'dockerhub' || q.split(/\s+/).every(word => item.name.includes(word) || (item.description ?? '').toLowerCase().includes(word))) && (id !== 'mcpregistry' || q.split(/\s+/).every(word => `${item.name} ${item.description ?? ''}`.toLowerCase().includes(word)))))
+      }
+    }
+    const verifiedOnly = source === 'dockerhub' || source === 'mcpregistry' ? [] : matches
+    return { packages: structuredClone([...verifiedOnly, ...external].map(({ manifest: _manifest, versions: _versions, warnings: _warnings, ...rest }) => rest)), warnings: [], unverified_errors: unverifiedErrors }
   }
   async describe(source: string, name: string, version?: string): Promise<MarketplaceDetail> { return structuredClone(this.find(source, name, version)) }
-  async sheet(source: string, name: string): Promise<MarketplaceSheet> {
-    const found = this.find(source, name)
+  async sheet(source: string, name: string, version?: string, params?: Record<string, string>): Promise<MarketplaceSheet> {
+    const found = this.find(source, name, version)
+    if (source === 'dockerhub' || source === 'mcpregistry') return this.externalSheet(found, params ?? {})
     return {
       requirements: found.manifest?.requires?.docker ? [{ label: 'Docker', met: true }] : [],
       services: structuredClone(services[name] ?? []),
@@ -139,13 +216,62 @@ export class DemoMarketplace {
       commands: name === 'acme/takim-araclari' ? [{ capability: 'takim-araclari', name: 'Temizle', command: 'rm -rf build dist' }, { capability: 'takim-araclari', name: 'Lint', command: 'npm run lint' }] : [],
     }
   }
+  // externalSheet doğrulanmamış bir paketin kurulum özetidir: sabit uyarı, (varsa) latest uyarısı ve ham imajın özete sabitlenmiş compose özeti.
+  private externalSheet(found: MarketplaceDetail, params: Record<string, string>): MarketplaceSheet {
+    const sheet: MarketplaceSheet = { requirements: [], services: [], commands: [], connectors: [], unverified: true, warnings: [...(found.warnings ?? [])], versions: found.versions ?? [], version: found.version }
+    if (found.source === 'dockerhub') {
+      const ns = found.name.replace('dockerhub/', '')
+      const ports = (params.PORTS ?? '').split(/[\n,]/).map(line => line.trim()).filter(Boolean)
+      const bad = ports.find(port => !/^(127\.0\.0\.1:)?\d+:\d+(\/(tcp|udp))?$/.test(port))
+      if (bad) sheet.warnings = [...(sheet.warnings ?? []), `PORTS ${bad}: yalnız 127.0.0.1 üzerinden <ana makine portu>:<konteyner portu> biçimi kabul edilir`]
+      const secretKeys = (params.ENV ?? '').split(/\r?\n/).map(line => line.split('=')[0].trim()).filter(key => key && sensitiveEnvKey(key))
+      if (secretKeys.length > 0) sheet.warnings = [...(sheet.warnings ?? []), `ENV içinde gizli görünen anahtar var (${secretKeys.join(', ')}): değeri gizli saklanır (yalnız örneğin .env dosyasında), ajanlara ve compose dosyasına yazılmaz.`]
+      sheet.requirements = [{ label: 'Docker', met: true }]
+      sheet.services = [{ capability: 'app', name: 'app', image: `${ns}@sha256:${'d0c4e2'.repeat(10)}${found.version.length.toString(16).padStart(4, '0')}`.slice(0, 80), ports: bad ? [] : ports.map(port => `Yalnız bu makineden · ${port.replace('127.0.0.1:', '')}`), volumes: params.VOLUME_PATH ? [`Veri birimi data → ${params.VOLUME_PATH}`] : [] }]
+    } else if (found.installable) {
+      sheet.requirements = [{ label: 'npx (komut)', met: true }]
+      sheet.connectors = [{ capability: 'notes-server', transport: 'stdio', command: 'npx', args: ['-y', '@example/notes-mcp@1.4.2'], env_names: ['NOTES_API_TOKEN'], allow: ['*'], writes: ['*'], expose: 'on_demand' }]
+    }
+    return sheet
+  }
+  async setExternal(source: string, enabled: boolean): Promise<MarketplaceExternalSource[]> {
+    if (source !== 'dockerhub' && source !== 'mcpregistry') throw demoError('yalnız dockerhub ve mcpregistry açılıp kapatılır', 404)
+    this.externalOn[source] = enabled
+    this.emit()
+    return this.externalStates()
+  }
+  private externalStates(): MarketplaceExternalSource[] {
+    return [
+      { id: 'dockerhub', label: 'Ham imaj (doğrulanmamış)', enabled: this.externalOn.dockerhub, toggle_label: "Docker Hub'da ara", description: "Küratörlü tarif yoksa Docker Hub'daki ham imajları arar ve bir uygulama paketine çevirir. Arama metni Docker Hub'a gönderilir." },
+      { id: 'mcpregistry', label: 'Topluluk (doğrulanmamış)', enabled: this.externalOn.mcpregistry, toggle_label: "MCP Registry'de ara", description: "Herkese açık MCP Registry'deki topluluk MCP sunucularını arar. Arama metni MCP Registry'ye gönderilir." },
+    ]
+  }
+  // recipe hazır bir ham imaj örneğini yerel bir tarife çevirir (demo): yalnız dockerhub ve hazır örnek; var olan ad hata; hiçbir şey kurulmaz.
+  // instanceManifest örneğin kendi (kurulumda saklanan) bildirimidir: kaynak kapalıyken de çalışır.
+  async instanceManifest(id: string): Promise<MarketplaceManifest> {
+    const found = this.instances.find(item => item.id === id || item.short_id === id)
+    if (!found) throw demoError('kurulu paket bulunamadı', 404)
+    const manifest = found._manifest ?? this.find(found.source, found.name).manifest
+    if (!manifest) throw demoError('örneğin bildirimi okunamadı', 404)
+    return structuredClone(manifest)
+  }
+  async recipe(id: string, name: string): Promise<MarketplaceRecipeResult> {
+    const found = this.instances.find(item => item.id === id || item.short_id === id)
+    if (!found) throw demoError('kurulu paket bulunamadı', 404)
+    if (found.source !== 'dockerhub' || found.status !== 'ready') throw demoError('yalnız hazır durumdaki bir ham imaj (Docker Hub) örneği tarife çevrilebilir', 409)
+    if (!/^[a-z0-9][a-z0-9-]*\/[a-z0-9][a-z0-9-]*$/.test(name) || name.startsWith('agentshell/')) throw demoError('ad <yayıncı>/<ad> biçiminde olmalı (küçük harf, rakam ve tire)', 400)
+    if (this.all().some(item => item.name === name)) throw demoError('bu adla bir paket zaten var: başka bir ad seç (var olan tarifin üzerine yazılmaz)', 409)
+    this.recipes.push(pkg(name, name.split('/')[1], `Ham imajdan türetilmiş tarif: ${found.name}`, ['docker-hub', 'tarif'], 'package', [], 'app', { source: 'local', source_label: 'Yerel', publisher: name.split('/')[0] }))
+    this.emit()
+    return { name, version: '1.0.0', source: 'local', message: 'Tarif Yerel kaynağa yazıldı; kurmak için kullanıcı onayı gerekir.' }
+  }
   async sources(): Promise<MarketplaceSources> {
     const teams = this.registries.filter(reg => reg.name).map(reg => ({ id: reg.source, label: `Ekip: ${reg.name}`, verified: true, description: `Ekip kayıt defteri (git): ${reg.url}`, package_count: reg.package_count, roots: [] as string[] }))
     return { sources: [
       { id: 'builtin', label: 'Yerleşik', verified: true, description: 'AgentShell ile birlikte gelen tarifler.', package_count: packages.filter(item => item.source === 'builtin').length, roots: [] },
       { id: 'local', label: 'Yerel', verified: true, description: 'Bu makinedeki klasörlerden okunan paketler.', package_count: packages.filter(item => item.source === 'local').length, roots: ['/Users/demo/.agentshell/packages'] },
       ...teams,
-    ], registries: structuredClone(this.registries), warnings: this.registries.filter(reg => reg.status === 'error').map(reg => `Ekip kayıt defteri ${reg.name || reg.url} çekilemedi (son iyi önbellek kullanılıyor): ${reg.error}`) }
+    ], registries: structuredClone(this.registries), warnings: this.registries.filter(reg => reg.status === 'error').map(reg => `Ekip kayıt defteri ${reg.name || reg.url} çekilemedi (son iyi önbellek kullanılıyor): ${reg.error}`), external: this.externalStates() }
   }
 
   // Ekip kayıt defterleri (demo): sunucudaki adres kurallarının sadeleştirilmiş hâli.
@@ -217,10 +343,13 @@ export class DemoMarketplace {
   async requestInstall(input: MarketplaceRequestInput): Promise<MarketplaceInstall> {
     const found = this.find(input.source ?? '', input.name, input.version)
     if (!found.valid) throw demoError('paket geçersiz', 422, { problems: found.problems })
+    if (!found.installable) throw demoError(`paket kurulamaz: ${found.capabilities?.find(item => !item.installable)?.note ?? 'kurulabilir yetenek yok'}`, 422)
     const secretNames = new Set((found.manifest?.parameters ?? []).filter(param => param.type === 'secret').map(param => param.name))
     for (const key of Object.keys(input.params ?? {})) {
       if (secretNames.has(key)) throw demoError(`gizli parametre bu yolla verilmez: ${key} (gizli değer yalnız panelde girilir; istekte gönderme)`, 400)
     }
+    // Gizli görünen ENV anahtarının DEĞERİ istekle gönderilemez (ajan yolu); onayda panelden girilir.
+    if (found.source === 'dockerhub' && splitEnv(input.params?.ENV ?? '').text !== (input.params?.ENV ?? '').split(/\r?\n/).map(line => line.trim()).filter(Boolean).join('\n')) throw demoError('gizli parametre bu yolla verilmez: ENV (gizli görünen anahtarın değeri yalnız panelde girilir; istekte gönderme)', 400)
     const created: MarketplaceInstall = { id: `pi_demo_${++this.counter}`, name: found.name, version: found.version, source: found.source, digest: found.digest ?? '', params: input.params, requested_by: 'panel', status: 'pending', created_at: new Date().toISOString() }
     this.installs.unshift(created)
     this.emit()
@@ -263,11 +392,17 @@ export class DemoMarketplace {
     }
     const params: Record<string, string> = {}
     for (const param of parameters) if (param.type !== 'secret') params[param.name] = String(input.params?.[param.name] ?? install.params?.[param.name] ?? param.default ?? '')
+    // Gizli görünen ENV değerleri genel parametreden ayrılır (yalnız `ANAHTAR=` işaretçisi kalır) ve gizli saklanır.
+    if (found.source === 'dockerhub' && params.ENV) {
+      const split = splitEnv(params.ENV)
+      params.ENV = split.text
+      Object.assign(secrets, split.secrets)
+    }
     const short = Math.random().toString(16).slice(2, 8).padEnd(6, '0')
     const now = new Date().toISOString()
     const instance: DemoInstance = {
       id: `pk_demo_${++this.counter}`, short_id: short, name: found.name, version: found.version, source: found.source, digest: found.digest ?? '', params,
-      secret_names: Object.keys(secrets), status: 'installing', created_at: now, updated_at: now, connection: [], _secrets: secrets,
+      secret_names: Object.keys(secrets), status: 'installing', created_at: now, updated_at: now, connection: [], _secrets: secrets, _manifest: structuredClone(found.manifest),
     }
     this.instances.unshift(instance)
     install.status = 'approved'
@@ -284,16 +419,27 @@ export class DemoMarketplace {
     if (!instance || instance.status !== 'installing') return
     // Konteyner portları tariflere göre sabit; ana makine portları rastgele atanmış gibi sıralı verilir.
     const fixed: Record<string, Record<string, number>> = { 'agentshell/postgres': { 'db:5432': this.nextPort++ }, 'agentshell/redis': { 'cache:6379': this.nextPort++ }, 'agentshell/mailpit': { 'mail:1025': this.nextPort++, 'mail:8025': this.nextPort++ }, 'acme/echo-api': { 'web:8080': this.nextPort++ } }
-    instance.ports = fixed[instance.name] ?? {}
+    instance.ports = fixed[instance.name] ?? (instance.source === 'dockerhub' ? this.dockerPorts(instance) : {})
     instance.status = 'ready'
     instance.updated_at = new Date().toISOString()
     if (instance.name === 'acme/issue-tracker') this.connectors.attach(this.view(instance), 'issues')
     this.emit()
   }
 
+  // dockerPorts ham imaj örneğinin PORTS parametresinden "app:<konteyner portu>" -> ana makine portu haritasını üretir.
+  private dockerPorts(instance: DemoInstance): Record<string, number> {
+    const out: Record<string, number> = {}
+    for (const line of (instance.params?.PORTS ?? '').split(/[\n,]/).map(item => item.trim()).filter(Boolean)) {
+      const parts = line.replace('127.0.0.1:', '').split('/')[0].split(':')
+      if (parts.length === 2) out[`app:${parts[1]}`] = Number(parts[0])
+    }
+    return out
+  }
+
   private view(instance: DemoInstance): MarketplaceInstance {
-    const { _secrets, _removeAfter, ...rest } = instance
+    const { _secrets, _removeAfter, _manifest, ...rest } = instance
     void _removeAfter
+    void _manifest
     return structuredClone({ ...rest, ...(this.sourceRemoved(instance.source) ? { source_removed: true } : {}), ...(this.updateOf(instance) ? { update_available: this.updateOf(instance) } : {}), connection: instance.status === 'ready' ? connectionFor(instance.name, instance.ports ?? {}, _secrets, true) : [] })
   }
   // --- Güncelleme (demo) ---
@@ -416,6 +562,7 @@ export class DemoMarketplace {
   async setParameters(id: string, input: MarketplaceApproveInput): Promise<MarketplaceInstance> {
     const found = this.instances.find(item => item.id === id || item.short_id === id)
     if (!found) throw demoError('kurulu paket bulunamadı', 404)
+    if (found.source === 'dockerhub') throw demoError('ham imajın parametreleri kurulumdan sonra değiştirilemez; paketi kaldırıp yeniden kur ya da tarife çevir', 400)
     const declared = new Map((this.find(found.source, found.name).manifest?.parameters ?? []).map(param => [param.name, param]))
     for (const key of Object.keys(input.params ?? {})) {
       const param = declared.get(key)

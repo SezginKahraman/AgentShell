@@ -4,10 +4,10 @@ import type { AgentShellApi } from './api/client'
 import { ConnectorSections } from './marketplaceConnectors'
 import { ErrorBox } from './marketplaceDiscover'
 import { ParamFields, useInstancePolling } from './marketplaceInstall'
-import { buildApproveBody, describeError, initialForm, instanceStatusLabel, missingRequired, outputValue, shortDigest, statusTone, updateLabel, updatePath } from './marketplaceKit'
+import { buildApproveBody, describeError, initialForm, instanceStatusLabel, isExternalSource, missingRequired, outputValue, shortDigest, statusTone, updateLabel, updatePath } from './marketplaceKit'
 import type { ParamForm, ShownError } from './marketplaceKit'
 import type { MarketplaceDetail, MarketplaceInstance, MarketplaceObject } from './types'
-import { button, buttonDanger, buttonPrimary, buttonSmall, card, chip, cn, iconButtonGhost, modalCopy, modalFoot, modalScrim, modalShell, modalTitle, tableWrap } from './ui'
+import { button, buttonDanger, buttonPrimary, buttonSmall, card, chip, cn, field, iconButtonGhost, modalCopy, modalFoot, modalScrim, modalShell, modalTitle, tableWrap } from './ui'
 
 const timeLabel = (iso: string) => {
   const date = new Date(iso)
@@ -88,6 +88,12 @@ export function InstanceView({ api, id, go, onOpenObject, onOpenLogs, pollMs = 1
   const [kept, setKept] = useState<string[] | null>(null)
   const [removeWarning, setRemoveWarning] = useState('')
   const [pollAfterSave, setPollAfterSave] = useState(0)
+  // "Tarife çevir": hazır bir Docker Hub ham imaj örneğini yerel bir tarife çevirir (yalnız yerel pakete yazar; hiçbir şey kurulmaz).
+  const [recipeOpen, setRecipeOpen] = useState(false)
+  const [recipeName, setRecipeName] = useState('')
+  const [recipeBusy, setRecipeBusy] = useState(false)
+  const [recipeError, setRecipeError] = useState('')
+  const [recipeResult, setRecipeResult] = useState('')
 
   useEffect(() => { if (polled) setInstance(polled) }, [polled])
   // Değiştirme sonrası yoklama: kaydedilen örnek "installing"e döner; hazır olana kadar yenile.
@@ -114,7 +120,11 @@ export function InstanceView({ api, id, go, onOpenObject, onOpenLogs, pollMs = 1
   useEffect(() => {
     if (!instance || detail) return
     let cancelled = false
-    api.marketplaceDescribe(instance.source, instance.name, instance.version).then(result => {
+    // Doğrulanmamış dış kaynaklarda (Docker Hub, MCP Registry) form örneğin KENDİ saklı bildiriminden kurulur: üçüncü tarafa istek atılmaz ve kaynak kapalıyken de çalışır.
+    const loaded = isExternalSource(instance.source)
+      ? api.marketplaceInstanceManifest(instance.id).then(manifest => ({ title: manifest.title, manifest }) as unknown as MarketplaceDetail)
+      : api.marketplaceDescribe(instance.source, instance.name, instance.version)
+    loaded.then(result => {
       if (cancelled) return
       setDetail(result)
       if (!formReady) { setForm({ ...initialForm(result.manifest?.parameters, instance.params), generate: {} }); setFormReady(true) }
@@ -145,6 +155,16 @@ export function InstanceView({ api, id, go, onOpenObject, onOpenLogs, pollMs = 1
     window.setTimeout(() => setCopied(current => (current === name ? '' : current)), 1500)
   }, [revealed, fetchOutputs])
 
+  const convertToRecipe = async () => {
+    setRecipeBusy(true)
+    setRecipeError('')
+    setRecipeResult('')
+    try {
+      const result = await api.marketplaceRecipe(id, recipeName.trim())
+      setRecipeResult(`${result.message} (${result.name})`)
+      setRecipeOpen(false)
+    } catch (e) { setRecipeError(e instanceof Error && e.message ? e.message : 'Tarif yazılamadı') } finally { setRecipeBusy(false) }
+  }
   const saveParameters = async () => {
     if (!instance) return
     setSaving(true)
@@ -195,9 +215,18 @@ export function InstanceView({ api, id, go, onOpenObject, onOpenLogs, pollMs = 1
       </div>
       <div className="flex flex-wrap items-center gap-2">
         {instance.update_available && <button type="button" className={cn(button, buttonPrimary)} data-testid="update-open" title={updateLabel(instance.version, instance.update_available)} disabled={instance.status === 'installing'} onClick={() => go(updatePath(instance.id))}>Güncelle<span className="ml-1 font-normal opacity-80">{updateLabel(instance.version, instance.update_available)}</span></button>}
+        {instance.source === 'dockerhub' && instance.status === 'ready' && <button type="button" className={button} data-testid="recipe-open" onClick={() => { setRecipeError(''); setRecipeResult(''); setRecipeOpen(open => !open) }}>Tarife çevir</button>}
         <button type="button" className={cn(button, buttonDanger)} data-testid="uninstall-open" onClick={() => { setUninstallError(null); setConfirming(true) }}>Kaldır</button>
       </div>
     </div>
+    {recipeOpen && <section className={cn(card, 'flex flex-col gap-2 p-4')} data-testid="recipe-form">
+      <h3 className="m-0 text-[14px] font-bold">Ham imajı tarife çevir</h3>
+      <span className="text-[13px] text-secondary">Bu örneğin imaj özetini, portlarını, ortam değişkenlerini ve birimini yerel bir tarife yazar. Gizli görünen anahtarların (parola, token...) değerleri tarife yazılmaz; gizli parametre olur. Hiçbir şey kurulmaz ya da yayınlanmaz.</span>
+      <label className="flex flex-col gap-1.5 text-[13px] font-semibold text-secondary">Tarif adı (<code className="font-mono">yayıncı/ad</code>)<input className={field} data-testid="recipe-name" placeholder="acme/redis-dev" value={recipeName} onChange={event => setRecipeName(event.target.value)} autoComplete="off" spellCheck={false} /></label>
+      {recipeError && <span className="text-[13px] text-red-text" role="alert" data-testid="recipe-error">{recipeError}</span>}
+      <div className="flex justify-end gap-2"><button type="button" className={button} onClick={() => setRecipeOpen(false)}>Vazgeç</button><button type="button" className={cn(button, buttonPrimary)} disabled={recipeBusy || !recipeName.trim()} data-testid="recipe-confirm" onClick={() => void convertToRecipe()}>{recipeBusy ? 'Yazılıyor…' : 'Tarife çevir'}</button></div>
+    </section>}
+    {recipeResult && <div className="rounded-lg border border-green-border bg-green-soft px-3 py-2 text-[13px] text-green-strong" role="status" data-testid="recipe-result">{recipeResult}</div>}
     {error && <ErrorBox error={error} />}
     {instance.source_gone && !instance.source_removed && <div className="rounded-lg border border-line bg-inset px-3 py-2 text-[13px] text-secondary" data-testid="instance-source-gone">Kaynakta artık yok: bu paket ya da kaynağı artık listelenmiyor. Kurulu sürüm çalışmaya devam eder; güncelleme sunulamaz.</div>}
     {instance.update_error && <div role="alert" className="rounded-lg border border-red-border bg-red-soft px-3 py-2.5 text-[13px] text-red-text" data-testid="instance-update-error"><strong className="block">Son güncelleme başarısız: hâlâ v{instance.version} sürümündesin.</strong>{instance.update_error}</div>}
@@ -223,7 +252,8 @@ export function InstanceView({ api, id, go, onOpenObject, onOpenLogs, pollMs = 1
       </li>)}</ul>}
     </section>
     {(instance.history?.length ?? 0) > 0 && <section className={cn(card, 'flex flex-col gap-2 p-4')} data-testid="instance-history"><h3 className="m-0 text-[14px] font-bold">Geçmiş</h3><ul className="m-0 flex list-none flex-col gap-1 p-0">{[...(instance.history ?? [])].reverse().map((event, i) => <li key={`${event.at}-${i}`} className="flex flex-wrap gap-2 text-[13px]" data-testid="history-line"><span className="text-muted">{timeLabel(event.at)}</span><span className="text-secondary">{event.text}</span></li>)}</ul></section>}
-    {parameters.length > 0 && <section className={cn(card, 'flex flex-col gap-3 p-4')} data-testid="instance-parameters">
+    {instance.source === 'dockerhub' && <section className={cn(card, 'flex flex-col gap-2 p-4')} data-testid="instance-parameters-fixed"><h3 className="m-0 text-[14px] font-bold">Parametreler</h3><span className="text-[13px] text-secondary">Ham imajın portları, ortam değişkenleri ve birimi compose dosyasına yazıldığı için kurulumdan sonra değiştirilemez. Değiştirmek için paketi kaldırıp yeniden kur ya da "Tarife çevir" ile yerel bir tarife dönüştür.</span>{Object.entries(instance.params ?? {}).map(([key, value]) => <div key={key} className="flex flex-col gap-0.5 text-[13px]"><code className="font-mono font-bold text-strong">{key}</code><pre className="m-0 whitespace-pre-wrap break-words font-mono text-secondary" data-testid={`fixed-param-${key}`}>{value || '(boş)'}</pre></div>)}</section>}
+    {parameters.length > 0 && instance.source !== 'dockerhub' && <section className={cn(card, 'flex flex-col gap-3 p-4')} data-testid="instance-parameters">
       <h3 className="m-0 text-[14px] font-bold">Parametreler</h3>
       <ParamFields editing parameters={parameters} form={form} setForm={setForm} existingSecrets={instance.secret_names ?? []} disabled={saving || instance.status === 'installing'} />
       {notice && <span className="text-[13px] text-green-strong" role="status" data-testid="parameters-notice">{notice}</span>}

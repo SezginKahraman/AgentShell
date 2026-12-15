@@ -308,3 +308,62 @@ test('an installed package shows Güncelleme var, the update sheet lists escalat
   await nav(page).getByRole('button', { name: 'Kurulu', exact: true }).click()
   await expect(page.locator('[data-testid^="update-badge-"]')).toHaveCount(0)
 })
+
+test('unverified sources are off by default, an unverified search shows the hint then the badges, the install sheet warns, and a raw image becomes a local recipe', async ({ page }) => {
+  await page.goto('/marketplace')
+  // Varsayılan: kapalı. Az doğrulanmış sonuç + kapalı anahtar -> Kaynaklar'a bağlanan ipucu; unverified sonuç yok.
+  await page.getByTestId('marketplace-search').fill('redis')
+  await expect(page.getByTestId('package-card-agentshell/redis')).toBeVisible()
+  await expect(page.getByTestId('marketplace-external-hint')).toContainText("Docker Hub'da ara ve MCP Registry'de ara")
+  await expect(page.locator('[data-testid^="package-card-dockerhub"]')).toHaveCount(0)
+  await page.getByTestId('marketplace-external-hint-link').click()
+  await expect(page).toHaveURL(/\/marketplace\/sources$/)
+  await expect(page.getByTestId('external-toggle-dockerhub')).not.toBeChecked()
+  await expect(page.getByTestId('external-toggle-mcpregistry')).not.toBeChecked()
+  await expect(page.getByTestId('external-label-dockerhub')).toHaveText("Docker Hub'da ara")
+  await expect(page.getByTestId('external-label-mcpregistry')).toHaveText("MCP Registry'de ara")
+  await page.getByTestId('external-toggle-dockerhub').check()
+  await expect(page.getByTestId('external-dockerhub')).toHaveAttribute('data-enabled', 'true')
+
+  // Açıkken doğrulanmış sonuçların ardından rozetli ham imaj gelir; MCP Registry kapalı olduğu için ipucu sürer.
+  await nav(page).getByRole('button', { name: 'Keşfet', exact: true }).click()
+  await page.getByTestId('marketplace-search').fill('redis')
+  const card = page.getByTestId('package-card-dockerhub/library/redis')
+  await expect(card.getByTestId('source-badge')).toHaveText(/Ham imaj \(doğrulanmamış\)/)
+  await expect(page.getByTestId('marketplace-external-hint')).toContainText("MCP Registry'de ara")
+  await card.click()
+
+  // Paket sayfası: etiket seçilir, uyarı görünür; kurulum sayfası belirgin uyarı taşır ve onaya kadar hiçbir şey kurmaz.
+  await expect(page).toHaveURL(/\/marketplace\/packages\/dockerhub\/dockerhub\/library\/redis$/)
+  await expect(page.getByTestId('package-version')).toHaveValue('7.4.1-alpine')
+  await expect(page.getByTestId('package-warnings')).toContainText('Doğrulanmamış kaynak: bu paketi AgentShell ya da ekibin denetlemedi.')
+  await page.getByTestId('package-install').click()
+  await expect(page).toHaveURL(/\/marketplace\/installs\/pi_demo_/)
+  await expect(page.getByTestId('install-unverified-warning')).toContainText('Doğrulanmamış kaynak: bu paketi AgentShell ya da ekibin denetlemedi. Ne çalışacağını aşağıda kontrol et.')
+  await expect(page.getByTestId('install-image')).toContainText('library/redis@sha256:')
+  await expect(page.getByTestId('install-image-tag')).toContainText('etiket: 7.4.1-alpine')
+  await page.getByTestId('param-input-PORTS').fill('6379:6379')
+  await page.getByTestId('param-input-VOLUME_PATH').fill('/data')
+  await expect(page.getByTestId('install-result')).toHaveCount(0)
+  await page.getByTestId('install-approve').click()
+  await expect(page.getByTestId('install-result')).toHaveAttribute('data-status', 'ready', { timeout: 6000 })
+  await page.getByTestId('install-open-instance').click()
+
+  // Örnek sayfası: parametreler kurulumdan sonra sabittir; "Tarife çevir" yerel bir tarif yazar, aynı ad ikinci kez hata verir.
+  await expect(page.getByTestId('instance-status')).toHaveText('Hazır')
+  await expect(page.getByTestId('output-value-PORT_6379')).toBeVisible()
+  await expect(page.getByTestId('fixed-param-PORTS')).toContainText('6379:6379')
+  await page.getByTestId('recipe-open').click()
+  await page.getByTestId('recipe-name').fill('acme/redis-dev')
+  await page.getByTestId('recipe-confirm').click()
+  await expect(page.getByTestId('recipe-result')).toContainText('Tarif Yerel kaynağa yazıldı; kurmak için kullanıcı onayı gerekir.')
+  await page.getByTestId('recipe-open').click()
+  await page.getByTestId('recipe-name').fill('acme/redis-dev')
+  await page.getByTestId('recipe-confirm').click()
+  await expect(page.getByTestId('recipe-error')).toContainText('zaten var')
+
+  // Tarif Yerel kaynakta görünür (doğrulanmış), kurmak yine onay ister.
+  await nav(page).getByRole('button', { name: 'Keşfet', exact: true }).click()
+  await page.getByTestId('marketplace-search').fill('redis-dev')
+  await expect(page.getByTestId('package-card-acme/redis-dev').getByTestId('source-badge')).toContainText('Yerel')
+})

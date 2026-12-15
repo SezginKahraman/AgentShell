@@ -171,30 +171,19 @@ func checkConnectorURL(raw string) error {
 	return nil
 }
 
-// connectorsByCap bağlayıcı nesnelerini mcp yeteneklerine YETENEK KİMLİĞİYLE eşler (konumla değil: yetenek kimliği değişen bir güncelleme ya da yarım eşitleme sonrası sıra güvenilmez). Platform hiçbir
-// bağlayıcının kimliğini bilmiyorsa (kayıt okunamıyor) eski davranışa, oluşturulma sırasıyla dağıtmaya döner. Kaydı olmayan yetenek haritada yoktur.
+// connectorsByCap bağlayıcı nesnelerini mcp yeteneklerine YETENEK KİMLİĞİYLE eşler (konumla değil: yetenek kimliği değişen bir güncelleme ya da yarım eşitleme sonrası sıra güvenilmez). Kaydı olmayan
+// ya da kimliği bilinmeyen bağlayıcı hiçbir yeteneğe eşlenmez; kaydı olmayan yetenek haritada yoktur.
 func (s *Service) connectorsByCap(ctx context.Context, pkg *Package, objects []domain.PackageObject) map[string]string {
-	known, all := map[string]string{}, []string(nil)
+	known := map[string]string{}
 	for _, o := range objects {
 		if o.Kind != ObjectConnector {
 			continue
 		}
-		all = append(all, o.ObjectID)
-		if capID := s.cfg.Platform.ConnectorCapability(ctx, o.ObjectID); capID != "" {
+		if capID, err := s.cfg.Platform.ConnectorCapability(ctx, o.ObjectID); err == nil && capID != "" {
 			known[capID] = o.ObjectID
 		}
 	}
 	out := map[string]string{}
-	if len(known) == 0 {
-		next := 0
-		for _, capability := range pkg.Provides {
-			if capability.Type == CapMCP && next < len(all) {
-				out[capability.ID] = all[next]
-				next++
-			}
-		}
-		return out
-	}
 	for _, capability := range pkg.Provides {
 		if capability.Type == CapMCP && known[capability.ID] != "" {
 			out[capability.ID] = known[capability.ID]
@@ -203,7 +192,8 @@ func (s *Service) connectorsByCap(ctx context.Context, pkg *Package, objects []d
 	return out
 }
 
-// foreignConnectors paketin mcp yetenekleri arasında OLMAYAN yetenek kimlikli bağlayıcı nesnelerinin kimlikleridir (yetenek kimliği değişen bir güncellemenin yarım kalan bağlayıcıları).
+// foreignConnectors pakete YABANCI bağlayıcı nesnelerinin kimlikleridir: yetenek kimliği paketin mcp yetenekleri arasında olmayanlar (yetenek kimliği değişen bir güncellemenin yarım kalan bağlayıcıları) ve
+// yetenek kimliği bilinmeyenler (kaydı okunamayan ya da kimliği boş bağlayıcı hiçbir yeteneğe eşlenemez; yerinde güncellemede silinip gerekirse yeniden oluşturulur).
 func (s *Service) foreignConnectors(ctx context.Context, pkg *Package, objects []domain.PackageObject) []string {
 	wanted := map[string]bool{}
 	for _, capability := range pkg.Provides {
@@ -216,11 +206,44 @@ func (s *Service) foreignConnectors(ctx context.Context, pkg *Package, objects [
 		if o.Kind != ObjectConnector {
 			continue
 		}
-		if capID := s.cfg.Platform.ConnectorCapability(ctx, o.ObjectID); capID != "" && !wanted[capID] {
+		capID, err := s.cfg.Platform.ConnectorCapability(ctx, o.ObjectID)
+		if err != nil {
+			return nil // okuma hatası: hiçbir bağlayıcı silinmez (hata "kimlik yok" demek değildir)
+		}
+		if !wanted[capID] {
 			out = append(out, o.ObjectID)
 		}
 	}
 	return out
+}
+
+// OrphanConnectors bağlayıcı kayıtları arasında örnek nesne satırı OLMAYANLARIN kimliklerini döner (örnek silinmiş ya da kayıt satırı yazılamamış): açılışta temizlenir. Örnek kimliği olmayan kayıtlara dokunulmaz.
+func (s *Service) OrphanConnectors(ctx context.Context, records []domain.Connector) []string {
+	var orphans []string
+	owned := map[string]map[string]bool{}
+	for _, record := range records {
+		if record.InstanceID == "" {
+			continue
+		}
+		rows, ok := owned[record.InstanceID]
+		if !ok {
+			rows = map[string]bool{}
+			if objects, err := s.cfg.Repo.PackageObjects(ctx, record.InstanceID); err == nil {
+				for _, object := range objects {
+					if object.Kind == ObjectConnector {
+						rows[object.ObjectID] = true
+					}
+				}
+			} else {
+				rows = nil // satırlar okunamadı: dokunma
+			}
+			owned[record.InstanceID] = rows
+		}
+		if rows != nil && !rows[record.ID] {
+			orphans = append(orphans, record.ID)
+		}
+	}
+	return orphans
 }
 
 func hasMCP(pkg *Package) bool {

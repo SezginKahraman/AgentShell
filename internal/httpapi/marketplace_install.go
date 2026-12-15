@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
 	"strings"
 
@@ -31,6 +32,14 @@ func attachInstalls(server *Server, service *marketplace.Service) {
 	// Arka plan kurulumları kapanışta iptal edilir; yarım kalanlar açılışta "failed (sunucu yeniden başladı)" olur.
 	server.manager.OnClose(service.Shutdown)
 	_ = service.Reconcile(context.Background())
+	// Nesne satırı olmayan (örneği silinmiş ya da satırı yazılamamış) bağlayıcı kayıtları temizlenir; kayıtlar bağlayıcı yöneticisi kurulmadan önce silinir (henüz çalışan süreç yoktur).
+	if records, err := server.store.Connectors(context.Background()); err == nil {
+		for _, id := range service.OrphanConnectors(context.Background(), records) {
+			if err = server.store.DeleteConnector(context.Background(), id); err == nil {
+				log.Printf("pazar yeri: açılış temizliği sahipsiz bağlayıcı kaydını sildi: %s", id)
+			}
+		}
+	}
 	// MCP bağlayıcıları: kurulum hizmetinin gizli değer okuyucusunu ve platformunu kullanır; açılışta hazır örneklerin bağlayıcıları yeniden bağlanır.
 	attachConnectors(server, service)
 	// Güncelleme sırasında yarıda kalan örnekler önceki sürüme döndürülür (bağlayıcı yöneticisi kurulduktan sonra: nesne geri yükleme bağlayıcı kayıtlarına dokunur).
@@ -101,7 +110,7 @@ func (s *Server) marketplaceInstallAPI(w http.ResponseWriter, r *http.Request, r
 		s.installsCollection(w, r)
 	case rest[0] == "installs" && len(rest) == 2 && r.Method == http.MethodGet:
 		install, err := s.installs.Install(r.Context(), rest[1])
-		s.installResult(w, install, err)
+		s.installResult(w, s.agentInstall(r, install), err)
 	case rest[0] == "installs" && len(rest) == 3 && rest[2] == "approve":
 		s.installApprove(w, r, rest[1])
 	case rest[0] == "installs" && len(rest) == 3 && rest[2] == "reject":
@@ -116,9 +125,21 @@ func (s *Server) marketplaceInstallAPI(w http.ResponseWriter, r *http.Request, r
 		s.instanceParameters(w, r, rest[1])
 	case rest[0] == "instances" && len(rest) == 3 && rest[2] == "update":
 		s.instanceUpdate(w, r, rest[1])
+	case rest[0] == "instances" && len(rest) == 3 && rest[2] == "recipe":
+		s.instanceRecipe(w, r, rest[1])
+	case rest[0] == "instances" && len(rest) == 3 && rest[2] == "manifest":
+		s.instanceManifest(w, r, rest[1])
 	default:
 		writeError(w, http.StatusNotFound, "not found")
 	}
+}
+
+// agentInstall doğrulanmamış kaynağın başarısız kurulum nedenini panel dışı isteklerde sabit metne indirger (panel ayrıntıyı görür).
+func (s *Server) agentInstall(r *http.Request, install domain.PackageInstall) domain.PackageInstall {
+	if !s.dashboardRequest(r) {
+		install.Reason = marketplace.AgentInstallReason(install.Source, install.Status, install.Reason)
+	}
+	return install
 }
 
 func (s *Server) installResult(w http.ResponseWriter, install domain.PackageInstall, err error) {
@@ -146,11 +167,13 @@ func (s *Server) marketplaceError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": msg, "missing": missing.Names})
 	case errors.As(err, &notFound), errors.Is(err, marketplace.ErrUnknownInstall), errors.Is(err, marketplace.ErrUnknownInstance):
 		writeError(w, http.StatusNotFound, msg)
-	case errors.Is(err, marketplace.ErrPackageChanged), errors.Is(err, marketplace.ErrUpdateStale), errors.Is(err, marketplace.ErrNoUpdate), errors.Is(err, marketplace.ErrNotPending), errors.Is(err, marketplace.ErrBusy), errors.Is(err, marketplace.ErrRestoreFailed), errors.Is(err, marketplace.ErrInstanceNotReady):
+	case errors.Is(err, marketplace.ErrPackageChanged), errors.Is(err, marketplace.ErrUpdateStale), errors.Is(err, marketplace.ErrNoUpdate), errors.Is(err, marketplace.ErrNotPending), errors.Is(err, marketplace.ErrBusy), errors.Is(err, marketplace.ErrRestoreFailed), errors.Is(err, marketplace.ErrInstanceNotReady), errors.Is(err, marketplace.ErrSourceDisabled), errors.Is(err, marketplace.ErrRecipeNotAllowed), errors.Is(err, marketplace.ErrRecipeExists):
 		writeError(w, http.StatusConflict, msg)
+	case errors.Is(err, marketplace.ErrRemoteUnresolved):
+		writeError(w, http.StatusServiceUnavailable, msg)
 	case errors.Is(err, marketplace.ErrTooManyPending):
 		writeError(w, http.StatusTooManyRequests, msg)
-	case errors.Is(err, marketplace.ErrNotInstallable):
+	case errors.Is(err, marketplace.ErrNotInstallable), errors.Is(err, marketplace.ErrUnsupportedRemote):
 		writeError(w, http.StatusUnprocessableEntity, msg)
 	case errors.Is(err, marketplace.ErrSecretParameter), errors.Is(err, marketplace.ErrUnknownParameter), errors.Is(err, marketplace.ErrBadParameter):
 		writeError(w, http.StatusBadRequest, msg)
@@ -195,6 +218,9 @@ func (s *Server) installsCollection(w http.ResponseWriter, r *http.Request) {
 		if installs == nil {
 			installs = []domain.PackageInstall{}
 		}
+		for i := range installs {
+			installs[i] = s.agentInstall(r, installs[i])
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"installs": installs})
 	case http.MethodPost:
 		var body installRequestBody
@@ -203,6 +229,11 @@ func (s *Server) installsCollection(w http.ResponseWriter, r *http.Request) {
 		}
 		install, err := s.installs.RequestInstall(r.Context(), marketplace.InstallRequest{Name: body.Name, Source: body.Source, Version: body.Version, Params: body.Params, RequestedBy: s.requestedBy(r)})
 		if err != nil {
+			// Doğrulanmamış paketin 422 sorunları üçüncü taraf değerlerini yansıtabilir: panel dışı isteklere sabit metin gider.
+			var problems *marketplace.ProblemsError
+			if errors.As(err, &problems) && !s.dashboardRequest(r) {
+				err = problems.AgentView()
+			}
 			s.marketplaceError(w, err)
 			return
 		}
@@ -339,6 +370,45 @@ func (s *Server) instanceParameters(w http.ResponseWriter, r *http.Request, id s
 		return
 	}
 	writeJSON(w, http.StatusAccepted, s.viewOf(r, instance))
+}
+
+// instanceManifest GET /instances/{id}/manifest (yalnız panel): örneğin kendi klasöründeki bildirim. Parametre formu bundan kurulur (kaynağa istek atılmaz; kaynak kapalı olsa da çalışır).
+func (s *Server) instanceManifest(w http.ResponseWriter, r *http.Request, id string) {
+	if r.Method != http.MethodGet {
+		method(w)
+		return
+	}
+	if !s.dashboardOnly(w, r) {
+		return
+	}
+	pkg, err := s.installs.InstanceManifest(r.Context(), id)
+	if err != nil {
+		s.marketplaceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"manifest": pkg})
+}
+
+// instanceRecipe POST /instances/{id}/recipe: gövde {name}. Hazır bir Docker Hub ham imaj örneğinden yerel bir tarif yazar (ajan aracı package_from_instance ve panelin "Tarife çevir" düğmesi aynı yolu
+// kullanır). Yalnız yerel paket klasörüne yazar; hiçbir şey kurmaz. Var olan ad 409, uygun olmayan örnek 409.
+func (s *Server) instanceRecipe(w http.ResponseWriter, r *http.Request, id string) {
+	if r.Method != http.MethodPost {
+		method(w)
+		return
+	}
+	var body struct {
+		Name string `json:"name"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	result, err := s.installs.RecipeFromInstance(r.Context(), id, strings.TrimSpace(body.Name))
+	if err != nil {
+		s.marketplaceError(w, err)
+		return
+	}
+	s.bus.Publish(marketplaceEvent("recipe.created", map[string]string{"name": result.Name}))
+	writeJSON(w, http.StatusCreated, result)
 }
 
 // instanceUpdate GET /instances/{id}/update (yalnız panel): güncelleme sayfası (yetki artışları, yapısal fark, metin farkı, dosya değişimi, parametreler); güncelleme yoksa 404.

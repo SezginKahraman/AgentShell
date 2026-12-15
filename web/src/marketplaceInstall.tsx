@@ -1,9 +1,9 @@
-import { CheckCircle2, CircleAlert, Loader2 } from 'lucide-react'
+import { CheckCircle2, CircleAlert, Loader2, ShieldAlert } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AgentShellApi } from './api/client'
 import { ErrorBox, PackageIcon, SourceBadge } from './marketplaceDiscover'
-import { buildApproveBody, describeError, generateSecret, initialForm, installStatusLabel, instanceStatusLabel, missingRequired, permissionRows, requesterLabel, shortDigest, statusTone } from './marketplaceKit'
+import { UNVERIFIED_WARNING, buildApproveBody, describeError, generateSecret, initialForm, installStatusLabel, instanceStatusLabel, missingRequired, permissionRows, requesterLabel, shortDigest, statusTone } from './marketplaceKit'
 import type { ParamForm, ShownError } from './marketplaceKit'
 import type { MarketplaceDetail, MarketplaceInstall, MarketplaceInstance, MarketplaceParameter, MarketplaceSheet, MarketplaceSheetConnector } from './types'
 import { button, buttonDanger, buttonPrimary, card, chip, field, kindBadge, cn } from './ui'
@@ -65,6 +65,9 @@ export function ParamFields({ parameters, form, setForm, existingSecrets = [], d
       if (param.type === 'choice') {
         return <div key={param.name} className="flex flex-col gap-1.5" data-testid={`param-row-${param.name}`}>{label}<select id={id} data-testid={id} className={field} disabled={disabled} value={form.values[param.name] ?? ''} onChange={event => setValue(param.name, event.target.value)}>{(param.choices ?? []).map(choice => <option key={choice} value={choice}>{choice}</option>)}</select>{help}</div>
       }
+      if (param.multiline) {
+        return <div key={param.name} className="flex flex-col gap-1.5" data-testid={`param-row-${param.name}`}>{label}<textarea id={id} data-testid={id} className={cn(field, 'min-h-20 font-mono text-[13px]')} rows={3} spellCheck={false} disabled={disabled} value={form.values[param.name] ?? ''} onChange={event => setValue(param.name, event.target.value)} />{help}</div>
+      }
       return <div key={param.name} className="flex flex-col gap-1.5" data-testid={`param-row-${param.name}`}>{label}<input id={id} data-testid={id} className={field} type={param.type === 'int' ? 'number' : 'text'} disabled={disabled} value={form.values[param.name] ?? ''} onChange={event => setValue(param.name, event.target.value)} />{help}</div>
     })}
   </div>
@@ -82,6 +85,15 @@ function ConnectorLines({ connector }: { connector: MarketplaceSheetConnector })
     {(connector.env_names?.length ?? 0) > 0 && <span className={line}>Sürece verilecek ortam değişkenleri (yalnız adlar): <span className="font-mono">{connector.env_names!.join(', ')}</span></span>}
     <span className={line}>Araç süzgeci: <span className="font-mono">{(connector.allow?.length ?? 0) > 0 ? connector.allow!.join(', ') : 'hepsi'}</span> · Gösterim: <span className="font-mono">{connector.expose}</span></span>
     {(connector.writes?.length ?? 0) > 0 && <span className={line}>Yazan araçlar: <span className="font-mono">{connector.writes!.join(', ')}</span></span>}
+  </div>
+}
+
+// UnverifiedWarnings doğrulanmamış bir kaynağın (Docker Hub, MCP Registry) kurulum sayfasındaki BELİRGİN uyarısıdır: sabit uyarı metni ve sunucunun verdiği öteki uyarılar (latest etiketi, geçersiz parametre).
+export function UnverifiedWarnings({ sheet }: { sheet: MarketplaceSheet }) {
+  const extra = (sheet.warnings ?? []).filter(warning => warning !== UNVERIFIED_WARNING)
+  return <div role="alert" className="flex flex-col gap-1.5 rounded-lg border-2 border-red-border bg-red-soft px-4 py-3 text-[14px] text-red-text" data-testid="install-unverified-warning">
+    <strong className="flex items-center gap-2 [&_svg]:size-4"><ShieldAlert />{UNVERIFIED_WARNING}</strong>
+    {extra.map(warning => <span key={warning} className="text-[13px]" data-testid="install-warning">{warning}</span>)}
   </div>
 }
 
@@ -107,7 +119,7 @@ export function SheetRuns({ sheet }: { sheet: MarketplaceSheet }) {
     {sheet.services.length === 0 && sheet.commands.length === 0 && !(sheet.connectors?.length) && <span className="text-[13px] text-muted">Servis ya da komut çalıştırmaz.</span>}
     {(sheet.connectors ?? []).map(connector => <ConnectorLines key={connector.capability} connector={connector} />)}
     {sheet.services.map(service => <div key={`${service.capability}-${service.name}`} className="flex flex-col gap-0.5 rounded-lg bg-inset px-3 py-2 text-[13px]" data-testid="install-service">
-      <span className="flex flex-wrap items-center gap-2"><strong>{service.name}</strong><span className="font-mono text-secondary" data-testid="install-image">{service.image}</span></span>
+      <span className="flex flex-wrap items-center gap-2"><strong>{service.name}</strong><span className="font-mono text-secondary" data-testid="install-image">{service.image}</span>{sheet.unverified && sheet.version && service.image?.includes('@') && <span className={chip} data-testid="install-image-tag">etiket: {sheet.version}</span>}</span>
       {(service.ports ?? []).map(port => <span key={port} className="text-muted" data-testid="install-port">Port: {port}</span>)}
       {(service.volumes ?? []).map(volume => <span key={volume} className="text-muted" data-testid="install-volume">{volume}</span>)}
     </div>)}
@@ -217,12 +229,13 @@ export function InstallSheet({ api, installID, go, pollMs = 1000 }: { api: Agent
           <span className="flex flex-wrap items-center gap-1.5"><SourceBadge item={detail} /><span className={chip} data-testid="install-requester">İsteyen: {requesterLabel(install.requested_by)}</span><span className={chip} data-testid="install-status">{rejected ? installStatusLabel.rejected : installStatusLabel[install.status]}</span></span>
         </div>
       </div>
-      {!detail.verified && <div className="rounded-lg border border-amber-border bg-amber-soft px-3 py-2 text-[13px] text-amber-text" data-testid="install-untrusted">Bu paket doğrulanmamış bir kaynaktan geliyor. Ne çalıştıracağını dikkatle oku.</div>}
+      {!detail.verified && <UnverifiedWarnings sheet={sheet} />}
       <SheetRuns sheet={sheet} />
       <Block title="İzinler" testId="install-permissions"><dl className="m-0 flex flex-col gap-1 text-[13px]">{permissions.map(row => <div key={row.label} className="flex flex-wrap gap-2"><dt className="w-36 shrink-0 font-semibold text-secondary">{row.label}</dt><dd className="m-0 min-w-0 text-muted">{row.items.length ? row.items.join(', ') : 'Yok'}</dd></div>)}</dl></Block>
       <SheetRequirements sheet={sheet} />
       <Block title="Parametreler" testId="install-parameters"><ParamFields parameters={parameters ?? []} form={form} setForm={setForm} disabled={!pending || busy} /></Block>
       {actionError && <div className="flex flex-col gap-2"><ErrorBox error={actionError} testId="install-error" />{actionError.changed && <div><button type="button" className={button} data-testid="install-reload" onClick={() => { setActionError(null); setReloadKey(key => key + 1) }}>Yeniden incele</button></div>}</div>}
+      {pending && install.reason && <div className="rounded-lg border border-amber-border bg-amber-soft px-3 py-2 text-[13px] text-amber-text" role="status" data-testid="install-pending-reason">{install.reason}</div>}
       {rejected && <div className="rounded-lg border border-line bg-inset px-3 py-2 text-[13px] text-secondary" data-testid="install-rejected">Kurulum isteği reddedildi.</div>}
       {install.status === 'rejected' && !rejected && <div className="rounded-lg border border-line bg-inset px-3 py-2 text-[13px] text-secondary" data-testid="install-rejected">Kurulum isteği reddedilmiş{install.reason ? `: ${install.reason}` : '.'}</div>}
       {install.status === 'failed' && <div className="rounded-lg border border-red-border bg-red-soft px-3 py-2 text-[13px] text-red-text">Kurulum başarısız{install.reason ? `: ${install.reason}` : '.'}</div>}

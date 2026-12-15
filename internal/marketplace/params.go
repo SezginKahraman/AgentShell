@@ -39,7 +39,7 @@ func validateParamValue(p Parameter, value string) error {
 	if len(value) > maxParamValueLen {
 		return fmt.Errorf("%w: %s en çok %d karakter olabilir", ErrBadParameter, p.Name, maxParamValueLen)
 	}
-	if strings.ContainsAny(value, "\n\r\x00") {
+	if strings.Contains(value, "\x00") || (!p.Multiline && strings.ContainsAny(value, "\n\r")) {
 		return fmt.Errorf("%w: %s satır sonu ya da NUL içeremez", ErrBadParameter, p.Name)
 	}
 	if p.Pattern != "" && (p.Type == ParamString || p.Type == ParamPath) {

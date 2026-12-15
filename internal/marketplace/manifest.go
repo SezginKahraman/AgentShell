@@ -72,6 +72,8 @@ type Parameter struct {
 	Length   int  `json:"length,omitempty"`
 	// Pattern string/path türünde değerin TAMAMININ uyması gereken düzenli ifadedir (Go RE2; ^ ve $ kendiliğinden eklenir). Varsayılan da desene uymalıdır.
 	Pattern string `json:"pattern,omitempty"`
+	// Multiline yalnız string türünde değerin birden çok satır olabileceğini söyler (panelde çok satırlı alan; ham imaj tarifinin PORTS ve ENV parametreleri). Satır sonları .env dosyasında kaçışlanır.
+	Multiline bool `json:"multiline,omitempty"`
 }
 
 // IsRequired parametrenin kurulumda zorunlu olup olmadığını söyler: açıkça belirtilmediyse varsayılanı olmayan parametre zorunludur.

@@ -1,4 +1,4 @@
-import type { MarketplaceUpdateInput, MarketplaceUpdatePlan, MarketplaceRegistry, MarketplaceRegistryInput, MarketplaceSources, Connector, ConnectorApproval, ConnectorApprovalView, ConnectorCall, ConnectorCallPage, ConnectorTool, MarketplaceApproveInput, MarketplaceDetail, MarketplaceErrorBody, MarketplaceInstall, MarketplaceInstance, MarketplaceObject, MarketplaceRequestInput, MarketplaceSearch, MarketplaceSheet, MarketplaceSource, ChatCapabilities, ChatMode, ChatDecision, ChatEvent, ChatFolders, ChatMessagePage, ChatStartInput, ChatState, AgentEventPage, AgentSession, CheckDefinition, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckInput, Collection, CollectionInput, CommandInput, CommandSource, ComposeInspectInput, ComposeProject, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPFolder, HTTPCompareResult, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, LogResponse, NeededStack, Project, ProjectInput, PromoteRunInput, PromoteRunResult, Run, RuntimeInfo, SavedCommand, ShutdownResult, Snapshot, Stack, StackInput, Summary, Listener, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, WorkItemPatch, WorkSprint, WorkspaceSettings } from '../types'
+import type { MarketplaceExternalSource, MarketplaceManifest, MarketplaceRecipeResult, MarketplaceUpdateInput, MarketplaceUpdatePlan, MarketplaceRegistry, MarketplaceRegistryInput, MarketplaceSources, Connector, ConnectorApproval, ConnectorApprovalView, ConnectorCall, ConnectorCallPage, ConnectorTool, MarketplaceApproveInput, MarketplaceDetail, MarketplaceErrorBody, MarketplaceInstall, MarketplaceInstance, MarketplaceObject, MarketplaceRequestInput, MarketplaceSearch, MarketplaceSheet, MarketplaceSource, ChatCapabilities, ChatMode, ChatDecision, ChatEvent, ChatFolders, ChatMessagePage, ChatStartInput, ChatState, AgentEventPage, AgentSession, CheckDefinition, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckInput, Collection, CollectionInput, CommandInput, CommandSource, ComposeInspectInput, ComposeProject, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPFolder, HTTPCompareResult, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, LogResponse, NeededStack, Project, ProjectInput, PromoteRunInput, PromoteRunResult, Run, RuntimeInfo, SavedCommand, ShutdownResult, Snapshot, Stack, StackInput, Summary, Listener, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, WorkItemPatch, WorkSprint, WorkspaceSettings } from '../types'
 import type { PostmanCollectionDocument } from '../httpCollectionTransfer'
 import type { PostmanEnvironmentDocument } from '../environmentTransfer'
 
@@ -95,6 +95,9 @@ export interface AgentShellApi {
   marketplaceDescribe(source: string, name: string, version?: string): Promise<MarketplaceDetail>
   marketplaceSheet(source: string, name: string, version?: string, params?: Record<string, string>): Promise<MarketplaceSheet>
   marketplaceSources(): Promise<MarketplaceSources>
+  marketplaceSetExternalSource(source: string, enabled: boolean): Promise<MarketplaceExternalSource[]>
+  marketplaceInstanceManifest(id: string): Promise<MarketplaceManifest>
+  marketplaceRecipe(instanceID: string, name: string): Promise<MarketplaceRecipeResult>
   marketplaceRegistryPreview(input: MarketplaceRegistryInput): Promise<{ command: string }>
   marketplaceRegistryAdd(input: MarketplaceRegistryInput): Promise<MarketplaceRegistry>
   marketplaceRegistryRefresh(id: string): Promise<MarketplaceRegistry>
@@ -308,22 +311,22 @@ export class HttpApi implements AgentShellApi {
     if (query) params.set('q', query)
     if (type) params.set('type', type)
     if (source) params.set('source', source)
-    return request<MarketplaceSearch>(`/api/marketplace/packages${params.size ? `?${params}` : ''}`).then(result => ({ packages: result?.packages ?? [], warnings: result?.warnings ?? [] }))
+    return request<MarketplaceSearch>(`/api/marketplace/packages${params.size ? `?${params}` : ''}`).then(result => ({ packages: result?.packages ?? [], warnings: result?.warnings ?? [], unverified_errors: result?.unverified_errors ?? [] }))
   }
   marketplaceDescribe(source: string, name: string, version?: string) {
     return request<MarketplaceDetail>(`/api/marketplace/packages/${encodeURIComponent(source)}/${name.split('/').map(encodeURIComponent).join('/')}${version ? `?version=${encodeURIComponent(version)}` : ''}`)
   }
-  // params gizli olmayan parametre değerleridir: sunucu komut/adresi onayda neye çözüleceğiyle gösterir.
+  // Form değerleri (ör. Docker Hub ENV satırları) adres satırına konmaz: özet POST gövdesiyle istenir.
   marketplaceSheet(source: string, name: string, version?: string, params?: Record<string, string>) {
-    const query = new URLSearchParams()
-    if (version) query.set('version', version)
-    for (const [key, value] of Object.entries(params ?? {})) query.append('param', `${key}=${value}`)
-    return request<MarketplaceSheet>(`/api/marketplace/packages/${encodeURIComponent(source)}/${name.split('/').map(encodeURIComponent).join('/')}/sheet${query.size ? `?${query}` : ''}`)
+    return request<MarketplaceSheet>(`/api/marketplace/packages/${encodeURIComponent(source)}/${name.split('/').map(encodeURIComponent).join('/')}/sheet`, { method: 'POST', body: JSON.stringify({ version: version ?? '', params: params ?? {} }) })
   }
   async marketplaceSources() {
     const result = await request<Partial<MarketplaceSources>>('/api/marketplace/sources')
-    return { sources: result.sources ?? [], registries: result.registries ?? [], warnings: result.warnings ?? [] }
+    return { sources: result.sources ?? [], registries: result.registries ?? [], warnings: result.warnings ?? [], external: result.external ?? [] }
   }
+  async marketplaceSetExternalSource(source: string, enabled: boolean) { return (await request<{ external?: MarketplaceExternalSource[] }>(`/api/marketplace/sources/${encodeURIComponent(source)}`, { method: 'PUT', body: JSON.stringify({ enabled }) })).external ?? [] }
+  async marketplaceInstanceManifest(id: string) { return (await request<{ manifest: MarketplaceManifest }>(`/api/marketplace/instances/${encodeURIComponent(id)}/manifest`)).manifest }
+  marketplaceRecipe(instanceID: string, name: string) { return request<MarketplaceRecipeResult>(`/api/marketplace/instances/${encodeURIComponent(instanceID)}/recipe`, { method: 'POST', body: JSON.stringify({ name }) }) }
   marketplaceRegistryPreview(input: MarketplaceRegistryInput) { return request<{ command: string }>('/api/marketplace/registries/preview', { method: 'POST', body: JSON.stringify(input) }) }
   marketplaceRegistryAdd(input: MarketplaceRegistryInput) { return request<MarketplaceRegistry>('/api/marketplace/registries', { method: 'POST', body: JSON.stringify(input) }) }
   marketplaceRegistryRefresh(id: string) { return request<MarketplaceRegistry>(`/api/marketplace/registries/${encodeURIComponent(id)}/refresh`, { method: 'POST' }) }

@@ -3,7 +3,8 @@ import { useCallback, useEffect, useState } from 'react'
 import type { AgentShellApi } from './api/client'
 import { ErrorBox, SourceBadge } from './marketplaceDiscover'
 import type { ShownError } from './marketplaceKit'
-import type { MarketplaceRegistry, MarketplaceSource } from './types'
+import { ExternalSources } from './marketplaceExternal'
+import type { MarketplaceExternalSource, MarketplaceRegistry, MarketplaceSource } from './types'
 import { button, buttonDanger, buttonPrimary, buttonSmall, card, cn, field, modalCopy, modalFoot, modalScrim, modalShell, modalTitle } from './ui'
 
 // Ekip kayıt defterleri (git) bölümü: ekle, yenile, kaldır ve kendiliğinden onay ayarı. Hepsi yalnız panelden yapılır; ajanların bu işler için aracı yoktur. Kimlik doğrulama kullanıcının kendi
@@ -142,6 +143,7 @@ export function Registries({ api, registries, reload }: { api: AgentShellApi; re
 export function Sources({ api }: { api: AgentShellApi }) {
   const [sources, setSources] = useState<MarketplaceSource[] | null>(null)
   const [registries, setRegistries] = useState<MarketplaceRegistry[]>([])
+  const [external, setExternal] = useState<MarketplaceExternalSource[]>([])
   const [warnings, setWarnings] = useState<string[]>([])
   const [error, setError] = useState('')
   const load = useCallback(async () => {
@@ -150,6 +152,7 @@ export function Sources({ api }: { api: AgentShellApi }) {
       const result = await api.marketplaceSources()
       setSources(result.sources)
       setRegistries(result.registries)
+      setExternal(result.external ?? [])
       setWarnings([...new Set(result.warnings)])
     } catch (e) { setError(e instanceof Error ? e.message : 'Kaynaklar alınamadı') }
   }, [api])
@@ -164,5 +167,6 @@ export function Sources({ api }: { api: AgentShellApi }) {
     </div>)}
     {sources === null && !error && <div className={cn(card, 'p-6 text-center text-[13px] text-muted')}>Yükleniyor…</div>}
     {sources !== null && <Registries api={api} registries={registries} reload={load} />}
+    {sources !== null && <ExternalSources api={api} external={external} reload={load} />}
   </section>
 }

@@ -21,13 +21,19 @@ type objectView struct {
 
 // marketplaceUIAPI paneli ilgilendiren okuma uçlarını işler; yol bunlardan biri değilse false döner (çağıran diğer pazar yeri uçlarına geçer).
 func (s *Server) marketplaceUIAPI(w http.ResponseWriter, r *http.Request, rest []string) bool {
+	if source, name, suffix, ok := parsePackagePath(rest); ok && suffix != "" {
+		if suffix == "sheet" {
+			s.marketplaceSheet(w, r, source, name)
+		} else {
+			s.marketplaceIcon(w, r, source, name)
+		}
+		return true
+	}
 	switch {
 	case len(rest) == 1 && rest[0] == "sources":
 		s.marketplaceSources(w, r)
-	case len(rest) == 5 && rest[0] == "packages" && rest[4] == "sheet":
-		s.marketplaceSheet(w, r, rest[1], rest[2]+"/"+rest[3])
-	case len(rest) == 5 && rest[0] == "packages" && rest[4] == "icon":
-		s.marketplaceIcon(w, r, rest[1], rest[2]+"/"+rest[3])
+	case len(rest) == 2 && rest[0] == "sources":
+		s.marketplaceSourceToggle(w, r, rest[1])
 	case len(rest) == 3 && rest[0] == "instances" && rest[2] == "objects":
 		s.marketplaceObjects(w, r, rest[1])
 	default:
@@ -83,12 +89,54 @@ func (s *Server) marketplaceSources(w http.ResponseWriter, r *http.Request) {
 		}
 		warnings = append(warnings, teams.Warnings(r.Context(), true)...)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"sources": sources, "registries": registries, "warnings": warnings})
+	writeJSON(w, http.StatusOK, map[string]any{"sources": sources, "registries": registries, "warnings": warnings, "external": s.market.ExternalStates(r.Context())})
 }
 
-// marketplaceSheet GET /api/marketplace/packages/{kaynak}/{yayıncı}/{ad}/sheet?version=: kurulum sayfası özeti.
+// marketplaceSourceToggle PUT /api/marketplace/sources/{dockerhub|mcpregistry} (yalnız panel): doğrulanmamış dış kaynağı açar ya da kapatır; gövde {enabled}. Kendiliğinden onay ayarı BU KAYNAKLAR
+// İÇİN YOKTUR: gövdede auto_approve gelirse 400 döner (kurulum her zaman kullanıcıdan onay bekler).
+func (s *Server) marketplaceSourceToggle(w http.ResponseWriter, r *http.Request, source string) {
+	if r.Method != http.MethodPut {
+		method(w)
+		return
+	}
+	if !s.dashboardOnly(w, r) {
+		return
+	}
+	if s.market == nil {
+		writeError(w, http.StatusServiceUnavailable, "pazar yeri yapılandırılmadı")
+		return
+	}
+	if !marketplace.IsExternalSource(source) {
+		writeError(w, http.StatusNotFound, "yalnız dockerhub ve mcpregistry açılıp kapatılır")
+		return
+	}
+	var body struct {
+		Enabled     *bool `json:"enabled"`
+		AutoApprove *bool `json:"auto_approve"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	if body.AutoApprove != nil {
+		writeError(w, http.StatusBadRequest, marketplace.ErrUnverifiedAutoApprove.Error())
+		return
+	}
+	if body.Enabled == nil {
+		writeError(w, http.StatusBadRequest, "enabled gerekli")
+		return
+	}
+	if err := s.market.SetExternalEnabled(r.Context(), source, *body.Enabled); err != nil {
+		fail(w, err)
+		return
+	}
+	s.bus.Publish(marketplaceEvent("source.toggled", map[string]any{"id": source, "enabled": *body.Enabled}))
+	writeJSON(w, http.StatusOK, map[string]any{"external": s.market.ExternalStates(r.Context())})
+}
+
+// marketplaceSheet GET /api/marketplace/packages/{kaynak}/{ad...}/sheet?version=&param=AD=değer: kurulum sayfası özeti (ajanlara da açık, yalnız okur). POST aynı yolu gövdeyle çağırır ({version, params}) ve yalnız
+// panele açıktır: kurulum formunun değerleri (ör. Docker Hub ENV satırları) adres satırına/sorgu dizgisine HİÇ konmaz, günlüklere ve izlere gitmez. Gizli görünen ENV anahtarlarının değerleri özete girmez.
 func (s *Server) marketplaceSheet(w http.ResponseWriter, r *http.Request, source, name string) {
-	if r.Method != http.MethodGet {
+	if r.Method != http.MethodGet && r.Method != http.MethodPost {
 		method(w)
 		return
 	}
@@ -96,30 +144,62 @@ func (s *Server) marketplaceSheet(w http.ResponseWriter, r *http.Request, source
 		writeError(w, http.StatusServiceUnavailable, "pazar yeri kurulumu yapılandırılmadı")
 		return
 	}
-	// param=AD=değer: gizli olmayan parametre değerleri (komut/adres onayda neye çözüleceğini göstermek için).
 	params := map[string]string{}
-	pairs := r.URL.Query()["param"]
-	if len(pairs) > maxSheetParams {
-		writeError(w, http.StatusBadRequest, "en çok 50 param verilebilir")
-		return
-	}
-	for _, pair := range pairs {
-		if len(pair) > maxSheetParamValue+128 {
-			writeError(w, http.StatusBadRequest, "param değeri en çok 4 KiB olabilir")
+	version := r.URL.Query().Get("version")
+	if r.Method == http.MethodPost {
+		if !s.dashboardOnly(w, r) {
 			return
 		}
-		if key, value, ok := strings.Cut(pair, "="); ok {
+		var body struct {
+			Version string            `json:"version"`
+			Params  map[string]string `json:"params"`
+		}
+		if !decode(w, r, &body) {
+			return
+		}
+		if len(body.Params) > maxSheetParams {
+			writeError(w, http.StatusBadRequest, "en çok 50 param verilebilir")
+			return
+		}
+		for key, value := range body.Params {
 			if len(value) > maxSheetParamValue || len(key) > 128 {
 				writeError(w, http.StatusBadRequest, "param değeri en çok 4 KiB olabilir")
 				return
 			}
-			params[key] = value
+		}
+		version, params = body.Version, body.Params
+		if params == nil {
+			params = map[string]string{}
+		}
+	} else {
+		// param=AD=değer: gizli olmayan parametre değerleri (komut/adres onayda neye çözüleceğini göstermek için).
+		pairs := r.URL.Query()["param"]
+		if len(pairs) > maxSheetParams {
+			writeError(w, http.StatusBadRequest, "en çok 50 param verilebilir")
+			return
+		}
+		for _, pair := range pairs {
+			if len(pair) > maxSheetParamValue+128 {
+				writeError(w, http.StatusBadRequest, "param değeri en çok 4 KiB olabilir")
+				return
+			}
+			if key, value, ok := strings.Cut(pair, "="); ok {
+				if len(value) > maxSheetParamValue || len(key) > 128 {
+					writeError(w, http.StatusBadRequest, "param değeri en çok 4 KiB olabilir")
+					return
+				}
+				params[key] = value
+			}
 		}
 	}
-	sheet, err := s.installs.SheetWith(r.Context(), source, name, r.URL.Query().Get("version"), params)
+	sheet, err := s.installs.SheetWith(r.Context(), source, name, version, params)
 	if err != nil {
 		s.marketplaceError(w, err)
 		return
+	}
+	// Doğrulanmamış kaynağın bağlayıcı argümanları ve adres yolu üçüncü taraf metnidir: ajan görünümünde yalnız çalışma zamanı ve doğrulanmış kimlik/ana makine kalır.
+	if !s.dashboardRequest(r) {
+		sheet = sheet.AgentView()
 	}
 	writeJSON(w, http.StatusOK, sheet)
 }

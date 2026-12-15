@@ -41,6 +41,11 @@ func (s *Server) marketplaceRegistriesAPI(w http.ResponseWriter, r *http.Request
 	if !s.dashboardOnly(w, r) {
 		return true
 	}
+	// Doğrulanmamış dış kaynaklar (dockerhub, mcpregistry) için kendiliğinden onay ayarı yoktur: ekip kayıt defterleri yapılandırılmış olsun olmasın 400.
+	if len(rest) == 3 && rest[2] == "settings" && r.Method == http.MethodPut && marketplace.IsExternalSource(rest[1]) {
+		writeError(w, http.StatusBadRequest, marketplace.ErrUnverifiedAutoApprove.Error())
+		return true
+	}
 	if s.market == nil || s.market.Teams() == nil {
 		writeError(w, http.StatusServiceUnavailable, "ekip kayıt defterleri yapılandırılmadı")
 		return true

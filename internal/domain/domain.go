@@ -128,7 +128,10 @@ type Run struct {
 	CheckOwnerID        string             `json:"check_owner_id,omitempty"`
 	Containers          []ContainerState   `json:"containers,omitempty"`
 	DockerNote          string             `json:"docker_note,omitempty"`
-	AgentSessionID      string             `json:"agent_session_id,omitempty"`
+	// Argv bu Run kabuksuz (doğrudan exec) başlatıldıysa argüman listesidir; kalıcıdır. Command yalnız gösterim dizgesidir (kabuk-tırnaklı): yeniden başlatma Argv'yi kullanır, Argv ile başlamış bir Run asla
+	// Command'ın kabuğa verilmesiyle yeniden çalıştırılmaz.
+	Argv           []string `json:"-"`
+	AgentSessionID string   `json:"agent_session_id,omitempty"`
 }
 
 func (r Run) Active() bool {

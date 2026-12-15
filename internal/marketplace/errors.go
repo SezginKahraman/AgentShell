@@ -33,6 +33,16 @@ var (
 type ProblemsError struct {
 	Name     string
 	Problems []Problem
+	// Unverified paketin doğrulanmamış bir kaynaktan geldiğini söyler: sorun iletileri üçüncü taraf değerlerini yansıtabilir, ajan görünümünde sabit metne indirilir (AgentView).
+	Unverified bool
+}
+
+// AgentView doğrulanmamış kaynağın sorunlarını ajan görünümüne indirir (bkz. Result.AgentView); doğrulanmış paketin hatası değişmez.
+func (e *ProblemsError) AgentView() *ProblemsError {
+	if !e.Unverified {
+		return e
+	}
+	return &ProblemsError{Name: e.Name, Problems: agentProblems(e.Problems), Unverified: true}
 }
 
 func (e *ProblemsError) Error() string {
