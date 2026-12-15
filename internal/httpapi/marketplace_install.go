@@ -16,7 +16,8 @@ import (
 // uçlar 503 döner. instancesDir örnek klasörlerinin köküdür (mutlak), version AgentShell sürümüdür (requires.agentshell için).
 func WithMarketplaceInstalls(registry *marketplace.Registry, instancesDir, version string) Option {
 	return func(server *Server) {
-		attachInstalls(server, marketplace.NewService(marketplace.ServiceConfig{Repo: server.store, Platform: livePlatform{s: server}, Registry: registry, InstancesDir: instancesDir, Version: version}))
+		attachInstalls(server, marketplace.NewService(marketplace.ServiceConfig{Repo: server.store, Platform: livePlatform{s: server}, Registry: registry, InstancesDir: instancesDir, Version: version,
+			Authoring: server.store, Prober: liveProber{s: server, version: version}}))
 	}
 }
 
@@ -44,6 +45,8 @@ func attachInstalls(server *Server, service *marketplace.Service) {
 	attachConnectors(server, service)
 	// Güncelleme sırasında yarıda kalan örnekler önceki sürüme döndürülür (bağlayıcı yöneticisi kurulduktan sonra: nesne geri yükleme bağlayıcı kayıtlarına dokunur).
 	service.ResumeUpdates(context.Background())
+	// Çöken ya da yarıda kalan deneme kurulumları (package_test) arka planda kaldırılır (compose indirme yavaş olabilir; açılış bekletilmez).
+	go func() { service.SweepTestInstances(context.Background()) }()
 }
 
 // instanceView bir örnek ve bağlantı çıktılarıdır. Çıktılar HER ZAMAN maskelidir (gizli parçalar •••, secret: true); gerçek değer yalnız panelin reveal ucundadır.
@@ -158,6 +161,10 @@ func (s *Server) marketplaceError(w http.ResponseWriter, err error) {
 	var missing *marketplace.MissingParametersError
 	var notFound marketplace.ErrNotFound
 	msg := s.installs.Scrub(err.Error()) // ajanlara dönen iletide sunucu yolu olmaz
+	if status, ok := authoringStatus(err); ok {
+		writeError(w, status, msg)
+		return
+	}
 	switch {
 	case errors.As(err, &problems):
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": msg, "problems": problems.Problems})

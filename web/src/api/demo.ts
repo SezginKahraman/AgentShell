@@ -1,5 +1,5 @@
 import type { AgentShellApi } from './client'
-import type { ChatCapabilities, ChatMode, ChatDecision, ChatEvent, ChatStartInput, AgentEvent, AgentEventKind, AgentSession, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, ComposeInspectInput, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, MarketplaceApproveInput, MarketplaceUpdateInput, MarketplaceRegistryInput, MarketplaceRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, SprintOverride, WorkItemPatch, WorkPhase, WorkSprint, WorkStep, WorkspaceSettings } from '../types'
+import type { AuthoringApproval, ChatCapabilities, ChatMode, ChatDecision, ChatEvent, ChatStartInput, AgentEvent, AgentEventKind, AgentSession, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, ComposeInspectInput, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, MarketplaceApproveInput, MarketplaceUpdateInput, MarketplaceRegistryInput, MarketplaceRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, SprintOverride, WorkItemPatch, WorkPhase, WorkSprint, WorkStep, WorkspaceSettings } from '../types'
 import { httpCollectionVars, interpolateTemplate } from '../httpInterpolate'
 import { exportPostmanCollectionDocument, parseHTTPCollectionDocument } from '../httpCollectionTransfer'
 import { importPostmanEnvironmentDocument, postmanEnvironmentDocument } from '../environmentTransfer'
@@ -855,6 +855,35 @@ export class DemoApi implements AgentShellApi {
   marketplaceInstall(id: string) { return this.market.getInstall(id) }
   marketplaceApprove(id: string, input: MarketplaceApproveInput) { return this.market.approve(id, input) }
   marketplaceReject(id: string, reason?: string) { return this.market.reject(id, reason) }
+  // Yazım kiti onayları (demo): iki tohum kayıt (deneme çalıştırması ve deneme kurulumu); karar yalnız durumu değiştirir.
+  private authoring: AuthoringApproval[] = [
+    { id: 'aa_demo_dry', kind: 'dry_run', name: 'acme/notlar-mcp', version: '0.1.0', digest: 'sha256:' + 'a1'.repeat(32), summary: ['Süreç başlatılır (notlar): npx -y notlar-mcp@1.0.0'], requested_by: 'ajan:Claude Code', status: 'pending', created_at: new Date().toISOString() },
+    { id: 'aa_demo_test', kind: 'test_install', name: 'acme/onbellek', version: '0.1.0', digest: 'sha256:' + 'b2'.repeat(32), params: { CACHE_PORT: '6379' }, summary: ['Konteyner: cache (imaj: redis:7.4.1-alpine)', 'Yayınlanan portlar rastgele boş 127.0.0.1 portlarına eşlenir'], secret_names: ['API_KEY'], requested_by: 'ajan:Claude Code', status: 'pending', created_at: new Date().toISOString() },
+  ]
+  async marketplaceAuthoringApprovals(status?: string) { return structuredClone(this.authoring.filter(item => !status || item.status === status)) }
+  async marketplaceAuthoringApproval(id: string) {
+    const found = this.authoring.find(item => item.id === id)
+    if (!found) throw new Error('onay isteği bulunamadı')
+    return structuredClone(found)
+  }
+  async marketplaceAuthoringApprove(id: string, secrets?: Record<string, string>) {
+    const found = this.authoring.find(item => item.id === id)
+    if (!found) throw new Error('onay isteği bulunamadı')
+    if (found.status !== 'pending') throw new Error('bu onay isteği artık beklemiyor')
+    const missing = (found.secret_names ?? []).filter(name => !(secrets?.[name] ?? '').trim())
+    if (missing.length) throw new Error(`zorunlu parametre eksik: ${missing.join(', ')}`)
+    found.status = 'approved'
+    found.decided_at = new Date().toISOString()
+    return structuredClone(found)
+  }
+  async marketplaceAuthoringReject(id: string) {
+    const found = this.authoring.find(item => item.id === id)
+    if (!found) throw new Error('onay isteği bulunamadı')
+    if (found.status !== 'pending') throw new Error('bu onay isteği artık beklemiyor')
+    found.status = 'rejected'
+    found.decided_at = new Date().toISOString()
+    return structuredClone(found)
+  }
   marketplaceInstances() { return this.market.listInstances() }
   marketplaceInstance(id: string) { return this.market.getInstance(id) }
   marketplaceObjects(id: string) { return this.market.objects(id) }

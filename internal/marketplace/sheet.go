@@ -142,6 +142,7 @@ func (s *Service) requirementStates(ctx context.Context, pkg *Package) []Require
 	}
 	if len(pkg.Requires.Packages) > 0 {
 		instances, _ := s.cfg.Repo.PackageInstances(ctx)
+		instances = withoutTests(instances)
 		for _, req := range pkg.Requires.Packages {
 			label := "Kurulu paket: " + req.Name
 			if req.Version != "" {

@@ -240,6 +240,14 @@ func uniqueStrings(values ...string) []string {
 	return out
 }
 
+// projectName örneğin compose proje adıdır: as-<kısa kimlik>; deneme kurulumlarında as-test-<kısa kimlik> (gerçek örneklerin projeleriyle ve birimleriyle asla çakışmaz).
+func projectName(instance domain.PackageInstance) string {
+	if instance.Test {
+		return "as-test-" + instance.ShortID
+	}
+	return "as-" + instance.ShortID
+}
+
 var shortIDPattern = regexp.MustCompile(`^[0-9a-f]{6}$`)
 
 // instanceProject örneğin compose proje adını kısa kimlikten türetir; kayıt bozuksa (kısa kimlik 6 onaltılık hane değilse) hata döner. Compose yalnız bu ada dokunur.
@@ -247,7 +255,7 @@ func instanceProject(instance domain.PackageInstance) (string, error) {
 	if !shortIDPattern.MatchString(instance.ShortID) {
 		return "", fmt.Errorf("örnek kaydı bozuk: kısa kimlik %q geçersiz", instance.ShortID)
 	}
-	return "as-" + instance.ShortID, nil
+	return projectName(instance), nil
 }
 
 // verifyInstanceDir örnek klasöründeki ONAYLANAN dosyaların özetini onaylanan özetle karşılaştırır. Yalnız kayıtlı dosya kümesine bakılır: konteynerin yazdığı veri, ek dosyalar

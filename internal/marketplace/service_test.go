@@ -58,6 +58,8 @@ type fakePlatform struct {
 	connectorShort map[string]string
 	// connectorState bağlayıcının canlı durumu (boşsa bildirilmez).
 	connectorState, connectorStateReason string
+	// composeConfigErr doluysa ComposeConfig bu hatayı döner (yazım kiti testleri).
+	composeConfigErr error
 }
 
 func newFakePlatform() *fakePlatform {

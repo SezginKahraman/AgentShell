@@ -705,6 +705,22 @@ export interface MarketplaceInstance {
   history?: { at: string; text: string }[]
   update_error?: string
 }
+// Yazım kiti onayları (M4a): deneme çalıştırması (süreç başlatır ya da adrese bağlanır) ve deneme kurulumu (geçici örnek). Paket özeti başına bir kez panelden onaylanır; gizli değer kaydı yoktur.
+export type AuthoringApprovalKind = 'dry_run' | 'test_install'
+export interface AuthoringApproval {
+  id: string
+  kind: AuthoringApprovalKind
+  name: string
+  version: string
+  digest: string
+  params?: Record<string, string>
+  summary?: string[]
+  secret_names?: string[]
+  requested_by: string
+  status: 'pending' | 'approved' | 'rejected' | 'expired'
+  created_at: string
+  decided_at?: string
+}
 export interface MarketplaceUpdateInfo { version: string; digest: string; same_version: boolean }
 export interface MarketplaceObject { kind: 'launcher' | 'stack' | 'collection' | 'command' | string; id: string; name?: string }
 export interface MarketplaceRequestInput { name: string; source?: string; version?: string; params?: Record<string, string> }

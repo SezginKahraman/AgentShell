@@ -1,6 +1,7 @@
 import { Copy, Eye, EyeOff, Package } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import type { AgentShellApi } from './api/client'
+import { PendingAuthoringStrip } from './marketplaceAuthoring'
 import { ConnectorSections } from './marketplaceConnectors'
 import { ErrorBox } from './marketplaceDiscover'
 import { ParamFields, useInstancePolling } from './marketplaceInstall'
@@ -36,6 +37,7 @@ export function Installed({ api, go }: { api: AgentShellApi; go: (rest: string) 
     return () => { cancelled = true; window.clearTimeout(timer) }
   }, [api])
   return <section className="mx-auto flex w-full max-w-[1120px] flex-col gap-4 pb-6" data-testid="marketplace-installed">
+    <PendingAuthoringStrip api={api} go={go} />
     {error && <ErrorBox error={{ message: error, details: [] }} />}
     {instances === null && !error && <div className={cn(card, 'p-6 text-center text-[13px] text-muted')}>Yükleniyor…</div>}
     {instances !== null && instances.length === 0 && <div className={cn(card, 'flex min-h-40 flex-col items-center justify-center gap-1.5 text-faint [&_svg]:size-5')} data-testid="installed-empty"><Package /><strong className="text-[13px] text-ink">Kurulu paket yok</strong><button type="button" className={cn(button, buttonSmall)} onClick={() => go('')}>Keşfet</button></div>}

@@ -55,6 +55,8 @@ type PackageInstance struct {
 	UpdateMarker *UpdateMarker `json:"-"`
 	CreatedAt    time.Time     `json:"created_at"`
 	UpdatedAt    time.Time     `json:"updated_at"`
+	// Test geçici bir deneme kurulumudur (package_test): Kurulu listesinde görünmez, güncelleme önerilmez, bitince kaldırılır; çökme ya da yeniden başlatmada açılış süpürmesi kaldırır.
+	Test bool `json:"test,omitempty"`
 }
 
 // UpdateMarker sürmekte olan bir güncellemenin kaydıdır: geri dönülecek sürüm ve özet (kayıtla aynı) ve hedef sürüm, özet ve dosya listesi (özet denetimi güncelleme sırasında ikisini de kabul eder).
@@ -199,4 +201,34 @@ type TeamRegistry struct {
 	LastAttemptAt *time.Time `json:"last_attempt_at,omitempty"`
 	PackageCount  int        `json:"package_count"`
 	CreatedAt     time.Time  `json:"created_at"`
+}
+
+// Yazım aracı onay türleri ve durumları (M4a). Deneme çalıştırması (dry_run) bir süreç başlatır ya da bir adrese bağlanır; deneme kurulumu (test_install) geçici bir örnek kurar. İkisi de paket özeti
+// başına bir kez kullanıcının panelden onayını ister (ajan onaylayamaz).
+const (
+	AuthoringDryRun      = "dry_run"
+	AuthoringTestInstall = "test_install"
+	// AuthoringExpired bekleyen bir isteğin 1 saat içinde karara bağlanmadığını söyler (kayıt kalır, onaylanamaz).
+	AuthoringExpired = "expired"
+)
+
+// AuthoringApproval yazım aracının bir kullanıcı onayı isteğidir. Digest paket klasörünün özetidir; değişen paket yeni onay ister. ParamsHash deneme kurulumunda ajanın verdiği gizli olmayan
+// parametrelerin özetidir (parametre değişince yeni onay). Gizli değer hiçbir kayıtta tutulmaz.
+type AuthoringApproval struct {
+	ID         string `json:"id"`
+	Kind       string `json:"kind"`
+	Name       string `json:"name"`
+	Version    string `json:"version"`
+	Digest     string `json:"digest"`
+	ParamsHash string `json:"params_hash,omitempty"`
+	// Params ajanın verdiği gizli olmayan parametre değerleridir (onay ekranında gösterilir).
+	Params map[string]string `json:"params,omitempty"`
+	// Summary onay ekranında gösterilen "ne çalışacak" satırlarıdır (komut, adres, imaj; gizli değer yok).
+	Summary []string `json:"summary,omitempty"`
+	// SecretNames onay ekranının sorduğu gizli parametre adlarıdır (yalnız deneme kurulumu).
+	SecretNames []string   `json:"secret_names,omitempty"`
+	RequestedBy string     `json:"requested_by"`
+	Status      string     `json:"status"`
+	CreatedAt   time.Time  `json:"created_at"`
+	DecidedAt   *time.Time `json:"decided_at,omitempty"`
 }

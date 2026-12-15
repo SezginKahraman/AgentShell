@@ -6,6 +6,7 @@ import { Sources } from './marketplaceRegistries'
 import { InstanceView, Installed } from './marketplaceInstalled'
 import { InstallSheet } from './marketplaceInstall'
 import { UpdateSheet } from './marketplaceUpdate'
+import { AuthoringApprovalSheet } from './marketplaceAuthoring'
 import { parseMarketplaceRest } from './marketplaceKit'
 import type { MarketplaceObject } from './types'
 
@@ -33,6 +34,7 @@ function MarketplaceView({ api, rest, go, onOpenObject, onOpenLogs }: { api: Age
     case 'install': return <InstallSheet key={view.id} api={api} installID={view.id} go={go} />
     case 'installed': return <Installed api={api} go={go} />
     case 'instance': return <InstanceView key={view.id} api={api} id={view.id} go={go} onOpenObject={onOpenObject} onOpenLogs={onOpenLogs} focusApproval={view.approval} />
+    case 'authoring': return <AuthoringApprovalSheet key={view.id} api={api} approvalID={view.id} go={go} />
     case 'update': return <UpdateSheet key={view.id} api={api} instanceID={view.id} go={go} />
     case 'sources': return <Sources api={api} />
     default: return <Discover api={api} go={go} />

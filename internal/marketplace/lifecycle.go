@@ -13,9 +13,24 @@ import (
 	"github.com/agentshell/agentshell/internal/store"
 )
 
-// Instances kurulu örnekleri döner (çıktılar maskelidir; ajanlara açık).
+// Instances kurulu örnekleri döner (çıktılar maskelidir; ajanlara açık). Deneme kurulumları (package_test) Kurulu'da görünmez.
 func (s *Service) Instances(ctx context.Context) ([]domain.PackageInstance, error) {
-	return s.cfg.Repo.PackageInstances(ctx)
+	all, err := s.cfg.Repo.PackageInstances(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return withoutTests(all), nil
+}
+
+// withoutTests deneme kurulumlarını listeden çıkarır.
+func withoutTests(instances []domain.PackageInstance) []domain.PackageInstance {
+	out := instances[:0:0]
+	for _, instance := range instances {
+		if !instance.Test {
+			out = append(out, instance)
+		}
+	}
+	return out
 }
 
 // Instance bir örneği kimliği ya da kısa kimliğiyle döner.

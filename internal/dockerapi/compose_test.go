@@ -234,7 +234,7 @@ func TestComposeDownOnlyTouchesOwnedProjectsAndNeverUsesSecretsInArgv(t *testing
 	if len(lines) != 2 || !strings.HasSuffix(lines[0], "|compose -f compose.yaml -p as-a1b2c3 down --remove-orphans") || !strings.HasSuffix(lines[1], "|compose -f compose.yaml -p as-a1b2c3 down --remove-orphans --volumes") || !strings.HasPrefix(lines[0], real+"|") {
 		t.Fatalf("%v", lines)
 	}
-	if !OwnedProject("as-a1b2c3") || OwnedProject("hotel") {
+	if !OwnedProject("as-a1b2c3") || !OwnedProject("as-test-a1b2c3") || OwnedProject("hotel") || OwnedProject("as-test-") || OwnedProject("as-test-zzzzzz") {
 		t.Fatal("OwnedProject")
 	}
 }

@@ -86,6 +86,7 @@ func validSource(source string) error {
 }
 
 func registerMarketplaceTools(server *mcp.Server, client *daemonClient) {
+	registerAuthoringTools(server, client)
 	addTool(server, "search_marketplace", "Search marketplace", toolIntent+"Pazar yerinde (yerleşik, yerel, kullanıcının eklediği ekip kayıt defterleri ve kullanıcı AÇTIYSA doğrulanmamış Docker Hub ham imajları ile topluluk MCP Registry sunucuları) paket ara: Postgres, Redis, Mailpit gibi uygulamalar, MCP bağlayıcıları, katalog paketleri. Her sonuçta ad, sürüm, tür, kaynak, güven rozeti, geçerlilik, kısa açıklama ve sorun sayısı vardır; uyarılar ayrı döner; doğrulanmamış (trust alanı doğrulanmamış diyorsa) bir kaynak ulaşılamazsa unverified_errors sabit bir iletiyle bunu söyler. Doğrulanmamış kaynaklar kullanıcı Kaynaklar sayfasında açmadıkça aranmaz ve bu paketler HER ZAMAN kullanıcı onayı bekler. Bu araç yalnız okur. "+marketplaceNote,
 		readOnly("Search marketplace"), SearchMarketplaceInput.validate,
 		func(ctx context.Context, input SearchMarketplaceInput) (map[string]any, error) {

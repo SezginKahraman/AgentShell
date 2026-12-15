@@ -56,6 +56,12 @@ type ServiceConfig struct {
 	// PollInterval hazır olma yoklama aralığıdır (varsayılan 1 sn).
 	PollInterval time.Duration
 	Now          func() time.Time
+	// Authoring yazım araçlarının (M4a) onay deposudur; nil ise deneme çalıştırması ve deneme kurulumu kullanılamaz (init, statik doğrulama ve pack çalışır).
+	Authoring AuthoringRepo
+	// Prober MCP deneme bağlantısıdır (deneme çalıştırması); nil ise MCP adımları atlanır.
+	Prober MCPProber
+	// FreePort deneme kurulumunda yayınlanan portları yeniden eşlemek için boş bir 127.0.0.1 portu verir (varsayılan işletim sistemi).
+	FreePort func() (int, error)
 }
 
 // Service pazar yeri kurulumlarını yönetir. Onay hızlı kısmı (doğrulama, kopya, kayıtlar) hemen yapıp örneği "installing" döner; başlatma ve hazır olma bekleme arka planda,
@@ -70,12 +76,21 @@ type Service struct {
 	wg   sync.WaitGroup
 	// closed Shutdown sonrası yeni iş kabul edilmez.
 	closed bool
+	// authoringHook yalnız testlerde: yazım araçlarında onay ile çalıştırma arasında (nokta adı, özgün klasör ve özel kopya verilerek) araya girer: "approved" onaydan sonra özet doğrulamasından önce, "remapped" port eşlemesinden sonra yeniden doğrulamadan önce.
+	authoringHook func(point, source, stage string)
 	// testHook yalnız testlerde, Approve'un eşzamanlı kısmı ile işin başlaması arasında araya girmek için.
 	testHook func(stage string)
 	// secrets maskelenecek gizli değerlerin önbelleğidir; secretsGen değiştikçe geçersiz sayılır.
 	secrets    []string
 	secretsOK  bool
 	secretsGen int
+	// testSecrets deneme kurulumu onayında kullanıcının girdiği gizli değerlerdir (onay anahtarına göre, yalnız bellekte; deneme örneğinin .env dosyasına yazılır ve örnekle silinir).
+	testSecrets map[string]map[string]string
+	// testing şu an çalışan deneme örneklerinin kimlikleridir (açılış süpürmesi bunlara dokunmaz).
+	testing map[string]bool
+	// testSem deneme kurulumlarını sıraya koyar (aynı anda tek deneme: port ve kaynak çakışmaz); tests başlatılmış denemelerin durumudur (K5: eşzamansız).
+	testSem chan struct{}
+	tests   map[string]*testRun
 }
 
 // job bir örneğin arka plan başlatma/yeniden oluşturma işidir.
@@ -107,7 +122,10 @@ func NewService(cfg ServiceConfig) *Service {
 	if cfg.LookupHost == nil {
 		cfg.LookupHost = net.DefaultResolver.LookupHost
 	}
-	return &Service{cfg: cfg, locks: map[string]*sync.Mutex{}, jobs: map[string]*job{}}
+	if cfg.FreePort == nil {
+		cfg.FreePort = freeLoopbackPort
+	}
+	return &Service{cfg: cfg, locks: map[string]*sync.Mutex{}, jobs: map[string]*job{}, testSecrets: map[string]map[string]string{}, testing: map[string]bool{}, testSem: make(chan struct{}, 1), tests: map[string]*testRun{}}
 }
 
 func randomID(prefix string, bytes int) string {
@@ -332,7 +350,7 @@ func (s *Service) Approve(ctx context.Context, id string, in ApproveInput) (doma
 	// Örnek kimliği önce ayrılır ve örnek kilidi, kayıttan işin başlamasına kadar tutulur: aynı anda gelen kaldırma yarım kurulumun ortasına giremez (kilidi bekler, sonra iptal edip temizler).
 	instanceID := randomID("pk_", 8)
 	defer s.lock("instance:" + instanceID)()
-	prepared, err := s.materialise(ctx, instanceID, detail, digest, params)
+	prepared, err := s.materialise(ctx, instanceID, detail, digest, params, false)
 	if err != nil {
 		return prepared.instance, s.failInstall(ctx, &install, err)
 	}
@@ -408,6 +426,7 @@ func (s *Service) checkRequirements(ctx context.Context, pkg *Package) error {
 		if err != nil {
 			return err
 		}
+		instances = withoutTests(instances)
 		for _, req := range pkg.Requires.Packages {
 			if !hasInstalled(instances, req) {
 				text := req.Name
@@ -525,7 +544,7 @@ func (s *Service) appTargets(instanceDir string, pkg *Package) []appTarget {
 }
 
 // materialise örneği kurar: klasör, .env, nesneler, başlatma, hazır olma, çıktılar. Başlatmadan önceki hata her şeyi geri alır; sonrası durumda nesneler kalır.
-func (s *Service) materialise(ctx context.Context, instanceID string, detail Detail, digest string, params ResolvedParams) (prepared, error) {
+func (s *Service) materialise(ctx context.Context, instanceID string, detail Detail, digest string, params ResolvedParams, test bool) (prepared, error) {
 	s.mu.Lock() // kısa ad ayırma bölümü: iki eşzamanlı onay aynı kısa kimliği almasın
 	short, err := s.newShortID(ctx)
 	if err == nil {
@@ -539,11 +558,11 @@ func (s *Service) materialise(ctx context.Context, instanceID string, detail Det
 		return prepared{}, err
 	}
 	pkg := detail.Manifest
-	project := "as-" + short
 	instance := domain.PackageInstance{
 		ID: instanceID, ShortID: short, Name: pkg.Name, Version: pkg.Version, Source: detail.Source, Digest: digest,
-		Params: params.Public, SecretNames: params.SecretNames, Status: domain.PackageInstalling, CreatedAt: s.cfg.Now(),
+		Params: params.Public, SecretNames: params.SecretNames, Status: domain.PackageInstalling, CreatedAt: s.cfg.Now(), Test: test,
 	}
+	project := projectName(instance)
 	dir := s.instanceDir(short)
 	files, err := copyPackage(detail.Dir, dir)
 	if err != nil {
@@ -680,7 +699,7 @@ func (s *Service) runWith(ctx context.Context, instance domain.PackageInstance, 
 	if err := s.verifyInstanceDir(instance); err != nil {
 		return finish(domain.PackageFailed, err.Error())
 	}
-	project := "as-" + instance.ShortID
+	project := projectName(instance)
 	ports := map[string]int{}
 	outputs, secretOutputs := map[string]string{}, []string(nil)
 	for _, target := range targets {

@@ -186,8 +186,8 @@ func (c Compose) Config(ctx context.Context, cwd string, files, profiles []strin
 	return ParseComposeConfig(stdout.Bytes())
 }
 
-// ownedProject AgentShell'in pazar yeri örneklerinin compose proje adı kalıbıdır: yalnız "as-<kısa kimlik>" projelerine dokunulur.
-var ownedProject = regexp.MustCompile(`^as-[0-9a-f]{6}$`)
+// ownedProject AgentShell'in pazar yeri örneklerinin compose proje adı kalıbıdır: yalnız "as-<kısa kimlik>" ve deneme kurulumlarının "as-test-<kısa kimlik>" projelerine dokunulur.
+var ownedProject = regexp.MustCompile(`^as-(test-)?[0-9a-f]{6}$`)
 
 // OwnedProject adın bir pazar yeri örneği projesi (as-...) olup olmadığını söyler.
 func OwnedProject(name string) bool { return ownedProject.MatchString(name) }

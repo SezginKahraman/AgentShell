@@ -209,6 +209,10 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		s.connectorApprovalsAPI(w, r, parts[2:])
 		return
 	case "marketplace":
+		if rest := parts[2:]; len(rest) > 0 && rest[0] == "authoring" {
+			s.marketplaceAuthoringAPI(w, r, rest[1:])
+			return
+		}
 		if s.marketplaceRegistriesAPI(w, r, parts[2:]) {
 			return
 		}
@@ -1335,6 +1339,16 @@ func (s *Server) commandViewsFiltered(ctx context.Context, projectID, collection
 	if err != nil {
 		return nil, err
 	}
+	// Deneme kurulumlarının (package_test) launcher ve komutları Komutlar listesinde görünmez.
+	if hidden, _ := s.testInstanceObjects(ctx); len(hidden) > 0 {
+		visible := commands[:0]
+		for _, c := range commands {
+			if !hidden[c.ID] {
+				visible = append(visible, c)
+			}
+		}
+		commands = visible
+	}
 	if workspaceID != nil {
 		filtered := commands[:0]
 		for _, c := range commands {
@@ -1577,6 +1591,15 @@ func (s *Server) stackViewsFiltered(ctx context.Context, projectID, collectionID
 	stacks, err := s.store.StacksFiltered(ctx, ownerFilter, collectionID)
 	if err != nil {
 		return nil, err
+	}
+	if hidden, _ := s.testInstanceObjects(ctx); len(hidden) > 0 {
+		visible := stacks[:0]
+		for _, st := range stacks {
+			if !hidden[st.ID] {
+				visible = append(visible, st)
+			}
+		}
+		stacks = visible
 	}
 	if workspaceID != nil {
 		filtered := stacks[:0]

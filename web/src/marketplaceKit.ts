@@ -46,6 +46,9 @@ export function requesterLabel(requestedBy: string): string {
   return requestedBy || 'Bilinmeyen'
 }
 
+// authoringPath bir yazım kiti onayının (deneme çalıştırması ya da deneme kurulumu) pazar yeri alt yoludur.
+export const authoringPath = (id: string) => `authoring/${encodeURIComponent(id)}`
+
 // packagePath bir paketin pazar yeri alt yolunu verir: packages/<kaynak>/<yayıncı>/<ad>.
 export const packagePath = (source: string, name: string) => `packages/${encodeURIComponent(source)}/${name.split('/').map(encodeURIComponent).join('/')}`
 
@@ -74,6 +77,7 @@ export type MarketplaceView =
   | { view: 'update'; id: string }
   | { view: 'sources' }
   | { view: 'install'; id: string }
+  | { view: 'authoring'; id: string }
 
 // parseMarketplaceRest /marketplace/ sonrası yolu görünüme çevirir; bilinmeyen yol Keşfet'tir.
 export function parseMarketplaceRest(rest: string): MarketplaceView {
@@ -86,6 +90,8 @@ export function parseMarketplaceRest(rest: string): MarketplaceView {
   if (instance) return { view: 'instance', id: safeDecode(instance[1]), ...(instance[2] ? { approval: safeDecode(instance[2]) } : {}) }
   const install = clean.match(/^installs\/([^/]+)$/)
   if (install) return { view: 'install', id: safeDecode(install[1]) }
+  const authoring = clean.match(/^authoring\/([^/]+)$/)
+  if (authoring) return { view: 'authoring', id: safeDecode(authoring[1]) }
   const pack = parsePackagePath(clean)
   if (pack) return { view: 'package', ...pack }
   return { view: 'discover' }

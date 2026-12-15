@@ -110,6 +110,14 @@ func (p livePlatform) ConnectorCapability(ctx context.Context, id string) (strin
 }
 
 func (p livePlatform) DeleteConnector(ctx context.Context, id string) error {
+	if p.s.connectors == nil {
+		// Bağlayıcı yöneticisi henüz kurulmadı (açılış süpürmesi): yalnız kayıt silinir.
+		err := p.s.store.DeleteConnector(ctx, id)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		return err
+	}
 	return p.s.connectors.Delete(ctx, id)
 }
 
@@ -128,8 +136,8 @@ func attachConnectors(server *Server, service *marketplace.Service) {
 		},
 		InstanceState: func(ctx context.Context, instanceID string) (string, string, bool) {
 			instance, err := server.store.PackageInstance(ctx, instanceID)
-			if err != nil {
-				return "", "", false
+			if err != nil || instance.Test {
+				return "", "", false // deneme kurulumları açılışta yeniden bağlanmaz (süpürme kaldırır)
 			}
 			return instance.Status, instance.StatusReason, true
 		},
@@ -171,6 +179,15 @@ func (s *Server) connectorsAPI(w http.ResponseWriter, r *http.Request, rest []st
 	switch {
 	case len(rest) == 0 && r.Method == http.MethodGet:
 		infos := s.connectors.List()
+		// Deneme kurulumlarının (package_test) bağlayıcıları listede görünmez.
+		_, testInstances := s.testInstanceObjects(r.Context())
+		visibleInfos := infos[:0:0]
+		for _, info := range infos {
+			if !testInstances[info.InstanceID] {
+				visibleInfos = append(visibleInfos, info)
+			}
+		}
+		infos = visibleInfos
 		views := make([]connectorView, len(infos))
 		for i, info := range infos {
 			views[i] = connectorView{Info: info}
@@ -188,6 +205,21 @@ func (s *Server) connectorsAPI(w http.ResponseWriter, r *http.Request, rest []st
 		tools := s.connectors.Tools(query.Get("query"), query.Get("alias"), query.Get("exposure"))
 		if tools == nil {
 			tools = []connectors.ToolInfo{}
+		}
+		if _, testInstances := s.testInstanceObjects(r.Context()); len(testInstances) > 0 {
+			testAliases := map[string]bool{}
+			for _, info := range s.connectors.List() {
+				if testInstances[info.InstanceID] {
+					testAliases[info.Alias] = true
+				}
+			}
+			visibleTools := tools[:0:0]
+			for _, tool := range tools {
+				if !testAliases[tool.Alias] {
+					visibleTools = append(visibleTools, tool)
+				}
+			}
+			tools = visibleTools
 		}
 		// Liste (sorgulu ya da sorgusuz) en çok maxConnectorTools araç döner (şemalarıyla yanıt büyümesin); kesildiyse truncated true. offset sonraki sayfayı verir (köprü eşitlemesi sayfalar).
 		if offset, err := strconv.Atoi(query.Get("offset")); err == nil && offset > 0 {
@@ -271,4 +303,13 @@ func (s *Server) connectorCall(w http.ResponseWriter, r *http.Request) {
 func isApprovalOutcome(err error) bool {
 	_, ok := connectorErrorResult(err)
 	return ok
+}
+
+// testInstanceObjects deneme kurulumlarının (test bayraklı örnekler) nesne ve örnek kimliklerini döner; okunamazsa boş (listeler süzülmeden döner, hata saklanmaz).
+func (s *Server) testInstanceObjects(ctx context.Context) (objects, instances map[string]bool) {
+	objects, instances, err := s.store.TestInstanceObjects(ctx)
+	if err != nil {
+		return map[string]bool{}, map[string]bool{}
+	}
+	return objects, instances
 }
