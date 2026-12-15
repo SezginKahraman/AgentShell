@@ -128,7 +128,7 @@ func TestAuthoringToolsRejectBadInputWithoutCallingTheDaemonAndSayWhatNeedsAppro
 	}
 	for tool, needles := range map[string][]string{
 		"package_init":     {"ASLA yazmaz", "package_validate", "/api/marketplace/schema"},
-		"package_validate": {"KULLANICI ONAYI", "pending_approval", "paket özeti başına bir kez", "30 sn", "fix"},
+		"package_validate": {"KULLANICI ONAYI", "pending_approval", "aynı özet için onay 7 gün geçerli", "30 sn", "fix"},
 		"package_test":     {"KULLANICI ONAYI", "otomatik onay ve atlatma yoktur", "Gizli değerler panelden girilir", "4 KiB", "kaldır", "ARKA PLANDA", "get_package_test", "Paket onaydan sonra değişirse"},
 		"get_package_test": {"running", "wait", "yalnız okur"},
 		"package_pack":     {"git ÇALIŞTIRMAZ", "hiçbir zaman kendisi göndermez", "yalnız okur"},

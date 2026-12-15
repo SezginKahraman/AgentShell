@@ -124,9 +124,14 @@ type Connector struct {
 	Writes    []string          `json:"writes,omitempty"`
 	Checks    []ConnectorCheck  `json:"checks,omitempty"`
 	// Dir stdio sürecinin çalışma klasörüdür (örnek klasörü).
-	Dir       string    `json:"-"`
+	Dir string `json:"-"`
+	// Test deneme kurulumunun (package_test) bağlayıcısıdır: süreç Run'ları oluşturulurken Test işaretlenir ve listelerde görünmez.
+	Test      bool      `json:"test,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 }
+
+// TestLauncherTag deneme kurulumunun launcher'larına yazılan etikettir; bu launcher'lardan doğan Run'lar Run satırında Test işaretiyle oluşturulur.
+const TestLauncherTag = "marketplace-test"
 
 // ConnectorCheck bir bağlayıcı denetimidir (bağlandıktan sonra aynı çağrı yolundan koşar).
 type ConnectorCheck struct {

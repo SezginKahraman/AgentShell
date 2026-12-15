@@ -85,7 +85,8 @@ type Service struct {
 	secretsOK  bool
 	secretsGen int
 	// testSecrets deneme kurulumu onayında kullanıcının girdiği gizli değerlerdir (onay anahtarına göre, yalnız bellekte; deneme örneğinin .env dosyasına yazılır ve örnekle silinir).
-	testSecrets map[string]map[string]string
+	testSecrets   map[string]map[string]string
+	testSecretsAt map[string]time.Time
 	// testing şu an çalışan deneme örneklerinin kimlikleridir (açılış süpürmesi bunlara dokunmaz).
 	testing map[string]bool
 	// testSem deneme kurulumlarını sıraya koyar (aynı anda tek deneme: port ve kaynak çakışmaz); tests başlatılmış denemelerin durumudur (K5: eşzamansız).
@@ -125,7 +126,7 @@ func NewService(cfg ServiceConfig) *Service {
 	if cfg.FreePort == nil {
 		cfg.FreePort = freeLoopbackPort
 	}
-	return &Service{cfg: cfg, locks: map[string]*sync.Mutex{}, jobs: map[string]*job{}, testSecrets: map[string]map[string]string{}, testing: map[string]bool{}, testSem: make(chan struct{}, 1), tests: map[string]*testRun{}}
+	return &Service{cfg: cfg, locks: map[string]*sync.Mutex{}, jobs: map[string]*job{}, testSecrets: map[string]map[string]string{}, testSecretsAt: map[string]time.Time{}, testing: map[string]bool{}, testSem: make(chan struct{}, 1), tests: map[string]*testRun{}}
 }
 
 func randomID(prefix string, bytes int) string {
@@ -609,7 +610,7 @@ func (s *Service) materialise(ctx context.Context, instanceID string, detail Det
 			}
 			id, createErr := s.cfg.Platform.CreateLauncher(ctx, LauncherSpec{
 				Name: name, Description: pkg.Description, Dir: target.dir, ComposeFile: target.file, Project: project, Service: service,
-				StopPolicy: app.StopPolicy, Tags: []string{"marketplace", short},
+				StopPolicy: app.StopPolicy, Tags: launcherTags(short, test),
 			})
 			if createErr != nil {
 				return rollback(fmt.Errorf("launcher oluşturulamadı: %v", createErr))
@@ -815,4 +816,13 @@ func (s *Service) checkRemoteHosts(ctx context.Context, detail Detail) error {
 		}
 	}
 	return nil
+}
+
+// launcherTags örneğin launcher'larının etiketleridir; deneme kurulumlarında ayrıca deneme etiketi vardır (launcher Run'ları Test işaretiyle oluşur).
+func launcherTags(short string, test bool) []string {
+	tags := []string{"marketplace", short}
+	if test {
+		tags = append(tags, domain.TestLauncherTag)
+	}
+	return tags
 }

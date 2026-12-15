@@ -161,6 +161,15 @@ func (s *Service) DryRun(ctx context.Context, st *stagedPackage, requestedBy str
 		result.Steps = append(result.Steps, DryRunStep{Kind: "hazırlık", Status: StepFailed, Message: "paket kopyalanamadı: " + s.Scrub(err.Error())})
 		return result
 	}
+	if s.authoringHook != nil {
+		s.authoringHook("work", st.source, work)
+	}
+	// Çalışma kopyasının özeti de onaylananla karşılaştırılır: başlamadan önce hiçbir fark yoktur.
+	if got, digestErr := Digest(work); digestErr != nil || got != st.digest {
+		result.Status = "failed"
+		result.Steps = append(result.Steps, DryRunStep{Kind: "doğrulama", Status: StepFailed, Message: ErrChangedAfterApproval.Error()})
+		return result
+	}
 	result.Steps = append(result.Steps, s.composeDryRun(ctx, work, pkg)...)
 	if len(mcpCaps) > 0 {
 		switch {
@@ -281,7 +290,7 @@ func (s *Service) mcpDryRun(ctx context.Context, stage string, pkg *Package, cap
 		step.Status, step.Message = StepFailed, "bağlayıcı yapılandırması üretilemedi: "+s.maskAuthoring(err.Error(), &params)
 		return step, nil, nil
 	}
-	rec.Dir = stage
+	rec.Dir, rec.Test = stage, true // deneme çalıştırmasının süreci Run listelerinde varsayılan olarak görünmez
 	stepCtx, cancel := context.WithTimeout(ctx, authoringStepTimeout)
 	defer cancel()
 	probed, err := s.cfg.Prober.Probe(stepCtx, rec, params.Values)

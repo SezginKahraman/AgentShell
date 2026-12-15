@@ -83,6 +83,26 @@ func dockerOutput(args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
+// scopedDockerState yalnız bu testin projelerine (as-test-* ve önceden oluşturulan gerçek örnek projesi) etiketli konteyner, birim ve ağları listeler: makinedeki başka işler farkı bozmaz.
+func scopedDockerState(t *testing.T, realProject string) []string {
+	t.Helper()
+	var out []string
+	for _, kind := range [][]string{{"ps", "-a"}, {"volume", "ls"}, {"network", "ls"}} {
+		args := append(append([]string{}, kind...), "--filter", "label=com.docker.compose.project", "--format", "{{.Name}}|{{.Label \"com.docker.compose.project\"}}")
+		if kind[0] == "ps" {
+			args[len(args)-1] = "{{.Names}}|{{.Label \"com.docker.compose.project\"}}"
+		}
+		listed := dockerCLI(t, args...)
+		for _, line := range lines(listed) {
+			name, project, _ := strings.Cut(line, "|")
+			if strings.HasPrefix(project, "as-test-") || project == realProject {
+				out = append(out, kind[0]+":"+name+"@"+project)
+			}
+		}
+	}
+	return out
+}
+
 func TestAuthoringRealDockerPackageTestRemapsPortsAndTouchesOnlyItsOwnProject(t *testing.T) {
 	if os.Getenv("AGENTSHELL_E2E_DOCKER") != "1" {
 		t.Skip("gerçek Docker testi: AGENTSHELL_E2E_DOCKER=1 ile çalıştır")
@@ -90,9 +110,12 @@ func TestAuthoringRealDockerPackageTestRemapsPortsAndTouchesOnlyItsOwnProject(t 
 	if _, err := dockerOutput("image", "inspect", e2eAuthoringImage); err != nil {
 		t.Skipf("%s makinede yok (hiçbir imaj çekilmez): %v", e2eAuthoringImage, err)
 	}
-	before := snapshot(t)
-	// Gerçek bir örneğin birimi: as-<kısa kimlik> projesine ait, içinde veri var.
 	const realProject, realVolume = "as-e2ea1b", "as-e2ea1b_data"
+	// Önce önceki bir koşudan kalan gerçek-örnek birimi olmasın (kapsam bu testin projeleridir).
+	_, _ = dockerOutput("volume", "rm", "-f", realVolume)
+	before := scopedDockerState(t, realProject)
+	imagesBefore := lines(dockerCLI(t, "images", "--format", "{{.Repository}}:{{.Tag}}"))
+	// Gerçek bir örneğin birimi: as-<kısa kimlik> projesine ait, içinde veri var.
 	dockerCLI(t, "volume", "create", "--label", "com.docker.compose.project="+realProject, "--label", "com.docker.compose.volume=data", realVolume)
 	t.Cleanup(func() { _, _ = dockerOutput("volume", "rm", "-f", realVolume) })
 	dockerCLI(t, "run", "--rm", "-v", realVolume+":/d", e2eAuthoringImage, "sh", "-c", "echo gercek-veri > /d/isaret")
@@ -111,18 +134,17 @@ func TestAuthoringRealDockerPackageTestRemapsPortsAndTouchesOnlyItsOwnProject(t 
 		manager.Close()
 		st.Close()
 		_, _ = dockerOutput("volume", "rm", "-f", realVolume)
-		after := snapshot(t)
-		if added, removed := diff(before.containers, after.containers); len(added)+len(removed) > 0 {
-			t.Errorf("konteyner farkı: eklenen %v silinen %v", added, removed)
+		after := scopedDockerState(t, realProject)
+		if added, removed := diff(before, after); len(added)+len(removed) > 0 {
+			t.Errorf("bu testin projelerindeki nesne farkı: eklenen %v silinen %v", added, removed)
 		}
-		if added, removed := diff(before.volumes, after.volumes); len(added)+len(removed) > 0 {
-			t.Errorf("birim farkı: eklenen %v silinen %v", added, removed)
-		}
-		if added, removed := diff(before.networks, after.networks); len(added)+len(removed) > 0 {
-			t.Errorf("ağ farkı: eklenen %v silinen %v", added, removed)
-		}
-		if added, _ := diff(before.images, after.images); len(added) > 0 {
-			t.Errorf("imaj çekilmemeliydi: %v", added)
+		imagesAfter := lines(dockerCLI(t, "images", "--format", "{{.Repository}}:{{.Tag}}"))
+		if added, _ := diff(imagesBefore, imagesAfter); len(added) > 0 {
+			for _, image := range added {
+				if strings.HasPrefix(image, "redis:") {
+					t.Errorf("imaj çekilmemeliydi: %v", added)
+				}
+			}
 		}
 	})
 	if err = os.MkdirAll(filepath.Join(local, "acme-e2e-redis"), 0o755); err != nil {

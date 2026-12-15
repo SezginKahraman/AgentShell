@@ -402,7 +402,8 @@ func (s *Server) runs(w http.ResponseWriter, r *http.Request, parts []string) {
 				}
 				limit = parsed
 			}
-			v, e := s.store.Runs(ctx, limit)
+			// Deneme kurulumlarının (package_test) Run'ları Run satırındaki test işaretiyle (örnek silinse de) varsayılan olarak listede görünmez; include_test=true ile görünür.
+			v, e := s.store.RunsFiltered(ctx, limit, r.URL.Query().Get("include_test") == "true")
 			if e == nil {
 				status := strings.TrimSpace(r.URL.Query().Get("status"))
 				source := strings.TrimSpace(r.URL.Query().Get("source"))
@@ -588,7 +589,7 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	runs, e := s.store.Runs(r.Context(), limit)
+	runs, e := s.store.RunsFiltered(r.Context(), limit, false)
 	if e != nil {
 		respond(w, nil, e)
 		return

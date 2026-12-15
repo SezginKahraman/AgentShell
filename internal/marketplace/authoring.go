@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -271,12 +272,42 @@ type stagedPackage struct {
 	digest   string
 }
 
-// release özel kopyayı siler.
+// release özel kopyayı siler (salt okunur yapılmış ağaç önce yazılabilir kılınır).
 func (st *stagedPackage) release() {
 	if st != nil && st.dir != "" {
+		makeTreeWritable(st.dir)
 		_ = os.RemoveAll(st.dir)
 		st.dir = ""
 	}
+}
+
+// makeTreeReadOnly bir ağaçtaki her dosyanın ve klasörün yazma bitlerini kaldırır (chmod -R a-w): onaylanan kopya, aynı kullanıcının başka bir süreci tarafından yanlışlıkla ya da kasten değiştirilemesin
+// (kurcalama özet doğrulamasıyla da yakalanır; bu ek bir savunmadır, kimlik doğrulama değildir).
+func makeTreeReadOnly(root string) {
+	_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry == nil || !(entry.IsDir() || entry.Type().IsRegular()) {
+			return nil
+		}
+		if info, infoErr := entry.Info(); infoErr == nil {
+			_ = os.Chmod(path, info.Mode().Perm()&^0o222)
+		}
+		return nil
+	})
+}
+
+// makeTreeWritable kaldırma öncesi klasörleri ve dosyaları sahibi için yazılabilir yapar.
+func makeTreeWritable(root string) {
+	_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if entry == nil {
+			return nil
+		}
+		if entry.IsDir() || entry.Type().IsRegular() {
+			if info, infoErr := entry.Info(); infoErr == nil {
+				_ = os.Chmod(path, info.Mode().Perm()|0o700)
+			}
+		}
+		return nil
+	})
 }
 
 // stagePackage path'i çözer ve paketi özel bir klasöre kopyalar; kopya üzerinde statik denetimi ve özeti yapar. Kopyalanamayan paket (boyut sınırı, sembolik bağ) özgün klasörün denetimiyle (yalnız sorun
@@ -307,6 +338,7 @@ func (s *Service) stagePackage(ctx context.Context, path string) (*stagedPackage
 		st.release()
 		return nil, fmt.Errorf("özet alınamadı: %s", s.Scrub(digestErr.Error()))
 	}
+	makeTreeReadOnly(stage)
 	return st, nil
 }
 

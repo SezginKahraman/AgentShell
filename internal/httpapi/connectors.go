@@ -46,7 +46,7 @@ func (l liveLauncher) StartStdio(ctx context.Context, spec connectors.StdioSpec)
 	argv := append([]string{spec.Command}, spec.Args...)
 	run, err := l.s.manager.Start(ctx, domain.StartSpec{
 		Command: shellQuoteJoin(argv), Argv: argv, Cwd: spec.Dir, Label: spec.Label, Kind: "connector", Source: "marketplace",
-		Env: spec.Env, TransientEnv: spec.SecretEnv, CleanEnv: true, Pipes: pipes,
+		Env: spec.Env, TransientEnv: spec.SecretEnv, CleanEnv: true, Pipes: pipes, Test: spec.Test,
 	})
 	if err != nil {
 		return nil, err

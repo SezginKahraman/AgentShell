@@ -91,6 +91,8 @@ type StdioSpec struct {
 	Dir       string
 	Env       map[string]string
 	SecretEnv map[string]string
+	// Test deneme kurulumunun (package_test) bağlayıcısıdır: süreç Run'ı Test işaretiyle oluşturulur.
+	Test bool
 }
 
 // StdioProc çalışan bir stdio sürecidir: Stdin ve Stdout JSON-RPC kanalıdır (günlüğe yazılmaz). Stop süreci durdurur ve çıkmasını (sınırlı süre) bekler.

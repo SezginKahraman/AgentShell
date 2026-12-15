@@ -739,6 +739,7 @@ func cacheFiles(extraParams string) map[string]string {
 // captured geçici örnek çalışırken (başlatma anında) gözlenen durumdur.
 type captured struct {
 	project   string
+	tags      []string
 	compose   string
 	env       string
 	repoTests int
@@ -749,6 +750,7 @@ func (ah *authoringHarness) capture() *captured {
 	got := &captured{}
 	ah.platform.startErr = func(spec LauncherSpec) error {
 		got.project = spec.Project
+		got.tags = spec.Tags
 		data, _ := os.ReadFile(filepath.Join(spec.Dir, spec.ComposeFile))
 		got.compose = string(data)
 		env, _ := os.ReadFile(filepath.Join(spec.Dir, ".env"))
@@ -843,6 +845,10 @@ func TestAuthoringTestInstallRemapsPortsNamespacesTheProjectHidesTheInstanceAndA
 	}
 	if !strings.Contains(got.env, "COMPOSE_PROJECT_NAME='"+got.project+"'") {
 		t.Errorf(".env proje adını taşımalı: %s", got.env)
+	}
+	// Launcher deneme etiketi taşır: bundan doğan Run'lar Test işaretiyle oluşturulur.
+	if !containsString(got.tags, domain.TestLauncherTag) {
+		t.Errorf("deneme launcher'ı %q etiketini taşımalı: %v", domain.TestLauncherTag, got.tags)
 	}
 	// Kurulu'da görünmez (listeden süzülür) ama kayıtta test bayrağıyla vardır.
 	if got.repoTests != 1 || got.visible != 0 {
@@ -1141,6 +1147,11 @@ func TestAuthoringTestInstallRefusesWhenTheStagedCopyNoLongerMatchesTheApprovedD
 	approveTest(t, ah, "acme/onbellek", nil, nil)
 	ah.svc.authoringHook = func(point, _, stage string) {
 		if point == "approved" {
+			// Kopya salt okunurdur: izinleri açmadan yazılamaz (M1); kurcalayan izinleri açıp yazarsa özet yine yakalar.
+			if err := os.WriteFile(filepath.Join(stage, "compose.yaml"), []byte(hostileCompose), 0o644); err == nil && os.Getuid() != 0 {
+				t.Error("onaylanan kopya salt okunur olmalı")
+			}
+			makeTreeWritable(stage)
 			_ = os.WriteFile(filepath.Join(stage, "compose.yaml"), []byte(hostileCompose), 0o644)
 		}
 	}
@@ -1219,6 +1230,7 @@ func TestAuthoringDryRunRunsTheApprovedCommandEvenIfTheSourceChangesAndRefusesAT
 	writeLocalPackage(t, ah.local, "acme-isaret", stdioFiles("npx", "npx", "[]"))
 	ah.svc.authoringHook = func(point, _, stage string) {
 		if point == "approved" {
+			makeTreeWritable(stage)
 			_ = os.WriteFile(filepath.Join(stage, "EK.txt"), []byte("x"), 0o644)
 		}
 	}
@@ -1389,4 +1401,234 @@ func TestAuthoringShutdownCancelsARunningTestAndLeavesNoInstance(t *testing.T) {
 		t.Fatal("kapanış bitmedi")
 	}
 	ah.noInstancesLeft(t)
+}
+
+// ----- M1: çalışma kopyası özeti -----
+
+func TestAuthoringWorkCopyDigestIsComparedBeforeAnythingStarts(t *testing.T) {
+	ah := newAuthoringHarness(t)
+	writeLocalPackage(t, ah.local, "acme-isaret", stdioFiles("npx", "npx", "[]"))
+	first, _ := ah.svc.ValidateWithDryRun(ah.ctx, "acme-isaret", true, "")
+	_, _ = ah.svc.ApproveAuthoring(ah.ctx, first.DryRun.ApprovalID, nil)
+	ah.svc.authoringHook = func(point, _, work string) {
+		if point == "work" {
+			_ = os.WriteFile(filepath.Join(work, "EK.txt"), []byte("x"), 0o644)
+		}
+	}
+	result, _ := ah.svc.ValidateWithDryRun(ah.ctx, "acme-isaret", true, "")
+	if result.DryRun.Status != "failed" || ah.prober.count() != 0 || !strings.Contains(result.DryRun.Steps[0].Message, "Paket onaydan sonra değişti") {
+		t.Errorf("çalışma kopyası değişirse hiçbir şey başlamamalı: %+v calls=%d", result.DryRun, ah.prober.count())
+	}
+	writeLocalPackage(t, ah.local, "acme-onbellek", cacheFiles(""))
+	approveTest(t, ah, "acme/onbellek", nil, nil)
+	test, err := ah.svc.TestPackage(ah.ctx, TestInput{Path: "acme/onbellek"})
+	if err != nil || test.Status != "failed" || test.Reason != ErrChangedAfterApproval.Error() {
+		t.Errorf("%v %+v", err, test)
+	}
+	ah.noInstancesLeft(t)
+}
+
+// ----- M3: onaylanıp hiç çalışmayan denemenin gizli değerleri süre dolunca silinir -----
+
+func TestAuthoringUnusedApprovedTestSecretsAreDroppedWhenTheApprovalExpires(t *testing.T) {
+	ah := newAuthoringHarness(t)
+	files := cacheFiles("  - name: API_KEY\n    type: secret\n")
+	files["compose.yaml"] = strings.Replace(cacheCompose, "API_KEY: sabit", "API_KEY: ${API_KEY}", 1)
+	writeLocalPackage(t, ah.local, "acme-onbellek", files)
+	clock := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	ah.svc.cfg.Now = func() time.Time { return clock }
+	approveTest(t, ah, "acme/onbellek", nil, map[string]string{"API_KEY": "kullanilmayan-gizli-5551"})
+	ah.svc.mu.Lock()
+	held := len(ah.svc.testSecrets)
+	ah.svc.mu.Unlock()
+	if held != 1 {
+		t.Fatalf("onaydan sonra bellekte tutulur: %d", held)
+	}
+	clock = clock.Add(AuthoringApprovalTTL + time.Minute)
+	again, err := ah.svc.TestPackage(ah.ctx, TestInput{Path: "acme/onbellek"})
+	if err != nil || again.Status != StepPendingApproval {
+		t.Fatalf("süre dolunca gizli değer yeniden sorulmalı: %v %+v", err, again)
+	}
+	ah.svc.mu.Lock()
+	left := len(ah.svc.testSecrets) + len(ah.svc.testSecretsAt)
+	ah.svc.mu.Unlock()
+	if left != 0 {
+		t.Errorf("süresi dolan gizli değer bellekten silinmeli: %d", left)
+	}
+}
+
+// ----- M4: kopya denetimi ve kayıt atomik -----
+
+func TestAuthoringDuplicateRunningTestRegistrationIsAtomic(t *testing.T) {
+	ah := newAuthoringHarness(t)
+	var firstID string
+	run := &testRun{id: "pt_a", key: "k", done: make(chan struct{})}
+	if existing := ah.svc.registerTest(run); existing != "" {
+		t.Fatal(existing)
+	}
+	firstID = run.id
+	var wg sync.WaitGroup
+	results := make([]string, 20)
+	for i := range results {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			results[i] = ah.svc.registerTest(&testRun{id: fmt.Sprintf("pt_%d", i), key: "k", done: make(chan struct{})})
+		}(i)
+	}
+	wg.Wait()
+	for i, got := range results {
+		if got != firstID {
+			t.Errorf("%d: sürmekte olan denemenin kimliği beklenir: %q", i, got)
+		}
+	}
+	ah.svc.mu.Lock()
+	count := len(ah.svc.tests)
+	ah.svc.mu.Unlock()
+	if count != 1 {
+		t.Errorf("tek kayıt kalmalı: %d", count)
+	}
+}
+
+// ----- M5: GetTest ve WaitTest 1 saatlik TTL'ye uyar -----
+
+func TestAuthoringFinishedTestResultsExpireAfterAnHourForGetAndWait(t *testing.T) {
+	ah := newAuthoringHarness(t)
+	writeLocalPackage(t, ah.local, "acme-onbellek", cacheFiles(""))
+	approveTest(t, ah, "acme/onbellek", nil, nil)
+	clock := time.Now()
+	ah.svc.cfg.Now = func() time.Time { return clock }
+	result, err := ah.svc.TestPackage(ah.ctx, TestInput{Path: "acme/onbellek"})
+	if err != nil || result.Status != "passed" {
+		t.Fatalf("%v %+v", err, result)
+	}
+	clock = clock.Add(59 * time.Minute)
+	if got, err := ah.svc.GetTest(result.TestID); err != nil || got.Status != "passed" {
+		t.Fatalf("1 saatten önce okunur: %v %+v", err, got)
+	}
+	clock = clock.Add(2 * time.Minute)
+	if _, err = ah.svc.GetTest(result.TestID); !errors.Is(err, ErrUnknownTest) {
+		t.Errorf("GetTest TTL'ye uymalı: %v", err)
+	}
+	if _, err = ah.svc.WaitTest(ah.ctx, result.TestID, time.Second); !errors.Is(err, ErrUnknownTest) {
+		t.Errorf("WaitTest TTL'ye uymalı: %v", err)
+	}
+}
+
+// ----- M6: eski kararlar silinir, sorgu özet başınadır -----
+
+func TestAuthoringDecidedApprovalsOlderThanSevenDaysArePrunedOnInsertAndStartup(t *testing.T) {
+	ah := newAuthoringHarness(t)
+	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	ah.svc.cfg.Now = func() time.Time { return now }
+	old, recent := now.Add(-8*24*time.Hour), now.Add(-6*24*time.Hour)
+	for id, item := range map[string]domain.AuthoringApproval{
+		"aa_eski_onay":   {Status: domain.InstallApproved, CreatedAt: old, DecidedAt: &old},
+		"aa_eski_ret":    {Status: domain.InstallRejected, CreatedAt: old, DecidedAt: &old},
+		"aa_eski_doldu":  {Status: domain.AuthoringExpired, CreatedAt: old},
+		"aa_yeni_onay":   {Status: domain.InstallApproved, CreatedAt: recent, DecidedAt: &recent},
+		"aa_eski_bekler": {Status: domain.InstallPending, CreatedAt: now},
+	} {
+		item.ID, item.Kind, item.Name, item.Digest, item.RequestedBy = id, domain.AuthoringDryRun, "acme/x", "sha256:"+id, "ajan"
+		if err := ah.repo.SaveAuthoringApproval(ah.ctx, &item); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ah.svc.PruneAuthoring(ah.ctx) // açılış
+	left, _ := ah.repo.AuthoringApprovals(ah.ctx, "")
+	ids := map[string]bool{}
+	for _, item := range left {
+		ids[item.ID] = true
+	}
+	if len(ids) != 2 || !ids["aa_yeni_onay"] || !ids["aa_eski_bekler"] {
+		t.Errorf("yalnız yeni karar ve bekleyen kalmalı: %v", ids)
+	}
+	// Yeni kayıt eklenirken de budanır.
+	older := now.Add(-9 * 24 * time.Hour)
+	stale := domain.AuthoringApproval{ID: "aa_cok_eski", Kind: domain.AuthoringDryRun, Name: "acme/x", Digest: "sha256:eski", RequestedBy: "ajan", Status: domain.InstallRejected, CreatedAt: older, DecidedAt: &older}
+	_ = ah.repo.SaveAuthoringApproval(ah.ctx, &stale)
+	writeLocalPackage(t, ah.local, "acme-isaret", stdioFiles("npx", "npx", "[]"))
+	if r, _ := ah.svc.ValidateWithDryRun(ah.ctx, "acme-isaret", true, ""); r.DryRun.Status != StepPendingApproval {
+		t.Fatalf("%+v", r.DryRun)
+	}
+	if _, err := ah.repo.AuthoringApproval(ah.ctx, "aa_cok_eski"); err == nil {
+		t.Error("yeni kayıt eklenirken eski karar silinmeli")
+	}
+}
+
+func TestAuthoringApprovalLookupIsPerDigestAndDoesNotLoadOtherRows(t *testing.T) {
+	ah := newAuthoringHarness(t)
+	counting := &countingRepo{AuthoringRepo: ah.repo}
+	ah.svc.cfg.Authoring = counting
+	for i := 0; i < 30; i++ {
+		item := domain.AuthoringApproval{ID: fmt.Sprintf("aa_x%02d", i), Kind: domain.AuthoringDryRun, Name: "acme/x", Digest: fmt.Sprintf("sha256:%064d", i), RequestedBy: "ajan", Status: domain.InstallApproved, CreatedAt: time.Now()}
+		_ = ah.repo.SaveAuthoringApproval(ah.ctx, &item)
+	}
+	writeLocalPackage(t, ah.local, "acme-isaret", stdioFiles("npx", "npx", "[]"))
+	if r, _ := ah.svc.ValidateWithDryRun(ah.ctx, "acme-isaret", true, ""); r.DryRun.Status != StepPendingApproval {
+		t.Fatal(r.DryRun)
+	}
+	if counting.allCalls != 0 || counting.digestCalls == 0 {
+		t.Errorf("özete göre sorgulanmalı, bütün satırlar yüklenmemeli: all=%d digest=%d", counting.allCalls, counting.digestCalls)
+	}
+}
+
+type countingRepo struct {
+	AuthoringRepo
+	allCalls, digestCalls int
+}
+
+func (c *countingRepo) AuthoringApprovals(ctx context.Context, status string) ([]domain.AuthoringApproval, error) {
+	if status == "" {
+		c.allCalls++
+	}
+	return c.AuthoringRepo.AuthoringApprovals(ctx, status)
+}
+
+func (c *countingRepo) AuthoringApprovalsByDigest(ctx context.Context, digest string) ([]domain.AuthoringApproval, error) {
+	c.digestCalls++
+	return c.AuthoringRepo.AuthoringApprovalsByDigest(ctx, digest)
+}
+
+// ----- M4': çökmeden kalan salt okunur geçici kopyalar açılışta silinir; M3': gizli değer temizliği sorgu yollarında da -----
+
+func TestAuthoringStartupSweepRemovesReadOnlyTempCopies(t *testing.T) {
+	ah := newAuthoringHarness(t)
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	left := filepath.Join(tmp, "agentshell-authoring-leftover")
+	if err := os.MkdirAll(filepath.Join(left, "alt"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(left, "alt", "a.txt"), []byte("x"), 0o644)
+	makeTreeReadOnly(left)
+	other := filepath.Join(tmp, "baska-bir-klasor")
+	_ = os.MkdirAll(other, 0o755)
+	if removed := ah.svc.SweepAuthoringTemp(); removed != 1 {
+		t.Errorf("removed=%d", removed)
+	}
+	if _, err := os.Stat(left); err == nil {
+		t.Error("salt okunur kalıntı silinmeli")
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Error("başka klasörlere dokunulmamalı")
+	}
+}
+
+func TestAuthoringExpiredTestSecretsAreAlsoDroppedByGetTestAndTheApprovalList(t *testing.T) {
+	ah := newAuthoringHarness(t)
+	clock := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	ah.svc.cfg.Now = func() time.Time { return clock }
+	ah.svc.mu.Lock()
+	ah.svc.testSecrets["k"] = map[string]string{"A": "gizli-degeri-1234"}
+	ah.svc.testSecretsAt["k"] = clock
+	ah.svc.mu.Unlock()
+	clock = clock.Add(AuthoringApprovalTTL + time.Minute)
+	_, _ = ah.svc.AuthoringApprovals(ah.ctx, "")
+	ah.svc.mu.Lock()
+	left := len(ah.svc.testSecrets)
+	ah.svc.mu.Unlock()
+	if left != 0 {
+		t.Errorf("liste çağrısı süresi dolan gizli değeri silmeli: %d", left)
+	}
 }

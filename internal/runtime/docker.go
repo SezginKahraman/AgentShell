@@ -382,7 +382,7 @@ func (m *Manager) runComposeUp(ctx context.Context, client *dockerapi.Client, c 
 // createDockerRun uzun ömürlü servis Run'ını kaydeder ve her container için log izleyicisi başlatır.
 func (m *Manager) createDockerRun(ctx context.Context, client *dockerapi.Client, c domain.CommandDefinition, stackRunID string, infos []dockerapi.ContainerInfo, states []domain.ContainerState, since time.Time, source string) (*domain.Run, error) {
 	now := time.Now().UTC()
-	run := &domain.Run{ID: NewID("run"), Label: c.Name, Command: dockerSummary(c), Cwd: c.Cwd, Shell: dockerShell, Kind: "service", Source: source, Status: domain.RunRunning, Readiness: domain.ReadinessUnknown, CreatedAt: now, StartedAt: &now, CommandDefinitionID: c.ID, StackRunID: stackRunID, ProjectID: c.ProjectID, LifecycleAction: "start"}
+	run := &domain.Run{ID: NewID("run"), Label: c.Name, Command: dockerSummary(c), Cwd: c.Cwd, Shell: dockerShell, Kind: "service", Source: source, Status: domain.RunRunning, Readiness: domain.ReadinessUnknown, CreatedAt: now, StartedAt: &now, CommandDefinitionID: c.ID, StackRunID: stackRunID, ProjectID: c.ProjectID, LifecycleAction: "start", Test: hasTestTag(c.Tags)}
 	runDir := filepath.Join(m.cfg.DataDir, "runs", run.ID)
 	if err := os.MkdirAll(runDir, 0o700); err != nil {
 		return nil, err

@@ -240,6 +240,8 @@ func (m *Manager) Start(ctx context.Context, spec domain.StartSpec) (*domain.Run
 	}
 	now := time.Now().UTC()
 	r := &domain.Run{ID: NewID("run"), Label: label, Command: spec.Command, Cwd: cwd, Shell: shell, Kind: kind, Source: source, Status: domain.RunStarting, Readiness: domain.ReadinessUnknown, CreatedAt: now, ExpectedPorts: spec.ExpectedPorts, Env: spec.Env, CommandDefinitionID: spec.CommandDefinitionID, StackRunID: spec.StackRunID, ProjectID: spec.ProjectID, LifecycleAction: spec.LifecycleAction, CheckDefinitionID: spec.CheckDefinitionID, CheckOwnerType: spec.CheckOwnerType, CheckOwnerID: spec.CheckOwnerID, Argv: append([]string(nil), spec.Argv...)}
+	// Deneme kurulumundan (package_test) doğan Run oluşturulurken işaretlenir: açıkça belirtilmişse ya da komut tanımı deneme etiketi taşıyorsa.
+	r.Test = spec.Test || m.commandIsTest(ctx, spec.CommandDefinitionID)
 	if len(spec.ExpectedPorts) > 0 {
 		r.Readiness = domain.ReadinessWaiting
 	}
@@ -1773,4 +1775,25 @@ func (m *Manager) publish(r domain.Run) {
 	if m.bus != nil {
 		m.bus.Publish(events.Event{Type: "run", Data: r})
 	}
+}
+
+// commandIsTest komut tanımının deneme kurulumuna ait (deneme etiketli) olup olmadığını söyler.
+func (m *Manager) commandIsTest(ctx context.Context, commandID string) bool {
+	if commandID == "" {
+		return false
+	}
+	command, err := m.store.Command(ctx, commandID)
+	if err != nil {
+		return false
+	}
+	return hasTestTag(command.Tags)
+}
+
+func hasTestTag(tags []string) bool {
+	for _, tag := range tags {
+		if tag == domain.TestLauncherTag {
+			return true
+		}
+	}
+	return false
 }

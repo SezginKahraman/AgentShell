@@ -24,6 +24,7 @@ type connectorConfig struct {
 	Writes    []string                `json:"writes,omitempty"`
 	Checks    []domain.ConnectorCheck `json:"checks,omitempty"`
 	Dir       string                  `json:"dir,omitempty"`
+	Test      bool                    `json:"test,omitempty"`
 }
 
 const connectorCols = `id,instance_id,capability_id,alias,config,created_at`
@@ -40,7 +41,7 @@ func scanConnector(row scanner) (domain.Connector, error) {
 	}
 	var c connectorConfig
 	_ = json.Unmarshal([]byte(config), &c)
-	v.Transport, v.Command, v.Args, v.URL, v.Headers, v.Env, v.Expose, v.Allow, v.Writes, v.Checks, v.Dir = c.Transport, c.Command, c.Args, c.URL, c.Headers, c.Env, c.Expose, c.Allow, c.Writes, c.Checks, c.Dir
+	v.Transport, v.Command, v.Args, v.URL, v.Headers, v.Env, v.Expose, v.Allow, v.Writes, v.Checks, v.Dir, v.Test = c.Transport, c.Command, c.Args, c.URL, c.Headers, c.Env, c.Expose, c.Allow, c.Writes, c.Checks, c.Dir, c.Test
 	v.CreatedAt = parseTime(created)
 	return v, nil
 }
@@ -50,7 +51,7 @@ func (s *Store) SaveConnector(ctx context.Context, v *domain.Connector) error {
 	if v.CreatedAt.IsZero() {
 		v.CreatedAt = time.Now().UTC()
 	}
-	config := js(connectorConfig{Transport: v.Transport, Command: v.Command, Args: v.Args, URL: v.URL, Headers: v.Headers, Env: v.Env, Expose: v.Expose, Allow: v.Allow, Writes: v.Writes, Checks: v.Checks, Dir: v.Dir})
+	config := js(connectorConfig{Transport: v.Transport, Command: v.Command, Args: v.Args, URL: v.URL, Headers: v.Headers, Env: v.Env, Expose: v.Expose, Allow: v.Allow, Writes: v.Writes, Checks: v.Checks, Dir: v.Dir, Test: v.Test})
 	_, err := s.db.ExecContext(ctx, `INSERT INTO connectors(`+connectorCols+`) VALUES(?,?,?,?,?,?)
 ON CONFLICT(id) DO UPDATE SET config=excluded.config`, v.ID, v.InstanceID, v.CapabilityID, v.Alias, config, ts(v.CreatedAt))
 	return err

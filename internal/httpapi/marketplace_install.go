@@ -47,6 +47,10 @@ func attachInstalls(server *Server, service *marketplace.Service) {
 	service.ResumeUpdates(context.Background())
 	// Çöken ya da yarıda kalan deneme kurulumları (package_test) arka planda kaldırılır (compose indirme yavaş olabilir; açılış bekletilmez).
 	go func() { service.SweepTestInstances(context.Background()) }()
+	// Karara bağlanmış 7 günden eski yazım onayı kayıtları açılışta silinir.
+	service.PruneAuthoring(context.Background())
+	// Önceki bir çökmeden kalan salt okunur geçici kopyalar silinir (hiçbir yazım çağrısı henüz başlamadı).
+	service.SweepAuthoringTemp()
 }
 
 // instanceView bir örnek ve bağlantı çıktılarıdır. Çıktılar HER ZAMAN maskelidir (gizli parçalar •••, secret: true); gerçek değer yalnız panelin reveal ucundadır.

@@ -196,6 +196,7 @@ CREATE TABLE IF NOT EXISTS authoring_approvals (
  id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, version TEXT NOT NULL DEFAULT '', digest TEXT NOT NULL, params_hash TEXT NOT NULL DEFAULT '', params TEXT NOT NULL DEFAULT '{}',
  summary TEXT NOT NULL DEFAULT '[]', secret_names TEXT NOT NULL DEFAULT '[]', requested_by TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, decided_at TEXT NOT NULL DEFAULT ''
 );
+CREATE INDEX IF NOT EXISTS authoring_approvals_digest ON authoring_approvals(digest);
 CREATE TABLE IF NOT EXISTS package_objects (
  instance_id TEXT NOT NULL, kind TEXT NOT NULL, object_id TEXT NOT NULL, position INTEGER NOT NULL, PRIMARY KEY (instance_id, kind, object_id)
 );`)
@@ -205,7 +206,7 @@ CREATE TABLE IF NOT EXISTS package_objects (
 	columns := map[string][]string{
 		"package_instances":   {"secret_outputs TEXT NOT NULL DEFAULT '[]'", "files TEXT NOT NULL DEFAULT '[]'", "history TEXT NOT NULL DEFAULT '[]'", "update_error TEXT NOT NULL DEFAULT ''", "update_marker TEXT NOT NULL DEFAULT ''", "test INTEGER NOT NULL DEFAULT 0"},
 		"package_installs":    {"decided_by TEXT NOT NULL DEFAULT ''"},
-		"runs":                {"project_id TEXT NOT NULL DEFAULT ''", "lifecycle_action TEXT NOT NULL DEFAULT ''", "port_verifications TEXT NOT NULL DEFAULT '[]'", "check_definition_id TEXT NOT NULL DEFAULT ''", "check_owner_type TEXT NOT NULL DEFAULT ''", "check_owner_id TEXT NOT NULL DEFAULT ''", "containers TEXT NOT NULL DEFAULT '[]'", "docker_note TEXT NOT NULL DEFAULT ''", "agent_session_id TEXT NOT NULL DEFAULT ''", "argv TEXT NOT NULL DEFAULT '[]'"},
+		"runs":                {"project_id TEXT NOT NULL DEFAULT ''", "lifecycle_action TEXT NOT NULL DEFAULT ''", "port_verifications TEXT NOT NULL DEFAULT '[]'", "check_definition_id TEXT NOT NULL DEFAULT ''", "check_owner_type TEXT NOT NULL DEFAULT ''", "check_owner_id TEXT NOT NULL DEFAULT ''", "containers TEXT NOT NULL DEFAULT '[]'", "docker_note TEXT NOT NULL DEFAULT ''", "agent_session_id TEXT NOT NULL DEFAULT ''", "argv TEXT NOT NULL DEFAULT '[]'", "test INTEGER NOT NULL DEFAULT 0"},
 		"projects":            {"kind TEXT NOT NULL DEFAULT 'product'", "archive_at TEXT NOT NULL DEFAULT ''"},
 		"commands":            {"collection_id TEXT NOT NULL DEFAULT ''", "description TEXT NOT NULL DEFAULT ''", "created_by TEXT NOT NULL DEFAULT ''", "created_from_run_id TEXT NOT NULL DEFAULT ''", "discovery_source TEXT NOT NULL DEFAULT ''", "fingerprint TEXT NOT NULL DEFAULT ''", "stable_key TEXT NOT NULL DEFAULT ''", "lifecycle_mode TEXT NOT NULL DEFAULT 'managed'", "stop_command TEXT NOT NULL DEFAULT ''", "restart_command TEXT NOT NULL DEFAULT ''", "parameters TEXT NOT NULL DEFAULT '[]'", "visible_in TEXT NOT NULL DEFAULT '[]'", "driver TEXT NOT NULL DEFAULT ''", "docker TEXT NOT NULL DEFAULT ''", "package_env TEXT NOT NULL DEFAULT '[]'"},
 		"stacks":              {"project_id TEXT NOT NULL DEFAULT ''", "collection_id TEXT NOT NULL DEFAULT ''", "stable_key TEXT NOT NULL DEFAULT ''", "depends_on_stacks TEXT NOT NULL DEFAULT '[]'", "environment TEXT NOT NULL DEFAULT 'local'", "env TEXT NOT NULL DEFAULT '{}'", "visible_in TEXT NOT NULL DEFAULT '[]'"},
@@ -441,7 +442,7 @@ func parseTimePtr(v sql.NullString) *time.Time {
 }
 
 func (s *Store) SaveRun(ctx context.Context, r *domain.Run) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO runs (`+runCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO runs (`+runCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(id) DO UPDATE SET label=excluded.label,command=excluded.command,cwd=excluded.cwd,shell=excluded.shell,
 kind=excluded.kind,source=excluded.source,status=excluded.status,readiness=excluded.readiness,root_pid=excluded.root_pid,
 pgid=excluded.pgid,process_start_token=excluded.process_start_token,exit_code=excluded.exit_code,stop_reason=excluded.stop_reason,
@@ -450,13 +451,13 @@ listeners=excluded.listeners,cpu_percent=excluded.cpu_percent,memory_bytes=exclu
 stderr_path=excluded.stderr_path,combined_path=excluded.combined_path,env=excluded.env,command_definition_id=excluded.command_definition_id,
 stack_run_id=excluded.stack_run_id,restart_of_run_id=excluded.restart_of_run_id,project_id=excluded.project_id,lifecycle_action=excluded.lifecycle_action,
 port_verifications=excluded.port_verifications,check_definition_id=excluded.check_definition_id,check_owner_type=excluded.check_owner_type,
-check_owner_id=excluded.check_owner_id,containers=excluded.containers,docker_note=excluded.docker_note,argv=excluded.argv,
+check_owner_id=excluded.check_owner_id,containers=excluded.containers,docker_note=excluded.docker_note,argv=excluded.argv,test=MAX(runs.test,excluded.test),
 agent_session_id=CASE WHEN excluded.agent_session_id<>'' THEN excluded.agent_session_id ELSE runs.agent_session_id END`,
 		r.ID, r.Label, r.Command, r.Cwd, r.Shell, r.Kind, r.Source, r.Status, r.Readiness, r.RootPID, r.ProcessGroupID,
 		r.ProcessStartToken, nullableInt(r.ExitCode), r.StopReason, ts(r.CreatedAt), tsp(r.StartedAt), tsp(r.EndedAt), js(r.ExpectedPorts),
 		js(r.Processes), js(r.Listeners), r.CPUPercent, r.MemoryBytes, r.StdoutPath, r.StderrPath, r.CombinedPath, js(r.Env),
 		r.CommandDefinitionID, r.StackRunID, r.RestartOfRunID, r.ProjectID, r.LifecycleAction, js(r.PortVerifications),
-		r.CheckDefinitionID, r.CheckOwnerType, r.CheckOwnerID, js(r.Containers), r.DockerNote, r.AgentSessionID, js(nonNilList(r.Argv)))
+		r.CheckDefinitionID, r.CheckOwnerType, r.CheckOwnerID, js(r.Containers), r.DockerNote, r.AgentSessionID, js(nonNilList(r.Argv)), boolInt(r.Test))
 	return err
 }
 
@@ -470,19 +471,20 @@ func nullableInt(v *int) any {
 const runCols = `id,label,command,cwd,shell,kind,source,status,readiness,root_pid,pgid,process_start_token,
 exit_code,stop_reason,created_at,started_at,ended_at,expected_ports,processes,listeners,cpu_percent,memory_bytes,
 stdout_path,stderr_path,combined_path,env,command_definition_id,stack_run_id,restart_of_run_id,project_id,lifecycle_action,port_verifications,
-check_definition_id,check_owner_type,check_owner_id,containers,docker_note,agent_session_id,argv`
+check_definition_id,check_owner_type,check_owner_id,containers,docker_note,agent_session_id,argv,test`
 
 type scanner interface{ Scan(...any) error }
 
 func scanRun(row scanner) (*domain.Run, error) {
 	var r domain.Run
 	var status, ready, created, ports, procs, listeners, env, portVerifications, containers, argv string
+	var test int
 	var started, ended sql.NullString
 	var exit sql.NullInt64
 	err := row.Scan(&r.ID, &r.Label, &r.Command, &r.Cwd, &r.Shell, &r.Kind, &r.Source, &status, &ready, &r.RootPID,
 		&r.ProcessGroupID, &r.ProcessStartToken, &exit, &r.StopReason, &created, &started, &ended, &ports, &procs, &listeners,
 		&r.CPUPercent, &r.MemoryBytes, &r.StdoutPath, &r.StderrPath, &r.CombinedPath, &env, &r.CommandDefinitionID, &r.StackRunID, &r.RestartOfRunID, &r.ProjectID, &r.LifecycleAction, &portVerifications,
-		&r.CheckDefinitionID, &r.CheckOwnerType, &r.CheckOwnerID, &containers, &r.DockerNote, &r.AgentSessionID, &argv)
+		&r.CheckDefinitionID, &r.CheckOwnerType, &r.CheckOwnerID, &containers, &r.DockerNote, &r.AgentSessionID, &argv, &test)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -502,6 +504,7 @@ func scanRun(row scanner) (*domain.Run, error) {
 	_ = json.Unmarshal([]byte(portVerifications), &r.PortVerifications)
 	_ = json.Unmarshal([]byte(containers), &r.Containers)
 	_ = json.Unmarshal([]byte(argv), &r.Argv)
+	r.Test = test != 0
 	return &r, nil
 }
 
@@ -510,10 +513,19 @@ func (s *Store) Run(ctx context.Context, id string) (*domain.Run, error) {
 }
 
 func (s *Store) Runs(ctx context.Context, limit int) ([]domain.Run, error) {
+	return s.RunsFiltered(ctx, limit, true)
+}
+
+// RunsFiltered Run'ları en yeni önce döner; includeTest false ise deneme kurulumlarından doğan (test işaretli) Run'lar SORGUDA elenir (limit görünenler üzerinden uygulanır).
+func (s *Store) RunsFiltered(ctx context.Context, limit int, includeTest bool) ([]domain.Run, error) {
 	if limit <= 0 {
 		limit = 200
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+runCols+` FROM runs ORDER BY created_at DESC LIMIT ?`, limit)
+	query := `SELECT ` + runCols + ` FROM runs ORDER BY created_at DESC LIMIT ?`
+	if !includeTest {
+		query = `SELECT ` + runCols + ` FROM runs WHERE test=0 ORDER BY created_at DESC LIMIT ?`
+	}
+	rows, err := s.db.QueryContext(ctx, query, limit)
 	if err != nil {
 		return nil, err
 	}

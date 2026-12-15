@@ -180,11 +180,12 @@ func requiredSecretNames(pkg *Package) []string {
 
 // testRun başlatılmış bir deneme kurulumudur (bellekte; yeniden başlatmada kaybolur, geçici örneği açılış süpürmesi kaldırır).
 type testRun struct {
-	id      string
-	key     string
-	created time.Time
-	result  TestResult
-	done    chan struct{}
+	id       string
+	key      string
+	created  time.Time
+	finished time.Time
+	result   TestResult
+	done     chan struct{}
 }
 
 // testRunTTL biten bir denemenin durum sorgusunda ne kadar tutulduğudur; maxTestRuns bellekte tutulan en çok kayıttır.
@@ -239,15 +240,14 @@ func (s *Service) StartTest(ctx context.Context, in TestInput) (TestResult, erro
 		return result, nil
 	}
 	key := approvalKey(domain.AuthoringTestInstall, st.digest, paramsHash(in.Parameters))
-	// Aynı paket özeti ve parametrelerle sürmekte olan bir deneme varsa yenisi açılmaz (ajan beklerken aynı çağrıyı tekrarlayabilir).
-	if existing := s.runningTest(key); existing != "" {
-		st.release()
-		return TestResult{Status: "running", TestID: existing, Checks: []TestCheck{}}, nil
-	}
 	secrets := s.testSecretsFor(key)
 	run := &testRun{id: randomID("pt_", 8), key: key, created: s.cfg.Now(), done: make(chan struct{}), result: TestResult{Status: "running", Checks: []TestCheck{}}}
 	run.result.TestID = run.id
-	s.registerTest(run)
+	// Aynı paket özeti ve parametrelerle sürmekte olan bir deneme varsa yenisi açılmaz (ajan beklerken aynı çağrıyı tekrarlayabilir); denetim ve kayıt tek kilit altında yapılır.
+	if existing := s.registerTest(run); existing != "" {
+		st.release()
+		return TestResult{Status: "running", TestID: existing, Checks: []TestCheck{}}, nil
+	}
 	if !s.startJob("authoring-test:"+run.id, func(jobCtx context.Context) {
 		defer st.release()
 		// Gizli değerler koşu bitince bellekten silinir: yeniden deneme onay ekranında yeniden sorulur.
@@ -263,14 +263,25 @@ func (s *Service) StartTest(ctx context.Context, in TestInput) (TestResult, erro
 	return TestResult{Status: "running", TestID: run.id, Checks: []TestCheck{}}, nil
 }
 
-func (s *Service) registerTest(run *testRun) {
+// registerTest denemeyi kaydeder; aynı anahtarla sürmekte olan bir deneme varsa kayıt YAPMAZ ve onun kimliğini döner (denetim ve kayıt tek kilit altındadır).
+func (s *Service) registerTest(run *testRun) (existing string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	for id, other := range s.tests {
+		if other.key != run.key {
+			continue
+		}
+		select {
+		case <-other.done:
+		default:
+			return id
+		}
+	}
 	cutoff := s.cfg.Now().Add(-testRunTTL)
 	for id, old := range s.tests {
 		select {
 		case <-old.done:
-			if old.created.Before(cutoff) {
+			if old.finished.Before(cutoff) {
 				delete(s.tests, id)
 			}
 		default:
@@ -281,7 +292,7 @@ func (s *Service) registerTest(run *testRun) {
 		for _, candidate := range s.tests {
 			select {
 			case <-candidate.done:
-				if oldest == nil || candidate.created.Before(oldest.created) {
+				if oldest == nil || candidate.finished.Before(oldest.finished) {
 					oldest = candidate
 				}
 			default:
@@ -293,27 +304,13 @@ func (s *Service) registerTest(run *testRun) {
 		delete(s.tests, oldest.id)
 	}
 	s.tests[run.id] = run
-}
-
-func (s *Service) runningTest(key string) string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for id, run := range s.tests {
-		if run.key != key {
-			continue
-		}
-		select {
-		case <-run.done:
-		default:
-			return id
-		}
-	}
 	return ""
 }
 
 func (s *Service) finishTest(run *testRun, result TestResult) {
 	s.mu.Lock()
 	run.result = result
+	run.finished = s.cfg.Now()
 	s.mu.Unlock()
 	close(run.done)
 }
@@ -321,17 +318,28 @@ func (s *Service) finishTest(run *testRun, result TestResult) {
 func (s *Service) dropTestSecrets(key string) {
 	s.mu.Lock()
 	delete(s.testSecrets, key)
+	delete(s.testSecretsAt, key)
 	s.mu.Unlock()
 	s.invalidateSecrets()
 }
 
 // GetTest bir deneme kurulumunun anlık durumunu verir (running ya da son sonuç).
 func (s *Service) GetTest(id string) (TestResult, error) {
+	s.dropExpiredTestSecrets() // süresi dolan onayın gizli değerleri her sorguda da temizlenir (yalnız onay yollarına bağlı kalmaz)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	run, ok := s.tests[id]
 	if !ok {
 		return TestResult{}, ErrUnknownTest
+	}
+	// Biten sonuç 1 saat sonra sorgulanamaz (TTL).
+	select {
+	case <-run.done:
+		if run.finished.Before(s.cfg.Now().Add(-testRunTTL)) {
+			delete(s.tests, id)
+			return TestResult{}, ErrUnknownTest
+		}
+	default:
 	}
 	return run.result, nil
 }
@@ -393,16 +401,34 @@ func (s *Service) executeTest(ctx context.Context, st *stagedPackage, given, sec
 		result.Status, result.Reason = "failed", err.Error()
 		return result
 	}
-	ports, err := s.remapComposePorts(st.dir, st.pkg)
+	// Onaylanan kopya salt okunurdur ve değişmez; eşleme ve doğrulama onun YAZILABİLİR bir çalışma kopyasında yapılır (kopyanın özeti de onaylananla karşılaştırılır).
+	runDir, err := os.MkdirTemp("", "agentshell-testrun-*")
+	if err != nil {
+		result.Status, result.Reason = "failed", "geçici klasör oluşturulamadı"
+		return result
+	}
+	defer os.RemoveAll(runDir)
+	if _, err = copyPackage(st.dir, runDir); err != nil {
+		result.Status, result.Reason = "failed", "paket kopyalanamadı: "+s.Scrub(err.Error())
+		return result
+	}
+	if s.authoringHook != nil {
+		s.authoringHook("work", st.source, runDir)
+	}
+	if got, digestErr := Digest(runDir); digestErr != nil || got != st.digest {
+		result.Status, result.Reason = "failed", ErrChangedAfterApproval.Error()
+		return result
+	}
+	ports, err := s.remapComposePorts(runDir, st.pkg)
 	if err != nil {
 		result.Status, result.Reason = "failed", s.Scrub(err.Error())
 		return result
 	}
 	result.Ports = ports
 	if s.authoringHook != nil {
-		s.authoringHook("remapped", st.source, st.dir)
+		s.authoringHook("remapped", st.source, runDir)
 	}
-	detail := resolve(entry{source: localSource, dir: st.dir, name: st.pkg.Name})
+	detail := resolve(entry{source: localSource, dir: runDir, name: st.pkg.Name})
 	if !detail.Valid || detail.Manifest == nil {
 		result.Status, result.Reason, result.Problems = "failed", "Port eşlemesinden sonra paket doğrulamadan geçmedi", withFixes(detail.Problems)
 		return result
@@ -563,6 +589,35 @@ func (s *Service) SweepTestInstances(ctx context.Context) int {
 		}
 		s.cfg.Logf("pazar yeri: açılış temizliği deneme örneğini kaldırdı: %s", instance.ShortID)
 		removed++
+	}
+	return removed
+}
+
+// authoringTempPrefixes yazım araçlarının geçici klasör önekleridir (özel kopya, çalışma kopyaları).
+var authoringTempPrefixes = []string{"agentshell-authoring-", "agentshell-dryrun-", "agentshell-testrun-", "agentshell-test-"}
+
+// SweepAuthoringTemp açılışta önceki bir çökme ya da kill -9 sonrası kalan geçici klasörleri siler: onaylanan kopya salt okunurdur (0500), bu yüzden önce yazılabilir kılınır. Yalnız yazım aracı önekli
+// klasörlere dokunur; açılışta (hiçbir çağrı başlamadan) çağrılır. Silinen sayıyı döner.
+func (s *Service) SweepAuthoringTemp() int {
+	entries, err := os.ReadDir(os.TempDir())
+	if err != nil {
+		return 0
+	}
+	removed := 0
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		for _, prefix := range authoringTempPrefixes {
+			if strings.HasPrefix(entry.Name(), prefix) {
+				path := filepath.Join(os.TempDir(), entry.Name())
+				makeTreeWritable(path)
+				if os.RemoveAll(path) == nil {
+					removed++
+				}
+				break
+			}
+		}
 	}
 	return removed
 }

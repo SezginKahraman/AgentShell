@@ -132,6 +132,8 @@ type Run struct {
 	// Command'ın kabuğa verilmesiyle yeniden çalıştırılmaz.
 	Argv           []string `json:"-"`
 	AgentSessionID string   `json:"agent_session_id,omitempty"`
+	// Test bu Run'ın bir deneme kurulumundan (package_test) doğduğunu söyler: oluşturulurken işaretlenir, kalıcıdır (deneme örneği silinse de) ve Run/geçmiş listelerinden varsayılan olarak süzülür.
+	Test bool `json:"test,omitempty"`
 }
 
 func (r Run) Active() bool {
@@ -508,6 +510,8 @@ type StartSpec struct {
 	Argv []string `json:"-"`
 	// Pipes doluysa süreç stdin/stdout'u borulanır: stdout günlüğe YAZILMAZ (JSON-RPC kanalıdır), stderr her zamanki gibi maskelenip günlüğe gider. Start dönünce alanlar doludur.
 	Pipes *StdioPipes `json:"-"`
+	// Test Run'ı deneme kurulumundan doğan olarak işaretler (API'ye alınmaz).
+	Test bool `json:"-"`
 }
 
 // StdioPipes bir sürecin stdin (yazma) ve stdout (okuma) uçlarıdır; Start doldurur.

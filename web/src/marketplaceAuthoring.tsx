@@ -9,7 +9,7 @@ import type { AuthoringApproval } from './types'
 import { button, buttonDanger, buttonPrimary, card, chip, field, kindBadge, cn } from './ui'
 
 // Yazım kiti onay sayfaları (M4a): /marketplace/authoring/<kimlik>. İki tür vardır. Deneme çalıştırması bir süreç başlatır ya da bir adrese bağlanır; deneme kurulumu geçici bir örnek kurar ve
-// bitince kaldırır. İkisi de paket özeti başına bir kez burada, panelde onaylanır (ajan onaylayamaz). Gizli parametreler yalnız bu formun belleğindedir ve yalnız onay uca gider.
+// bitince kaldırır. İkisi de aynı özet için 7 gün geçerli olmak üzere burada, panelde onaylanır (ajan onaylayamaz). Gizli parametreler yalnız bu formun belleğindedir ve yalnız onay uca gider.
 
 // TEST_NOTICE ve DRY_RUN_NOTICE sayfanın belirgin sabit uyarılarıdır.
 export const TEST_NOTICE = 'Deneme kurulumu: bitince kaldırılır'
@@ -63,7 +63,7 @@ export function AuthoringApprovalSheet({ api, approvalID, go }: { api: AgentShel
       </div>
       <div role="alert" className="flex flex-col gap-1.5 rounded-lg border-2 border-amber-border bg-amber-soft px-4 py-3 text-[14px] text-amber-text" data-testid="authoring-notice">
         <strong className="flex items-center gap-2 [&_svg]:size-4"><ShieldAlert />{isTest ? TEST_NOTICE : DRY_RUN_NOTICE}</strong>
-        <span className="text-[13px]">Bu paket bir yapay zekânın yazdığı koddur ve bu makinede çalışır. Aşağıdaki listeyi kontrol et; onay yalnız bu paket özeti için bir kez geçerlidir, paket değişirse yeniden istenir.</span>
+        <span className="text-[13px]">Bu paket bir yapay zekânın yazdığı koddur ve bu makinede çalışır. Aşağıdaki listeyi kontrol et; onay yalnız bu paket özeti için 7 gün geçerlidir, paket değişirse yeniden istenir.</span>
       </div>
       <Block title="Ne çalışacak" testId="authoring-summary">
         {(approval.summary ?? []).length === 0 ? <span className="text-[13px] text-muted">Çalıştırılacak bir şey bildirilmedi.</span> : <ul className="m-0 flex list-none flex-col gap-1 p-0">{(approval.summary ?? []).map(line => <li key={line} className="rounded-lg bg-inset px-3 py-2 font-mono text-[13px] text-secondary" data-testid="authoring-summary-line">{line}</li>)}</ul>}

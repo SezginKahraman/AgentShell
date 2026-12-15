@@ -92,7 +92,7 @@ func renderConnector(instance domain.PackageInstance, dir string, capability Cap
 	for _, name := range params.SecretNames {
 		secret[name] = true
 	}
-	rec := domain.Connector{InstanceID: instance.ID, CapabilityID: capability.ID, Transport: mcp.Transport, Expose: mcp.Expose, Allow: mcp.Tools.Allow, Writes: mcp.Tools.Writes, Dir: dir}
+	rec := domain.Connector{InstanceID: instance.ID, CapabilityID: capability.ID, Transport: mcp.Transport, Expose: mcp.Expose, Allow: mcp.Tools.Allow, Writes: mcp.Tools.Writes, Dir: dir, Test: instance.Test}
 	if rec.Expose == "" {
 		rec.Expose = "on_demand"
 	}

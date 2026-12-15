@@ -703,7 +703,7 @@ func (e *entry) connectError(ctx context.Context, err error, stdio bool, httpc *
 }
 
 func (e *entry) stdioSpec(values map[string]string) (StdioSpec, error) {
-	spec := StdioSpec{Label: "connector " + e.rec.Alias, Command: e.rec.Command, Args: e.rec.Args, Dir: e.rec.Dir, Env: map[string]string{}, SecretEnv: map[string]string{}}
+	spec := StdioSpec{Label: "connector " + e.rec.Alias, Command: e.rec.Command, Args: e.rec.Args, Dir: e.rec.Dir, Env: map[string]string{}, SecretEnv: map[string]string{}, Test: e.rec.Test}
 	// Ayrılmış komut her bağlantıda bu ikilinin yoluna çözülür; yalnız izinli gizli alt komutla ve ortam değişkeni olmadan (kayıt başka yolla yazılsa bile başka bir şey çalışmaz).
 	if e.rec.Command == domain.SelfCommand {
 		if !domain.SelfArgsAllowed(e.rec.Args) || len(e.rec.Env) > 0 {

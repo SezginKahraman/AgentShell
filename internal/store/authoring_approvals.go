@@ -73,3 +73,39 @@ func (s *Store) AuthoringApprovals(ctx context.Context, status string) ([]domain
 	}
 	return out, rows.Err()
 }
+
+// AuthoringApprovalsByDigest bir paket özetine ait onay kayıtlarını döner (bütün tabloyu yüklemeden; özet dizinlidir).
+func (s *Store) AuthoringApprovalsByDigest(ctx context.Context, digest string) ([]domain.AuthoringApproval, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+authoringCols+` FROM authoring_approvals WHERE digest=? ORDER BY created_at DESC, id`, digest)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.AuthoringApproval
+	for rows.Next() {
+		v, scanErr := scanAuthoring(rows)
+		if scanErr != nil {
+			return nil, scanErr
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+// CountAuthoringApprovals verilen durumdaki onay kaydı sayısını döner.
+func (s *Store) CountAuthoringApprovals(ctx context.Context, status string) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM authoring_approvals WHERE status=?`, status).Scan(&n)
+	return n, err
+}
+
+// PruneAuthoringApprovals karara bağlanmış (bekleyen olmayan) ve before'dan önce karar verilmiş (kararı olmayan süresi dolanlar için oluşturulma zamanına bakılır) onay kayıtlarını siler; silinen sayıyı döner.
+func (s *Store) PruneAuthoringApprovals(ctx context.Context, before time.Time) (int, error) {
+	cutoff := ts(before)
+	result, err := s.db.ExecContext(ctx, `DELETE FROM authoring_approvals WHERE status<>'pending' AND (CASE WHEN decided_at<>'' THEN decided_at ELSE created_at END) < ?`, cutoff)
+	if err != nil {
+		return 0, err
+	}
+	n, err := result.RowsAffected()
+	return int(n), err
+}

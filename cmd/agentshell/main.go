@@ -41,6 +41,10 @@ const (
 )
 
 func main() {
+	// `agentshell pkg` kendi çıkış kodlarını taşır (0-4): hata iletisi sarmalamadan doğrudan çıkılır.
+	if len(os.Args) > 1 && os.Args[1] == "pkg" {
+		os.Exit(pkgCommand(os.Args[2:]))
+	}
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "agentshell:", err)
 		os.Exit(1)
@@ -100,6 +104,7 @@ Usage:
   agentshell restart RUN_ID
   agentshell logs [-stream combined] [-tail 200] RUN_ID
   agentshell shutdown
+  agentshell pkg init|validate|test|test-status|pack ... (paket yazım kiti; ayrıntı: agentshell pkg help)
 `)
 	return nil
 }

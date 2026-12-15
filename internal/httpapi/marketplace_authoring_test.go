@@ -13,6 +13,7 @@ import (
 
 	"github.com/agentshell/agentshell/internal/domain"
 	"github.com/agentshell/agentshell/internal/marketplace"
+	"github.com/agentshell/agentshell/internal/pkgcli"
 )
 
 // Yazım kiti HTTP uçları (M4a): gerçek Manager, gerçek kurulum hizmeti, gerçek bağlayıcı yöneticisi ve deneme bağlantısı; yalnız MCP sunucusu sahte (test ikilisi kendini yeniden çalıştırır).
@@ -193,6 +194,13 @@ func TestAuthoringKitDryRunAndTestInstallRunTheRealConnectorAfterPanelApproval(t
 	if len(instances) != 0 || e.countConnectors() != 0 {
 		t.Errorf("deneme örneği ve bağlayıcısı kaldırılmalı: %+v connectors=%d", instances, e.countConnectors())
 	}
+	// Deneme bittikten ve örnek silindikten sonra da deneme süreçlerinin Run'ları listede görünmez (Run satırında test işareti var); include_test=true gösterir.
+	if _, visible := e.call(http.MethodGet, "/api/runs", "", authoringAgent); strings.Contains(visible, `"kind":"connector"`) {
+		t.Errorf("deneme Run'ları varsayılan listede olmamalı: %s", visible)
+	}
+	if _, all := e.call(http.MethodGet, "/api/runs?include_test=true", "", authoringAgent); !strings.Contains(all, `"kind":"connector"`) || !strings.Contains(all, `"test":true`) {
+		t.Errorf("include_test=true deneme Run'larını göstermeli: %s", all)
+	}
 	if _, body := e.call(http.MethodGet, "/api/marketplace/instances", "", authoringAgent); strings.Contains(body, "acme/yazim") {
 		t.Errorf("Kurulu listesinde görünmemeli: %s", body)
 	}
@@ -219,6 +227,13 @@ func TestAuthoringKitStartupSweepRemovesLeftoverTestInstances(t *testing.T) {
 	instances, _ := e.st.PackageInstances(context.Background())
 	if len(instances) != 0 {
 		t.Fatalf("açılışta kalıntı kaldırılmalı: %+v", instances)
+	}
+	// Kayıt klasörden önce silinir; klasörün kalkması kısa bir süre sonra olur.
+	for i := 0; i < 200; i++ {
+		if _, err := os.Stat(filepath.Join(e.instances, "abc123")); err != nil {
+			break
+		}
+		sleepMS(25)
 	}
 	if _, err := os.Stat(filepath.Join(e.instances, "abc123")); err == nil {
 		t.Error("kalıntı klasör silinmeli")
@@ -300,8 +315,85 @@ func TestAuthoringTestInstanceObjectsAreHiddenFromCommandStackAndConnectorLists(
 	if !strings.Contains(connectorList, "gercekbag") || strings.Contains(connectorList, "denemebag") {
 		t.Errorf("Bağlayıcılar: %s", connectorList)
 	}
+	// Run'lar: deneme launcher'ının ve deneme bağlayıcısının Run'ları varsayılan olarak listede görünmez (include_test=true ile görünür).
+	for _, run := range []domain.Run{
+		{ID: "run_gercek", Label: "gercek", Command: "echo gercek", Cwd: e.dir, Kind: "task", Status: domain.RunCompleted, CommandDefinitionID: "cmd_gercek", CreatedAt: now, StartedAt: &now},
+		{ID: "run_deneme", Label: "deneme", Command: "echo deneme", Cwd: e.dir, Kind: "task", Status: domain.RunCompleted, CommandDefinitionID: "cmd_deneme", CreatedAt: now, StartedAt: &now, Test: true},
+		{ID: "run_baglayici_deneme", Label: "connector denemebag", Command: "x", Cwd: e.dir, Kind: "connector", Status: domain.RunCompleted, CreatedAt: now, StartedAt: &now, Test: true},
+		{ID: "run_baglayici_gercek", Label: "connector gercekbag", Command: "x", Cwd: e.dir, Kind: "connector", Status: domain.RunCompleted, CreatedAt: now, StartedAt: &now},
+	} {
+		run := run
+		if err := e.st.SaveRun(ctx, &run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, runList := e.call(http.MethodGet, "/api/runs", "", authoringAgent)
+	if !strings.Contains(runList, "run_gercek") || !strings.Contains(runList, "run_baglayici_gercek") || strings.Contains(runList, "run_deneme") || strings.Contains(runList, "run_baglayici_deneme") {
+		t.Errorf("Run listesi: %s", runList)
+	}
+	_, withTest := e.call(http.MethodGet, "/api/runs?include_test=true", "", authoringAgent)
+	if !strings.Contains(withTest, "run_deneme") || !strings.Contains(withTest, "run_baglayici_deneme") {
+		t.Errorf("include_test=true deneme Run'larını göstermeli: %s", withTest)
+	}
+	_, history := e.call(http.MethodGet, "/api/history", "", authoringAgent)
+	if strings.Contains(history, "run_deneme") || !strings.Contains(history, "run_gercek") {
+		t.Errorf("geçmiş: %s", history)
+	}
+	// Gizleme Run satırındaki işarete bağlıdır: deneme örneği silindikten sonra da Run'lar görünmez, limit görünenler üzerinden uygulanır.
+	if err := e.st.DeletePackageInstance(ctx, "pk_deneme"); err != nil {
+		t.Fatal(err)
+	}
+	_, afterUninstall := e.call(http.MethodGet, "/api/runs?limit=2", "", authoringAgent)
+	var limited []map[string]any
+	_ = json.Unmarshal([]byte(afterUninstall), &limited)
+	if strings.Contains(afterUninstall, "run_deneme") || strings.Contains(afterUninstall, "run_baglayici_deneme") || len(limited) != 2 {
+		t.Errorf("örnek silindikten sonra da gizli kalmalı ve limit görünenlere uygulanmalı: %d %s", len(limited), afterUninstall)
+	}
+	_, historyAfter := e.call(http.MethodGet, "/api/history", "", authoringAgent)
+	if strings.Contains(historyAfter, "run_deneme") {
+		t.Errorf("geçmiş: %s", historyAfter)
+	}
 	// Kayıtlar yerinde durur (süpürme ve kaldırma onları görür).
 	if all, _ := e.st.Commands(ctx); len(all) != 2 {
 		t.Errorf("kayıtlar silinmemeli: %d", len(all))
+	}
+}
+
+// `agentshell pkg` gerçek daemon'a ajan olarak bağlanır: onay bekleyen adımda çıkış 4 verir, istek "ajan:agentshell pkg" adıyla kaydolur ve panel onayından sonra aynı komut geçer.
+func TestPkgCLIActsAsAnAgentAgainstTheRealDaemon(t *testing.T) {
+	e := newConnectorEnv(t)
+	e.writePackage("acme-yazim", fakeStdioPackage(os.Args[0], "acme/yazim"))
+	run := func(args ...string) (int, string, string) {
+		var stdout, stderr strings.Builder
+		code := pkgcli.Run(context.Background(), args, pkgcli.Options{BaseURL: func() (string, error) { return e.srv.URL, nil }, Stdout: &stdout, Stderr: &stderr, PollInterval: 10 * time.Millisecond})
+		return code, stdout.String(), stderr.String()
+	}
+	code, out, _ := run("validate", "acme/yazim", "--dry-run")
+	if code != pkgcli.ExitWaitingApproval || !strings.Contains(out, e.srv.URL+"/marketplace/authoring/aa_") {
+		t.Fatalf("%d %s", code, out)
+	}
+	approvals, _ := e.st.AuthoringApprovals(context.Background(), "pending")
+	if len(approvals) != 1 || approvals[0].RequestedBy != "ajan:agentshell pkg" {
+		t.Fatalf("istek ajan olarak kaydolmalı: %+v", approvals)
+	}
+	// CLI onay veremez; panel verir.
+	if status, _ := e.call(http.MethodPost, "/api/marketplace/authoring/approvals/"+approvals[0].ID+"/approve", `{}`, map[string]string{"X-AgentShell-MCP-Client": "agentshell pkg"}); status != http.StatusForbidden {
+		t.Errorf("ajan onaylayamaz: %d", status)
+	}
+	if status, _ := e.call(http.MethodPost, "/api/marketplace/authoring/approvals/"+approvals[0].ID+"/approve", `{}`, e.dashboard()); status != http.StatusOK {
+		t.Fatal(status)
+	}
+	code, out, errText := run("validate", "acme/yazim", "--dry-run")
+	if code != pkgcli.ExitOK || !strings.Contains(out, "[ok] mcp_stdio yazim") || !strings.Contains(out, "echo") {
+		t.Fatalf("%d %s %s", code, out, errText)
+	}
+	if code, out, _ = run("init", "acme/cli-yeni", "--kind", "catalog"); code != pkgcli.ExitOK || !strings.Contains(out, "Paket oluşturuldu") {
+		t.Fatalf("%d %s", code, out)
+	}
+	if code, out, _ = run("pack", "acme/cli-yeni"); code != pkgcli.ExitOK || !strings.Contains(out, "path: packages/cli-yeni") {
+		t.Fatalf("%d %s", code, out)
+	}
+	if code, _, errText = run("validate", "/etc"); code != pkgcli.ExitProblems || !strings.Contains(errText, "Yol yerel paket klasörlerinin dışında") {
+		t.Fatalf("%d %s", code, errText)
 	}
 }

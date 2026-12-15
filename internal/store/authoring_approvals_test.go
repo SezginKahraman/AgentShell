@@ -108,3 +108,76 @@ func TestTestInstanceObjectsReturnsOnlyTestInstancesObjects(t *testing.T) {
 		t.Fatalf("%v %v %v", err, objects, instances)
 	}
 }
+
+func TestAuthoringApprovalsByDigestCountAndPrune(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "p.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	ctx := context.Background()
+	now := time.Now().UTC()
+	old, recent := now.Add(-8*24*time.Hour), now.Add(-time.Hour)
+	for _, item := range []domain.AuthoringApproval{
+		{ID: "aa_1", Kind: domain.AuthoringDryRun, Name: "a", Digest: "sha256:d1", RequestedBy: "x", Status: domain.InstallApproved, CreatedAt: old, DecidedAt: &old},
+		{ID: "aa_2", Kind: domain.AuthoringTestInstall, Name: "a", Digest: "sha256:d1", RequestedBy: "x", Status: domain.InstallPending, CreatedAt: old},
+		{ID: "aa_3", Kind: domain.AuthoringDryRun, Name: "b", Digest: "sha256:d2", RequestedBy: "x", Status: domain.InstallRejected, CreatedAt: recent, DecidedAt: &recent},
+		{ID: "aa_4", Kind: domain.AuthoringDryRun, Name: "b", Digest: "sha256:d3", RequestedBy: "x", Status: domain.AuthoringExpired, CreatedAt: old},
+	} {
+		item := item
+		if err = s.SaveAuthoringApproval(ctx, &item); err != nil {
+			t.Fatal(err)
+		}
+	}
+	byDigest, err := s.AuthoringApprovalsByDigest(ctx, "sha256:d1")
+	if err != nil || len(byDigest) != 2 {
+		t.Fatalf("%v %+v", err, byDigest)
+	}
+	if n, _ := s.CountAuthoringApprovals(ctx, domain.InstallPending); n != 1 {
+		t.Errorf("%d", n)
+	}
+	removed, err := s.PruneAuthoringApprovals(ctx, now.Add(-7*24*time.Hour))
+	if err != nil || removed != 2 {
+		t.Fatalf("eski karar ve süresi dolan silinmeli: %v %d", err, removed)
+	}
+	left, _ := s.AuthoringApprovals(ctx, "")
+	if len(left) != 2 || (left[0].ID != "aa_3" && left[1].ID != "aa_3") {
+		t.Errorf("bekleyen (eski olsa da) ve yeni karar kalmalı: %+v", left)
+	}
+}
+
+func TestRunTestFlagPersistsIsStickyAndFiltersTheListQuery(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "r.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	ctx := context.Background()
+	now := time.Now().UTC()
+	test := domain.Run{ID: "run_t", Label: "deneme", Command: "x", Cwd: "/tmp", Kind: "task", Status: domain.RunRunning, CreatedAt: now, Test: true}
+	real := domain.Run{ID: "run_r", Label: "gercek", Command: "x", Cwd: "/tmp", Kind: "task", Status: domain.RunRunning, CreatedAt: now.Add(-time.Second)}
+	for _, run := range []*domain.Run{&test, &real} {
+		if err = s.SaveRun(ctx, run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, _ := s.Run(ctx, "run_t")
+	if !got.Test {
+		t.Fatal("test işareti kalıcı olmalı")
+	}
+	// Sonraki yazım (yönetici kopyası test işaretsiz) işareti silemez.
+	update := *got
+	update.Test, update.Status = false, domain.RunCompleted
+	if err = s.SaveRun(ctx, &update); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := s.Run(ctx, "run_t"); !again.Test || again.Status != domain.RunCompleted {
+		t.Errorf("%+v", again)
+	}
+	visible, _ := s.RunsFiltered(ctx, 10, false)
+	all, _ := s.RunsFiltered(ctx, 10, true)
+	limited, _ := s.RunsFiltered(ctx, 1, false)
+	if len(visible) != 1 || visible[0].ID != "run_r" || len(all) != 2 || len(limited) != 1 || limited[0].ID != "run_r" {
+		t.Errorf("%+v %+v %+v", visible, all, limited)
+	}
+}

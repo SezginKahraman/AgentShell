@@ -22,6 +22,21 @@ type AuthoringRepo interface {
 	SaveAuthoringApproval(ctx context.Context, v *domain.AuthoringApproval) error
 	AuthoringApproval(ctx context.Context, id string) (domain.AuthoringApproval, error)
 	AuthoringApprovals(ctx context.Context, status string) ([]domain.AuthoringApproval, error)
+	// AuthoringApprovalsByDigest bir paket özetinin kayıtlarını döner (bütün tabloyu yüklemeden); CountAuthoringApprovals bir durumdaki kayıt sayısını; PruneAuthoringApprovals karara bağlanmış eski kayıtları siler.
+	AuthoringApprovalsByDigest(ctx context.Context, digest string) ([]domain.AuthoringApproval, error)
+	CountAuthoringApprovals(ctx context.Context, status string) (int, error)
+	PruneAuthoringApprovals(ctx context.Context, before time.Time) (int, error)
+}
+
+// AuthoringDecidedTTL karara bağlanmış (onaylı, reddedilmiş, süresi dolmuş) onay kayıtlarının saklandığı süredir; açılışta ve yeni kayıt eklenirken daha eskileri silinir.
+const AuthoringDecidedTTL = 7 * 24 * time.Hour
+
+// PruneAuthoring karara bağlanmış 7 günden eski onay kayıtlarını siler (açılışta ve yeni kayıt eklenirken çağrılır).
+func (s *Service) PruneAuthoring(ctx context.Context) {
+	if s.cfg.Authoring == nil {
+		return
+	}
+	_, _ = s.cfg.Authoring.PruneAuthoringApprovals(ctx, s.cfg.Now().Add(-AuthoringDecidedTTL))
 }
 
 // ErrUnknownApproval böyle bir onay isteği olmadığını söyler.
@@ -81,19 +96,16 @@ func (s *Service) ensureApproval(ctx context.Context, need approvalNeed) (bool, 
 	}
 	defer s.lock("authoring")()
 	hash := paramsHash(need.Params)
-	all, err := s.cfg.Authoring.AuthoringApprovals(ctx, "")
+	s.dropExpiredTestSecrets()
+	all, err := s.cfg.Authoring.AuthoringApprovalsByDigest(ctx, need.Digest)
 	if err != nil {
 		return false, domain.AuthoringApproval{}, err
 	}
 	s.expireStale(ctx, all)
 	var pending *domain.AuthoringApproval
-	pendingCount := 0
 	for i := range all {
 		item := all[i]
-		if item.Status == domain.InstallPending {
-			pendingCount++
-		}
-		if item.Kind != need.Kind || item.Digest != need.Digest || item.ParamsHash != hash {
+		if item.Kind != need.Kind || item.ParamsHash != hash {
 			continue
 		}
 		switch item.Status {
@@ -110,9 +122,18 @@ func (s *Service) ensureApproval(ctx context.Context, need approvalNeed) (bool, 
 	if pending != nil {
 		return false, *pending, nil
 	}
+	// Sınır sayımı süresi dolanları da hesaba katsın diye önce bekleyenlerin süresi taranır (yalnız bekleyenler yüklenir).
+	if waiting, listErr := s.cfg.Authoring.AuthoringApprovals(ctx, domain.InstallPending); listErr == nil {
+		s.expireStale(ctx, waiting)
+	}
+	pendingCount, err := s.cfg.Authoring.CountAuthoringApprovals(ctx, domain.InstallPending)
+	if err != nil {
+		return false, domain.AuthoringApproval{}, err
+	}
 	if pendingCount >= MaxPendingInstalls {
 		return false, domain.AuthoringApproval{}, ErrAuthoringPendingFull
 	}
+	s.PruneAuthoring(ctx)
 	created := domain.AuthoringApproval{
 		ID: randomID("aa_", 8), Kind: need.Kind, Name: need.Name, Version: need.Version, Digest: need.Digest, ParamsHash: hash, Params: need.Params, Summary: need.Summary,
 		SecretNames: need.SecretNames, RequestedBy: need.RequestedBy, Status: domain.InstallPending, CreatedAt: s.cfg.Now(),
@@ -124,6 +145,24 @@ func (s *Service) ensureApproval(ctx context.Context, need approvalNeed) (bool, 
 		return false, domain.AuthoringApproval{}, err
 	}
 	return false, created, nil
+}
+
+// dropExpiredTestSecrets onaydan sonra bir saat içinde hiç çalışmayan denemenin gizli değerlerini bellekten siler (onay süresi dolmuş sayılır; yeniden denemede yeniden sorulur).
+func (s *Service) dropExpiredTestSecrets() {
+	s.mu.Lock()
+	cutoff := s.cfg.Now().Add(-AuthoringApprovalTTL)
+	dropped := false
+	for key, at := range s.testSecretsAt {
+		if at.Before(cutoff) {
+			delete(s.testSecrets, key)
+			delete(s.testSecretsAt, key)
+			dropped = true
+		}
+	}
+	s.mu.Unlock()
+	if dropped {
+		s.invalidateSecrets()
+	}
 }
 
 func (s *Service) hasTestSecrets(key string, names []string) bool {
@@ -139,6 +178,7 @@ func (s *Service) hasTestSecrets(key string, names []string) bool {
 }
 
 func (s *Service) testSecretsFor(key string) map[string]string {
+	s.dropExpiredTestSecrets()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := make(map[string]string, len(s.testSecrets[key]))
@@ -153,6 +193,7 @@ func (s *Service) AuthoringApprovals(ctx context.Context, status string) ([]doma
 	if s.cfg.Authoring == nil {
 		return nil, ErrAuthoringUnavailable
 	}
+	s.dropExpiredTestSecrets()
 	items, err := s.cfg.Authoring.AuthoringApprovals(ctx, "")
 	if err != nil {
 		return nil, err
@@ -191,6 +232,7 @@ func (s *Service) AuthoringApproval(ctx context.Context, id string) (domain.Auth
 // birlikte silinir. Yalnız panelden çağrılır.
 func (s *Service) ApproveAuthoring(ctx context.Context, id string, secrets map[string]string) (domain.AuthoringApproval, error) {
 	defer s.lock("authoring")()
+	s.dropExpiredTestSecrets()
 	item, err := s.AuthoringApproval(ctx, id)
 	if err != nil {
 		return item, err
@@ -223,7 +265,9 @@ func (s *Service) ApproveAuthoring(ctx context.Context, id string, secrets map[s
 	}
 	if len(secrets) > 0 {
 		s.mu.Lock()
-		s.testSecrets[approvalKey(item.Kind, item.Digest, item.ParamsHash)] = copyMap(secrets)
+		key := approvalKey(item.Kind, item.Digest, item.ParamsHash)
+		s.testSecrets[key] = copyMap(secrets)
+		s.testSecretsAt[key] = s.cfg.Now()
 		s.mu.Unlock()
 		s.invalidateSecrets()
 	}

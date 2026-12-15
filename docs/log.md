@@ -36,3 +36,4 @@ timestamp: 2026-08-17T17:20:00Z
 - 2026-08-24: HTTP body New copies the current body as a draft; Save keeps it, refresh discards unsaved work.
 - 2026-08-24: Stack Overview member logs stay closed until the row is clicked; rows have a small gap.
 - 2026-08-24: Workspace dashboard stack list is a compact two-column rack instead of stretched full-width rows.
+- 2026-12-15: Added the connectors and packages reference (docs/connectors.md) and the `agentshell pkg` authoring commands.
