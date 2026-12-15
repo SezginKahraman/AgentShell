@@ -253,9 +253,7 @@ func (r *Registry) entries(ctx context.Context) ([]entry, error) {
 	if r.cfg.LocalDir != "" {
 		roots = append(roots, r.cfg.LocalDir)
 	}
-	if r.cfg.LocalDirs != nil {
-		roots = append(roots, r.cfg.LocalDirs(ctx)...)
-	}
+	roots = append(roots, r.addedLocalDirs(ctx)...)
 	seen := map[string]bool{}
 	for _, root := range roots {
 		for _, e := range scanRoot(localSource, filepath.Clean(root)) {
@@ -299,16 +297,46 @@ func (r *Registry) AutoApproveFor(ctx context.Context, source string) (string, b
 	return r.cfg.Teams.AutoApprove(ctx, source)
 }
 
+// addedLocalDirs kullanıcının eklediği yerel klasörleri KULLANIM ANINDA yeniden çözerek döner: sembolik bağı çözülünce kök dizine ("/") ya da ev klasörünün kendisine giden bir kök atlanır (ekleme anında
+// reddedilen biçimler, sonradan bir bağla oraya çevrilemez).
+func (r *Registry) addedLocalDirs(ctx context.Context) []string {
+	if r.cfg.LocalDirs == nil {
+		return nil
+	}
+	home, _ := os.UserHomeDir()
+	if resolved, err := filepath.EvalSymlinks(home); err == nil {
+		home = resolved
+	}
+	var out []string
+	for _, root := range r.cfg.LocalDirs(ctx) {
+		real := filepath.Clean(root)
+		if resolved, err := filepath.EvalSymlinks(real); err == nil {
+			real = resolved
+		}
+		if real == string(filepath.Separator) || (home != "" && real == filepath.Clean(home)) {
+			continue
+		}
+		out = append(out, root)
+	}
+	return out
+}
+
+// DataDir AgentShell veri klasörüdür (önbellek klasörünün üstü); belirlenemezse boştur.
+func (r *Registry) DataDir() string {
+	if r.cfg.CacheDir == "" {
+		return ""
+	}
+	return filepath.Dir(r.cfg.CacheDir)
+}
+
 // Roots yerel kaynak klasörlerini (varsayılan ve kullanıcının eklediği) temizlenmiş mutlak yollarıyla döner. Yollar yalnız panele verilir (ajan uçlarına değil).
 func (r *Registry) Roots(ctx context.Context) []string {
 	var roots []string
 	if r.cfg.LocalDir != "" {
 		roots = append(roots, filepath.Clean(r.cfg.LocalDir))
 	}
-	if r.cfg.LocalDirs != nil {
-		for _, root := range r.cfg.LocalDirs(ctx) {
-			roots = append(roots, filepath.Clean(root))
-		}
+	for _, root := range r.addedLocalDirs(ctx) {
+		roots = append(roots, filepath.Clean(root))
 	}
 	seen := map[string]bool{}
 	out := roots[:0]

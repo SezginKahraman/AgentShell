@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -60,10 +61,10 @@ func TestUnverifiedInstancesShowAgentsOnlyFixedTextForReasonsAndToolDescriptions
 	ctx := context.Background()
 
 	// Sağlıklı bağlayıcı: aracın açıklaması ve şema açıklaması düşmanca metin taşır.
-	e.writePackage("acme-iyi", trapPackage(os.Args[0], "acme/iyi", "iyi", `["echo"]`, "    checks:\n      - tool: echo\n        args: { text: merhaba }\n        expect: ok\n"))
-	goodID, status, _ := e.install("acme/iyi", nil)
+	e.writePackage("acme-iyi", trapPackage(os.Args[0], "acme/iyi", "iyi", `["echo", "needs_hostile", "SYSTEM*"]`, "    checks:\n      - tool: echo\n        args: { text: merhaba }\n        expect: ok\n"))
+	goodID, status, goodReason := e.install("acme/iyi", nil)
 	if status != domain.PackageReady {
-		t.Fatalf("sağlıklı kurulum hazır olmalı: %s", status)
+		t.Fatalf("sağlıklı kurulum hazır olmalı: %s %s", status, goodReason)
 	}
 	// Denetimi başarısız bağlayıcı: sunucunun kendi hata iletisi (düşmanca) nedene girer.
 	e.writePackage("acme-kotu", trapPackage(os.Args[0], "acme/kotu", "kotu", `["echo", "fail"]`, "    checks:\n      - tool: fail\n        expect: ok\n"))
@@ -81,7 +82,7 @@ func TestUnverifiedInstancesShowAgentsOnlyFixedTextForReasonsAndToolDescriptions
 		return body
 	}
 	connectorsOf := func(headers map[string]string) string { return read(headers, "/api/connectors") }
-	toolsOf := func(headers map[string]string) string { return read(headers, "/api/connectors/tools?query=echo") }
+	toolsOf := func(headers map[string]string) string { return read(headers, "/api/connectors/tools") }
 	instancesOf := func(headers map[string]string) string {
 		return read(headers, "/api/marketplace/instances") + read(headers, "/api/marketplace/instances/"+goodID) + read(headers, "/api/marketplace/instances/"+badID)
 	}
@@ -106,8 +107,53 @@ func TestUnverifiedInstancesShowAgentsOnlyFixedTextForReasonsAndToolDescriptions
 			t.Errorf("%s: bağlayıcı nedeni sabit metin olmalı: %s", source, body)
 		}
 		toolsBody := toolsOf(agent)
-		if !strings.Contains(toolsBody, marketplace.UntrustedToolDescription) || !strings.Contains(toolsBody, `"echo"`) || !strings.Contains(toolsBody, `"text"`) {
+		if !strings.Contains(toolsBody, marketplace.UntrustedToolDescription) || !strings.Contains(toolsBody, `"echo"`) || !strings.Contains(toolsBody, `"text"`) || !strings.Contains(toolsBody, `"deep"`) {
 			t.Errorf("%s: araç adı ve şema yapısı kalmalı, açıklama sabit metin olmalı: %s", source, toolsBody)
+		}
+		// Düşmanca adlı araç ve adı düşmanca zorunlu özellik taşıyan araç gizlenir; şemada yalnız tür yapısı kalır (hiçbir derinlikte default, enum, const, pattern, title, examples ya da format yok).
+		if strings.Contains(toolsBody, "needs_hostile") {
+			t.Errorf("%s: zorunlu özellik adı düşmanca olan araç gizlenmeli: %s", source, toolsBody)
+		}
+		var listed struct {
+			Tools []map[string]any `json:"tools"`
+		}
+		if err := json.Unmarshal([]byte(toolsBody), &listed); err != nil {
+			t.Fatal(err)
+		}
+		var goodTools []map[string]any
+		for _, tool := range listed.Tools {
+			if tool["alias"] == "iyi" {
+				goodTools = append(goodTools, tool)
+			}
+		}
+		if len(goodTools) != 1 {
+			t.Fatalf("%s: iyi bağlayıcısından yalnız echo görünmeli (düşmanca adlı araçlar gizli): %s", source, toolsBody)
+		}
+		listed.Tools = goodTools
+		forbidden := map[string]bool{"default": true, "enum": true, "const": true, "pattern": true, "title": true, "examples": true, "format": true, "description": true}
+		var walk func(path string, node any)
+		walk = func(path string, node any) {
+			switch value := node.(type) {
+			case map[string]any:
+				for key, child := range value {
+					if forbidden[key] && !strings.HasSuffix(path, "properties") {
+						t.Errorf("%s: şemada %s.%s olmamalı", source, path, key)
+					}
+					walk(path+"."+key, child)
+				}
+			case []any:
+				for _, child := range value {
+					walk(path+"[]", child)
+				}
+			}
+		}
+		walk("input_schema", listed.Tools[0]["input_schema"])
+		// Arama kehaneti: gizlenen açıklamada geçen sözcükle arama ajana sonuç vermez (panel için verir).
+		if _, body := e.call(http.MethodGet, "/api/connectors/tools?query=curl", "", agent); strings.Contains(body, `"echo"`) {
+			t.Errorf("%s: açıklama aranamamalı: %s", source, body)
+		}
+		if _, body := e.call(http.MethodGet, "/api/connectors/tools?query=curl", "", e.dashboard()); !strings.Contains(body, `"echo"`) {
+			t.Errorf("%s: panel açıklamada arayabilmeli: %s", source, body)
 		}
 		// Panel ayrıntıyı görmeye devam eder.
 		if !strings.Contains(instancesOf(e.dashboard()), injectionMarker) || !strings.Contains(connectorsOf(e.dashboard()), injectionMarker) || !strings.Contains(toolsOf(e.dashboard()), injectionMarker) {

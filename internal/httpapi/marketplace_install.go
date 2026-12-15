@@ -182,7 +182,7 @@ func (s *Server) marketplaceError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": msg, "missing": missing.Names})
 	case errors.As(err, &notFound), errors.Is(err, marketplace.ErrUnknownInstall), errors.Is(err, marketplace.ErrUnknownInstance):
 		writeError(w, http.StatusNotFound, msg)
-	case errors.Is(err, marketplace.ErrPackageChanged), errors.Is(err, marketplace.ErrUpdateStale), errors.Is(err, marketplace.ErrNoUpdate), errors.Is(err, marketplace.ErrNotPending), errors.Is(err, marketplace.ErrBusy), errors.Is(err, marketplace.ErrRestoreFailed), errors.Is(err, marketplace.ErrInstanceNotReady), errors.Is(err, marketplace.ErrSourceDisabled), errors.Is(err, marketplace.ErrRecipeNotAllowed), errors.Is(err, marketplace.ErrRecipeExists):
+	case errors.Is(err, marketplace.ErrPackageChanged), errors.Is(err, marketplace.ErrUpdateStale), errors.Is(err, marketplace.ErrNoUpdate), errors.Is(err, marketplace.ErrNotPending), errors.Is(err, marketplace.ErrBusy), errors.Is(err, marketplace.ErrRestoreFailed), errors.Is(err, marketplace.ErrInstanceNotReady), errors.Is(err, marketplace.ErrSourceDisabled), errors.Is(err, marketplace.ErrRecipeNotAllowed), errors.Is(err, marketplace.ErrRecipeExists), errors.Is(err, marketplace.ErrCatalogConflict):
 		writeError(w, http.StatusConflict, msg)
 	case errors.Is(err, marketplace.ErrRemoteUnresolved):
 		writeError(w, http.StatusServiceUnavailable, msg)

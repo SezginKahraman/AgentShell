@@ -567,7 +567,7 @@ func (s *Service) syncObjects(ctx context.Context, instance domain.PackageInstan
 			}
 		}
 		if applyErr != nil {
-			return nil, nil, fmt.Errorf("katalog uygulanamadı: %v", applyErr)
+			return nil, nil, fmt.Errorf("katalog uygulanamadı: %w", applyErr)
 		}
 	}
 	if mcpSame {

@@ -187,48 +187,128 @@ func AgentStatusReason(source, reason string) string {
 	return UntrustedConnectorReason
 }
 
-// schemaTextKeys üçüncü tarafın serbest metin taşıyabildiği JSON Schema anahtarlarıdır (ajan görünümünde atılır; özellik adları, türler ve zorunluluk kalır).
-var schemaTextKeys = map[string]bool{"description": true, "title": true, "examples": true, "example": true, "$comment": true}
+// toolIdentPattern doğrulanmamış bir bağlayıcının araç adı ve özellik adlarının ajanlara gösterilebilmesi için uyması gereken kalıptır: adlar da üçüncü taraf metnidir ("şu komutu çalıştır" gibi bir cümle
+// ad olabilir), bu yüzden yalnız kısa tanımlayıcı biçimindeki adlar geçer.
+var toolIdentPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
 
-// StripSchemaText bir araç giriş şemasından serbest metin anahtarlarını özyinelemeli olarak atar (özgün şemayı değiştirmez).
-func StripSchemaText(schema any) any {
-	switch schema.(type) {
-	case nil, map[string]any, []any, string, bool, float64, json.Number:
-	default:
-		// Türlü şema değerleri (ör. şema yapıları) genel JSON ağacına çevrilir.
-		var tree any
-		if encoded, err := json.Marshal(schema); err == nil && json.Unmarshal(encoded, &tree) == nil {
-			schema = tree
-		}
+// ValidToolIdent bir araç ya da özellik adının ajan görünümünde gösterilebilir olup olmadığını söyler.
+func ValidToolIdent(name string) bool { return toolIdentPattern.MatchString(name) }
+
+// schemaTypes JSON Schema `type` değerleri (sabit küme: serbest metin değil).
+var schemaTypes = map[string]bool{"object": true, "array": true, "string": true, "number": true, "integer": true, "boolean": true, "null": true}
+
+// maxSchemaDepth ajan görünümünde şemanın en çok kaç düzey derine inileceğidir (derindeki yapı atılır).
+const maxSchemaDepth = 8
+
+// AgentToolSchema doğrulanmamış bir MCP aracının giriş şemasını ajan görünümüne indirir: YALNIZ tür yapısı kalır (type, properties, items, required, additionalProperties). default, enum, const, pattern,
+// format, examples, title, description ve bütün öteki anahtarlar HER derinlikte atılır. Özellik adları ValidToolIdent'e uymalıdır: uymayan isteğe bağlı özellik atılır; uymayan bir `required` girdisi
+// (herhangi bir derinlikte) ise ok=false verir ve aracın tamamı gizlenmelidir (zorunlu bir alanı olmadan çağrılamaz ve adı ajana verilemez). Özgün şemayı değiştirmez.
+func AgentToolSchema(schema any) (view any, ok bool) {
+	if schema == nil {
+		return nil, true
 	}
+	var tree any
 	switch value := schema.(type) {
 	case map[string]any:
-		out := make(map[string]any, len(value))
-		for key, item := range value {
-			// "properties" altındaki anahtarlar özellik adlarıdır (title/description adlı bir özellik atılmamalı): yalnız değerleri indirgenir.
-			if key == "properties" {
-				if props, ok := item.(map[string]any); ok {
-					cleaned := make(map[string]any, len(props))
-					for name, prop := range props {
-						cleaned[name] = StripSchemaText(prop)
-					}
-					out[key] = cleaned
-					continue
-				}
-			}
-			if schemaTextKeys[key] {
-				continue
-			}
-			out[key] = StripSchemaText(item)
-		}
-		return out
-	case []any:
-		out := make([]any, len(value))
-		for i, item := range value {
-			out[i] = StripSchemaText(item)
-		}
-		return out
+		tree = value
 	default:
-		return schema
+		encoded, err := json.Marshal(schema)
+		if err != nil || json.Unmarshal(encoded, &tree) != nil {
+			return nil, false
+		}
 	}
+	root, isMap := tree.(map[string]any)
+	if !isMap {
+		return nil, false
+	}
+	return stripSchema(root, 0)
+}
+
+func stripSchema(node map[string]any, depth int) (map[string]any, bool) {
+	out := map[string]any{}
+	if depth >= maxSchemaDepth {
+		return out, true
+	}
+	switch t := node["type"].(type) {
+	case string:
+		if schemaTypes[t] {
+			out["type"] = t
+		}
+	case []any:
+		var kept []any
+		for _, item := range t {
+			if name, isString := item.(string); isString && schemaTypes[name] {
+				kept = append(kept, name)
+			}
+		}
+		if len(kept) > 0 {
+			out["type"] = kept
+		}
+	}
+	properties, _ := node["properties"].(map[string]any)
+	keptProps := map[string]any{}
+	for name, raw := range properties {
+		if !ValidToolIdent(name) {
+			continue // uymayan isteğe bağlı özellik atılır (zorunluysa aşağıda araç gizlenir)
+		}
+		child, isMap := raw.(map[string]any)
+		if !isMap {
+			keptProps[name] = map[string]any{}
+			continue
+		}
+		stripped, childOK := stripSchema(child, depth+1)
+		if !childOK {
+			return nil, false
+		}
+		keptProps[name] = stripped
+	}
+	if len(properties) > 0 {
+		out["properties"] = keptProps
+	}
+	if required, isList := node["required"].([]any); isList {
+		var kept []any
+		for _, item := range required {
+			name, isString := item.(string)
+			if !isString || !ValidToolIdent(name) {
+				return nil, false
+			}
+			kept = append(kept, name)
+		}
+		if len(kept) > 0 {
+			out["required"] = kept
+		}
+	}
+	switch items := node["items"].(type) {
+	case map[string]any:
+		stripped, itemOK := stripSchema(items, depth+1)
+		if !itemOK {
+			return nil, false
+		}
+		out["items"] = stripped
+	case []any:
+		var kept []any
+		for _, raw := range items {
+			if child, isMap := raw.(map[string]any); isMap {
+				stripped, itemOK := stripSchema(child, depth+1)
+				if !itemOK {
+					return nil, false
+				}
+				kept = append(kept, stripped)
+			}
+		}
+		if len(kept) > 0 {
+			out["items"] = kept
+		}
+	}
+	switch extra := node["additionalProperties"].(type) {
+	case bool:
+		out["additionalProperties"] = extra
+	case map[string]any:
+		stripped, extraOK := stripSchema(extra, depth+1)
+		if !extraOK {
+			return nil, false
+		}
+		out["additionalProperties"] = stripped
+	}
+	return out, true
 }

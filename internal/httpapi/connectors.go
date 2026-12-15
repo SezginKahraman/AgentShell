@@ -208,7 +208,8 @@ func (s *Server) connectorsAPI(w http.ResponseWriter, r *http.Request, rest []st
 		writeJSON(w, http.StatusOK, map[string]any{"connectors": views, "version": s.connectors.Version()})
 	case len(rest) == 1 && rest[0] == "tools" && r.Method == http.MethodGet:
 		query := r.URL.Query()
-		tools := s.connectors.Tools(query.Get("query"), query.Get("alias"), query.Get("exposure"))
+		unverified := s.unverifiedConnectors(r)
+		tools := s.connectors.ToolsMatching(query.Get("query"), query.Get("alias"), query.Get("exposure"), func(alias string) bool { return unverified[alias] })
 		if tools == nil {
 			tools = []connectors.ToolInfo{}
 		}
@@ -227,14 +228,23 @@ func (s *Server) connectorsAPI(w http.ResponseWriter, r *http.Request, rest []st
 			}
 			tools = visibleTools
 		}
-		// Doğrulanmamış bağlayıcıların araç açıklamaları ve şema metinleri üçüncü taraf metnidir: ajanlara araç adı ve şema yapısı gider, açıklama gitmez (panel tam metni görür).
-		if unverified := s.unverifiedConnectors(r); len(unverified) > 0 {
-			for i := range tools {
-				if unverified[tools[i].Alias] {
-					tools[i].Description = marketplace.UntrustedToolDescription
-					tools[i].InputSchema = marketplace.StripSchemaText(tools[i].InputSchema)
+		// Doğrulanmamış bağlayıcıların araçları üçüncü taraf metnidir: ajanlara yalnız tanımlayıcı biçimli araç adı ve YALNIZ tür yapısı gider (açıklama, default, enum, const, pattern, title... yok); adı uymayan
+		// araç ya da adı uymayan zorunlu özellik taşıyan araç gizlenir. Panel tam metni görür.
+		if len(unverified) > 0 {
+			visible := tools[:0:0]
+			for _, tool := range tools {
+				if !unverified[tool.Alias] {
+					visible = append(visible, tool)
+					continue
 				}
+				schema, ok := marketplace.AgentToolSchema(tool.InputSchema)
+				if !ok || !marketplace.ValidToolIdent(tool.Tool) {
+					continue
+				}
+				tool.Description, tool.InputSchema = marketplace.UntrustedToolDescription, schema
+				visible = append(visible, tool)
 			}
+			tools = visible
 		}
 		// Liste (sorgulu ya da sorgusuz) en çok maxConnectorTools araç döner (şemalarıyla yanıt büyümesin); kesildiyse truncated true. offset sonraki sayfayı verir (köprü eşitlemesi sayfalar).
 		if offset, err := strconv.Atoi(query.Get("offset")); err == nil && offset > 0 {

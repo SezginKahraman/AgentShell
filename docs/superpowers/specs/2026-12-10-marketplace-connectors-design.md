@@ -246,3 +246,4 @@ M4's validator core (schema plus field errors) already lands in M1, because inst
 - Signing packages: a registry-level key plus a digest pin.
 - Per-agent connector visibility (this conversation sees Jira, that one does not).
 - Rate limits per connector.
+- Connector calls are not recorded as agent-session milestones in v1: a call is stored with a caller label ("ajan:<client>") and shows on the instance page, but the agent's own page gets no milestone and the call is not tied to the agent session.

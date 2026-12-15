@@ -1600,6 +1600,9 @@ func TestAuthoringStartupSweepRemovesReadOnlyTempCopiesOnlyInsideThisDaemonsRoot
 	if filepath.Dir(root) != tmp || !strings.HasPrefix(filepath.Base(root), "agentshell-") {
 		t.Fatalf("kök TMPDIR altında agentshell-<uid>-<özet> olmalı: %s", root)
 	}
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	left := filepath.Join(root, "authoring-leftover")
 	if err := os.MkdirAll(filepath.Join(left, "alt"), 0o755); err != nil {
 		t.Fatal(err)
@@ -1797,4 +1800,68 @@ func TestAStartupSweepDuringTestInstallCreationLeavesTheRunningTestAlone(t *test
 		t.Errorf("çalışan deneme süpürülmemeli: swept=%d rows=%d", swept, rowsDuring)
 	}
 	ah.noInstancesLeft(t)
+}
+
+func TestAuthoringNeverReadsFilesUnderTheInstancesDirEvenIfARootContainsIt(t *testing.T) {
+	ah := newAuthoringHarness(t)
+	parent := filepath.Dir(ah.instances)
+	ah.registry.cfg.LocalDirs = func(context.Context) []string { return []string{parent} }
+	secret := filepath.Join(ah.instances, "abc123", "server.json")
+	if err := os.MkdirAll(filepath.Dir(secret), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(secret, []byte(`{"gizli":"deger"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ah.svc.readAuthoringFile(ah.ctx, secret); !errors.Is(err, ErrOutsideLocalRoots) {
+		t.Errorf("örnek klasöründeki dosya okunmamalı: %v", err)
+	}
+	other := filepath.Join(parent, "baska.json")
+	_ = os.WriteFile(other, []byte(`{}`), 0o644)
+	if _, err := ah.svc.readAuthoringFile(ah.ctx, other); err != nil {
+		t.Errorf("kökün öteki dosyaları okunabilir kalmalı: %v", err)
+	}
+}
+
+func TestTempRootThatIsASymlinkOrLooseIsNeverUsedOrSwept(t *testing.T) {
+	ah := newAuthoringHarness(t)
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	target := t.TempDir()
+	victim := filepath.Join(target, "canli-veri")
+	_ = os.MkdirAll(victim, 0o755)
+	root := ah.svc.tempRoot()
+	if err := os.Symlink(target, root); err != nil {
+		t.Fatal(err)
+	}
+	if removed := ah.svc.SweepAuthoringTemp(); removed != 0 {
+		t.Errorf("sembolik bağ kökünde süpürme yapılmamalı: %d", removed)
+	}
+	if _, err := os.Stat(victim); err != nil {
+		t.Error("sembolik bağın hedefine dokunulmamalı")
+	}
+	if _, err := ah.svc.makeTemp("authoring-"); err == nil {
+		t.Error("sembolik bağ kökünde geçici klasör açılmamalı")
+	}
+	_ = os.Remove(root)
+	// Gevşek izinli gerçek klasör de reddedilir.
+	if err := os.Mkdir(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chmod(root, 0o755)
+	if _, err := ah.svc.makeTemp("authoring-"); err == nil {
+		t.Error("0755 kökte geçici klasör açılmamalı")
+	}
+}
+
+func TestRemappedPortIsNotWrittenIntoAChoiceParameter(t *testing.T) {
+	ah := newAuthoringHarness(t)
+	ah.svc.cfg.LookPath = func(name string) (string, error) { return "/usr/bin/" + name, nil }
+	manifest := strings.Replace(portParamManifest, "    type: int\n    default: 6390\n", "    type: choice\n    default: \"6390\"\n    choices: [\"6390\", \"6391\"]\n", 1)
+	writeLocalPackage(t, ah.local, "acme-portlu", map[string]string{ManifestFileName: manifest, "compose.yaml": cacheCompose})
+	approveTest(t, ah, "acme/portlu", nil, nil)
+	result, err := ah.svc.TestPackage(ah.ctx, TestInput{Path: "acme/portlu"})
+	if err != nil || result.Status != "passed" {
+		t.Fatalf("seçenekli parametre testi bozmamalı: %v %+v", err, result)
+	}
 }

@@ -471,6 +471,9 @@ func hasInstalled(instances []domain.PackageInstance, req PackageReq) bool {
 }
 
 // instanceDir örneğin klasörüdür.
+// InstanceDir bir örneğin klasörüdür (<örnekler kökü>/<kısa kimlik>).
+func (s *Service) InstanceDir(shortID string) string { return s.instanceDir(shortID) }
+
 func (s *Service) instanceDir(shortID string) string {
 	return filepath.Join(s.cfg.InstancesDir, shortID)
 }
@@ -655,7 +658,7 @@ func (s *Service) materialise(ctx context.Context, instanceID string, detail Det
 			}
 		}
 		if applyErr != nil {
-			return rollback(fmt.Errorf("katalog uygulanamadı: %v", applyErr))
+			return rollback(fmt.Errorf("katalog uygulanamadı: %w", applyErr))
 		}
 	}
 	// MCP bağlayıcıları: kayıt onayda parametrelerden üretilir (gizli değer yazılmaz); bağlanma başlatma işinde yapılır.

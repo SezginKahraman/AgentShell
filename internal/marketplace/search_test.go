@@ -247,3 +247,34 @@ func TestResultJSONDoesNotLeakTheDirectory(t *testing.T) {
 		}
 	}
 }
+
+func TestAnAddedRootThatNowResolvesToTheHomeOrSlashIsSkippedAtUseTime(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	good := t.TempDir()
+	scratch := t.TempDir()
+	toHome := filepath.Join(scratch, "bag-ev")
+	toSlash := filepath.Join(scratch, "bag-kok")
+	if err := os.Symlink(home, toHome); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/", toSlash); err != nil {
+		t.Fatal(err)
+	}
+	registry := NewRegistry(Config{CacheDir: filepath.Join(t.TempDir(), "marketplace"), LocalDir: filepath.Join(scratch, "varsayilan"), LocalDirs: func(context.Context) []string { return []string{toHome, toSlash, good} }})
+	roots := registry.Roots(context.Background())
+	for _, root := range roots {
+		if root == toHome || root == toSlash {
+			t.Errorf("eve ya da köke çözülen kök atlanmalı: %v", roots)
+		}
+	}
+	found := false
+	for _, root := range roots {
+		if root == good {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("geçerli eklenen kök kalmalı: %v", roots)
+	}
+}

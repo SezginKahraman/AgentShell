@@ -527,6 +527,12 @@ type ToolInfo struct {
 
 // Tools eşleşen araçları döner. query ad ve açıklamada (büyük/küçük harfe duyarsız) bütün sözcükleri arar; alias ve exposure doluysa o bağlayıcı/gösterim kipiyle sınırlar.
 func (m *Manager) Tools(query, alias, exposure string) []ToolInfo {
+	return m.ToolsMatching(query, alias, exposure, nil)
+}
+
+// ToolsMatching Tools'tur; nameOnly doluysa ve bağlayıcı takma adı için true dönerse o bağlayıcının araçları YALNIZ ad üzerinden aranır (açıklaması aramaya girmez: doğrulanmamış bağlayıcının gizlenen
+// açıklaması bir arama kehaneti olmasın).
+func (m *Manager) ToolsMatching(query, alias, exposure string, nameOnly func(alias string) bool) []ToolInfo {
 	terms := strings.Fields(strings.ToLower(query))
 	m.mu.Lock()
 	entries := make([]*entry, 0, len(m.entries))
@@ -550,6 +556,9 @@ func (m *Manager) Tools(query, alias, exposure string) []ToolInfo {
 		status := e.state
 		for _, t := range e.tools {
 			haystack := strings.ToLower(t.exposed + " " + t.real + " " + t.description)
+			if nameOnly != nil && nameOnly(e.rec.Alias) {
+				haystack = strings.ToLower(t.exposed + " " + t.real)
+			}
 			match := true
 			for _, term := range terms {
 				if !strings.Contains(haystack, term) {

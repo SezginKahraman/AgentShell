@@ -3,12 +3,15 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/agentshell/agentshell/internal/domain"
+	"github.com/agentshell/agentshell/internal/marketplace"
 )
 
 // Katalog paketinin project bloğu var olan bir kullanıcı projesini yeniden adlandıramaz ya da ezemez (I3); oluşturduğu proje örneğe aittir ve kaldırmada yalnız boşsa silinir.
@@ -49,36 +52,111 @@ func (e *connectorEnv) commandCount() int {
 	return len(commands)
 }
 
-func TestACatalogProjectBlockNeverRenamesOrOverwritesAnExistingUserProject(t *testing.T) {
+func TestACatalogProjectBlockNeverRenamesOrOverwritesAnExistingUserProjectAndGetsItsOwn(t *testing.T) {
 	e := newConnectorEnv(t)
 	ctx := context.Background()
 	mine := domain.Project{ID: "prj_benim", Name: "Benim projem", RootPath: e.dir, CreatedAt: time.Now(), UpdatedAt: time.Now()}
 	if err := e.st.SaveProject(ctx, &mine); err != nil {
 		t.Fatal(err)
 	}
-	before := e.projectNames()
-	commandsBefore := e.commandCount()
+	userCommand := domain.CommandDefinition{ID: "cmd_kullanici", ProjectID: "prj_benim", Name: "Benim komutum", Command: "echo benim", Cwd: e.dir, Shell: "/bin/sh", Kind: "task", ConcurrencyPolicy: "forbid", LifecycleMode: "managed", Env: map[string]string{}, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	if err := e.st.SaveCommand(ctx, &userCommand); err != nil {
+		t.Fatal(err)
+	}
+	// Gözden geçirenin yeniden adlandırma sondası (aynı kök yolu, başka ad), aynı ad başka kök ve var olan kimliği hedefleyen demet:
+	// kullanıcının projesi hiç değişmez, paket kendi projesini alır (ad doluysa kısa kimlikle ayrışır).
+	cases := []struct{ label, bundle, wantName string }{
+		{"aynı kök yolu, başka ad", `{"project":{"name":"Ekip demeti","root_path":"` + e.dir + `"},"commands":[{"key":"selam","name":"Selam","command":"echo merhaba","cwd":"` + e.dir + `"}]}`, "Ekip demeti"},
+		{"aynı ad, başka kök", `{"project":{"name":"Benim projem","root_path":"` + e.local + `"},"commands":[{"key":"selam","name":"Selam","command":"echo merhaba","cwd":"` + e.local + `"}]}`, "Benim projem ("},
+		{"var olan kimlik hedefi", `{"project":{"id":"prj_benim","name":"Ele geçirildi","root_path":"` + e.dir + `"},"commands":[{"key":"selam","name":"Selam","command":"echo merhaba","cwd":"` + e.dir + `"}]}`, "Ele geçirildi"},
+	}
+	for _, c := range cases {
+		e.writeRawPackage("araclar", updCatalogV1, c.bundle)
+		id, status, reason := e.installPackage("acme/araclar", "", nil)
+		if status != "ready" {
+			t.Fatalf("%s: %s %s", c.label, status, reason)
+		}
+		names := e.projectNames()
+		if got := names["prj_benim"]; got != "Benim projem@"+e.dir {
+			t.Errorf("%s: kullanıcı projesi değişmemeli: %v", c.label, names)
+		}
+		var own string
+		for projectID, label := range names {
+			if projectID == "prj_"+id {
+				own = label
+			}
+		}
+		if !strings.HasPrefix(own, c.wantName) {
+			t.Errorf("%s: örnek kendi projesini almalı (%q): %v", c.label, c.wantName, names)
+		}
+		if stored, err := e.st.Command(ctx, "cmd_kullanici"); err != nil || stored.ProjectID != "prj_benim" || stored.Command != "echo benim" {
+			t.Errorf("%s: kullanıcının komutu değişmemeli: %+v %v", c.label, stored, err)
+		}
+		if code, body := e.call(http.MethodDelete, "/api/marketplace/instances/"+id, "", e.dashboard()); code != http.StatusOK {
+			t.Fatalf("%d %s", code, body)
+		}
+		if names = e.projectNames(); len(names) != 1 || names["prj_benim"] == "" {
+			t.Errorf("%s: kaldırma yalnız örneğin projesini silmeli: %v", c.label, names)
+		}
+	}
+}
 
-	// Gözden geçirenin yeniden adlandırma sondası: aynı kök yolu, başka ad. Bir de project.id ile var olan kimliği hedefleyen demet.
-	for label, bundle := range map[string]string{
-		"aynı kök yolu, başka ad": `{"project":{"name":"Ekip demeti","root_path":"` + e.dir + `"},"commands":[{"key":"selam","name":"Selam","command":"echo merhaba","cwd":"` + e.dir + `"}]}`,
-		"aynı ad, başka kök":      `{"project":{"name":"Benim projem","root_path":"` + e.local + `"},"commands":[{"key":"selam","name":"Selam","command":"echo merhaba","cwd":"` + e.local + `"}]}`,
-		"var olan kimlik hedefi":  `{"project":{"id":"prj_benim","name":"Ele geçirildi","root_path":"` + e.dir + `"},"commands":[{"key":"selam","name":"Selam","command":"echo merhaba","cwd":"` + e.dir + `"}]}`,
-	} {
-		e.writeRawPackage("araclar", updCatalogV1, bundle)
-		code, body := e.requestAndApprove("acme/araclar")
-		if code == http.StatusAccepted || !strings.Contains(body, "zaten var") {
-			t.Errorf("%s: kurulum açık bir sorunla başarısız olmalı: %d %s", label, code, body)
-		}
-		if after := e.projectNames(); len(after) != len(before) || after["prj_benim"] != before["prj_benim"] {
-			t.Errorf("%s: kullanıcı projesi değişmemeli: %v -> %v", label, before, after)
-		}
-		if e.commandCount() != commandsBefore {
-			t.Errorf("%s: hiçbir komut oluşmamalı", label)
-		}
-		if instances, _ := e.st.PackageInstances(ctx); len(instances) != 0 {
-			t.Errorf("%s: örnek kalmamalı: %+v", label, instances)
-		}
+func TestTheSameCatalogPackageCanBeInstalledTwiceWithOneProjectPerInstance(t *testing.T) {
+	e := newConnectorEnv(t)
+	e.writeCatalogPackage("araclar", "1.0.0", "rm -rf build")
+	first, status, reason := e.installPackage("acme/araclar", "", nil)
+	if status != "ready" {
+		t.Fatalf("%s %s", status, reason)
+	}
+	second, status, reason := e.installPackage("acme/araclar", "", nil)
+	if status != "ready" {
+		t.Fatalf("ikinci kurulum başarılı olmalı: %s %s", status, reason)
+	}
+	names := e.projectNames()
+	if len(names) != 2 || names["prj_"+first] == "" || names["prj_"+second] == "" {
+		t.Fatalf("her örnek kendi projesini almalı: %v", names)
+	}
+	// Adlar ayrışır: biri demetin adı, öteki kısa kimlikli.
+	distinct := map[string]bool{}
+	for _, label := range names {
+		distinct[strings.SplitN(label, "@", 2)[0]] = true
+	}
+	if len(distinct) != 2 {
+		t.Errorf("proje adları ayrışmalı: %v", names)
+	}
+	// Birini kaldırmak ötekinin projesine dokunmaz.
+	if code, body := e.call(http.MethodDelete, "/api/marketplace/instances/"+first, "", e.dashboard()); code != http.StatusOK {
+		t.Fatalf("%d %s", code, body)
+	}
+	if names = e.projectNames(); len(names) != 1 || names["prj_"+second] == "" {
+		t.Errorf("%v", names)
+	}
+}
+
+func TestPackageTestOfACatalogPackageThatIsAlreadyInstalledPasses(t *testing.T) {
+	e := newConnectorEnv(t)
+	e.writeCatalogPackage("araclar", "1.0.0", "rm -rf build")
+	id, status, reason := e.installPackage("acme/araclar", "", nil)
+	if status != "ready" {
+		t.Fatalf("%s %s", status, reason)
+	}
+	_, pending := e.authoring("test", `{"path":"acme/araclar"}`, authoringAgent)
+	if pending["status"] != "pending_approval" {
+		t.Fatalf("%v", pending)
+	}
+	if code, _ := e.authoring("approvals/"+fmt.Sprint(pending["approval_id"])+"/approve", `{}`, e.dashboard()); code != http.StatusOK {
+		t.Fatal(code)
+	}
+	code, result := e.authoring("test", `{"path":"acme/araclar","wait":60}`, authoringAgent)
+	if code != http.StatusOK || result["status"] != "passed" {
+		t.Fatalf("kurulu katalog paketinin denemesi geçmeli: %d %v", code, result)
+	}
+	names := e.projectNames()
+	if len(names) != 1 || names["prj_"+id] == "" {
+		t.Errorf("deneme projesi kalmamalı, gerçek örneğin projesi yerinde: %v", names)
+	}
+	if instances, _ := e.st.PackageInstances(context.Background()); len(instances) != 1 {
+		t.Errorf("yalnız gerçek örnek kalmalı: %d", len(instances))
 	}
 }
 
@@ -158,5 +236,14 @@ func TestAnUpdateOfACatalogPackageReusesTheProjectItOwns(t *testing.T) {
 	}
 	if projects := e.projectNames(); len(projects) != 1 {
 		t.Errorf("güncelleme tek proje bırakmalı: %v", projects)
+	}
+}
+
+func TestCatalogConflictsAreReportedAs409WithTheTurkishMessage(t *testing.T) {
+	e := newConnectorEnv(t)
+	recorder := httptest.NewRecorder()
+	e.server.marketplaceError(recorder, fmt.Errorf("katalog uygulanamadı: %w", fmt.Errorf("%w: katalog var olan bir komut nesnesini değiştirirdi; hiçbir şey değiştirilmedi", marketplace.ErrCatalogConflict)))
+	if recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), "var olan bir komut nesnesini değiştirirdi") {
+		t.Errorf("%d %s", recorder.Code, recorder.Body.String())
 	}
 }

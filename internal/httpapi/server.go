@@ -418,6 +418,11 @@ func (s *Server) runs(w http.ResponseWriter, r *http.Request, parts []string) {
 					filtered = append(filtered, v[i])
 				}
 				v = filtered
+				if scope := s.unverifiedOutputScope(ctx, r); scope != nil {
+					for i := range v {
+						scope.markRun(&v[i])
+					}
+				}
 			}
 			respond(w, v, e)
 		case http.MethodPost:
@@ -475,6 +480,9 @@ func (s *Server) runs(w http.ResponseWriter, r *http.Request, parts []string) {
 			return
 		}
 		v, e := s.store.Run(ctx, id)
+		if e == nil {
+			s.unverifiedOutputScope(ctx, r).markRun(v)
+		}
 		respond(w, v, e)
 		return
 	}
@@ -503,6 +511,9 @@ func (s *Server) runs(w http.ResponseWriter, r *http.Request, parts []string) {
 			stream = "combined"
 		}
 		content, e := s.manager.Log(ctx, id, stream, tail)
+		if run, runErr := s.store.Run(ctx, id); e == nil && runErr == nil && s.unverifiedOutputScope(ctx, r).coversRun(*run) {
+			content = untrustedOutputNote + "\n" + content
+		}
 		respond(w, map[string]any{"run_id": id, "stream": stream, "content": content}, e)
 	case "promote":
 		s.promoteRun(w, r, id)
@@ -926,6 +937,11 @@ func (s *Server) commands(w http.ResponseWriter, r *http.Request, parts []string
 			v, e := s.commandViewsFiltered(ctx, queryFilter(r, "project_id"), queryFilter(r, "collection_id"), queryFilter(r, "workspace_id"))
 			if e == nil {
 				v = filterCommandViews(v, r.URL.Query().Get("kind"), r.URL.Query()["tag"])
+				if scope := s.unverifiedOutputScope(ctx, r); scope != nil {
+					for i := range v {
+						scope.markCommand(&v[i])
+					}
+				}
 			}
 			respond(w, v, e)
 		case http.MethodPost:
@@ -1040,6 +1056,9 @@ func (s *Server) commands(w http.ResponseWriter, r *http.Request, parts []string
 	switch r.Method {
 	case http.MethodGet:
 		v, e := s.commandView(ctx, id)
+		if e == nil {
+			s.unverifiedOutputScope(ctx, r).markCommand(&v)
+		}
 		respond(w, v, e)
 	case http.MethodPut:
 		var patch commandPatch

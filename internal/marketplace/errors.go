@@ -26,7 +26,9 @@ var (
 	ErrRestoreFailed = errors.New("Önceki sürüm geri yüklenemedi; paketi kaldırıp yeniden kurun")
 	// ErrInstanceNotReady örnek hazır olmadığı için bağlantı bilgisi (package_env) verilemediğini söyler.
 	ErrInstanceNotReady = errors.New("örnek hazır değil")
-	ErrTooManyPending   = errors.New("çok fazla bekleyen kurulum isteği: önce bazılarını onayla ya da reddet")
+	// ErrCatalogConflict katalog demetinin var olan bir kullanıcı nesnesiyle çakıştığını söyler (hiçbir şey değiştirilmez).
+	ErrCatalogConflict = errors.New("katalog çakışması")
+	ErrTooManyPending  = errors.New("çok fazla bekleyen kurulum isteği: önce bazılarını onayla ya da reddet")
 )
 
 // ProblemsError geçersiz paketin sorunlarını taşır.

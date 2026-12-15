@@ -184,6 +184,15 @@ func (s *Service) readAuthoringFile(ctx context.Context, path string) ([]byte, e
 	if !inside {
 		return nil, ErrOutsideLocalRoots
 	}
+	// Kurulu örneklerin klasörü (gizli .env dosyaları orada) bir kök bu klasörü kapsasa bile asla okunmaz.
+	if instances := s.cfg.InstancesDir; instances != "" {
+		if resolved, resolveErr := filepath.EvalSymlinks(instances); resolveErr == nil {
+			instances = resolved
+		}
+		if real == instances || strings.HasPrefix(real, instances+string(filepath.Separator)) {
+			return nil, ErrOutsideLocalRoots
+		}
+	}
 	info, err := os.Stat(real)
 	if err != nil || !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("düz bir dosya olmalı")

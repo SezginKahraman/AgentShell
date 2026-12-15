@@ -158,3 +158,23 @@ func TestAnAddedLocalSourceJoinsSearchAndWidensTheAuthoringConfinement(t *testin
 		t.Errorf("kaldırılan kök yeniden dışarıda olmalı: %d", code)
 	}
 }
+
+func TestLocalSourcesRefuseTheDataDirAndItsParentsAndChildren(t *testing.T) {
+	e := newConnectorEnv(t)
+	inside := filepath.Join(e.dir, "marketplace")
+	if err := os.MkdirAll(inside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for label, path := range map[string]string{
+		"veri klasörünün kendisi": e.dir,
+		"veri klasörünün içi":     inside,
+		"veri klasörünün üstü":    filepath.Dir(e.dir),
+	} {
+		if code, out := e.localSources(http.MethodPost, `{"path":"`+path+`"}`, e.dashboard()); code != http.StatusBadRequest || !strings.Contains(out["error"].(string), "veri klasörünü") {
+			t.Errorf("%s reddedilmeli: %d %v", label, code, out)
+		}
+	}
+	if added := e.st.MarketplaceLocalDirs(t.Context()); len(added) != 0 {
+		t.Errorf("reddedilenler eklenmemeli: %v", added)
+	}
+}

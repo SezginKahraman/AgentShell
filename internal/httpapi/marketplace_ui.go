@@ -344,7 +344,7 @@ func (s *Server) marketplaceLocalSources(w http.ResponseWriter, r *http.Request)
 		}
 		dirs := s.addedLocalRoots(ctx)
 		if r.Method == http.MethodPost {
-			path, err := checkLocalSourcePath(body.Path)
+			path, err := checkLocalSourcePath(body.Path, s.market.DataDir())
 			if err != nil {
 				writeError(w, http.StatusBadRequest, err.Error())
 				return
@@ -390,7 +390,7 @@ func (s *Server) marketplaceLocalSources(w http.ResponseWriter, r *http.Request)
 
 // checkLocalSourcePath eklenecek yerel kaynak klasörünü doğrular: mutlak, var olan bir klasör; kök dizin ("/") ve ev klasörünün kendisi (yazım araçları o kökün DOĞRUDAN altındaki her klasörü okur ve yazar)
 // reddedilir. Temizlenmiş yolu (sembolik bağ çözülmeden, kullanıcının yazdığı biçimde) döner.
-func checkLocalSourcePath(raw string) (string, error) {
+func checkLocalSourcePath(raw, dataDir string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || !filepath.IsAbs(raw) {
 		return "", errors.New("Klasör yolu mutlak olmalı (örn. /Users/ad/paketler)")
@@ -406,6 +406,13 @@ func checkLocalSourcePath(raw string) (string, error) {
 	}
 	if home, homeErr := os.UserHomeDir(); homeErr == nil && home != "" && (canonicalPath(home) == real || filepath.Clean(home) == path) {
 		return "", errors.New("Ev klasörünün kendisi yerel kaynak olamaz; paketlerin durduğu bir alt klasör ekle")
+	}
+	// Veri klasörü (örnek .env dosyaları ve veritabanı orada): onu ya da içindeki bir klasörü kapsayan kök de, onun içinde kalan kök de reddedilir.
+	if dataDir != "" {
+		data := canonicalPath(dataDir)
+		if real == data || strings.HasPrefix(data, real+string(filepath.Separator)) || strings.HasPrefix(real, data+string(filepath.Separator)) {
+			return "", errors.New("AgentShell veri klasörünü kapsayan ya da onun içinde kalan bir klasör yerel kaynak olamaz (örnek gizli dosyaları orada durur)")
+		}
 	}
 	return path, nil
 }

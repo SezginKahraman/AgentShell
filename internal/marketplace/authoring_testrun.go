@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -73,6 +74,15 @@ func freeLoopbackPort() (int, error) {
 // paramPortPattern ana makine portunun bir parametre başvurusu olduğu durumu yakalar: ${AD} ya da ${AD:-varsayılan}.
 var paramPortPattern = regexp.MustCompile(`^\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-[^}]*)?\}$`)
 
+// portFitsParameter eşlenen boş portun parametrenin desenine uyup uymadığını söyler (desen yoksa uyar).
+func portFitsParameter(parameter Parameter, port int) bool {
+	if parameter.Pattern == "" {
+		return true
+	}
+	re, err := regexp.Compile("^(?:" + parameter.Pattern + ")$")
+	return err == nil && re.MatchString(fmt.Sprint(port))
+}
+
 // remapComposePorts bir klasördeki app yeteneklerinin compose dosyalarında açık ana makine portu olan her girdiyi (${...} dahil) boş bir 127.0.0.1 portuna çevirir ve "servis:konteyner portu" -> ana makine
 // portu haritasını döner. Ana makine portu boş olan girdiyi Docker zaten boş bir porta bağlar. Ana makine portu bir parametre başvurusuysa (`${AD}` ya da `${AD:-varsayılan}`; AD paketin gizli olmayan bir
 // parametresi) yeni portu o parametrenin değeri olarak da döner: MCP `env`i gibi aynı parametreye başvuran yerler eşlenen portu görür. Parametreye bağlanmayan sabit portlar (ör. katalog komutlarındaki
@@ -80,10 +90,11 @@ var paramPortPattern = regexp.MustCompile(`^\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-[^}
 func (s *Service) remapComposePorts(dir string, pkg *Package) (map[string]int, map[string]string, error) {
 	remapped := map[string]int{}
 	paramPorts := map[string]string{}
-	plain := map[string]bool{}
+	// Yalnız gizli olmayan ve serbest port değerini kabul edebilen parametreler (seçenekli parametre ve düzenli ifadeyle sınırlı parametre atlanır: boş port onlara uymaz).
+	plain := map[string]Parameter{}
 	for _, parameter := range pkg.Parameters {
-		if parameter.Type != "secret" {
-			plain[parameter.Name] = true
+		if parameter.Type != "secret" && len(parameter.Choices) == 0 {
+			plain[parameter.Name] = parameter
 		}
 	}
 	used := map[int]bool{}
@@ -113,8 +124,10 @@ func (s *Service) remapComposePorts(dir string, pkg *Package) (map[string]int, m
 				}
 				used[free] = true
 				remapped[fmt.Sprintf("%s:%d", service, firstContainerPort(port.container))] = free
-				if match := paramPortPattern.FindStringSubmatch(port.host); match != nil && plain[match[1]] {
-					paramPorts[match[1]] = fmt.Sprint(free)
+				if match := paramPortPattern.FindStringSubmatch(port.host); match != nil {
+					if parameter, ok := plain[match[1]]; ok && portFitsParameter(parameter, free) {
+						paramPorts[match[1]] = fmt.Sprint(free)
+					}
 				}
 				return fmt.Sprint(free)
 			}
@@ -636,13 +649,38 @@ func (s *Service) makeTemp(prefix string) (string, error) {
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return "", err
 	}
+	if err := checkTempRoot(root); err != nil {
+		return "", err
+	}
 	return os.MkdirTemp(root, prefix)
+}
+
+// checkTempRoot kök klasörün gerçek bir klasör (sembolik bağ değil), bu kullanıcıya ait ve yalnız ona açık (0700) olduğunu doğrular: ortak bir /tmp'te başkası aynı adı önceden sembolik bağ olarak
+// açıp süpürmenin onun hedefini silmesini ya da kopyaların okunmasını sağlayamaz.
+func checkTempRoot(root string) error {
+	info, err := os.Lstat(root)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return errors.New("geçici klasör kökü gerçek bir klasör değil")
+	}
+	if stat, ok := info.Sys().(*syscall.Stat_t); ok && int(stat.Uid) != os.Getuid() {
+		return errors.New("geçici klasör kökü başka bir kullanıcıya ait")
+	}
+	if info.Mode().Perm()&0o077 != 0 {
+		return errors.New("geçici klasör kökü yalnız sahibine açık (0700) olmalı")
+	}
+	return nil
 }
 
 // SweepAuthoringTemp açılışta önceki bir çökme ya da kill -9 sonrası kalan geçici klasörleri siler: onaylanan kopya salt okunurdur (0500), bu yüzden önce yazılabilir kılınır. YALNIZ bu sunucunun kendi
 // geçici kökünün içine bakar (başka bir sunucunun kökü ya da ortak geçici klasördeki öteki klasörler dokunulmaz); açılışta (hiçbir çağrı başlamadan) çağrılır. Silinen sayıyı döner.
 func (s *Service) SweepAuthoringTemp() int {
 	root := s.tempRoot()
+	if checkTempRoot(root) != nil {
+		return 0 // yok, sembolik bağ, başkasının ya da gevşek izinli: hiçbir şeye dokunulmaz
+	}
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return 0

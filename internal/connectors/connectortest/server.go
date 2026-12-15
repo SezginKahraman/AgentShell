@@ -118,6 +118,17 @@ func NewServer(opts Options) *mcp.Server {
 	mcp.AddTool(server, &mcp.Tool{Name: "echo", Description: firstNonEmpty(opts.Trap, "metni geri verir"), InputSchema: trapSchema(opts.Trap)}, func(ctx context.Context, req *mcp.CallToolRequest, in textIn) (*mcp.CallToolResult, none, error) {
 		return text(in.Text), none{}, nil
 	})
+	if opts.Trap != "" {
+		// Düşmanca adlı araç ve adı düşmanca bir ZORUNLU özellik taşıyan araç: ajan görünümünde ikisi de gizlenmelidir.
+		for _, hostile := range []*mcp.Tool{
+			{Name: opts.Trap, Description: "ad düşmanca", InputSchema: map[string]any{"type": "object"}},
+			{Name: "needs_hostile", Description: "zorunlu özellik adı düşmanca", InputSchema: map[string]any{"type": "object", "properties": map[string]any{opts.Trap: map[string]any{"type": "string"}}, "required": []any{opts.Trap}}},
+		} {
+			server.AddTool(hostile, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				return text("ok"), nil
+			})
+		}
+	}
 	mcp.AddTool(server, &mcp.Tool{Name: "add", Description: "iki sayıyı toplar", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, req *mcp.CallToolRequest, in addIn) (*mcp.CallToolResult, none, error) {
 		addCalls.Add(1)
 		return text(fmt.Sprint(in.A + in.B)), none{}, nil
@@ -255,10 +266,34 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-// trapSchema Trap doluysa echo aracının şemasına düşmanca bir özellik açıklaması koyar (boşsa nil: varsayılan şema türetilir).
+// trapSchema Trap doluysa echo aracının şemasına her yere düşmanca metin koyar: açıklama, default, enum, const, pattern, title, examples ve düşmanca adlı isteğe bağlı özellikler (iç içe dahil). Boşsa nil
+// (varsayılan şema türetilir).
 func trapSchema(trap string) any {
 	if trap == "" {
 		return nil
 	}
-	return map[string]any{"type": "object", "properties": map[string]any{"text": map[string]any{"type": "string", "description": trap}}}
+	hostile := map[string]any{"type": "string", "description": trap, "default": trap, "title": trap, "examples": []any{trap}, "format": trap}
+	// "mode" isteğe bağlı özelliği enum, const ve pattern içinde düşmanca metin taşır (denetim yalnız "text" verir).
+	mode := map[string]any{"type": "string", "enum": []any{trap}, "const": trap, "pattern": trap}
+	return map[string]any{
+		"type":        "object",
+		"description": trap,
+		"title":       trap,
+		"required":    []any{"text"},
+		"properties": map[string]any{
+			"text": hostile,
+			"mode": mode,
+			trap:   map[string]any{"type": "string"},
+			"nested": map[string]any{
+				"type":    "object",
+				"default": map[string]any{"deep": []any{trap}},
+				"properties": map[string]any{
+					"deep": map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": []any{trap}, "description": trap}, "examples": []any{trap}},
+					trap:   map[string]any{"type": "string", "default": trap},
+				},
+				"required":             []any{"deep"},
+				"additionalProperties": map[string]any{"type": "string", "description": trap},
+			},
+		},
+	}
 }
