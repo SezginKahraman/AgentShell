@@ -178,7 +178,12 @@ func (s *Service) removeObjects(ctx context.Context, instanceID string) error {
 // UninstallResult kaldırmanın sonucudur: KeptVolumes silinmeyen birimlerdir ("verileri de sil" onaylanmadıysa).
 type UninstallResult struct {
 	KeptVolumes []string `json:"kept_volumes,omitempty"`
+	// Warning kayıt silindiği halde örnek klasörünün silinemediğini söyler (klasör .env ve gizli değerleri taşır; açılışta süpürme siler).
+	Warning string `json:"warning,omitempty"`
 }
+
+// leftoverDirWarning kaldırma sonucunda klasör silinemediğinde dönen sabit uyarıdır.
+const leftoverDirWarning = "Paket kaldırıldı ancak klasörü silinemedi; sunucu yeniden başlayınca temizlenecek"
 
 // Uninstall bir örneği kaldırır: varsa arka plan işini iptal eder, compose projesini indirir (birimler yalnız removeVolumes ile silinir), örneğin oluşturduğu nesneleri ters sırayla
 // siler ve klasörünü kaldırır. Yalnız örneğin KENDİ kayıtlı as-<kısa kimlik> projesine ve kendi nesnelerine dokunulur. Paket bildirimi kaybolmuşsa kayıtlı nesneler ve proje adıyla
@@ -248,12 +253,14 @@ func (s *Service) Uninstall(ctx context.Context, id string, removeVolumes bool) 
 	if err = s.removeObjects(ctx, instance.ID); err != nil {
 		return result, s.markUninstall(ctx, instance, err)
 	}
-	if err = removeInstanceDir(s.cfg.InstancesDir, instance.ShortID); err != nil {
-		return result, s.markUninstall(ctx, instance, err)
-	}
-	s.invalidateSecrets()
+	// Önce kayıt silinir; klasör ve yedek ancak kayıt silindikten sonra gider. Kayıt silinemezse hiçbir dosya silinmemiştir (işaretli örneğin tek sağlam kopyası yedektir). Kayıt silindikten sonra klasör ya da yedek
+	// silinemezse kayıt yeniden yazılmaz (diriltir); kalan yedeği açılışta süpürme siler, kalan klasörün adı yeni kurulumlarca kullanılmaz.
 	if err = s.cfg.Repo.DeletePackageInstance(ctx, instance.ID); err != nil {
 		return result, err
+	}
+	s.invalidateSecrets()
+	if removeInstanceDir(s.cfg.InstancesDir, instance.ShortID) != nil {
+		result.Warning = leftoverDirWarning
 	}
 	s.dropLock(key) // tablo her kullanılmış kimlikle büyümesin
 	return result, nil
@@ -278,12 +285,29 @@ func (s *Service) markUninstall(ctx context.Context, instance domain.PackageInst
 	return cause
 }
 
-// removeInstanceDir yalnız örnek köküne ait <kısa kimlik> klasörünü siler (yol kaçışına karşı kontrollü).
+// removeInstanceDir yalnız örnek köküne ait <kısa kimlik> klasörünü ve yedeğini siler (yol kaçışına karşı kontrollü). Klasör önce <kısa kimlik>.rm adına atomik yeniden adlandırılır, sonra silinir: silme
+// yarıda kalırsa (ör. konteynerin farklı kullanıcıyla yazdığı veri) kalan, açılışta süpürmenin sildiği ".rm" adını taşır ve kısa kimlik yeni kurulumlara serbest kalır. Hata dönerse kalan dosyalar vardır.
 func removeInstanceDir(root, shortID string) error {
 	if shortID == "" || strings.ContainsAny(shortID, `/\.`) {
 		return fmt.Errorf("geçersiz kısa kimlik %q", shortID)
 	}
-	return os.RemoveAll(filepath.Join(root, shortID))
+	// Yarım ya da bitmiş bir güncellemenin yedeği (eski .env ve gizli değerleri taşır) de kaldırılır; yedek silinemese de klasöre yine de dokunulur.
+	bakErr := os.RemoveAll(filepath.Join(root, shortID+".bak"))
+	dir, trash := filepath.Join(root, shortID), filepath.Join(root, shortID+".rm")
+	if _, err := os.Lstat(dir); err != nil {
+		if os.IsNotExist(err) {
+			return bakErr
+		}
+		return err
+	}
+	_ = os.RemoveAll(trash) // önceki yarım silmeden kalan
+	if err := os.Rename(dir, trash); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(trash); err != nil {
+		return err
+	}
+	return bakErr
 }
 
 // SetParameters bir örneğin parametrelerini günceller: .env yeniden yazılır ve örnek "installing" olarak HEMEN döner; launcher'ların yeniden oluşturulması, hazır olma ve çıktıların
@@ -295,6 +319,12 @@ func (s *Service) SetParameters(ctx context.Context, id string, params, secrets 
 		return instance, err
 	}
 	defer s.lock("instance:" + instance.ID)()
+	if err = restoreFailedError(instance); err != nil {
+		return instance, err
+	}
+	if instance.UpdateMarker != nil {
+		return instance, fmt.Errorf("%w: güncelleme sürüyor", ErrBusy)
+	}
 	s.cancelJob(instance.ID)
 	instance, err = s.Instance(ctx, id)
 	if err != nil {
@@ -334,7 +364,7 @@ func (s *Service) SetParameters(ctx context.Context, id string, params, secrets 
 	}
 	launchers := s.launchersByApp(pkg, objects)
 	// Bağlayıcı kayıtları yeni parametre değerleriyle yeniden üretilir; bağlantı iş içinde yenilenir (parametre güncellemesi yeniden bağlar).
-	connectors := connectorsByCap(pkg, objects)
+	connectors := s.connectorsByCap(ctx, pkg, objects)
 	for _, capability := range pkg.Provides {
 		if capability.Type != CapMCP {
 			continue

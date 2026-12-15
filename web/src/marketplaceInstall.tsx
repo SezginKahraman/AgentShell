@@ -85,7 +85,7 @@ function ConnectorLines({ connector }: { connector: MarketplaceSheetConnector })
   </div>
 }
 
-function Block({ title, children, testId }: { title: string; children: ReactNode; testId?: string }) {
+export function Block({ title, children, testId }: { title: string; children: ReactNode; testId?: string }) {
   return <section className="flex flex-col gap-2 border-t border-line-soft pt-4 first:border-t-0 first:pt-0" data-testid={testId}><h3 className="m-0 text-[13px] font-bold tracking-[.02em] text-muted uppercase">{title}</h3>{children}</section>
 }
 
@@ -98,6 +98,31 @@ function ResultLine({ instance, error, open }: { instance: MarketplaceInstance |
     {error && <span className="text-red-text">{error}</span>}
     {done && <div><button type="button" className={cn(button, instance.status === 'ready' && buttonPrimary)} data-testid="install-open-instance" onClick={() => open(instance.id)}>Kurulu sayfasını aç</button></div>}
   </div>
+}
+
+// SheetRuns kurulum özetinin "Ne çalışacak" bloğudur (servisler, komutlar, MCP bağlayıcıları); kurulum ve güncelleme sayfaları aynı bloğu kullanır.
+export function SheetRuns({ sheet }: { sheet: MarketplaceSheet }) {
+  return (
+  <Block title="Ne çalışacak" testId="install-runs">
+    {sheet.services.length === 0 && sheet.commands.length === 0 && !(sheet.connectors?.length) && <span className="text-[13px] text-muted">Servis ya da komut çalıştırmaz.</span>}
+    {(sheet.connectors ?? []).map(connector => <ConnectorLines key={connector.capability} connector={connector} />)}
+    {sheet.services.map(service => <div key={`${service.capability}-${service.name}`} className="flex flex-col gap-0.5 rounded-lg bg-inset px-3 py-2 text-[13px]" data-testid="install-service">
+      <span className="flex flex-wrap items-center gap-2"><strong>{service.name}</strong><span className="font-mono text-secondary" data-testid="install-image">{service.image}</span></span>
+      {(service.ports ?? []).map(port => <span key={port} className="text-muted" data-testid="install-port">Port: {port}</span>)}
+      {(service.volumes ?? []).map(volume => <span key={volume} className="text-muted" data-testid="install-volume">{volume}</span>)}
+    </div>)}
+    {sheet.commands.map(command => <div key={`${command.capability}-${command.name}`} className="flex flex-col gap-0.5 rounded-lg bg-inset px-3 py-2 text-[13px]" data-testid="install-command"><strong>{command.name}</strong><code className="font-mono text-secondary">{command.command}</code></div>)}
+  </Block>
+  )
+}
+
+// SheetRequirements kurulum özetinin "Gereksinimler" bloğudur.
+export function SheetRequirements({ sheet }: { sheet: MarketplaceSheet }) {
+  return (
+  <Block title="Gereksinimler" testId="install-requirements">
+    {sheet.requirements.length === 0 ? <span className="text-[13px] text-muted">Gereksinim yok.</span> : <ul className="m-0 flex list-none flex-col gap-1 p-0">{sheet.requirements.map(item => <li key={item.label} className="flex flex-wrap items-center gap-2 text-[13px]" data-met={item.met ? 'true' : 'false'}><span className={item.met ? 'text-green-strong' : 'text-red-text'}>{item.met ? '✓' : '✗'}</span><span>{item.label}</span>{item.detail && <span className="text-muted">{item.detail}</span>}</li>)}</ul>}
+  </Block>
+  )
 }
 
 // InstallSheet /marketplace/installs/<kimlik> sayfasıdır: ne çalışacağını, izinleri, gereksinim durumunu ve parametre formunu gösterir; Onayla yalnız burada, panelde verilir.
@@ -193,20 +218,9 @@ export function InstallSheet({ api, installID, go, pollMs = 1000 }: { api: Agent
         </div>
       </div>
       {!detail.verified && <div className="rounded-lg border border-amber-border bg-amber-soft px-3 py-2 text-[13px] text-amber-text" data-testid="install-untrusted">Bu paket doğrulanmamış bir kaynaktan geliyor. Ne çalıştıracağını dikkatle oku.</div>}
-      <Block title="Ne çalışacak" testId="install-runs">
-        {sheet.services.length === 0 && sheet.commands.length === 0 && !(sheet.connectors?.length) && <span className="text-[13px] text-muted">Servis ya da komut çalıştırmaz.</span>}
-        {(sheet.connectors ?? []).map(connector => <ConnectorLines key={connector.capability} connector={connector} />)}
-        {sheet.services.map(service => <div key={`${service.capability}-${service.name}`} className="flex flex-col gap-0.5 rounded-lg bg-inset px-3 py-2 text-[13px]" data-testid="install-service">
-          <span className="flex flex-wrap items-center gap-2"><strong>{service.name}</strong><span className="font-mono text-secondary" data-testid="install-image">{service.image}</span></span>
-          {(service.ports ?? []).map(port => <span key={port} className="text-muted" data-testid="install-port">Port: {port}</span>)}
-          {(service.volumes ?? []).map(volume => <span key={volume} className="text-muted" data-testid="install-volume">{volume}</span>)}
-        </div>)}
-        {sheet.commands.map(command => <div key={`${command.capability}-${command.name}`} className="flex flex-col gap-0.5 rounded-lg bg-inset px-3 py-2 text-[13px]" data-testid="install-command"><strong>{command.name}</strong><code className="font-mono text-secondary">{command.command}</code></div>)}
-      </Block>
+      <SheetRuns sheet={sheet} />
       <Block title="İzinler" testId="install-permissions"><dl className="m-0 flex flex-col gap-1 text-[13px]">{permissions.map(row => <div key={row.label} className="flex flex-wrap gap-2"><dt className="w-36 shrink-0 font-semibold text-secondary">{row.label}</dt><dd className="m-0 min-w-0 text-muted">{row.items.length ? row.items.join(', ') : 'Yok'}</dd></div>)}</dl></Block>
-      <Block title="Gereksinimler" testId="install-requirements">
-        {sheet.requirements.length === 0 ? <span className="text-[13px] text-muted">Gereksinim yok.</span> : <ul className="m-0 flex list-none flex-col gap-1 p-0">{sheet.requirements.map(item => <li key={item.label} className="flex flex-wrap items-center gap-2 text-[13px]" data-met={item.met ? 'true' : 'false'}><span className={item.met ? 'text-green-strong' : 'text-red-text'}>{item.met ? '✓' : '✗'}</span><span>{item.label}</span>{item.detail && <span className="text-muted">{item.detail}</span>}</li>)}</ul>}
-      </Block>
+      <SheetRequirements sheet={sheet} />
       <Block title="Parametreler" testId="install-parameters"><ParamFields parameters={parameters ?? []} form={form} setForm={setForm} disabled={!pending || busy} /></Block>
       {actionError && <div className="flex flex-col gap-2"><ErrorBox error={actionError} testId="install-error" />{actionError.changed && <div><button type="button" className={button} data-testid="install-reload" onClick={() => { setActionError(null); setReloadKey(key => key + 1) }}>Yeniden incele</button></div>}</div>}
       {rejected && <div className="rounded-lg border border-line bg-inset px-3 py-2 text-[13px] text-secondary" data-testid="install-rejected">Kurulum isteği reddedildi.</div>}

@@ -96,6 +96,8 @@ type Platform interface {
 	ConnectConnector(ctx context.Context, id string) ConnectResult
 	// ConnectorState bağlayıcının ŞU ANKİ canlı durumunu verir ("disabled" ya da başka); kurulum işi son sonucu yazarken bağlayıcı bu arada devre dışı kaldıysa örneği eşlemek içindir.
 	ConnectorState(ctx context.Context, id string) (state, reason string)
+	// ConnectorCapability bağlayıcının yetenek kimliğini verir (bilinmiyorsa boş): nesne satırlarını mcp yeteneklerine KİMLİKLE eşlemek içindir.
+	ConnectorCapability(ctx context.Context, id string) string
 	// DeleteConnector bağlayıcıyı durdurur (süreç ve oturum) ve kaydını siler.
 	DeleteConnector(ctx context.Context, id string) error
 }

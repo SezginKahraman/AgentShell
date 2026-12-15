@@ -182,7 +182,7 @@ func registerMarketplaceTools(server *mcp.Server, client *daemonClient) {
 			return result, nil
 		})
 
-	addTool(server, "get_install", "Get install status", toolIntent+"Bir kurulum isteğinin durumunu ver: pending_approval (kullanıcı henüz onaylamadı), rejected, failed (neden alanıyla), installing, not_ready (neden alanıyla) ya da ready. Hazır olunca örnek ve bağlantı çıktıları (gizli parça içerenler maskeli: •••, secret: true) da döner; maskeli değeri kullanıcıya göstermek dışında kullanma, süreçlere package_env ile ver. Bu araç yalnız okur. "+marketplaceNote,
+	addTool(server, "get_install", "Get install status", toolIntent+"Bir kurulum isteğinin durumunu ver: pending_approval (kullanıcı henüz onaylamadı), rejected, failed (neden alanıyla), installing, not_ready (neden alanıyla) ya da ready. Hazır olunca örnek ve bağlantı çıktıları (gizli parça içerenler maskeli: •••, secret: true) da döner; maskeli değeri kullanıcıya göstermek dışında kullanma, süreçlere package_env ile ver. Hazır örnekte update_available varsa kaynakta güncelleme vardır: güncellemeyi yalnız kullanıcı panelde uygular. Bu araç yalnız okur. "+marketplaceNote,
 		readOnly("Get install status"), GetInstallInput.validate,
 		func(ctx context.Context, input GetInstallInput) (map[string]any, error) {
 			install, err := client.do(ctx, http.MethodGet, "/api/marketplace/installs/"+url.PathEscape(input.InstallID), nil, nil)
@@ -221,6 +221,10 @@ func registerMarketplaceTools(server *mcp.Server, client *daemonClient) {
 					out["reason"] = r
 				}
 				out["instance"] = view
+				if update, ok := view["update_available"]; ok {
+					out["update_available"] = update
+					out["update_note"] = view["update_note"]
+				}
 				return out, nil
 			default:
 				out["status"] = status
@@ -231,7 +235,7 @@ func registerMarketplaceTools(server *mcp.Server, client *daemonClient) {
 			}
 		})
 
-	addTool(server, "list_installed", "List installed packages", toolIntent+"Kurulu paket örneklerini listele: kimlik, paket, durum, neden ve bağlantı çıktıları (gizli parça içerenler maskeli: •••, secret: true). Örnek kimliklerini run, save_command ve HTTP istek araçlarındaki package_env için kullan. Bu araç yalnız okur; kaldırma, parametre değiştirme ve gizli değer gösterme yalnız panelden yapılır. "+marketplaceNote,
+	addTool(server, "list_installed", "List installed packages", toolIntent+"Kurulu paket örneklerini listele: kimlik, paket, durum, neden ve bağlantı çıktıları (gizli parça içerenler maskeli: •••, secret: true). Örnek kimliklerini run, save_command ve HTTP istek araçlarındaki package_env için kullan. Bu araç yalnız okur; kaldırma, parametre değiştirme, güncelleme ve gizli değer gösterme yalnız panelden yapılır. Kaynakta yeni bir sürüm varsa update_available ({version, digest, same_version}) döner: bunu kullanıcıya haber ver, güncellemeyi kullanıcı panelde farkı görerek uygular. "+marketplaceNote,
 		readOnly("List installed packages"), nil,
 		func(ctx context.Context, _ EmptyInput) (map[string]any, error) {
 			raw, err := client.do(ctx, http.MethodGet, "/api/marketplace/instances", nil, nil)
@@ -398,6 +402,15 @@ func summarizeInstance(instance map[string]any) map[string]any {
 	}
 	if reason, _ := instance["status_reason"].(string); reason != "" {
 		out["reason"] = reason
+	}
+	// Güncelleme: ajan yalnız varlığını görür; güncellemeyi kullanıcı panelde uygular (hiçbir ajan aracı güncellemez).
+	if update, ok := instance["update_available"].(map[string]any); ok {
+		out["update_available"] = map[string]any{"version": update["version"], "digest": update["digest"], "same_version": update["same_version"]}
+		out["update_note"] = "Bu paket için kaynakta bir güncelleme var. Güncellemeyi yalnız kullanıcı panelde (Kurulu > paket > Güncelle) farkı görerek uygular; bunu sen uygulayamazsın, kullanıcıya haber ver."
+	}
+	if updateError, _ := instance["update_error"].(string); updateError != "" {
+		// Ayrıntı yalnız panelde: sunucu bu metni ajan isteklerinde zaten sabit verir, köprü de sabit tutar.
+		out["update_error"] = "Son güncelleme başarısız oldu; ayrıntı panelde"
 	}
 	if ports, ok := instance["ports"]; ok {
 		out["ports"] = ports

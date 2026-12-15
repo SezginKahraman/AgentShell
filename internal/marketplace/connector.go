@@ -1,6 +1,7 @@
 package marketplace
 
 import (
+	"context"
 	"fmt"
 	"net/url"
 	"os"
@@ -170,20 +171,53 @@ func checkConnectorURL(raw string) error {
 	return nil
 }
 
-// connectorsByCap bağlayıcı nesnelerini mcp yeteneklerine oluşturulma sırasıyla dağıtır (her mcp yeteneği için bir bağlayıcı).
-func connectorsByCap(pkg *Package, objects []domain.PackageObject) map[string]string {
-	var ids []string
+// connectorsByCap bağlayıcı nesnelerini mcp yeteneklerine YETENEK KİMLİĞİYLE eşler (konumla değil: yetenek kimliği değişen bir güncelleme ya da yarım eşitleme sonrası sıra güvenilmez). Platform hiçbir
+// bağlayıcının kimliğini bilmiyorsa (kayıt okunamıyor) eski davranışa, oluşturulma sırasıyla dağıtmaya döner. Kaydı olmayan yetenek haritada yoktur.
+func (s *Service) connectorsByCap(ctx context.Context, pkg *Package, objects []domain.PackageObject) map[string]string {
+	known, all := map[string]string{}, []string(nil)
 	for _, o := range objects {
-		if o.Kind == ObjectConnector {
-			ids = append(ids, o.ObjectID)
+		if o.Kind != ObjectConnector {
+			continue
+		}
+		all = append(all, o.ObjectID)
+		if capID := s.cfg.Platform.ConnectorCapability(ctx, o.ObjectID); capID != "" {
+			known[capID] = o.ObjectID
 		}
 	}
 	out := map[string]string{}
-	next := 0
+	if len(known) == 0 {
+		next := 0
+		for _, capability := range pkg.Provides {
+			if capability.Type == CapMCP && next < len(all) {
+				out[capability.ID] = all[next]
+				next++
+			}
+		}
+		return out
+	}
 	for _, capability := range pkg.Provides {
-		if capability.Type == CapMCP && next < len(ids) {
-			out[capability.ID] = ids[next]
-			next++
+		if capability.Type == CapMCP && known[capability.ID] != "" {
+			out[capability.ID] = known[capability.ID]
+		}
+	}
+	return out
+}
+
+// foreignConnectors paketin mcp yetenekleri arasında OLMAYAN yetenek kimlikli bağlayıcı nesnelerinin kimlikleridir (yetenek kimliği değişen bir güncellemenin yarım kalan bağlayıcıları).
+func (s *Service) foreignConnectors(ctx context.Context, pkg *Package, objects []domain.PackageObject) []string {
+	wanted := map[string]bool{}
+	for _, capability := range pkg.Provides {
+		if capability.Type == CapMCP {
+			wanted[capability.ID] = true
+		}
+	}
+	var out []string
+	for _, o := range objects {
+		if o.Kind != ObjectConnector {
+			continue
+		}
+		if capID := s.cfg.Platform.ConnectorCapability(ctx, o.ObjectID); capID != "" && !wanted[capID] {
+			out = append(out, o.ObjectID)
 		}
 	}
 	return out

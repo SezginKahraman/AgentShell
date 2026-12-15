@@ -687,7 +687,14 @@ export interface MarketplaceInstance {
   connection: MarketplaceOutput[]
   // Ekip kayıt defteri kaldırıldıysa true: örnek kendi kopyasıyla çalışmaya devam eder.
   source_removed?: boolean
+  // Kaynakta daha yeni bir sürüm (ya da aynı sürümün farklı içeriği) var; güncellemeyi yalnız kullanıcı panelden uygular. source_gone paket ya da kaynak artık yoksa true ("Kaynakta artık yok").
+  update_available?: MarketplaceUpdateInfo
+  source_gone?: boolean
+  // Geçmiş satırları ("1.2.0 → 1.3.0 güncellendi") ve son başarısız güncellemenin nedeni (örnek önceki sürümde çalışmaya devam eder).
+  history?: { at: string; text: string }[]
+  update_error?: string
 }
+export interface MarketplaceUpdateInfo { version: string; digest: string; same_version: boolean }
 export interface MarketplaceObject { kind: 'launcher' | 'stack' | 'collection' | 'command' | string; id: string; name?: string }
 export interface MarketplaceRequestInput { name: string; source?: string; version?: string; params?: Record<string, string> }
 export interface MarketplaceApproveInput { params?: Record<string, string>; secrets?: Record<string, string> }
@@ -742,3 +749,21 @@ export interface ConnectorApproval {
 export interface ConnectorApprovalView { approval: ConnectorApproval; full_args: unknown }
 // PendingApproval bekleyen bir onayın hangi kurulu örneğe ait olduğunu da taşır (Agents şeridi ve kenar çubuğu sayısı için).
 export interface PendingApproval extends ConnectorApproval { instance_id?: string }
+
+// Güncelleme sayfası (M3.2): yapısal fark (yetki artışları önce), metin farkı, dosya değişimi ve parametre durumları.
+export interface MarketplaceDiffChange { kind: 'added' | 'removed' | 'changed'; area: string; label: string; old?: string; new?: string; escalation: boolean; why?: string }
+export interface MarketplaceUpdateVersion { version: string; digest: string; source?: string; source_label?: string }
+export interface MarketplaceParamState { name: string; type: string; state: 'kept' | 'new' | 'new_required' | 'removed'; note: string; description?: string }
+export interface MarketplaceUpdatePlan {
+  current: MarketplaceUpdateVersion
+  target: MarketplaceUpdateVersion
+  same_version: boolean
+  permissions: { escalations: MarketplaceDiffChange[]; changes: MarketplaceDiffChange[] }
+  manifest_diff: { text: string; truncated: boolean; changed: boolean }
+  files: { added: string[]; removed: string[]; changed: string[] }
+  file_diffs?: { path: string; text: string; truncated: boolean; changed: boolean }[]
+  parameters: MarketplaceParamState[]
+  inputs: MarketplaceParameter[]
+  sheet: MarketplaceSheet
+}
+export interface MarketplaceUpdateInput { target_digest: string; params?: Record<string, string>; secrets?: Record<string, string> }

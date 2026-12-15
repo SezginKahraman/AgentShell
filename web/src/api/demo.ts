@@ -1,5 +1,5 @@
 import type { AgentShellApi } from './client'
-import type { ChatCapabilities, ChatMode, ChatDecision, ChatEvent, ChatStartInput, AgentEvent, AgentEventKind, AgentSession, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, ComposeInspectInput, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, MarketplaceApproveInput, MarketplaceRegistryInput, MarketplaceRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, SprintOverride, WorkItemPatch, WorkPhase, WorkSprint, WorkStep, WorkspaceSettings } from '../types'
+import type { ChatCapabilities, ChatMode, ChatDecision, ChatEvent, ChatStartInput, AgentEvent, AgentEventKind, AgentSession, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, ComposeInspectInput, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, MarketplaceApproveInput, MarketplaceUpdateInput, MarketplaceRegistryInput, MarketplaceRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, SprintOverride, WorkItemPatch, WorkPhase, WorkSprint, WorkStep, WorkspaceSettings } from '../types'
 import { httpCollectionVars, interpolateTemplate } from '../httpInterpolate'
 import { exportPostmanCollectionDocument, parseHTTPCollectionDocument } from '../httpCollectionTransfer'
 import { importPostmanEnvironmentDocument, postmanEnvironmentDocument } from '../environmentTransfer'
@@ -860,6 +860,8 @@ export class DemoApi implements AgentShellApi {
   marketplaceUninstall(id: string, removeVolumes: boolean) { return this.market.uninstall(id, removeVolumes) }
   // installDemoHook demo ajan kancasını (window.__agentshellDemo) kurar; api/index.ts demo API'yi seçtiğinde çağırır.
   installDemoHook() { if (typeof window !== 'undefined') this.market.installHook(window) }
+  marketplaceUpdatePlan(id: string) { return this.market.updatePlan(id) }
+  marketplaceUpdateApply(id: string, input: MarketplaceUpdateInput) { return this.market.updateApply(id, input) }
   connectors() { return this.market.connectors.listConnectors() }
   connectorTools(alias: string, query?: string) { return this.market.connectors.tools(alias, query) }
   connectorCalls(alias: string, before?: number, limit?: number) { return this.market.connectors.callPage(alias, before, limit) }

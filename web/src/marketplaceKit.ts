@@ -61,6 +61,7 @@ export type MarketplaceView =
   | { view: 'package'; source: string; name: string }
   | { view: 'installed' }
   | { view: 'instance'; id: string; approval?: string }
+  | { view: 'update'; id: string }
   | { view: 'sources' }
   | { view: 'install'; id: string }
 
@@ -69,6 +70,8 @@ export function parseMarketplaceRest(rest: string): MarketplaceView {
   const clean = rest.replace(/^\/+|\/+$/g, '')
   if (clean === 'installed') return { view: 'installed' }
   if (clean === 'sources') return { view: 'sources' }
+  const update = clean.match(/^installed\/([^/]+)\/update$/)
+  if (update) return { view: 'update', id: safeDecode(update[1]) }
   const instance = clean.match(/^installed\/([^/]+)(?:\/approvals\/([^/]+))?$/)
   if (instance) return { view: 'instance', id: safeDecode(instance[1]), ...(instance[2] ? { approval: safeDecode(instance[2]) } : {}) }
   const install = clean.match(/^installs\/([^/]+)$/)
@@ -81,7 +84,7 @@ export function parseMarketplaceRest(rest: string): MarketplaceView {
 // sidebarSection kenar çubuğunda hangi bağlantının seçili görüneceğini verir (paket ve kurulum sayfaları Keşfet'e bağlıdır).
 export function sidebarSection(rest: string): 'discover' | 'installed' | 'sources' {
   const view = parseMarketplaceRest(rest).view
-  if (view === 'installed' || view === 'instance') return 'installed'
+  if (view === 'installed' || view === 'instance' || view === 'update') return 'installed'
   if (view === 'sources') return 'sources'
   return 'discover'
 }
@@ -238,3 +241,12 @@ export function createDebounced(fn: () => void, ms: number): { call: () => void;
 
 // EVENT_DEBOUNCE_MS canlı olayların liste yenilemesini toplama süresidir.
 export const EVENT_DEBOUNCE_MS = 300
+
+// updatePath bir örneğin güncelleme sayfasının pazar yeri alt yoludur.
+export const updatePath = (instanceID: string) => `installed/${encodeURIComponent(instanceID)}/update`
+
+// updateLabel güncelleme rozetinin ve düğmesinin ayrıntı metnidir.
+export const updateLabel = (current: string, update: { version: string; same_version: boolean }) => (update.same_version ? 'Aynı sürüm, içerik değişmiş' : `v${current} → v${update.version}`)
+
+export const diffKindLabel: Record<string, string> = { added: 'Eklendi', removed: 'Kaldırıldı', changed: 'Değişti' }
+export const diffKindMark: Record<string, string> = { added: '+', removed: '−', changed: '~' }

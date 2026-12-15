@@ -604,7 +604,7 @@ func (t *Teams) entries(ctx context.Context) []entry {
 }
 
 // resolveCache bir kayıt defterinin önbelleğinin şu anki somut klasörünü verir: <kimlik> bir bağsa işaret ettiği nesil klasörü (Readlink bağın kendisini okur, hedefi gezmez; yenileme sırasında
-// anlık hata verirse birkaç kez yeniden denenir), eski düzende gerçek klasörse kendisi.
+// anlık hata verirse birkaç kez yeniden denenir; dosya hiç yoksa hemen vazgeçilir), eski düzende gerçek klasörse kendisi.
 func (t *Teams) resolveCache(id string) (string, bool) {
 	dest := t.cacheDir(id)
 	for attempt := 0; attempt < 5; attempt++ {
@@ -617,6 +617,10 @@ func (t *Teams) resolveCache(id string) (string, bool) {
 				return target, true
 			}
 			return filepath.Join(t.cfg.Dir, target), true
+		}
+		// Yok: yeniden denemenin anlamı yok (anlık hatalar ENOENT değil EINVAL/başka olur); hemen vazgeçilir.
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", false
 		}
 		if info, statErr := os.Lstat(dest); statErr == nil && info.IsDir() {
 			return dest, true // eski düzen: gerçek klasör

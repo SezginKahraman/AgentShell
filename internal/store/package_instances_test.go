@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/agentshell/agentshell/internal/domain"
 )
@@ -336,5 +337,74 @@ func TestUpdatePackageInstanceStatusTouchesOnlyStatusAndNeverResurrectsOrOverwri
 	}
 	if _, err = s.PackageInstance(ctx, "pi_u"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("%v", err)
+	}
+}
+
+// Güncelleme geçmişi ve son güncelleme hatası kalıcıdır; durum güncellemesi (UpdatePackageInstanceStatus) onlara dokunmaz.
+func TestPackageInstanceKeepsUpdateHistoryAndErrorAcrossStatusUpdates(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "p.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	ctx := context.Background()
+	at := time.Date(2026, 12, 14, 10, 30, 0, 0, time.UTC)
+	v := &domain.PackageInstance{ID: "pi_h", ShortID: "aabbcc", Name: "acme/x", Version: "1.3.0", Source: "local", Digest: "sha256:y", Status: domain.PackageReady,
+		History: []domain.InstanceEvent{{At: at, Text: "1.2.0 → 1.3.0 güncellendi"}}, UpdateError: "güncelleme başarısız"}
+	if err = s.SavePackageInstance(ctx, v); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.UpdatePackageInstanceStatus(ctx, "pi_h", domain.PackageNotReady, "neden"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.PackageInstance(ctx, "pi_h")
+	if err != nil || len(got.History) != 1 || got.History[0].Text != "1.2.0 → 1.3.0 güncellendi" || !got.History[0].At.Equal(at) || got.UpdateError != "güncelleme başarısız" || got.Status != domain.PackageNotReady {
+		t.Fatalf("%+v %v", got, err)
+	}
+	// Boş geçmiş ve hata boş okunur.
+	empty := &domain.PackageInstance{ID: "pi_e", ShortID: "ddeeff", Name: "acme/y", Version: "1.0.0", Source: "local", Digest: "sha256:z", Status: domain.PackageReady}
+	if err = s.SavePackageInstance(ctx, empty); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ = s.PackageInstance(ctx, "pi_e"); len(got.History) != 0 || got.UpdateError != "" {
+		t.Errorf("%+v", got)
+	}
+}
+
+func TestPackageInstanceUpdateMarkerRoundTripsSurvivesStatusUpdatesAndClears(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "p.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	ctx := context.Background()
+	marker := &domain.UpdateMarker{FromVersion: "1.0.0", FromDigest: "sha256:old", ToVersion: "1.1.0", ToDigest: "sha256:new", ToFiles: []string{"agentshell-package.yaml", "compose.yaml"}}
+	v := &domain.PackageInstance{ID: "pi_m", ShortID: "112233", Name: "acme/x", Version: "1.0.0", Source: "local", Digest: "sha256:old", Status: domain.PackageInstalling, UpdateMarker: marker}
+	if err = s.SavePackageInstance(ctx, v); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.PackageInstance(ctx, "pi_m")
+	if err != nil || got.UpdateMarker == nil || got.UpdateMarker.FromDigest != "sha256:old" || got.UpdateMarker.ToDigest != "sha256:new" || got.UpdateMarker.ToVersion != "1.1.0" || len(got.UpdateMarker.ToFiles) != 2 {
+		t.Fatalf("%+v %v", got, err)
+	}
+	// İşaret listede de görünür (açılışta tarama buradan yapılır).
+	list, err := s.PackageInstances(ctx)
+	if err != nil || len(list) != 1 || list[0].UpdateMarker == nil {
+		t.Fatalf("%+v %v", list, err)
+	}
+	// Salt durum güncellemesi işareti silmez.
+	if _, err = s.UpdatePackageInstanceStatus(ctx, "pi_m", domain.PackageNotReady, "neden"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ = s.PackageInstance(ctx, "pi_m"); got.UpdateMarker == nil || got.UpdateMarker.ToVersion != "1.1.0" {
+		t.Fatalf("durum güncellemesi işareti silmemeli: %+v", got)
+	}
+	// İşaretsiz kayıt kaydedilince işaret temizlenir.
+	v.UpdateMarker = nil
+	if err = s.SavePackageInstance(ctx, v); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ = s.PackageInstance(ctx, "pi_m"); got.UpdateMarker != nil {
+		t.Fatalf("işaret temizlenmeli: %+v", got.UpdateMarker)
 	}
 }

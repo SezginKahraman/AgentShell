@@ -199,7 +199,7 @@ CREATE TABLE IF NOT EXISTS package_objects (
 		return err
 	}
 	columns := map[string][]string{
-		"package_instances":   {"secret_outputs TEXT NOT NULL DEFAULT '[]'", "files TEXT NOT NULL DEFAULT '[]'"},
+		"package_instances":   {"secret_outputs TEXT NOT NULL DEFAULT '[]'", "files TEXT NOT NULL DEFAULT '[]'", "history TEXT NOT NULL DEFAULT '[]'", "update_error TEXT NOT NULL DEFAULT ''", "update_marker TEXT NOT NULL DEFAULT ''"},
 		"package_installs":    {"decided_by TEXT NOT NULL DEFAULT ''"},
 		"runs":                {"project_id TEXT NOT NULL DEFAULT ''", "lifecycle_action TEXT NOT NULL DEFAULT ''", "port_verifications TEXT NOT NULL DEFAULT '[]'", "check_definition_id TEXT NOT NULL DEFAULT ''", "check_owner_type TEXT NOT NULL DEFAULT ''", "check_owner_id TEXT NOT NULL DEFAULT ''", "containers TEXT NOT NULL DEFAULT '[]'", "docker_note TEXT NOT NULL DEFAULT ''", "agent_session_id TEXT NOT NULL DEFAULT ''"},
 		"projects":            {"kind TEXT NOT NULL DEFAULT 'product'", "archive_at TEXT NOT NULL DEFAULT ''"},

@@ -12,12 +12,12 @@ import (
 
 // Pazar yeri kayıtları: örnekler, kurulum istekleri ve örneğin oluşturduğu nesneler. Gizli parametre değerleri burada tutulmaz (yalnız adları).
 
-const instanceCols = `id,short_id,name,version,source,digest,params,secret_names,status,status_reason,outputs,ports,secret_outputs,files,created_at,updated_at`
+const instanceCols = `id,short_id,name,version,source,digest,params,secret_names,status,status_reason,outputs,ports,secret_outputs,files,history,update_error,update_marker,created_at,updated_at`
 
 func scanInstance(row scanner) (domain.PackageInstance, error) {
 	var v domain.PackageInstance
-	var params, secrets, outputs, ports, secretOutputs, files, created, updated string
-	err := row.Scan(&v.ID, &v.ShortID, &v.Name, &v.Version, &v.Source, &v.Digest, &params, &secrets, &v.Status, &v.StatusReason, &outputs, &ports, &secretOutputs, &files, &created, &updated)
+	var params, secrets, outputs, ports, secretOutputs, files, history, marker, created, updated string
+	err := row.Scan(&v.ID, &v.ShortID, &v.Name, &v.Version, &v.Source, &v.Digest, &params, &secrets, &v.Status, &v.StatusReason, &outputs, &ports, &secretOutputs, &files, &history, &v.UpdateError, &marker, &created, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return v, ErrNotFound
 	}
@@ -30,6 +30,13 @@ func scanInstance(row scanner) (domain.PackageInstance, error) {
 	_ = json.Unmarshal([]byte(ports), &v.Ports)
 	_ = json.Unmarshal([]byte(secretOutputs), &v.SecretOutputs)
 	_ = json.Unmarshal([]byte(files), &v.Files)
+	_ = json.Unmarshal([]byte(history), &v.History)
+	if marker != "" {
+		var m domain.UpdateMarker
+		if json.Unmarshal([]byte(marker), &m) == nil {
+			v.UpdateMarker = &m
+		}
+	}
 	v.CreatedAt, v.UpdatedAt = parseTime(created), parseTime(updated)
 	return v, nil
 }
@@ -41,9 +48,9 @@ func (s *Store) SavePackageInstance(ctx context.Context, v *domain.PackageInstan
 		v.CreatedAt = now
 	}
 	v.UpdatedAt = now
-	_, err := s.db.ExecContext(ctx, `INSERT INTO package_instances(`+instanceCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-ON CONFLICT(id) DO UPDATE SET version=excluded.version,source=excluded.source,digest=excluded.digest,params=excluded.params,secret_names=excluded.secret_names,status=excluded.status,status_reason=excluded.status_reason,outputs=excluded.outputs,ports=excluded.ports,secret_outputs=excluded.secret_outputs,files=excluded.files,updated_at=excluded.updated_at`,
-		v.ID, v.ShortID, v.Name, v.Version, v.Source, v.Digest, js(nonNilMap(v.Params)), js(nonNilList(v.SecretNames)), v.Status, v.StatusReason, js(nonNilMap(v.Outputs)), js(nonNilPorts(v.Ports)), js(nonNilList(v.SecretOutputs)), js(nonNilList(v.Files)), ts(v.CreatedAt), ts(v.UpdatedAt))
+	_, err := s.db.ExecContext(ctx, `INSERT INTO package_instances(`+instanceCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+ON CONFLICT(id) DO UPDATE SET version=excluded.version,source=excluded.source,digest=excluded.digest,params=excluded.params,secret_names=excluded.secret_names,status=excluded.status,status_reason=excluded.status_reason,outputs=excluded.outputs,ports=excluded.ports,secret_outputs=excluded.secret_outputs,files=excluded.files,history=excluded.history,update_error=excluded.update_error,update_marker=excluded.update_marker,updated_at=excluded.updated_at`,
+		v.ID, v.ShortID, v.Name, v.Version, v.Source, v.Digest, js(nonNilMap(v.Params)), js(nonNilList(v.SecretNames)), v.Status, v.StatusReason, js(nonNilMap(v.Outputs)), js(nonNilPorts(v.Ports)), js(nonNilList(v.SecretOutputs)), js(nonNilList(v.Files)), js(nonNilEvents(v.History)), v.UpdateError, markerText(v.UpdateMarker), ts(v.CreatedAt), ts(v.UpdatedAt))
 	return err
 }
 
@@ -59,6 +66,24 @@ func nonNilPorts(m map[string]int) map[string]int {
 		return map[string]int{}
 	}
 	return m
+}
+
+func markerText(m *domain.UpdateMarker) string {
+	if m == nil {
+		return ""
+	}
+	data, err := json.Marshal(m)
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
+func nonNilEvents(l []domain.InstanceEvent) []domain.InstanceEvent {
+	if l == nil {
+		return []domain.InstanceEvent{}
+	}
+	return l
 }
 
 func nonNilList(l []string) []string {

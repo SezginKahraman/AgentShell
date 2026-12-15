@@ -606,12 +606,21 @@ func (s *Service) materialise(ctx context.Context, instanceID string, detail Det
 // run başlatır, hazır olmayı bekler ve çıktıları üretir; örneği kaydeder. İptal edilebilir bir arka plan işidir: ctx iptal edilirse (kaldırma, parametre güncelleme, kapanış) örnek durumu
 // yazılmaz (iptal eden taraf temizliği yapar). recreate doluysa launcher'lar yeniden oluşturulur. Başlatmadan önce örnek klasörünün özeti onaylanan özetle karşılaştırılır.
 func (s *Service) run(ctx context.Context, instance domain.PackageInstance, pkg *Package, params *ResolvedParams, targets []appTarget, launchers map[string][]string, connectors map[string]string, recreate bool) domain.PackageInstance {
+	return s.runWith(ctx, instance, pkg, params, targets, launchers, connectors, recreate, nil)
+}
+
+// runWith run'dır; final doluysa son durum yazılmadan önce ona sorulur (status, yolsuz ve gizli değersiz neden ve yazılacak örnek): true dönerse durum YAZILMAZ (güncelleme akışı başarısız sonucu
+// geri almak için araya girer); false dönerse örnek (final'in değiştirdiği hâliyle) yazılır, böylece başarı ve geçmiş satırı tek yazımda kalıcı olur.
+func (s *Service) runWith(ctx context.Context, instance domain.PackageInstance, pkg *Package, params *ResolvedParams, targets []appTarget, launchers map[string][]string, connectors map[string]string, recreate bool, final func(status, reason string, instance *domain.PackageInstance) bool) domain.PackageInstance {
 	redact := redactor(params)
 	finish := func(status, reason string) domain.PackageInstance {
 		if ctx.Err() != nil {
 			return instance
 		}
 		instance.Status, instance.StatusReason = status, s.Scrub(redact(reason))
+		if final != nil && final(status, instance.StatusReason, &instance) {
+			return instance
+		}
 		_ = s.cfg.Repo.SavePackageInstance(context.Background(), &instance)
 		return instance
 	}

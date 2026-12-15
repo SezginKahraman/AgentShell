@@ -1,5 +1,5 @@
 import { DemoConnectors } from './demoConnectors'
-import type { MarketplaceApproveInput, MarketplaceRegistry, MarketplaceRegistryInput, MarketplaceSources, MarketplaceDetail, MarketplaceInstall, MarketplaceInstance, MarketplaceObject, MarketplaceOutput, MarketplaceParameter, MarketplaceRequestInput, MarketplaceSearch, MarketplaceSheet, MarketplaceSource } from '../types'
+import type { MarketplaceUpdateInput, MarketplaceUpdatePlan, MarketplaceApproveInput, MarketplaceRegistry, MarketplaceRegistryInput, MarketplaceSources, MarketplaceDetail, MarketplaceInstall, MarketplaceInstance, MarketplaceObject, MarketplaceOutput, MarketplaceParameter, MarketplaceRequestInput, MarketplaceSearch, MarketplaceSheet, MarketplaceSource } from '../types'
 
 // Demo pazar yeri: sunucusuz çalışır (Playwright ve demo kipi). Kurulum "installing" durumuna girer ve kısa süre sonra "ready" olur; gizli değerler yalnız bu sınıfta tutulur,
 // ajan tarafı çağrılarına (istek açma) asla verilmez. Gerçek sunucunun hata biçimlerini (409 paket değişti, 422 eksik parametre) taklit eder.
@@ -91,6 +91,8 @@ export class DemoMarketplace {
   private instances: DemoInstance[] = []
   private nextPort = 32768
   private counter = 0
+  // Güncelleme demosu: acme/echo-api 1.0.0 kurulduysa kaynakta 1.1.0 vardır. updateGen kaynağın "yeniden değişmesini" taklit eder (eski özetle uygulama 409 verir).
+  private updateGen = 1
 
   // seedAgentInstall doluysa o paket için bir ajanın açtığı bekleyen istek (pi_demo_agent) hazır gelir: Agents sayfasında "senden bekleyen" olarak görünür.
   // Demo kipi adresteki ?agent_install=<paket> ile verir (varsayılan demo Agents sayısını değiştirmez).
@@ -108,7 +110,7 @@ export class DemoMarketplace {
   // installHook demo kancasını verilen pencereye kurar: panelin kendi arayüzü olmayan ajan çağrısını tarayıcıdan taklit eder (Playwright ve elle deneme). Yalnız demo API seçildiğinde çağrılır;
   // gerçek sunucuya bağlı panelde kanca bulunmaz.
   installHook(target: object) {
-    (target as { __agentshellDemo?: unknown }).__agentshellDemo = { callConnector: (tool: string, args?: Record<string, unknown>, caller?: string) => this.connectors.call(tool, args, caller), disableConnector: (alias: string) => this.connectors.disable(alias) }
+    (target as { __agentshellDemo?: unknown }).__agentshellDemo = { callConnector: (tool: string, args?: Record<string, unknown>, caller?: string) => this.connectors.call(tool, args, caller), disableConnector: (alias: string) => this.connectors.disable(alias), moveUpdateSource: () => this.moveUpdateSource() }
   }
 
   // all yerleşik, yerel ve (çekilmiş) ekip kayıt defteri paketlerinin hepsidir.
@@ -292,7 +294,87 @@ export class DemoMarketplace {
   private view(instance: DemoInstance): MarketplaceInstance {
     const { _secrets, _removeAfter, ...rest } = instance
     void _removeAfter
-    return structuredClone({ ...rest, ...(this.sourceRemoved(instance.source) ? { source_removed: true } : {}), connection: instance.status === 'ready' ? connectionFor(instance.name, instance.ports ?? {}, _secrets, true) : [] })
+    return structuredClone({ ...rest, ...(this.sourceRemoved(instance.source) ? { source_removed: true } : {}), ...(this.updateOf(instance) ? { update_available: this.updateOf(instance) } : {}), connection: instance.status === 'ready' ? connectionFor(instance.name, instance.ports ?? {}, _secrets, true) : [] })
+  }
+  // --- Güncelleme (demo) ---
+  private updateDigest() { return `sha256:${'c0ffee'.repeat(10)}${String(this.updateGen).padStart(4, '0')}` }
+  private updateOf(instance: MarketplaceInstance) {
+    if (instance.name !== 'acme/echo-api' || instance.version !== '1.0.0') return undefined
+    return { version: '1.1.0', digest: this.updateDigest(), same_version: false }
+  }
+  // moveUpdateSource kaynağın kullanıcı farka bakarken değişmesini taklit eder (demo kancası).
+  moveUpdateSource() { this.updateGen++; this.emit() }
+  async updatePlan(id: string): Promise<MarketplaceUpdatePlan> {
+    const found = this.instances.find(item => item.id === id || item.short_id === id)
+    if (!found) throw demoError('kurulu paket bulunamadı', 404)
+    const update = this.updateOf(found)
+    if (!update) throw demoError('bu paket için güncelleme yok', 404)
+    const sheet = await this.sheet('local', found.name)
+    sheet.services = sheet.services.map(service => ({ ...service, image: 'nginx:1.27.2', ports: [...(service.ports ?? []), 'Ağdaki herkese açık · 8443 → 8443'] }))
+    return structuredClone({
+      current: { version: found.version, digest: found.digest, source: found.source },
+      target: { version: update.version, digest: update.digest, source: 'local', source_label: 'Yerel' },
+      same_version: false,
+      permissions: {
+        escalations: [
+          { kind: 'changed', area: 'app', label: 'İmaj · web (echo-api)', old: 'nginx:1.27.0', new: 'nginx:1.27.2', escalation: true, why: 'yeni ya da değişen imaj' },
+          { kind: 'added', area: 'app', label: 'Port · web (echo-api)', new: 'Ağdaki herkese açık · 8443 → 8443', escalation: true, why: 'ağdaki herkese açık yeni port' },
+          { kind: 'added', area: 'parameter', label: 'BOLGE', new: 'string, zorunlu', escalation: true, why: 'yeni zorunlu parametre' },
+        ],
+        changes: [
+          { kind: 'added', area: 'parameter', label: 'BOLGE', new: 'string, zorunlu', escalation: true, why: 'yeni zorunlu parametre' },
+          { kind: 'removed', area: 'parameter', label: 'REGION', old: 'choice, isteğe bağlı, varsayılan eu', escalation: false },
+          { kind: 'changed', area: 'app', label: 'İmaj · web (echo-api)', old: 'nginx:1.27.0', new: 'nginx:1.27.2', escalation: true, why: 'yeni ya da değişen imaj' },
+          { kind: 'added', area: 'app', label: 'Port · web (echo-api)', new: 'Ağdaki herkese açık · 8443 → 8443', escalation: true, why: 'ağdaki herkese açık yeni port' },
+        ],
+      },
+      manifest_diff: {
+        text: '--- agentshell-package.yaml (1.0.0)\n+++ agentshell-package.yaml (1.1.0)\n@@ -1,8 +1,8 @@\n name: acme/echo-api\n-version: 1.0.0\n+version: 1.1.0\n title: Echo API\n parameters:\n   - name: API_TOKEN\n     type: secret\n-  - name: REGION\n-    type: choice\n+  - name: BOLGE\n+    type: string\n',
+        truncated: false, changed: true,
+      },
+      files: { added: ['nginx.conf'], removed: [], changed: ['agentshell-package.yaml', 'compose.yaml'] },
+      file_diffs: [{ path: 'compose.yaml', text: '--- compose.yaml (1.0.0)\n+++ compose.yaml (1.1.0)\n@@ -1,6 +1,7 @@\n services:\n   web:\n-    image: nginx:1.27.0\n+    image: nginx:1.27.2\n     ports:\n+      - "8443:8443"\n', truncated: false, changed: true }],
+      parameters: [
+        { name: 'API_TOKEN', type: 'secret', state: 'kept', note: 'değer korunuyor' },
+        { name: 'BOLGE', type: 'string', state: 'new_required', note: 'yeni zorunlu parametre: değer gerekiyor', description: 'Dağıtım bölgesi (hata yazarsan demo başarısız güncellemeyi gösterir).' },
+        { name: 'REGION', type: 'choice', state: 'removed', note: 'yeni sürümde yok: düşer' },
+      ],
+      inputs: [{ name: 'BOLGE', type: 'string', required: true, description: 'Dağıtım bölgesi (hata yazarsan demo başarısız güncellemeyi gösterir).' }],
+      sheet,
+    })
+  }
+  async updateApply(id: string, input: MarketplaceUpdateInput): Promise<MarketplaceInstance> {
+    const found = this.instances.find(item => item.id === id || item.short_id === id)
+    if (!found) throw demoError('kurulu paket bulunamadı', 404)
+    const update = this.updateOf(found)
+    if (!update) throw demoError('bu paket için güncelleme yok', 409)
+    if (input.target_digest !== update.digest) throw demoError('kaynak değişti: gördüğün fark güncel değil, farkı yeniden incele', 409)
+    const region = input.params?.BOLGE?.trim()
+    if (!region) throw demoError('zorunlu parametre eksik: BOLGE', 422, { missing: ['BOLGE'] })
+    const previous = { version: found.version, digest: found.digest }
+    found.status = 'installing'
+    found.status_reason = 'güncelleniyor'
+    found.update_error = undefined
+    found.updated_at = new Date().toISOString()
+    this.emit()
+    setTimeout(() => {
+      if (region === 'hata') {
+        found.status = 'ready'
+        found.status_reason = undefined
+        found.update_error = `güncelleme başarısız, önceki sürüme (${previous.version}) dönüldü: imaj çekilemedi: nginx:1.27.2`
+      } else {
+        found.version = update.version
+        found.digest = update.digest
+        found.params = { ...(found.params ?? {}), BOLGE: region }
+        delete found.params.REGION
+        found.history = [...(found.history ?? []), { at: new Date().toISOString(), text: `${previous.version} → ${update.version} güncellendi` }]
+        found.status = 'ready'
+        found.status_reason = undefined
+      }
+      found.updated_at = new Date().toISOString()
+      this.emit()
+    }, 900)
+    return this.view(found)
   }
   async listInstances() { return this.instances.map(instance => this.view(instance)) }
   async getInstance(id: string): Promise<MarketplaceInstance> {
@@ -348,7 +430,7 @@ export class DemoMarketplace {
     setTimeout(() => this.finish(found.id), 700)
     return this.view(found)
   }
-  async uninstall(id: string, removeVolumes: boolean) {
+  async uninstall(id: string, removeVolumes: boolean): Promise<{ kept_volumes: string[]; warning?: string }> {
     const index = this.instances.findIndex(item => item.id === id || item.short_id === id)
     if (index < 0) throw demoError('kurulu paket bulunamadı', 404)
     const [removed] = this.instances.splice(index, 1)

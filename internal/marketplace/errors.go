@@ -22,6 +22,8 @@ var (
 	ErrMissingParameter = errors.New("zorunlu parametre eksik")
 	ErrRequirements     = errors.New("gereksinimler karşılanmıyor")
 	ErrBusy             = errors.New("kurulum sürüyor")
+	// ErrRestoreFailed güncelleme geri yüklemesinin başarısız olduğu (failed ve işaretli) örnekte güncelleme ve parametre değişikliğini reddeder: tek çıkış kaldırıp yeniden kurmaktır.
+	ErrRestoreFailed = errors.New("Önceki sürüm geri yüklenemedi; paketi kaldırıp yeniden kurun")
 	// ErrInstanceNotReady örnek hazır olmadığı için bağlantı bilgisi (package_env) verilemediğini söyler.
 	ErrInstanceNotReady = errors.New("örnek hazır değil")
 	ErrTooManyPending   = errors.New("çok fazla bekleyen kurulum isteği: önce bazılarını onayla ya da reddet")

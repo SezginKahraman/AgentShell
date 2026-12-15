@@ -80,6 +80,14 @@ func (p livePlatform) ConnectorState(_ context.Context, id string) (string, stri
 	return state, reason
 }
 
+func (p livePlatform) ConnectorCapability(ctx context.Context, id string) string {
+	rec, err := p.s.store.Connector(ctx, id)
+	if err != nil {
+		return ""
+	}
+	return rec.CapabilityID
+}
+
 func (p livePlatform) DeleteConnector(ctx context.Context, id string) error {
 	return p.s.connectors.Delete(ctx, id)
 }

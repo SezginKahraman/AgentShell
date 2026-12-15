@@ -1,4 +1,4 @@
-import type { MarketplaceRegistry, MarketplaceRegistryInput, MarketplaceSources, Connector, ConnectorApproval, ConnectorApprovalView, ConnectorCall, ConnectorCallPage, ConnectorTool, MarketplaceApproveInput, MarketplaceDetail, MarketplaceErrorBody, MarketplaceInstall, MarketplaceInstance, MarketplaceObject, MarketplaceRequestInput, MarketplaceSearch, MarketplaceSheet, MarketplaceSource, ChatCapabilities, ChatMode, ChatDecision, ChatEvent, ChatFolders, ChatMessagePage, ChatStartInput, ChatState, AgentEventPage, AgentSession, CheckDefinition, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckInput, Collection, CollectionInput, CommandInput, CommandSource, ComposeInspectInput, ComposeProject, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPFolder, HTTPCompareResult, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, LogResponse, NeededStack, Project, ProjectInput, PromoteRunInput, PromoteRunResult, Run, RuntimeInfo, SavedCommand, ShutdownResult, Snapshot, Stack, StackInput, Summary, Listener, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, WorkItemPatch, WorkSprint, WorkspaceSettings } from '../types'
+import type { MarketplaceUpdateInput, MarketplaceUpdatePlan, MarketplaceRegistry, MarketplaceRegistryInput, MarketplaceSources, Connector, ConnectorApproval, ConnectorApprovalView, ConnectorCall, ConnectorCallPage, ConnectorTool, MarketplaceApproveInput, MarketplaceDetail, MarketplaceErrorBody, MarketplaceInstall, MarketplaceInstance, MarketplaceObject, MarketplaceRequestInput, MarketplaceSearch, MarketplaceSheet, MarketplaceSource, ChatCapabilities, ChatMode, ChatDecision, ChatEvent, ChatFolders, ChatMessagePage, ChatStartInput, ChatState, AgentEventPage, AgentSession, CheckDefinition, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckInput, Collection, CollectionInput, CommandInput, CommandSource, ComposeInspectInput, ComposeProject, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPFolder, HTTPCompareResult, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, LogResponse, NeededStack, Project, ProjectInput, PromoteRunInput, PromoteRunResult, Run, RuntimeInfo, SavedCommand, ShutdownResult, Snapshot, Stack, StackInput, Summary, Listener, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, WorkItemPatch, WorkSprint, WorkspaceSettings } from '../types'
 import type { PostmanCollectionDocument } from '../httpCollectionTransfer'
 import type { PostmanEnvironmentDocument } from '../environmentTransfer'
 
@@ -110,7 +110,9 @@ export interface AgentShellApi {
   marketplaceObjects(id: string): Promise<MarketplaceObject[]>
   marketplaceReveal(id: string): Promise<{ name: string; value: string; secret?: boolean }[]>
   marketplaceSetParameters(id: string, input: MarketplaceApproveInput): Promise<MarketplaceInstance>
-  marketplaceUninstall(id: string, removeVolumes: boolean): Promise<{ kept_volumes: string[] }>
+  marketplaceUninstall(id: string, removeVolumes: boolean): Promise<{ kept_volumes: string[]; warning?: string }>
+  marketplaceUpdatePlan(id: string): Promise<MarketplaceUpdatePlan>
+  marketplaceUpdateApply(id: string, input: MarketplaceUpdateInput): Promise<MarketplaceInstance>
   connectors(): Promise<Connector[]>
   connectorTools(alias: string, query?: string): Promise<{ tools: ConnectorTool[]; truncated: boolean }>
   connectorCalls(alias: string, before?: number, limit?: number): Promise<ConnectorCallPage>
@@ -337,7 +339,9 @@ export class HttpApi implements AgentShellApi {
   async marketplaceObjects(id: string) { return (await request<{ objects?: MarketplaceObject[] }>(`/api/marketplace/instances/${encodeURIComponent(id)}/objects`)).objects ?? [] }
   async marketplaceReveal(id: string) { return (await request<{ connection?: { name: string; value: string; secret?: boolean }[] }>(`/api/marketplace/instances/${encodeURIComponent(id)}/reveal`, { method: 'POST' })).connection ?? [] }
   marketplaceSetParameters(id: string, input: MarketplaceApproveInput) { return request<MarketplaceInstance>(`/api/marketplace/instances/${encodeURIComponent(id)}/parameters`, { method: 'PUT', body: JSON.stringify(input) }) }
-  async marketplaceUninstall(id: string, removeVolumes: boolean) { const result = await request<{ kept_volumes?: string[] }>(`/api/marketplace/instances/${encodeURIComponent(id)}?remove_volumes=${removeVolumes}`, { method: 'DELETE' }); return { kept_volumes: result?.kept_volumes ?? [] } }
+  marketplaceUpdatePlan(id: string) { return request<MarketplaceUpdatePlan>(`/api/marketplace/instances/${encodeURIComponent(id)}/update`) }
+  marketplaceUpdateApply(id: string, input: MarketplaceUpdateInput) { return request<MarketplaceInstance>(`/api/marketplace/instances/${encodeURIComponent(id)}/update`, { method: 'POST', body: JSON.stringify(input) }) }
+  async marketplaceUninstall(id: string, removeVolumes: boolean) { const result = await request<{ kept_volumes?: string[]; warning?: string }>(`/api/marketplace/instances/${encodeURIComponent(id)}?remove_volumes=${removeVolumes}`, { method: 'DELETE' }); return { kept_volumes: result?.kept_volumes ?? [], warning: result?.warning } }
   async connectors() { return (await request<{ connectors?: Connector[] }>('/api/connectors')).connectors ?? [] }
   async connectorTools(alias: string, query = '') {
     const params = new URLSearchParams({ alias })

@@ -45,9 +45,32 @@ type PackageInstance struct {
 	// SecretOutputs gizli parametre içeren (maskeli) bağlantı çıktılarının adlarıdır; ajanlara dönen yanıtlarda bu çıktılar secret: true ile işaretlenir.
 	SecretOutputs []string `json:"secret_outputs,omitempty"`
 	// Ports yayınlanan ana makine portlarıdır ("servis:konteyner portu" -> ana makine portu).
-	Ports     map[string]int `json:"ports,omitempty"`
-	CreatedAt time.Time      `json:"created_at"`
-	UpdatedAt time.Time      `json:"updated_at"`
+	Ports map[string]int `json:"ports,omitempty"`
+	// History örneğin geçmiş satırlarıdır (ör. "1.2.0 → 1.3.0 güncellendi"); gizli değer taşımaz. UpdateError son başarısız güncellemenin (yolsuz, gizli değersiz) nedenidir: örnek önceki sürümde
+	// çalışmaya devam eder; başarılı güncelleme ya da yeni bir deneme onu temizler.
+	History     []InstanceEvent `json:"history,omitempty"`
+	UpdateError string          `json:"update_error,omitempty"`
+	// UpdateMarker "güncelleme sürüyor" işaretidir (API'ye yazılmaz): kayıt güncelleme hazır olana dek ESKİ sürüm ve özette kalır, işaret hedefi ve yedeği tarif eder. Açılışta işaret görülürse
+	// güncelleme yarıda kalmıştır ve önceki sürüm geri yüklenir.
+	UpdateMarker *UpdateMarker `json:"-"`
+	CreatedAt    time.Time     `json:"created_at"`
+	UpdatedAt    time.Time     `json:"updated_at"`
+}
+
+// UpdateMarker sürmekte olan bir güncellemenin kaydıdır: geri dönülecek sürüm ve özet (kayıtla aynı) ve hedef sürüm, özet ve dosya listesi (özet denetimi güncelleme sırasında ikisini de kabul eder).
+// Yedek klasörü <kısa kimlik>.bak'tır.
+type UpdateMarker struct {
+	FromVersion string   `json:"from_version"`
+	FromDigest  string   `json:"from_digest"`
+	ToVersion   string   `json:"to_version"`
+	ToDigest    string   `json:"to_digest"`
+	ToFiles     []string `json:"to_files"`
+}
+
+// InstanceEvent bir örneğin geçmişindeki tek satırdır.
+type InstanceEvent struct {
+	At   time.Time `json:"at"`
+	Text string    `json:"text"`
 }
 
 // PackageInstall bir kurulum isteğidir: bekleyen istek kullanıcı panelden onaylayana dek hiçbir şey indirmez ya da başlatmaz.

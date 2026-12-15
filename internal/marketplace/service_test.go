@@ -44,8 +44,14 @@ type fakePlatform struct {
 	containerErr error
 	downFiles    [][]string
 	// Bağlayıcılar (M2): kayıtlar, bağlantı sonuçları ve silinenler.
-	connectors     map[string]domain.Connector
-	connectResult  ConnectResult
+	connectors    map[string]domain.Connector
+	connectResult ConnectResult
+	// connectQueue doluysa bağlanma sonuçları sırayla bundan verilir (güncelleme testleri: yeni sürüm başarısız, geri yüklenen başarılı).
+	connectQueue []ConnectResult
+	// connectHold doluysa bağlanma, kanal kapanana ya da bağlam iptal edilene dek bekler (yarım kalan güncelleme testleri).
+	connectHold    chan struct{}
+	updatedIDs     []string
+	createdConns   int
 	connectedIDs   []string
 	connectorShort map[string]string
 	// connectorState bağlayıcının canlı durumu (boşsa bildirilmez).

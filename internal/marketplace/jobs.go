@@ -19,15 +19,34 @@ import (
 // lock anahtarlı bir kilit alır ve bırakıcıyı döner. Kilitler yalnız kısa, birbirinden bağımsız bölümleri serileştirir (aynı isteğin iki onayı, aynı örneğin kaldırma/güncelleme sırası);
 // uzun süren bekleme (hazır olma) hiçbir kilidin altında yapılmaz.
 func (s *Service) lock(key string) func() {
+	l := s.lockFor(key)
+	l.Lock()
+	return l.Unlock
+}
+
+func (s *Service) lockFor(key string) *sync.Mutex {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	l := s.locks[key]
 	if l == nil {
 		l = &sync.Mutex{}
 		s.locks[key] = l
 	}
-	s.mu.Unlock()
-	l.Lock()
-	return l.Unlock
+	return l
+}
+
+// lockCtx lock gibidir ama beklerken bağlam iptal edilirse vazgeçer (false döner). Arka plan işleri kilidi bu yolla alır: kilidi tutan Kaldır/SetParameters işi iptal edip bitmesini beklediği için
+// kilide takılı bir iş onu sonsuza dek bekletirdi.
+func (s *Service) lockCtx(ctx context.Context, key string) (func(), bool) {
+	l := s.lockFor(key)
+	for !l.TryLock() {
+		select {
+		case <-ctx.Done():
+			return nil, false
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	return l.Unlock, true
 }
 
 // startJob bir örnek için iptal edilebilir arka plan işi başlatır; Shutdown sonrasında false döner (iş başlamaz). Aynı örneğin önceki işi önce iptal edilip beklenir.
@@ -115,7 +134,8 @@ func (s *Service) Reconcile(ctx context.Context) error {
 		return err
 	}
 	for i := range instances {
-		if instances[i].Status != domain.PackageInstalling || s.hasJob(instances[i].ID) {
+		// Güncelleme işareti olan örnek yarım kalmış bir GÜNCELLEMEDİR: ResumeUpdates önceki sürümü geri yükler (burada "failed" yapılmaz).
+		if instances[i].UpdateMarker != nil || instances[i].Status != domain.PackageInstalling || s.hasJob(instances[i].ID) {
 			continue // canlı bir işi olan örnek yarım kalmış değildir
 		}
 		instances[i].Status, instances[i].StatusReason = domain.PackageFailed, "sunucu yeniden başladı"
@@ -123,7 +143,40 @@ func (s *Service) Reconcile(ctx context.Context) error {
 			return err
 		}
 	}
+	s.sweepOrphanBackups(instances)
 	return nil
+}
+
+// sweepOrphanBackups açılışta sahipsiz artıkları siler: (1) güncelleme işareti taşımayan örneklerin (ya da artık olmayan örneklerin) <kısa kimlik>.bak yedekleri (eski gizli değerleri taşır),
+// (2) yarım kalmış kaldırmadan <kısa kimlik>.rm klasörleri, (3) kaydı olmayan ve adı 6 onaltılık hane olan örnek klasörleri (kayıt silinmiş, klasör silinememiş; .env ve gizli değerler taşır).
+// Üçüncüsü güvenlidir çünkü Reconcile httpapi.New içinde, dinleyici Serve başlamadan ve hiçbir onay (Approve) mümkün değilken çalışır: o süreçte kurulum için ayrılmış (kayıttan önce oluşturulan)
+// bir klasör uçuşta olamaz; kaydı olmayan her kısa kimlikli klasör sahipsizdir. İşaretli örneğin yedeğine ve kayıtlı örneklerin klasörüne dokunulmaz.
+func (s *Service) sweepOrphanBackups(instances []domain.PackageInstance) {
+	entries, err := os.ReadDir(s.cfg.InstancesDir)
+	if err != nil {
+		return
+	}
+	inProgress, known := map[string]bool{}, map[string]bool{}
+	for _, instance := range instances {
+		known[instance.ShortID] = true
+		if instance.UpdateMarker != nil {
+			inProgress[instance.ShortID] = true
+		}
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		remove := false
+		if short, ok := strings.CutSuffix(name, ".bak"); ok && short != "" {
+			remove = !inProgress[short]
+		} else if short, ok = strings.CutSuffix(name, ".rm"); ok && shortIDPattern.MatchString(short) {
+			remove = true
+		} else if entry.IsDir() && shortIDPattern.MatchString(name) {
+			remove = !known[name]
+		}
+		if remove {
+			_ = os.RemoveAll(filepath.Join(s.cfg.InstancesDir, name))
+		}
+	}
 }
 
 var socketPath = regexp.MustCompile(`(?:unix://)?(?:~|/)[^\s"'<>]*\.sock\b`)
@@ -178,12 +231,27 @@ func instanceProject(instance domain.PackageInstance) (string, error) {
 // verifyInstanceDir örnek klasöründeki ONAYLANAN dosyaların özetini onaylanan özetle karşılaştırır. Yalnız kayıtlı dosya kümesine bakılır: konteynerin yazdığı veri, ek dosyalar
 // ve .env özeti etkilemez (yanlış alarm yok). Dosya kümesi kayıtlı değilse (eski kayıt) klasörün .env hariç tamamı karşılaştırılır.
 func (s *Service) verifyInstanceDir(instance domain.PackageInstance) error {
-	dir := s.instanceDir(instance.ShortID)
+	err := s.verifyFiles(instance.ShortID, instance.Files, instance.Digest)
+	if err == nil || instance.UpdateMarker == nil || !errors.Is(err, ErrInstanceChanged) {
+		return err
+	}
+	// Güncelleme sürerken dosyalar eski sürümden yeniye (ya da geri) geçer: ikisinden birine uyan klasör geçerlidir. İkisine de uymuyorsa dosyalar o an yarım değişiyordur: bu KALICI bir değişiklik
+	// DEĞİL, geçici bir durumdur (ErrInstanceChanged olmaz; bağlayıcı yöneticisi kalıcı durdurmaz, yeniden dener).
+	marker := instance.UpdateMarker
+	if s.verifyFiles(instance.ShortID, marker.ToFiles, marker.ToDigest) == nil {
+		return nil
+	}
+	return errors.New("güncelleme sürüyor: dosyalar değişiyor, kısa süre sonra yeniden denenecek")
+}
+
+// verifyFiles örnek klasöründeki dosyaların verilen özetle uyuştuğunu denetler (files boşsa .env dışı bütün klasör).
+func (s *Service) verifyFiles(shortID string, files []string, want string) error {
+	dir := s.instanceDir(shortID)
 	var digest string
 	var err error
-	if len(instance.Files) > 0 {
+	if len(files) > 0 {
 		// Yalnız DEĞİŞİKLİK kalıcıdır (dosya yok, düz dosya değil, özet farklı); geçici bir okuma hatası ErrInstanceChanged olmaz ve normal geri çekilmeye girebilir.
-		for _, rel := range instance.Files {
+		for _, rel := range files {
 			info, statErr := os.Lstat(filepath.Join(dir, filepath.FromSlash(rel)))
 			switch {
 			case statErr == nil && info.Mode().IsRegular():
@@ -193,14 +261,14 @@ func (s *Service) verifyInstanceDir(instance domain.PackageInstance) error {
 				return fmt.Errorf("kurulum klasörü okunamadı: %v", causeOf(statErr))
 			}
 		}
-		digest, err = DigestFiles(dir, instance.Files)
+		digest, err = DigestFiles(dir, files)
 	} else {
 		digest, err = DigestExcluding(dir, ".env")
 	}
 	if err != nil {
 		return fmt.Errorf("kurulum klasörü okunamadı: %v", err)
 	}
-	if digest != instance.Digest {
+	if digest != want {
 		return ErrInstanceChanged
 	}
 	return nil

@@ -18,6 +18,7 @@ func (f *fakePlatform) CreateConnector(_ context.Context, rec domain.Connector, 
 		f.connectors, f.connectorShort = map[string]domain.Connector{}, map[string]string{}
 	}
 	f.next++
+	f.createdConns++
 	rec.ID = fmt.Sprintf("cn_%d", f.next)
 	rec.Alias = rec.CapabilityID
 	f.connectors[rec.ID] = rec
@@ -33,20 +34,42 @@ func (f *fakePlatform) UpdateConnector(_ context.Context, id string, rec domain.
 	if !ok {
 		return fmt.Errorf("bağlayıcı yok: %s", id)
 	}
-	rec.ID, rec.Alias = id, current.Alias
+	rec.ID, rec.Alias, rec.CapabilityID = id, current.Alias, current.CapabilityID // gerçek yönetici gibi: yetenek kimliği değişmez
 	f.connectors[id] = rec
+	f.updatedIDs = append(f.updatedIDs, id)
 	f.record("update-connector %s", id)
 	return nil
 }
 
-func (f *fakePlatform) ConnectConnector(_ context.Context, id string) ConnectResult {
+func (f *fakePlatform) ConnectConnector(ctx context.Context, id string) ConnectResult {
+	f.mu.Lock()
+	hold := f.connectHold
+	f.mu.Unlock()
+	if hold != nil {
+		select {
+		case <-hold:
+		case <-ctx.Done():
+			return ConnectResult{Status: domain.PackageFailed, Reason: "iptal edildi"}
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.connectedIDs = append(f.connectedIDs, id)
+	if len(f.connectQueue) > 0 {
+		result := f.connectQueue[0]
+		f.connectQueue = f.connectQueue[1:]
+		return result
+	}
 	if f.connectResult.Status == "" {
 		return ConnectResult{Status: domain.PackageReady}
 	}
 	return f.connectResult
+}
+
+func (f *fakePlatform) ConnectorCapability(_ context.Context, id string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.connectors[id].CapabilityID
 }
 
 func (f *fakePlatform) ConnectorState(_ context.Context, id string) (string, string) {

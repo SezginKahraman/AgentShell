@@ -33,6 +33,8 @@ func attachInstalls(server *Server, service *marketplace.Service) {
 	_ = service.Reconcile(context.Background())
 	// MCP bağlayıcıları: kurulum hizmetinin gizli değer okuyucusunu ve platformunu kullanır; açılışta hazır örneklerin bağlayıcıları yeniden bağlanır.
 	attachConnectors(server, service)
+	// Güncelleme sırasında yarıda kalan örnekler önceki sürüme döndürülür (bağlayıcı yöneticisi kurulduktan sonra: nesne geri yükleme bağlayıcı kayıtlarına dokunur).
+	service.ResumeUpdates(context.Background())
 }
 
 // instanceView bir örnek ve bağlantı çıktılarıdır. Çıktılar HER ZAMAN maskelidir (gizli parçalar •••, secret: true); gerçek değer yalnız panelin reveal ucundadır.
@@ -41,14 +43,33 @@ type instanceView struct {
 	Connection []marketplace.Output `json:"connection"`
 	// SourceRemoved ekip kayıt defteri kaldırıldıysa doğrudur: örnek kendi klasöründeki kopyasıyla çalışmaya devam eder, panel "kaynak kaldırıldı" gösterir.
 	SourceRemoved bool `json:"source_removed,omitempty"`
+	// UpdateAvailable kaynakta daha yeni bir sürüm (ya da aynı sürümün farklı içeriği) olduğunu söyler; güncellemeyi yalnız kullanıcı panelden uygular. SourceGone paket ya da kaynak artık yoksa
+	// doğrudur ("Kaynakta artık yok", yalnız bilgi).
+	UpdateAvailable *marketplace.UpdateInfo `json:"update_available,omitempty"`
+	SourceGone      bool                    `json:"source_gone,omitempty"`
 }
 
 // viewOf örneği ve çıktılarını görünüme çevirir; durum nedeni okuma anında da süzülür (eski kayıtlar ya da başka yollarla yazılmış metinler yol taşımasın).
-func (s *Server) viewOf(instance domain.PackageInstance) instanceView {
+func (s *Server) viewOf(r *http.Request, instance domain.PackageInstance) instanceView {
+	return s.viewWith(r, instance, s.installs.UpdateStatuses(context.Background(), []domain.PackageInstance{instance}))
+}
+
+// agentUpdateErrorText ajanların gördüğü sabit metindir: güncelleme hatasının serbest metni (sürücü ve sunucu çıktısı içerebilir) yalnız panele gider.
+const agentUpdateErrorText = "Son güncelleme başarısız oldu; ayrıntı panelde"
+
+// viewWith viewOf'tur; güncelleme durumları önceden (liste için tek taramayla) hesaplanmıştır. Panel dışı (ajan) isteklerde update_error sabit metne çevrilir.
+func (s *Server) viewWith(r *http.Request, instance domain.PackageInstance, statuses map[string]marketplace.UpdateStatus) instanceView {
 	instance.StatusReason = s.installs.Scrub(instance.StatusReason)
+	instance.UpdateError = s.installs.Scrub(instance.UpdateError)
+	if instance.UpdateError != "" && !s.dashboardRequest(r) {
+		instance.UpdateError = agentUpdateErrorText
+	}
 	view := instanceView{PackageInstance: instance, Connection: marketplace.Outputs(instance)}
 	if s.market != nil && !s.market.SourceExists(context.Background(), instance.Source) {
 		view.SourceRemoved = true
+	}
+	if status, ok := statuses[instance.ID]; ok {
+		view.UpdateAvailable, view.SourceGone = status.Available, status.SourceGone
 	}
 	return view
 }
@@ -93,6 +114,8 @@ func (s *Server) marketplaceInstallAPI(w http.ResponseWriter, r *http.Request, r
 		s.instanceReveal(w, r, rest[1])
 	case rest[0] == "instances" && len(rest) == 3 && rest[2] == "parameters":
 		s.instanceParameters(w, r, rest[1])
+	case rest[0] == "instances" && len(rest) == 3 && rest[2] == "update":
+		s.instanceUpdate(w, r, rest[1])
 	default:
 		writeError(w, http.StatusNotFound, "not found")
 	}
@@ -123,7 +146,7 @@ func (s *Server) marketplaceError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": msg, "missing": missing.Names})
 	case errors.As(err, &notFound), errors.Is(err, marketplace.ErrUnknownInstall), errors.Is(err, marketplace.ErrUnknownInstance):
 		writeError(w, http.StatusNotFound, msg)
-	case errors.Is(err, marketplace.ErrPackageChanged), errors.Is(err, marketplace.ErrNotPending), errors.Is(err, marketplace.ErrBusy), errors.Is(err, marketplace.ErrInstanceNotReady):
+	case errors.Is(err, marketplace.ErrPackageChanged), errors.Is(err, marketplace.ErrUpdateStale), errors.Is(err, marketplace.ErrNoUpdate), errors.Is(err, marketplace.ErrNotPending), errors.Is(err, marketplace.ErrBusy), errors.Is(err, marketplace.ErrRestoreFailed), errors.Is(err, marketplace.ErrInstanceNotReady):
 		writeError(w, http.StatusConflict, msg)
 	case errors.Is(err, marketplace.ErrTooManyPending):
 		writeError(w, http.StatusTooManyRequests, msg)
@@ -215,7 +238,7 @@ func (s *Server) installApprove(w http.ResponseWriter, r *http.Request, id strin
 		return
 	}
 	s.bus.Publish(marketplaceEvent("instance.installing", instance))
-	writeJSON(w, http.StatusAccepted, s.viewOf(instance))
+	writeJSON(w, http.StatusAccepted, s.viewOf(r, instance))
 }
 
 func (s *Server) installReject(w http.ResponseWriter, r *http.Request, id string) {
@@ -242,9 +265,10 @@ func (s *Server) instancesList(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
+	statuses := s.installs.UpdateStatuses(r.Context(), instances)
 	views := make([]instanceView, len(instances))
 	for i, instance := range instances {
-		views[i] = s.viewOf(instance)
+		views[i] = s.viewWith(r, instance, statuses)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"instances": views})
 }
@@ -258,7 +282,7 @@ func (s *Server) instanceItem(w http.ResponseWriter, r *http.Request, id string)
 			s.marketplaceError(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, s.viewOf(instance))
+		writeJSON(w, http.StatusOK, s.viewOf(r, instance))
 	case http.MethodDelete:
 		if !s.dashboardOnly(w, r) {
 			return
@@ -314,7 +338,48 @@ func (s *Server) instanceParameters(w http.ResponseWriter, r *http.Request, id s
 		s.marketplaceError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusAccepted, s.viewOf(instance))
+	writeJSON(w, http.StatusAccepted, s.viewOf(r, instance))
+}
+
+// instanceUpdate GET /instances/{id}/update (yalnız panel): güncelleme sayfası (yetki artışları, yapısal fark, metin farkı, dosya değişimi, parametreler); güncelleme yoksa 404.
+// POST /instances/{id}/update (yalnız panel): gövde {target_digest, params, secrets}; kullanıcının gördüğü hedef özet kaynaktakiyle uyuşmazsa 409; başarıda 202 ve "installing" örnek (sonuç örnek
+// durumundan okunur). Kayıt defterinin kendiliğinden onayı güncellemeye uygulanmaz ve ajanlar için uç yoktur.
+func (s *Server) instanceUpdate(w http.ResponseWriter, r *http.Request, id string) {
+	if !s.dashboardOnly(w, r) {
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		plan, err := s.installs.PlanUpdate(r.Context(), id)
+		if errors.Is(err, marketplace.ErrNoUpdate) {
+			writeError(w, http.StatusNotFound, err.Error())
+			return
+		}
+		if err != nil {
+			s.marketplaceError(w, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, plan)
+	case http.MethodPost:
+		var body struct {
+			TargetDigest string            `json:"target_digest"`
+			Params       map[string]string `json:"params,omitempty"`
+			Secrets      map[string]string `json:"secrets,omitempty"`
+		}
+		if !decode(w, r, &body) {
+			return
+		}
+		instance, err := s.installs.ApplyUpdate(r.Context(), id, marketplace.UpdateInput{TargetDigest: body.TargetDigest, Params: body.Params, Secrets: body.Secrets})
+		if err != nil {
+			s.marketplaceError(w, err)
+			return
+		}
+		s.bus.Publish(marketplaceEvent("instance.updating", map[string]string{"id": instance.ID}))
+		writeJSON(w, http.StatusAccepted, s.viewOf(r, instance))
+	default:
+		method(w)
+	}
 }
 
 // marketplaceEvent panelin yenilenmesi için bir olay üretir (gizli değer taşımaz).

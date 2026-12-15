@@ -4,7 +4,7 @@ import type { AgentShellApi } from './api/client'
 import { ConnectorSections } from './marketplaceConnectors'
 import { ErrorBox } from './marketplaceDiscover'
 import { ParamFields, useInstancePolling } from './marketplaceInstall'
-import { buildApproveBody, describeError, initialForm, instanceStatusLabel, missingRequired, outputValue, shortDigest, statusTone } from './marketplaceKit'
+import { buildApproveBody, describeError, initialForm, instanceStatusLabel, missingRequired, outputValue, shortDigest, statusTone, updateLabel, updatePath } from './marketplaceKit'
 import type { ParamForm, ShownError } from './marketplaceKit'
 import type { MarketplaceDetail, MarketplaceInstance, MarketplaceObject } from './types'
 import { button, buttonDanger, buttonPrimary, buttonSmall, card, chip, cn, iconButtonGhost, modalCopy, modalFoot, modalScrim, modalShell, modalTitle, tableWrap } from './ui'
@@ -41,7 +41,7 @@ export function Installed({ api, go }: { api: AgentShellApi; go: (rest: string) 
     {instances !== null && instances.length === 0 && <div className={cn(card, 'flex min-h-40 flex-col items-center justify-center gap-1.5 text-faint [&_svg]:size-5')} data-testid="installed-empty"><Package /><strong className="text-[13px] text-ink">Kurulu paket yok</strong><button type="button" className={cn(button, buttonSmall)} onClick={() => go('')}>Keşfet</button></div>}
     {instances !== null && instances.length > 0 && <div className={cn(card, 'overflow-hidden')}><div className={tableWrap}><table data-testid="installed-table"><thead><tr><th>Paket</th><th>Kimlik</th><th>Durum</th><th>Neden</th><th>Oluşturulma</th></tr></thead><tbody>
       {instances.map(item => <tr key={item.id} className="cursor-pointer" data-testid={`installed-row-${item.id}`} onClick={() => go(`installed/${encodeURIComponent(item.id)}`)}>
-        <td><strong>{item.name}</strong> <span className="text-muted">v{item.version}</span>{item.source_removed && <span className={cn(chip, 'ml-2')} data-testid={`source-removed-${item.id}`}>kaynak kaldırıldı</span>}</td>
+        <td><strong>{item.name}</strong> <span className="text-muted">v{item.version}</span>{item.source_removed && <span className={cn(chip, 'ml-2')} data-testid={`source-removed-${item.id}`}>kaynak kaldırıldı</span>}{item.update_available && <span className="ml-2 inline-flex items-center rounded-full border border-blue-border bg-blue-soft px-2 py-0.5 text-[11px] font-bold text-blue-text" data-testid={`update-badge-${item.id}`} title={updateLabel(item.version, item.update_available)}>Güncelleme var</span>}{item.source_gone && !item.source_removed && <span className={cn(chip, 'ml-2')} data-testid={`source-gone-${item.id}`}>Kaynakta artık yok</span>}</td>
         <td className="font-mono">{item.short_id}</td>
         <td><StatusPill status={item.status} /></td>
         <td className="max-w-[320px] truncate">{item.status_reason || 'yok'}</td>
@@ -86,6 +86,7 @@ export function InstanceView({ api, id, go, onOpenObject, onOpenLogs, pollMs = 1
   const [removing, setRemoving] = useState(false)
   const [uninstallError, setUninstallError] = useState<ShownError | null>(null)
   const [kept, setKept] = useState<string[] | null>(null)
+  const [removeWarning, setRemoveWarning] = useState('')
   const [pollAfterSave, setPollAfterSave] = useState(0)
 
   useEffect(() => { if (polled) setInstance(polled) }, [polled])
@@ -165,6 +166,7 @@ export function InstanceView({ api, id, go, onOpenObject, onOpenLogs, pollMs = 1
     try {
       const result = await api.marketplaceUninstall(id, removeVolumes)
       setConfirming(false)
+      setRemoveWarning(result.warning ?? '')
       setKept(result.kept_volumes ?? [])
     } catch (e) { setUninstallError(describeError(e)) } finally { setRemoving(false) }
   }
@@ -172,6 +174,7 @@ export function InstanceView({ api, id, go, onOpenObject, onOpenLogs, pollMs = 1
   if (kept) return <section className="mx-auto flex w-full max-w-[860px] flex-col gap-4" data-testid="instance-removed">
     <div className={cn(card, 'flex flex-col gap-3 p-5')}>
       <h2 className="m-0 text-[20px] font-bold">Paket kaldırıldı</h2>
+      {removeWarning && <div role="alert" className="rounded-lg border border-amber-border bg-amber-soft px-3 py-2.5 text-[13px] text-amber-text" data-testid="removed-warning">{removeWarning}</div>}
       {kept.length > 0
         ? <div data-testid="kept-volumes"><p className="m-0 mb-2 text-[13px] text-secondary">Şu veri birimleri diskte bırakıldı:</p><ul className="m-0 list-disc pl-5 font-mono text-[13px]">{kept.map(volume => <li key={volume}>{volume}</li>)}</ul></div>
         : <p className="m-0 text-[13px] text-secondary" data-testid="kept-volumes-none">Veri birimi kalmadı.</p>}
@@ -190,9 +193,14 @@ export function InstanceView({ api, id, go, onOpenObject, onOpenLogs, pollMs = 1
         <span className="font-mono text-[12px] text-muted">{instance.name} · v{instance.version} · {instance.short_id} · {shortDigest(instance.digest)}</span>
         <span className="flex flex-wrap items-center gap-2"><StatusPill status={instance.status} />{instance.source_removed && <span className={chip} data-testid="instance-source-removed" title="Bu paketin geldiği ekip kayıt defteri kaldırıldı; örnek kendi klasöründeki kopyayla çalışmaya devam eder.">kaynak kaldırıldı</span>}{instance.status_reason && <span className="text-[13px] text-secondary" data-testid="instance-reason">{instance.status_reason}</span>}</span>
       </div>
-      <button type="button" className={cn(button, buttonDanger)} data-testid="uninstall-open" onClick={() => { setUninstallError(null); setConfirming(true) }}>Kaldır</button>
+      <div className="flex flex-wrap items-center gap-2">
+        {instance.update_available && <button type="button" className={cn(button, buttonPrimary)} data-testid="update-open" title={updateLabel(instance.version, instance.update_available)} disabled={instance.status === 'installing'} onClick={() => go(updatePath(instance.id))}>Güncelle<span className="ml-1 font-normal opacity-80">{updateLabel(instance.version, instance.update_available)}</span></button>}
+        <button type="button" className={cn(button, buttonDanger)} data-testid="uninstall-open" onClick={() => { setUninstallError(null); setConfirming(true) }}>Kaldır</button>
+      </div>
     </div>
     {error && <ErrorBox error={error} />}
+    {instance.source_gone && !instance.source_removed && <div className="rounded-lg border border-line bg-inset px-3 py-2 text-[13px] text-secondary" data-testid="instance-source-gone">Kaynakta artık yok: bu paket ya da kaynağı artık listelenmiyor. Kurulu sürüm çalışmaya devam eder; güncelleme sunulamaz.</div>}
+    {instance.update_error && <div role="alert" className="rounded-lg border border-red-border bg-red-soft px-3 py-2.5 text-[13px] text-red-text" data-testid="instance-update-error"><strong className="block">Son güncelleme başarısız: hâlâ v{instance.version} sürümündesin.</strong>{instance.update_error}</div>}
     <ConnectorSections api={api} instanceID={instance.id} focusApproval={focusApproval} />
     <section className={cn(card, 'flex flex-col gap-3 p-4')} data-testid="instance-connection">
       <div className="flex items-center justify-between gap-3"><h3 className="m-0 text-[14px] font-bold">Bağlantı bilgileri</h3>
@@ -214,6 +222,7 @@ export function InstanceView({ api, id, go, onOpenObject, onOpenLogs, pollMs = 1
         {object.kind === 'launcher' && onOpenLogs && <button type="button" className={cn(button, buttonSmall, 'min-h-7 px-2')} data-testid={`object-logs-${object.id}`} onClick={() => onOpenLogs(object)}>Günlükler</button>}
       </li>)}</ul>}
     </section>
+    {(instance.history?.length ?? 0) > 0 && <section className={cn(card, 'flex flex-col gap-2 p-4')} data-testid="instance-history"><h3 className="m-0 text-[14px] font-bold">Geçmiş</h3><ul className="m-0 flex list-none flex-col gap-1 p-0">{[...(instance.history ?? [])].reverse().map((event, i) => <li key={`${event.at}-${i}`} className="flex flex-wrap gap-2 text-[13px]" data-testid="history-line"><span className="text-muted">{timeLabel(event.at)}</span><span className="text-secondary">{event.text}</span></li>)}</ul></section>}
     {parameters.length > 0 && <section className={cn(card, 'flex flex-col gap-3 p-4')} data-testid="instance-parameters">
       <h3 className="m-0 text-[14px] font-bold">Parametreler</h3>
       <ParamFields editing parameters={parameters} form={form} setForm={setForm} existingSecrets={instance.secret_names ?? []} disabled={saving || instance.status === 'installing'} />

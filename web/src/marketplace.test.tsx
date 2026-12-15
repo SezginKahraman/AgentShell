@@ -281,6 +281,25 @@ describe('installed instance', () => {
     expect(await screen.findByTestId('kept-volumes-none')).toBeInTheDocument()
   })
 
+  it('shows the fixed warning when the server removed the package but could not delete its folder', async () => {
+    const api = agentApi()
+    const id = await readyInstance(api)
+    vi.spyOn(api, 'marketplaceUninstall').mockResolvedValue({ kept_volumes: [], warning: 'Paket kaldırıldı ancak klasörü silinemedi; sunucu yeniden başlayınca temizlenecek' })
+    render(<InstanceView api={api} id={id} go={() => undefined} pollMs={15} />)
+    fireEvent.click(await screen.findByTestId('uninstall-open'))
+    fireEvent.click(screen.getByTestId('uninstall-confirm'))
+    expect(await screen.findByTestId('removed-warning')).toHaveTextContent('klasörü silinemedi; sunucu yeniden başlayınca temizlenecek')
+    cleanup()
+    // Uyarı yoksa kutu çıkmaz.
+    const second = agentApi()
+    const secondID = await readyInstance(second)
+    render(<InstanceView api={second} id={secondID} go={() => undefined} pollMs={15} />)
+    fireEvent.click(await screen.findByTestId('uninstall-open'))
+    fireEvent.click(screen.getByTestId('uninstall-confirm'))
+    await screen.findByTestId('instance-removed')
+    expect(screen.queryByTestId('removed-warning')).toBeNull()
+  })
+
   it('lists installed packages with status and opens one', async () => {
     const api = agentApi()
     const id = await readyInstance(api)

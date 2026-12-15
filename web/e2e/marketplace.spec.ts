@@ -243,3 +243,68 @@ test('adds a demo team registry from Kaynaklar, finds its package with the team 
   await expect(page.locator('[data-testid^="installed-row-"]')).toHaveCount(2)
   await expect(page.locator('[data-testid^="source-removed-"]')).toHaveCount(2)
 })
+
+test('an installed package shows Güncelleme var, the update sheet lists escalations first, a failed update keeps the old version and a stale digest asks to re-read the diff', async ({ page }) => {
+  await page.goto('/marketplace')
+  await page.getByTestId('package-card-acme/echo-api').click()
+  await page.getByTestId('package-install').click()
+  await page.getByTestId('param-input-API_TOKEN').fill('e2e-gizli-anahtar')
+  await page.getByTestId('install-approve').click()
+  await expect(page.getByTestId('install-result')).toHaveAttribute('data-status', 'ready', { timeout: 6000 })
+  await page.getByTestId('install-open-instance').click()
+
+  // Örnek sayfası ve Kurulu listesi güncellemeyi gösterir.
+  await expect(page.getByTestId('update-open')).toContainText('v1.0.0 → v1.1.0')
+  await nav(page).getByRole('button', { name: 'Kurulu', exact: true }).click()
+  await expect(page.locator('[data-testid^="update-badge-"]')).toHaveText('Güncelleme var')
+  await page.locator('[data-testid^="installed-row-"]').click()
+  await page.getByTestId('update-open').click()
+
+  // Güncelleme sayfası: yetki artışı en üstte, metin farkı katlanır, gizli değer korunur.
+  await expect(page).toHaveURL(/\/marketplace\/installed\/pk_demo_\d+\/update$/)
+  await expect(page.getByTestId('update-sheet').locator('section[data-testid]').first()).toHaveAttribute('data-testid', 'update-escalations')
+  await expect(page.locator('[data-testid="update-escalation"]').first()).toContainText('yeni ya da değişen imaj')
+  await expect(page.getByTestId('update-param-API_TOKEN')).toContainText('değer korunuyor')
+  await expect(page.getByTestId('update-diff-text')).toHaveCount(0)
+  await page.getByTestId('update-diff-toggle').click()
+  await expect(page.getByTestId('update-diff-text')).toContainText('+version: 1.1.0')
+  await expect(page.getByTestId('update-apply')).toBeDisabled()
+  // Compose farkı dosya listesinin altında katlanır; yetki artışı varken onay kutusu işaretlenmeden uygulanamaz.
+  await page.getByTestId('update-file-diff-toggle').click()
+  await expect(page.getByTestId('update-file-diff-text')).toContainText('+ image: nginx:1.27.2')
+  await page.getByTestId('param-input-BOLGE').fill('eu')
+  await expect(page.getByTestId('update-apply')).toBeDisabled()
+  await page.getByTestId('update-ack').check()
+  await expect(page.getByTestId('update-apply')).toBeEnabled()
+
+  // Kaynak farka bakarken değişir: eski özetle uygulama reddedilir, fark yeniden okunur.
+  await page.evaluate(() => (window as unknown as { __agentshellDemo: { moveUpdateSource: () => void } }).__agentshellDemo.moveUpdateSource())
+  await page.getByTestId('param-input-BOLGE').fill('hata')
+  await page.getByTestId('update-apply').click()
+  await expect(page.getByTestId('update-error')).toContainText('farkı yeniden incele')
+  await page.getByTestId('update-reload').click()
+  await expect(page.getByTestId('update-error')).toHaveCount(0)
+  await expect(page.getByTestId('update-ack')).not.toBeChecked()
+
+  // Başarısız güncelleme: eski sürümde kalır ve hata gösterilir.
+  await page.getByTestId('param-input-BOLGE').fill('hata')
+  await page.getByTestId('update-ack').check()
+  await page.getByTestId('update-apply').click()
+  await expect(page.getByTestId('update-failure')).toContainText('hâlâ v1.0.0 sürümündesin', { timeout: 6000 })
+  await page.getByTestId('update-open-instance').click()
+  await expect(page.getByTestId('instance-update-error')).toContainText('imaj çekilemedi')
+  await expect(page.getByTestId('update-open')).toBeVisible()
+
+  // Yeniden dene ve başarıyla uygula: sürüm yükselir, geçmiş satırı yazılır, rozet kaybolur.
+  await page.getByTestId('update-open').click()
+  await page.getByTestId('param-input-BOLGE').fill('eu')
+  await page.getByTestId('update-ack').check()
+  await page.getByTestId('update-apply').click()
+  await expect(page.getByTestId('update-success')).toContainText('Güncellendi: v1.1.0', { timeout: 6000 })
+  await page.getByTestId('update-open-instance').click()
+  await expect(page.getByTestId('history-line')).toContainText('1.0.0 → 1.1.0 güncellendi')
+  await expect(page.getByTestId('update-open')).toHaveCount(0)
+  await expect(page.getByTestId('instance-update-error')).toHaveCount(0)
+  await nav(page).getByRole('button', { name: 'Kurulu', exact: true }).click()
+  await expect(page.locator('[data-testid^="update-badge-"]')).toHaveCount(0)
+})
