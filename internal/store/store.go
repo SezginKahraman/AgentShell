@@ -660,6 +660,21 @@ func (s *Store) Projects(ctx context.Context) ([]domain.Project, error) {
 	}
 	return out, rows.Err()
 }
+
+// ProjectHoldsObjects projeye bağlı komut, koleksiyon, yığın, HTTP koleksiyonu ya da klasörü olup olmadığını söyler (pazar yeri kaldırması yalnız boş projeyi siler).
+func (s *Store) ProjectHoldsObjects(ctx context.Context, id string) (bool, error) {
+	for _, table := range []string{"commands", "collections", "stacks", "http_collections", "http_folders"} {
+		var count int
+		if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+table+` WHERE project_id=?`, id).Scan(&count); err != nil {
+			return false, err
+		}
+		if count > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (s *Store) DeleteProject(ctx context.Context, id string) error {
 	if e := s.stripVisibleIn(ctx, id); e != nil {
 		return e

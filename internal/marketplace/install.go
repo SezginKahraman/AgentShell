@@ -129,6 +129,15 @@ func NewService(cfg ServiceConfig) *Service {
 	return &Service{cfg: cfg, locks: map[string]*sync.Mutex{}, jobs: map[string]*job{}, testSecrets: map[string]map[string]string{}, testSecretsAt: map[string]time.Time{}, testing: map[string]bool{}, testSem: make(chan struct{}, 1), tests: map[string]*testRun{}}
 }
 
+// objectDescription kurulumla oluşan başlatıcı ve yığının açıklamasıdır. Doğrulanmamış kaynakta (Docker Hub, MCP Registry) paket açıklaması üçüncü taraf metnidir ve ajanların okuduğu list_commands ile
+// get_workspace_context'e girerdi: yerine yalnız doğrulanmış paket adından oluşan sabit bir metin konur (özgün metin yalnız panelde, paket görünümünde kalır).
+func objectDescription(source string, pkg *Package) string {
+	if IsExternalSource(source) {
+		return "Doğrulanmamış paket: " + pkg.Name
+	}
+	return pkg.Description
+}
+
 func randomID(prefix string, bytes int) string {
 	buf := make([]byte, bytes)
 	_, _ = rand.Read(buf)
@@ -609,7 +618,7 @@ func (s *Service) materialise(ctx context.Context, instanceID string, detail Det
 				name = fmt.Sprintf("%s · %s · %s", pkg.Title, service, short)
 			}
 			id, createErr := s.cfg.Platform.CreateLauncher(ctx, LauncherSpec{
-				Name: name, Description: pkg.Description, Dir: target.dir, ComposeFile: target.file, Project: project, Service: service,
+				Name: name, Description: objectDescription(instance.Source, pkg), Dir: target.dir, ComposeFile: target.file, Project: project, Service: service,
 				StopPolicy: app.StopPolicy, Tags: launcherTags(short, test),
 			})
 			if createErr != nil {
@@ -622,7 +631,7 @@ func (s *Service) materialise(ctx context.Context, instanceID string, detail Det
 		}
 		launchersByApp[target.capability.ID] = ids
 		if len(ids) > 1 {
-			stackID, stackErr := s.cfg.Platform.CreateStack(ctx, fmt.Sprintf("%s · %s", pkg.Title, short), pkg.Description, ids)
+			stackID, stackErr := s.cfg.Platform.CreateStack(ctx, fmt.Sprintf("%s · %s", pkg.Title, short), objectDescription(instance.Source, pkg), ids)
 			if stackErr != nil {
 				return rollback(fmt.Errorf("yığın oluşturulamadı: %v", stackErr))
 			}
@@ -639,7 +648,7 @@ func (s *Service) materialise(ctx context.Context, instanceID string, detail Det
 		if readErr != nil {
 			return rollback(readErr)
 		}
-		created, applyErr := s.cfg.Platform.ApplyCatalog(ctx, CatalogRequest{ShortID: short, Name: fmt.Sprintf("%s · %s", pkg.Title, short), Bundle: bundle})
+		created, applyErr := s.cfg.Platform.ApplyCatalog(ctx, CatalogRequest{InstanceID: instance.ID, ShortID: short, Name: fmt.Sprintf("%s · %s", pkg.Title, short), Bundle: bundle})
 		for _, object := range created {
 			if err = record(object.Kind, object.ID); err != nil {
 				return rollback(err)

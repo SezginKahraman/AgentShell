@@ -149,7 +149,7 @@ func (s *Service) DryRun(ctx context.Context, st *stagedPackage, requestedBy str
 		result.Steps = append(result.Steps, DryRunStep{Kind: "doğrulama", Status: StepFailed, Message: err.Error()})
 		return result
 	}
-	work, err := os.MkdirTemp("", "agentshell-dryrun-*")
+	work, err := s.makeTemp("dryrun-")
 	if err != nil {
 		result.Status = "failed"
 		result.Steps = append(result.Steps, DryRunStep{Kind: "hazırlık", Status: StepFailed, Message: "geçici klasör oluşturulamadı"})

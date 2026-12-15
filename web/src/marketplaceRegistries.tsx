@@ -4,6 +4,7 @@ import type { AgentShellApi } from './api/client'
 import { ErrorBox, SourceBadge } from './marketplaceDiscover'
 import type { ShownError } from './marketplaceKit'
 import { ExternalSources } from './marketplaceExternal'
+import { LocalFolders } from './marketplaceLocal'
 import type { MarketplaceExternalSource, MarketplaceRegistry, MarketplaceSource } from './types'
 import { button, buttonDanger, buttonPrimary, buttonSmall, card, cn, field, modalCopy, modalFoot, modalScrim, modalShell, modalTitle } from './ui'
 
@@ -163,7 +164,8 @@ export function Sources({ api }: { api: AgentShellApi }) {
     {(sources ?? []).map(source => <div key={source.id} className={cn(card, 'flex flex-col gap-2 p-4')} data-testid={`source-${source.id}`}>
       <div className="flex flex-wrap items-center gap-2"><strong className="text-[15px]">{source.label}</strong><SourceBadge item={{ source_label: source.label, verified: source.verified }} /><span className="text-[13px] text-muted">{source.package_count} paket</span></div>
       <span className="text-[13px] text-secondary">{source.description}</span>
-      {source.roots.length > 0 && <ul className="m-0 flex list-none flex-col gap-1 p-0" data-testid={`source-roots-${source.id}`}>{source.roots.map(root => <li key={root} className="font-mono text-[12px] break-all text-muted">{root}</li>)}</ul>}
+      {source.roots.some(root => !(source.added_roots ?? []).includes(root)) && <ul className="m-0 flex list-none flex-col gap-1 p-0" data-testid={`source-roots-${source.id}`}>{source.roots.filter(root => !(source.added_roots ?? []).includes(root)).map(root => <li key={root} className="font-mono text-[12px] break-all text-muted">{root}</li>)}</ul>}
+      {source.id === 'local' && <LocalFolders api={api} added={source.added_roots ?? []} reload={load} />}
     </div>)}
     {sources === null && !error && <div className={cn(card, 'p-6 text-center text-[13px] text-muted')}>Yükleniyor…</div>}
     {sources !== null && <Registries api={api} registries={registries} reload={load} />}

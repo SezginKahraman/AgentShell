@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
+	"sort"
 	"time"
 
 	"github.com/agentshell/agentshell/internal/dockerapi"
@@ -172,13 +172,15 @@ func (p livePlatform) Volumes(ctx context.Context, project string) ([]string, er
 }
 
 // ApplyCatalog paketin katalog demetini örnek kısa kimliğiyle ön ekleyip uygular: demetteki her anahtar "<kısa kimlik>-" ile başlar ve her şey örnek adında bir kök
-// koleksiyonun altına girer; böylece iki kurulum çakışmaz. Yalnız bu çağrının OLUŞTURDUĞU koleksiyon, komut ve yığınlar döner (kaldırma yalnız bunları siler). Proje kayıtları
-// kullanıcının başka nesnelerini de taşıyabileceği için kaldırmada yerinde bırakılır.
+// koleksiyonun altına girer; böylece iki kurulum çakışmaz. Demetin `project` bloğu ASLA var olan bir kullanıcı projesini yeniden adlandırmaz ya da ezmez: aynı adda ya da aynı kök yolunda bir proje
+// varsa ve onu bu örnek oluşturmadıysa kurulum açık bir sorunla başarısız olur ve hiçbir şey değişmez (`project.id` yok sayılır). Proje yeni oluşturulursa ObjectProject olarak ilk sırada döner
+// (kaldırmada en son silinir). Katalog var olan bir komutu ya da koleksiyonu güncelleyecek/yeniden kullanacaksa da hiçbir şey yazılmadan reddedilir. Yalnız bu çağrının OLUŞTURDUĞU nesneler döner.
 func (p livePlatform) ApplyCatalog(ctx context.Context, req marketplace.CatalogRequest) ([]marketplace.CreatedObject, error) {
 	var input catalogApplyInput
 	if err := json.Unmarshal(req.Bundle, &input); err != nil {
 		return nil, fmt.Errorf("katalog demeti okunamadı: %v", err)
 	}
+	input.Project.ID = ""
 	prefixCatalog(&input, req.ShortID, req.Name)
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, "/api/catalog/apply", nil)
 	if err != nil {
@@ -188,6 +190,19 @@ func (p livePlatform) ApplyCatalog(ctx context.Context, req marketplace.CatalogR
 	if err != nil {
 		return nil, err
 	}
+	if err = p.checkCatalogProject(ctx, req.InstanceID, bundle.Project); err != nil {
+		return nil, err
+	}
+	// Kuru çalıştırma: var olan bir komut ya da koleksiyonu güncelleyecek ya da yeniden kullanacak katalog, geri alınamayacağı için hiç uygulanmaz.
+	preview, err := p.s.store.ApplyCatalog(ctx, bundle, true)
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range append(append([]store.CatalogResultItem{}, preview.Updated...), preview.Reused...) {
+		if item.Type != "project" {
+			return nil, fmt.Errorf("katalog var olan bir %s nesnesini değiştirirdi; hiçbir şey değiştirilmedi", catalogTypeLabel(item.Type))
+		}
+	}
 	result, err := p.s.store.ApplyCatalog(ctx, bundle, false)
 	if err != nil {
 		return nil, err
@@ -195,6 +210,8 @@ func (p livePlatform) ApplyCatalog(ctx context.Context, req marketplace.CatalogR
 	var out []marketplace.CreatedObject
 	for _, item := range result.Created {
 		switch item.Type {
+		case "project":
+			out = append(out, marketplace.CreatedObject{Kind: marketplace.ObjectProject, ID: item.ID})
 		case "collection":
 			out = append(out, marketplace.CreatedObject{Kind: marketplace.ObjectCollection, ID: item.ID})
 		case "command":
@@ -203,7 +220,54 @@ func (p livePlatform) ApplyCatalog(ctx context.Context, req marketplace.CatalogR
 			out = append(out, marketplace.CreatedObject{Kind: marketplace.ObjectStack, ID: item.ID})
 		}
 	}
+	// Proje her zaman ilk kaydedilir: kaldırma nesneleri ters sırayla sildiği için en son silinir.
+	sort.SliceStable(out, func(i, j int) bool {
+		return out[i].Kind == marketplace.ObjectProject && out[j].Kind != marketplace.ObjectProject
+	})
 	return out, nil
+}
+
+// catalogTypeLabel katalog sonuç türünün kullanıcıya gösterilen Türkçe adıdır.
+func catalogTypeLabel(kind string) string {
+	switch kind {
+	case "command":
+		return "komut"
+	case "collection":
+		return "koleksiyon"
+	case "stack":
+		return "yığın"
+	}
+	return kind
+}
+
+// checkCatalogProject demetin projesinin kullanıcının var olan bir projesiyle (aynı ad ya da aynı kök yolu) çakışmasını engeller; çakışan proje yalnız bu örnek oluşturduysa (kayıtlı ObjectProject) kabul edilir.
+func (p livePlatform) checkCatalogProject(ctx context.Context, instanceID string, project domain.Project) error {
+	projects, err := p.s.store.Projects(ctx)
+	if err != nil {
+		return err
+	}
+	var owned map[string]bool
+	root := canonicalPath(project.RootPath)
+	for _, existing := range projects {
+		sameRoot := canonicalPath(existing.RootPath) == root
+		if existing.Name != project.Name && !sameRoot {
+			continue
+		}
+		if owned == nil {
+			owned = map[string]bool{}
+			if objects, objErr := p.s.store.PackageObjects(ctx, instanceID); objErr == nil {
+				for _, object := range objects {
+					if object.Kind == marketplace.ObjectProject {
+						owned[object.ObjectID] = true
+					}
+				}
+			}
+		}
+		if !owned[existing.ID] || existing.Name != project.Name || !sameRoot {
+			return fmt.Errorf("katalog projesi %q için aynı adda ya da aynı klasörde bir proje zaten var ve bu kurulumdan değil; var olan projeye dokunulmadı, hiçbir şey değiştirilmedi (çakışan projeyi yeniden adlandırın ya da paketin project bloğunu değiştirin)", project.Name)
+		}
+	}
+	return nil
 }
 
 // prefixCatalog demetteki bütün anahtarları kısa kimlikle ön eker ve kök koleksiyon ekler.
@@ -257,6 +321,16 @@ func prefixCatalog(input *catalogApplyInput, shortID, name string) {
 func (p livePlatform) DeleteCatalogObject(ctx context.Context, kind, id string) error {
 	var err error
 	switch kind {
+	case marketplace.ObjectProject:
+		// Yalnız boşsa silinir: kullanıcı projeye başka bir şey eklediyse (komut, koleksiyon, yığın, HTTP istemcisi) proje yerinde kalır.
+		holds, holdErr := p.s.store.ProjectHoldsObjects(ctx, id)
+		if holdErr != nil {
+			return holdErr
+		}
+		if holds {
+			return nil
+		}
+		err = p.s.store.DeleteProject(ctx, id)
 	case marketplace.ObjectCollection:
 		err = p.s.store.DeleteCollection(ctx, id)
 	case marketplace.ObjectCommand:
@@ -266,7 +340,7 @@ func (p livePlatform) DeleteCatalogObject(ctx context.Context, kind, id string) 
 	default:
 		return fmt.Errorf("bilinmeyen nesne türü %q", kind)
 	}
-	if errors.Is(err, store.ErrNotFound) || (err != nil && strings.Contains(err.Error(), "not found")) {
+	if errors.Is(err, store.ErrNotFound) {
 		return nil
 	}
 	return err

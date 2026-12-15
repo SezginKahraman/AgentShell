@@ -469,7 +469,7 @@ func registerConnectorTools(server *mcp.Server, g *gateway) {
 		Annotations: &mcp.ToolAnnotations{Title: "Call connector tool", DestructiveHint: &trueHint, OpenWorldHint: &trueHint},
 	}, func(ctx context.Context, request *mcp.CallToolRequest, input ConnectorCallInput) (*mcp.CallToolResult, any, error) {
 		if err := input.validate(); err != nil {
-			return nil, nil, fmt.Errorf("invalid connector_call arguments: %w", err)
+			return nil, nil, fmt.Errorf("connector_call argümanları geçersiz: %w", err)
 		}
 		ctx = withToolClientSource(ctx, request)
 		return g.callConnector(ctx, input.Tool, input.Arguments), nil, nil

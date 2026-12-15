@@ -55,6 +55,7 @@ func (f *fakePlatform) ConnectConnector(ctx context.Context, id string) ConnectR
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.connectedIDs = append(f.connectedIDs, id)
+	f.connectedRecs = append(f.connectedRecs, f.connectors[id])
 	if len(f.connectQueue) > 0 {
 		result := f.connectQueue[0]
 		f.connectQueue = f.connectQueue[1:]
@@ -399,5 +400,32 @@ func TestSecretMaskingIncludesTheTrimmedForm(t *testing.T) {
 	}
 	if strings.Contains(text, "bosluklu-anahtar-9") {
 		t.Errorf("%s", text)
+	}
+}
+
+func TestInvalidToolsWritesEntriesAreValidationProblemsNotSilentSkips(t *testing.T) {
+	for _, entry := range []string{"delete_[", "x/delete", "sil?", "yaz yaz", ""} {
+		manifest := strings.Replace(jiraMCPManifest, "writes: [jira_add_comment]", `writes: ["`+entry+`"]`, 1)
+		problems := Validate(writePackage(t, map[string]string{"agentshell-package.yaml": manifest}))
+		if !hasPrefixPath(problems, "provides[0].tools.writes[0]") {
+			t.Errorf("%q geçersiz sayılmalı: %+v", entry, problems)
+		}
+	}
+	for _, entry := range []string{"*", "jira_*", "jira_add_comment", "ns:delete.x-1"} {
+		manifest := strings.Replace(jiraMCPManifest, "writes: [jira_add_comment]", `writes: ["`+entry+`"]`, 1)
+		if problems := Validate(writePackage(t, map[string]string{"agentshell-package.yaml": manifest})); hasPrefixPath(problems, "provides[0].tools.writes") {
+			t.Errorf("%q geçerli olmalı: %+v", entry, problems)
+		}
+	}
+}
+
+func TestWritesStarSpansSlashesInToolNames(t *testing.T) {
+	for _, tool := range []string{"x/delete", "delete_all", "a/b/c"} {
+		if !domain.WritesMatch([]string{"*"}, tool) {
+			t.Errorf("* %q araç adını kapsamalı", tool)
+		}
+	}
+	if !domain.WritesMatch([]string{"x/*"}, "x/delete") || domain.WritesMatch([]string{"delete_*"}, "list_items") || !domain.WritesMatch([]string{"*_delete"}, "x/y_delete") || domain.WritesMatch([]string{"a*b*c"}, "a-c") {
+		t.Error("joker eşleştirme hatalı")
 	}
 }

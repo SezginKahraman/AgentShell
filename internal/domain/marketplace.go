@@ -1,6 +1,10 @@
 package domain
 
-import "time"
+import (
+	"regexp"
+	"strings"
+	"time"
+)
 
 // Pazar yeri kurulum kayıtları. Gizli parametre değerleri hiçbir kayıtta tutulmaz: yalnız adları saklanır, değerler örnek klasöründeki 0600 .env dosyasındadır.
 
@@ -236,4 +240,41 @@ type AuthoringApproval struct {
 	Status      string     `json:"status"`
 	CreatedAt   time.Time  `json:"created_at"`
 	DecidedAt   *time.Time `json:"decided_at,omitempty"`
+}
+
+// writesEntryPattern tools.writes girdisinin geçerli biçimidir: yalnız "*" ya da araç adı karakterleri (harf, rakam, "_", "-", ".", ":") ve "*" joker karakteri. "/", "[", "?" gibi karakterler geçersizdir.
+var writesEntryPattern = regexp.MustCompile(`^[A-Za-z0-9_.:*-]{1,128}$`)
+
+// ValidWritesEntry bir tools.writes girdisinin geçerli olup olmadığını söyler (geçersiz girdi sessizce yok sayılmaz, doğrulama sorunudur).
+func ValidWritesEntry(entry string) bool { return writesEntryPattern.MatchString(entry) }
+
+// WritesMatch bir araç adının tools.writes girdilerinden biriyle eşleşip eşleşmediğini söyler. "*" her karakter dizisini ("/" dahil) eşler: MCP araç adları "/" içerebilir ve "*" ya da "delete_*" onlardan kaçmamalıdır.
+func WritesMatch(entries []string, tool string) bool {
+	for _, entry := range entries {
+		if wildcardMatch(entry, tool) {
+			return true
+		}
+	}
+	return false
+}
+
+// wildcardMatch yalnız "*" jokerini destekleyen basit eşleştiricidir.
+func wildcardMatch(pattern, name string) bool {
+	if !strings.Contains(pattern, "*") {
+		return pattern == name
+	}
+	parts := strings.Split(pattern, "*")
+	if !strings.HasPrefix(name, parts[0]) {
+		return false
+	}
+	name = name[len(parts[0]):]
+	last := parts[len(parts)-1]
+	for _, part := range parts[1 : len(parts)-1] {
+		index := strings.Index(name, part)
+		if index < 0 {
+			return false
+		}
+		name = name[index+len(part):]
+	}
+	return strings.HasSuffix(name, last)
 }

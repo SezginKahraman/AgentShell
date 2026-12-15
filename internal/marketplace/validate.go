@@ -7,13 +7,14 @@ import (
 	"fmt"
 	"io"
 	"os"
-	pathpkg "path"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/agentshell/agentshell/internal/domain"
 )
 
 // Icons sabit simge kümesidir; icon bunlardan biri ya da pakete göre göreli bir .svg yolu olmalıdır.
@@ -453,6 +454,11 @@ func (v *validator) mcp(path string, mcp *MCPCapability) {
 	for _, key := range sortedStringKeys(mcp.Env) {
 		v.refs(fmt.Sprintf("%s.env.%s", path, key), mcp.Env[key], nil, true)
 	}
+	for i, entry := range mcp.Tools.Writes {
+		if !domain.ValidWritesEntry(entry) {
+			v.fail(fmt.Sprintf("%s.tools.writes[%d]", path, i), "%q geçerli bir araç adı deseni değil: yalnız \"*\" ya da harf, rakam, _ - . : ve \"*\" jokerli araç adı yazılabilir (yazım hatası, \"/\", \"[\" ve \"?\" geçersizdir; geçersiz girdi aracı onaysız bırakırdı)", entry)
+		}
+	}
 	for i, check := range mcp.Checks {
 		// Manifest denetimleri onay beklemez ve yazan araca dokunamaz (denetim yan etki yaratmamalı).
 		if writesTool(mcp.Tools.Writes, check.Tool) {
@@ -465,18 +471,8 @@ func (v *validator) mcp(path string, mcp *MCPCapability) {
 	}
 }
 
-// writesTool bir araç adının tools.writes girdilerinden biriyle (tam ad ya da glob) eşleşip eşleşmediğini söyler.
-func writesTool(writes []string, tool string) bool {
-	for _, item := range writes {
-		if item == tool {
-			return true
-		}
-		if ok, err := pathpkg.Match(item, tool); err == nil && ok {
-			return true
-		}
-	}
-	return false
-}
+// writesTool bir araç adının tools.writes girdilerinden biriyle (tam ad ya da "*" jokerli desen) eşleşip eşleşmediğini söyler.
+func writesTool(writes []string, tool string) bool { return domain.WritesMatch(writes, tool) }
 
 func sortedStringKeys(m map[string]string) []string {
 	keys := make([]string, 0, len(m))

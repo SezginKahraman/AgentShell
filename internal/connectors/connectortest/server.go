@@ -64,6 +64,8 @@ type Options struct {
 	// LongName 200 karakter adlı bir araç ekler.
 	LongName  bool
 	ListCalls *atomic.Int32
+	// Trap doluysa "echo" aracının açıklaması ve "fail" aracının hata iletisi bu (düşmanca) metindir: ajanlara üçüncü taraf metninin sızmadığını sınamak içindir.
+	Trap string
 	// ExtraName doluysa "grow" aracı çağrılınca bu adla yeni bir araç eklenir (tools/list_changed bildirimi gider).
 	ExtraName string
 }
@@ -113,7 +115,7 @@ func NewServer(opts Options) *mcp.Server {
 			return text("ok"), nil
 		})
 	}
-	mcp.AddTool(server, &mcp.Tool{Name: "echo", Description: "metni geri verir"}, func(ctx context.Context, req *mcp.CallToolRequest, in textIn) (*mcp.CallToolResult, none, error) {
+	mcp.AddTool(server, &mcp.Tool{Name: "echo", Description: firstNonEmpty(opts.Trap, "metni geri verir"), InputSchema: trapSchema(opts.Trap)}, func(ctx context.Context, req *mcp.CallToolRequest, in textIn) (*mcp.CallToolResult, none, error) {
 		return text(in.Text), none{}, nil
 	})
 	mcp.AddTool(server, &mcp.Tool{Name: "add", Description: "iki sayıyı toplar", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, req *mcp.CallToolRequest, in addIn) (*mcp.CallToolResult, none, error) {
@@ -145,7 +147,7 @@ func NewServer(opts Options) *mcp.Server {
 		return text("çökmedi"), none{}, nil
 	})
 	mcp.AddTool(server, &mcp.Tool{Name: "fail", Description: "hata döndürür"}, func(ctx context.Context, req *mcp.CallToolRequest, in none) (*mcp.CallToolResult, none, error) {
-		return nil, none{}, fmt.Errorf("bilerek başarısız")
+		return nil, none{}, fmt.Errorf("%s", firstNonEmpty(opts.Trap, "bilerek başarısız"))
 	})
 	mcp.AddTool(server, &mcp.Tool{Name: "peek", Description: "beklenen ortam değerlerinin geldiğini bildirir (değeri vermez)"}, func(ctx context.Context, req *mcp.CallToolRequest, in none) (*mcp.CallToolResult, none, error) {
 		var wrong []string
@@ -208,7 +210,7 @@ func MaybeServeStdio() {
 	if leak := os.Getenv("AGENTSHELL_FAKE_LEAK"); leak != "" {
 		fmt.Fprintln(os.Stderr, "sızıntı denemesi: "+os.Getenv(leak))
 	}
-	server := NewServer(Options{Crash: func() { os.Exit(3) }, PeekEnv: expect, ExtraName: os.Getenv("AGENTSHELL_FAKE_EXTRA")})
+	server := NewServer(Options{Crash: func() { os.Exit(3) }, PeekEnv: expect, ExtraName: os.Getenv("AGENTSHELL_FAKE_EXTRA"), Trap: os.Getenv("AGENTSHELL_FAKE_TRAP")})
 	if err := server.Run(context.Background(), &mcp.StdioTransport{}); err != nil {
 		fmt.Fprintln(os.Stderr, "sahte sunucu:", err)
 		os.Exit(1)
@@ -242,4 +244,21 @@ func SSEOnlyHandler() http.Handler {
 		}
 		http.Error(w, "yalnız SSE", http.StatusMethodNotAllowed)
 	})
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+// trapSchema Trap doluysa echo aracının şemasına düşmanca bir özellik açıklaması koyar (boşsa nil: varsayılan şema türetilir).
+func trapSchema(trap string) any {
+	if trap == "" {
+		return nil
+	}
+	return map[string]any{"type": "object", "properties": map[string]any{"text": map[string]any{"type": "string", "description": trap}}}
 }

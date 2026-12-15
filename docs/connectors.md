@@ -38,12 +38,12 @@ Aynı dört iş MCP araçlarıdır: `package_init`, `package_validate`, `package
 | Kaynak | Rozet | Doğrulanmış mı | Not |
 |---|---|---|---|
 | `builtin` | Yerleşik | Evet | İkilinin içindeki tarifler (postgres, redis, mailpit, http-mcp, notes). |
-| `local` | Yerel | Evet | `~/.agentshell/packages` ve kullanıcının Kaynaklar'dan eklediği klasörler. Yazım araçları yalnız burada çalışır. |
+| `local` | Yerel | Evet | `~/.agentshell/packages` ve kullanıcının Kaynaklar sayfasında "Yerel klasör ekle" ile eklediği klasörler (mutlak yol, var olan bir klasör; kök dizin ve ev klasörünün kendisi eklenemez; ekleme ve kaldırma yalnız panelden, ajan aracı yoktur). Yazım araçları yalnız burada çalışır: eklenen bir klasör yazım araçlarının okuyup yazabileceği yolları da genişletir. |
 | `team:<kimlik>` | Ekip: ad | Evet | Kullanıcının eklediği git depoları (kökte `index.yaml`). |
 | `dockerhub` | Ham imaj (doğrulanmamış) | Hayır | Kullanıcı Kaynaklar'da açarsa aranır; ham imajı uygulama paketine çevirir. |
 | `mcpregistry` | Topluluk (doğrulanmamış) | Hayır | Herkese açık MCP Registry sunucuları; açıksa aranır. |
 
-**Doğrulanmamış kaynaklar** varsayılan olarak kapalıdır (arama metni üçüncü tarafa gider), HER ZAMAN kullanıcı onayı bekler, kendiliğinden onaylanmaz ve açıklama, başlık ve parametre metinleri ajanlara verilmez (sabit bir metin görürler); metin yalnız panelde düz metin olarak görünür.
+**Doğrulanmamış kaynaklar** varsayılan olarak kapalıdır (arama metni üçüncü tarafa gider), HER ZAMAN kullanıcı onayı bekler, kendiliğinden onaylanmaz ve açıklama, başlık ve parametre metinleri ajanlara verilmez (sabit bir metin görürler); metin yalnız panelde düz metin olarak görünür. Kurulumdan sonra da böyledir: durum nedeni, bağlayıcı nedeni ve araç açıklamaları ajan görünümünde sabit metindir (7. bölüm).
 
 **Rıza ve onay.** Bir ajan `install_package` ile yalnız bekleyen bir istek açar; hiçbir şey indirilmez, kopyalanmaz ya da başlatılmaz. Kullanıcı panelde kurulum sayfasını açar: ne çalışacağını (imajlar, portlar, komutlar, adresler), izinleri, gereksinimleri ve parametreleri görür, gizli değerleri kendisi girer ve Onayla der. Ajan onaylayamaz. Tek istisna: kullanıcının panelden "kendiliğinden onay" açtığı bir EKİP kayıt defterindeki paket, yalnız yerel süreç başlatmıyorsa ve imaj çekmiyorsa (`catalog` ya da `http` MCP, `permissions.filesystem` ve `permissions.exec` yok, ajan parametre vermemiş) hemen onaylanır; `app` ve `stdio` MCP her zaman panelden onay bekler. Yazım kitindeki deneme çalıştırması ve deneme kurulumu da aynı özet için onay 7 gün geçerli panel onayı ister (4. bölüm).
 
@@ -153,7 +153,7 @@ Compose dosyası güvenli bir alt kümeyle sınırlıdır (izin listesi): `privi
 | `provides[mcp].expose` | sabit küme | hayır | `on_demand` | `on_demand` (varsayılan) ya da `direct`; bkz. 1. bölüm. |
 | `provides[mcp].tools` | nesne | hayır | | Araç süzgeçleri. |
 | `provides[mcp].tools.allow` | metin listesi | hayır | `["notes_*"]` | Ajana görünecek araçlar (tam ad ya da glob); boşsa hepsi. |
-| `provides[mcp].tools.writes` | metin listesi | hayır | `[notes_add, "delete_*"]` | Veri DEĞİŞTİREN araçlar (tam ad ya da glob): çağrı kullanıcı onaylayana dek bekler. |
+| `provides[mcp].tools.writes` | metin listesi | hayır | `[notes_add, "delete_*"]` | Veri DEĞİŞTİREN araçlar (tam ad ya da yalnız `*` jokerli desen): çağrı kullanıcı onaylayana dek bekler. Girdi `*` ya da harf, rakam, `_ - . :` ve `*` karakterlerinden oluşan bir ad olmalıdır; yazım hatası (`delete_[`), `/` ya da `?` içeren girdi doğrulama sorunudur (sessizce atlanmaz). `*` her karakter dizisini, `/` dahil, eşler. |
 | `provides[mcp].checks` | liste | hayır | | Kurulumdan sonra bağlayıcı hazır sayılmadan önce çalışan denetimler. Yazan (`tools.writes`) bir aracı çağıramaz: denetim yan etki yaratmamalıdır. |
 | `provides[mcp].checks[].tool` | metin | evet | `notes_list` | Çağrılacak sunucu aracının GERÇEK adı. |
 | `provides[mcp].checks[].args` | nesne | hayır | `{ text: merhaba }` | Araç argümanları (şablon alabilir). |
@@ -164,7 +164,7 @@ Compose dosyası güvenli bir alt kümeyle sınırlıdır (izin listesi): `privi
 | Alan | Tür | Zorunlu | Örnek | Anlamı |
 |---|---|---|---|---|
 | `provides[catalog].id` | metin | evet | `komutlar` | Yetenek kimliği. |
-| `provides[catalog].bundle` | göreli yol | evet | `catalog.json` | Katalog demeti (geçerli JSON): `project`, `collections`, `commands`, `stacks`. Anahtarları kurulum örneğin kısa kimliğiyle ön eklenir ve örnek adında bir kök koleksiyonun altına girer; iki kurulum çakışmaz. |
+| `provides[catalog].bundle` | göreli yol | evet | `catalog.json` | Katalog demeti (geçerli JSON): `project`, `collections`, `commands`, `stacks`. Anahtarları kurulum örneğin kısa kimliğiyle ön eklenir ve örnek adında bir kök koleksiyonun altına girer; iki kurulum çakışmaz. `project` bloğu (`name`, `root_path`) kurulumda YENİ bir proje oluşturur ve örneğe aittir: aynı adda ya da aynı klasörde bir proje zaten varsa (örneği değil, kullanıcının projesi) kurulum açık bir sorunla başarısız olur ve hiçbir şey değişmez; `project.id` yok sayılır. Kaldırma o projeyi yalnız boşsa siler. Demet var olan bir komutu ya da koleksiyonu değiştirecekse yine hiçbir şey yazılmadan reddedilir. |
 
 ## 3. Üç eksiksiz örnek
 
@@ -303,7 +303,9 @@ Bu örnekte `list_issues` yazmayan bir araçtır (denetim onay gerektirmez); `cr
 
 Bir ekibin tek pakette dağıttığı bütün: bir Redis uygulaması, ona bağlanan bir `stdio` MCP bağlayıcısı (`ornek-redis-mcp` gerçek bir paket değildir: kendi sunucunun komutunu yaz) ve tanılama komutlarını bir yığında toplayan bir katalog demeti.
 
-Katalog demeti `${AD}` şablonu ALMAZ: ham JSON olduğu gibi uygulanır, yalnız anahtarlar örnek kimliğiyle ön eklenir. Bu yüzden Redis'in ana makine portu üç yerde de SABİT yazılmıştır: compose dosyası (`127.0.0.1:6390:6379`), MCP `env` (`redis://127.0.0.1:6390/0`) ve katalog komutları (`-p 6390`). Portu değiştirmek isteyen paket sahibi üçünü birlikte değiştirir; parametreli bir port yalnız compose ve MCP tarafında kullanılabilir, katalogda kullanılamaz.
+Redis'in ana makine portu `CACHE_PORT` parametresidir (varsayılan 6390) ve parametrenin geçtiği her yerde kullanılır: compose dosyasının `ports` girdisi ve MCP `env` değeri. `package_test` yayınlanan portu boş bir porta yeniden eşlediğinde yeni değeri `CACHE_PORT` olarak da MCP tarafına verir; bağlayıcı denetimleri (`checks`) gerçekten eşlenen porta bağlanır (4. bölüm, adım 4).
+
+Katalog demeti `${AD}` şablonu ALMAZ (`${...}` bir kabuk komutunda kabuk değişkenidir): ham JSON olduğu gibi uygulanır, yalnız anahtarlar örnek kimliğiyle ön eklenir. Bu yüzden katalog komutlarındaki `-p 6390` SABİT bir yazıdır ve `package_test` onu eşlemez, parametre değişince de değişmez. Portu değiştiren paket sahibi katalog komutlarını da elle günceller; portu komut satırında hiç yazmamak (ör. `docker exec`) daha sağlamdır.
 
 ```yaml example-manifest ekip-demeti
 apiVersion: agentshell.dev/v1
@@ -319,6 +321,12 @@ icon: cache
 requires:
   docker: true
   binaries: [npx]
+
+parameters:
+  - name: CACHE_PORT
+    type: int
+    default: 6390
+    description: Redis'in ana makinede yayınlanacağı 127.0.0.1 portu.
 
 permissions:
   network: [127.0.0.1]
@@ -342,7 +350,7 @@ provides:
     command: npx
     args: ["-y", "ornek-redis-mcp@1.0.0"]
     env:
-      REDIS_URL: "redis://127.0.0.1:6390/0"
+      REDIS_URL: "redis://127.0.0.1:${CACHE_PORT}/0"
     expose: on_demand
     tools:
       allow: ["redis_*"]
@@ -369,7 +377,7 @@ services:
     tmpfs:
       - /data
     ports:
-      - "127.0.0.1:6390:6379"
+      - "127.0.0.1:${CACHE_PORT}:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 3s
@@ -450,7 +458,7 @@ agentshell pkg test-status pt_... --wait 60
 
 `parameters` ve `--param` yalnız paketin KENDİ bildirdiği, gizli olmayan parametrelerdir (yukarıdaki örnekte `DB_NAME`, 3.1'de tanımlı); olmayan bir ad "bilinmeyen parametre" olarak reddedilir. Varsayılanı olmayan gizli olmayan parametreyi sen verirsin; gizli parametreyi (varsayılansız, üretilmeyen) kullanıcı onay ekranında girer.
 
-Kullanıcı deneme kurulumunu panelden onaylar (aynı özet için onay 7 gün geçerli; bekleyen istek 1 saatte `expired` olur; otomatik onay ve atlatma yoktur; onay ekranı "Deneme kurulumu: bitince kaldırılır" der ve gizli parametreleri sorar). Çağrı hemen döner: onay yoksa `pending_approval`, onaylıysa `{test_id, status: running}`; `wait` (en çok 120 sn) bitmesini bekler, sonuç `get_package_test` ile okunur. Terminalde `--wait` toplam bekleme süresidir (en çok 1800 sn): önce onayı bekler (panel bağlantısını hemen yazar), sonra sonucu izler; `--wait` yoksa ve deneme sürüyorsa komut `5` koduyla döner. `app` yeteneği olan paketin denemesi Docker ister (Docker yoksa deneme `failed` olur ve nedeni "Docker kullanılamıyor" olarak yazılır: Docker'ı başlatıp yeniden dene). Deneme `as-test-<kısa kimlik>` compose projesinde çalışır, yayınlanan her port boş bir `127.0.0.1` portuna yeniden eşlenir, Kurulu'da ve komut, yığın, bağlayıcı ve Run listelerinde görünmez ve en çok 5 dk sürer. Sonuç: `status` (`passed` ya da `failed`), `readiness`, `checks` (`[{name, ok, message}]`) ve `logs_tail` (en çok 4 KiB, gizli değerler maskeli). `--param` ve `parameters` yalnız gizli olmayan değerleri taşır; gizli değer reddedilir ("Gizli değerler panelden girilir"). Çökme ya da yeniden başlatmada açılış süpürmesi kalıntıyı kaldırır.
+Kullanıcı deneme kurulumunu panelden onaylar (aynı özet için onay 7 gün geçerli; bekleyen istek 1 saatte `expired` olur; otomatik onay ve atlatma yoktur; onay ekranı "Deneme kurulumu: bitince kaldırılır" der ve gizli parametreleri sorar). Çağrı hemen döner: onay yoksa `pending_approval`, onaylıysa `{test_id, status: running}`; `wait` (en çok 120 sn) bitmesini bekler, sonuç `get_package_test` ile okunur. Terminalde `--wait` toplam bekleme süresidir (en çok 1800 sn): önce onayı bekler (panel bağlantısını hemen yazar), sonra sonucu izler; `--wait` yoksa ve deneme sürüyorsa komut `5` koduyla döner. `app` yeteneği olan paketin denemesi Docker ister (Docker yoksa deneme `failed` olur ve nedeni "Docker kullanılamıyor" olarak yazılır: Docker'ı başlatıp yeniden dene). Deneme `as-test-<kısa kimlik>` compose projesinde çalışır, yayınlanan her port boş bir `127.0.0.1` portuna yeniden eşlenir (compose'ta port `${AD}` parametresinden geliyorsa eşlenen değer o parametreye de verilir: MCP `env` ve başka parametre başvuruları onu izler; compose dışında sabit yazılmış portlar, örneğin MCP `env`inde ya da katalog komutlarında düz yazılan numaralar, EŞLENMEZ ve eski portu görür, bu yüzden portu bir parametreyle yaz), Kurulu'da ve komut, yığın, bağlayıcı ve Run listelerinde görünmez ve en çok 5 dk sürer. Sonuç: `status` (`passed` ya da `failed`), `readiness`, `checks` (`[{name, ok, message}]`) ve `logs_tail` (en çok 4 KiB, gizli değerler maskeli). `--param` ve `parameters` yalnız gizli olmayan değerleri taşır; gizli değer reddedilir ("Gizli değerler panelden girilir"). Çökme ya da yeniden başlatmada açılış süpürmesi kalıntıyı kaldırır.
 
 **5. Paketleme.** Önce statik denetim çalışır (sorun varsa durur), sonra özet ve ekip kayıt defteri girdisi üretilir; paketin dışına hiçbir şey yazılmaz ve git çalıştırılmaz:
 
@@ -570,19 +578,19 @@ Terminal çıkış kodları: `0` YALNIZ tamam ya da geçti, `1` sorun bulundu ya
 
 AgentShell'in sağladıkları:
 
-- **Onay olmadan çalışma yok.** Kurulum, güncelleme, deneme çalıştırması ve deneme kurulumu kullanıcı panelinden onay ister; ajan onay uçlarını çağıramaz (`agentshell pkg` de ajan istemcisidir). Doğrulanmamış kaynaklar (Docker Hub, MCP Registry) ASLA kendiliğinden onaylanmaz ve metinleri ajanlara verilmez.
-- **Onaylanan şey çalışır.** Onay paket özetine bağlıdır; yazım araçlarında paket çağrının başında özel, salt okunur bir kopyaya alınır ve onaylanan özetle yeniden karşılaştırılır. Kurulu örneğin klasörü, onaylanan özetle her başlatmadan (ve bağlayıcı her bağlanmadan) önce yeniden doğrulanır.
+- **Onay olmadan çalışma yok.** Kurulum, güncelleme, deneme çalıştırması ve deneme kurulumu kullanıcı panelinden onay ister; ajan onay uçlarını çağıramaz (`agentshell pkg` de ajan istemcisidir). Doğrulanmamış kaynaklar (Docker Hub, MCP Registry) ASLA kendiliğinden onaylanmaz ve üçüncü taraf metinleri ajanlara verilmez: açıklama, başlık, parametre metinleri, kurulu örneğin durum nedeni (kapsayıcı günlüğü ve sağlık çıktısı dahil), bağlayıcı nedeni, bağlayıcı çağrısının hata iletisi ve MCP aracının açıklaması yerine sabit Türkçe metin gider; araç adı ve şemanın yapısı (açıklamasız) kalır, oluşan başlatıcı ve yığınların açıklaması "Doğrulanmamış paket: <ad>" olur. Panel tam metni görür. Bir aracın ÇAĞRI SONUCU ise aracın kendi çıktısıdır ve aynen geçer (aşağıda).
+- **Onaylanan şey çalışır.** Onay paket özetine bağlıdır; yazım araçlarında paket çağrının başında özel, salt okunur bir kopyaya alınır ve onaylanan özetle yeniden karşılaştırılır. Kurulu örneğin klasörü, onaylanan özetle kurulumda, güncellemede, parametre değişiminde ve bağlayıcı her bağlandığında yeniden doğrulanır. Başlatıcıyı (Başlat, `start_command`, `start_stack`) çalıştırmak ise örnek klasöründeki dosyaları çalıştırır ve o anda özeti YENİDEN doğrulamaz: o klasörü kullanıcının haklarıyla çalışan yerel bir süreç değiştirebilir (aşağıdaki son madde: kullanıcının makinesinde yetkili bir süreç).
 - **Yalnız `127.0.0.1`.** Compose portları yalnız yerel arayüzde yayınlanır (`0.0.0.0` ya da arayüzsüz port reddedilir). Kurulu uygulamalara yerel makineden erişilir.
 - **Ana makine bağlaması sınırlıdır.** Paket klasörü dışındaki bağlama yalnız `permissions.filesystem` ile listelenmişse ve yasak yollara (kök, `/etc`, `/var/run`, ev klasörü, `~/.ssh`, Docker soketleri ve üst klasörleri) değinmiyorsa geçer; `privileged`, `network_mode`, `cap_add`, `devices` gibi anahtarlar reddedilir.
 - **Yalnız `argv`, hiçbir zaman kabuk.** MCP stdio komutları ve argümanları doğrudan çalıştırılır; kabuk yorumlaması yoktur. Süreçler temiz ortamla başlar (yalnız `PATH`, `HOME`, `DOCKER_HOST`, `DOCKER_CONTEXT` ana makineden geçer). Docker Hub ve MCP Registry'den gelen kimlikler sıkı desenlerle doğrulanır, çalışma argümanları taşınmaz.
 - **Gizli değerler yalnız panelde girilir** ve yalnız örneğin `0600` `.env` dosyasında durur; komut satırına, günlüğe, veritabanına ve ajan çıktısına girmez (çıktılarda maskelenir). Ajan gizli değer veremez; CLI de kabul etmez.
 - **Yazan araçlar onaylıdır** (`tools.writes`); her araç çağrısı kayda yazılır (argüman özeti gizli değersiz).
-- **Yazım araçları yerel köklerle sınırlıdır**; başka yol hiçbir şey okunmadan reddedilir. Deneme kurulumları ayrı bir `as-test-` projesinde çalışır, bitince birimleriyle kaldırılır ve gerçek örneklerin proje ve birimlerine dokunmaz.
+- **Yazım araçları yerel köklerle sınırlıdır**; başka yol hiçbir şey okunmadan reddedilir. Onaylanan özel kopya ve çalışma kopyaları `$TMPDIR/agentshell-<uid>-<veri klasörü özeti>/` altında tutulur ve açılışta yalnız bu sunucunun kendi kökü süpürülür (aynı makinedeki başka bir sunucunun ya da kullanıcının klasörlerine dokunulmaz). Deneme kurulumları ayrı bir `as-test-` projesinde çalışır, bitince birimleriyle kaldırılır ve gerçek örneklerin proje ve birimlerine dokunmaz.
 
 AgentShell'in sağlamadıkları (bilinen sınırlar):
 
 - **Onaylanan paketin ne yaptığını AgentShell denetlemez.** Onay, kullanıcının listelenen komutu, imajı ve izinleri görüp kabul etmesidir; çalışan kodun davranışı (bir imajın içindeki yazılım, bir npm paketi) kullanıcının sorumluluğundadır.
 - **Uzak adres denetimi yalnız MCP Registry paketlerindedir.** MCP Registry'den gelen uzak (`http`) bağlayıcının ana makinesi kurulumda bir kez çözülür ve genel bir adrese çözülmüyorsa (yerel, özel, bağlantı-yerel) reddedilir; bu denetim yerel ve ekip paketlerine UYGULANMAZ. Yerel ve ekip paketleri herhangi bir ana makineyi, `localhost` ve `127.0.0.1` dahil, adresleyebilir: kullanıcı kurulumu onaylarken adresi kurulum sayfasında okur ve karar verir (3.2 örneği bu yüzden `http://127.0.0.1` kabul eder). Adresi dışarıdan alan bir paket için `pattern` ile izin verdiğin biçimleri sınırla.
 - **DNS yeniden bağlama (rebinding) kurulumdan sonra bilinen bir sınırdır.** MCP Registry paketinde bile ana makine yalnız kurulumda çözülür; kurulumdan sonra DNS cevabını iç bir adrese çeviren bir saldırgan o denetimden geçer. Bağlanma anındaki bir koruma ayrı bir iştir.
-- **Uzak MCP sunucusunun cevapları olduğu gibi geçer.** Sonuç ajana aynen iletilir; AgentShell içeriği yorumlamaz. Araç açıklamaları ve şemalar boyut ve karakter sınırlarından geçer ama anlamı denetlenmez.
+- **Uzak MCP sunucusunun cevapları olduğu gibi geçer.** Sonuç ajana aynen iletilir; AgentShell içeriği yorumlamaz. Doğrulanmış (yerel, ekip) bağlayıcıların araç açıklamaları ve şemaları boyut ve karakter sınırlarından geçer ama anlamı denetlenmez; doğrulanmamış kaynakların açıklamaları ajanlara hiç verilmez.
 - **Kullanıcının makinesinde yetkili bir süreç bu korumaları aşabilir.** Başlık ve Origin denetimleri tarayıcıdaki başka sitelere ve MCP köprüsüne karşıdır; yerel bir sürece karşı kimlik doğrulama değildir.

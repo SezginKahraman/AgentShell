@@ -18,17 +18,21 @@ import (
 
 // fakePlatform Docker ve AgentShell kayıtlarının sahtesidir; çağrıları kaydeder.
 type fakePlatform struct {
-	mu         sync.Mutex
-	dockerErr  error
-	launchers  map[string]LauncherSpec
-	stacks     map[string][]string
-	started    map[string]bool // proje -> başlatıldı
-	calls      []string
-	downs      []string // "proje|hacim"
-	deleted    []string
-	catalogReq []CatalogRequest
-	catalogOut []CreatedObject
-	next       int
+	mu        sync.Mutex
+	dockerErr error
+	launchers map[string]LauncherSpec
+	stacks    map[string][]string
+	// stackDescriptions CreateStack'e verilen açıklamalardır.
+	stackDescriptions []string
+	// onCreateLauncher yalnız testlerde, başlatıcı oluşturulurken (örnek kaydı yazılmış, işlem sürerken) araya girer.
+	onCreateLauncher func()
+	started          map[string]bool // proje -> başlatıldı
+	calls            []string
+	downs            []string // "proje|hacim"
+	deleted          []string
+	catalogReq       []CatalogRequest
+	catalogOut       []CreatedObject
+	next             int
 
 	health      map[string]string // servis -> sağlık (varsayılan healthy)
 	state       map[string]string // servis -> durum (varsayılan running)
@@ -46,6 +50,8 @@ type fakePlatform struct {
 	// Bağlayıcılar (M2): kayıtlar, bağlantı sonuçları ve silinenler.
 	connectors    map[string]domain.Connector
 	connectResult ConnectResult
+	// connectedRecs bağlanılırken bağlayıcı kayıtlarıdır (deneme örneği sonunda silinse de ortam değerleri okunabilsin).
+	connectedRecs []domain.Connector
 	// connectQueue doluysa bağlanma sonuçları sırayla bundan verilir (güncelleme testleri: yeni sürüm başarısız, geri yüklenen başarılı).
 	connectQueue []ConnectResult
 	// connectHold doluysa bağlanma, kanal kapanana ya da bağlam iptal edilene dek bekler (yarım kalan güncelleme testleri).
@@ -73,6 +79,9 @@ func (f *fakePlatform) record(format string, args ...any) {
 func (f *fakePlatform) DockerAvailable(context.Context) error { return f.dockerErr }
 
 func (f *fakePlatform) CreateLauncher(_ context.Context, spec LauncherSpec) (string, error) {
+	if hook := f.onCreateLauncher; hook != nil {
+		hook()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.createErr != nil {
@@ -85,9 +94,10 @@ func (f *fakePlatform) CreateLauncher(_ context.Context, spec LauncherSpec) (str
 	return id, nil
 }
 
-func (f *fakePlatform) CreateStack(_ context.Context, name, _ string, ids []string) (string, error) {
+func (f *fakePlatform) CreateStack(_ context.Context, name, description string, ids []string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.stackDescriptions = append(f.stackDescriptions, description)
 	f.next++
 	id := fmt.Sprintf("stk_%d", f.next)
 	f.stacks[id] = ids

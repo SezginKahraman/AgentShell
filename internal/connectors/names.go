@@ -9,6 +9,8 @@ import (
 	"path"
 	"regexp"
 	"strings"
+
+	"github.com/agentshell/agentshell/internal/domain"
 )
 
 // MaxNameLen ajanlara gösterilen araç adının en çok uzunluğudur (^[a-zA-Z0-9_-]{1,64}$).
@@ -84,18 +86,8 @@ func allowed(globs []string, tool string) bool {
 	return false
 }
 
-// matchesAny bir adın liste girdilerinden biriyle (tam ad ya da glob) eşleşip eşleşmediğini söyler.
-func matchesAny(list []string, tool string) bool {
-	for _, item := range list {
-		if item == tool {
-			return true
-		}
-		if ok, err := path.Match(item, tool); err == nil && ok {
-			return true
-		}
-	}
-	return false
-}
+// matchesAny bir adın tools.writes girdilerinden biriyle eşleşip eşleşmediğini söyler ("*" "/" dahil her diziyi eşler).
+func matchesAny(list []string, tool string) bool { return domain.WritesMatch(list, tool) }
 
 // ResolveStored saklanan şablon metnindeki gizli başvuruları değerleriyle doldurur. Saklanan biçim: "$$" gerçek bir "$" işaretidir, "${AD}" parametre başvurusudur (değer yoksa hata).
 // Değerler hiçbir kayda yazılmaz; her bağlantıda örneğin .env dosyasından okunur.

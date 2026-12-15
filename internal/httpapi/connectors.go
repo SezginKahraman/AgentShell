@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -189,8 +190,13 @@ func (s *Server) connectorsAPI(w http.ResponseWriter, r *http.Request, rest []st
 		}
 		infos = visibleInfos
 		views := make([]connectorView, len(infos))
+		unverified := s.unverifiedConnectors(r)
 		for i, info := range infos {
 			views[i] = connectorView{Info: info}
+			// Doğrulanmamış kaynağın bağlayıcı nedeni (sunucunun kendi hata metni) ajanlara yalnız sabit metin olarak gider; ayrıntı panelde kalır.
+			if unverified[info.Alias] && info.Reason != "" {
+				views[i].Info.Reason = marketplace.UntrustedConnectorReason
+			}
 			if instance, err := s.store.PackageInstance(r.Context(), info.InstanceID); err == nil {
 				views[i].Package, views[i].InstanceNo = instance.Name, instance.ShortID
 			}
@@ -220,6 +226,15 @@ func (s *Server) connectorsAPI(w http.ResponseWriter, r *http.Request, rest []st
 				}
 			}
 			tools = visibleTools
+		}
+		// Doğrulanmamış bağlayıcıların araç açıklamaları ve şema metinleri üçüncü taraf metnidir: ajanlara araç adı ve şema yapısı gider, açıklama gitmez (panel tam metni görür).
+		if unverified := s.unverifiedConnectors(r); len(unverified) > 0 {
+			for i := range tools {
+				if unverified[tools[i].Alias] {
+					tools[i].Description = marketplace.UntrustedToolDescription
+					tools[i].InputSchema = marketplace.StripSchemaText(tools[i].InputSchema)
+				}
+			}
 		}
 		// Liste (sorgulu ya da sorgusuz) en çok maxConnectorTools araç döner (şemalarıyla yanıt büyümesin); kesildiyse truncated true. offset sonraki sayfayı verir (köprü eşitlemesi sayfalar).
 		if offset, err := strconv.Atoi(query.Get("offset")); err == nil && offset > 0 {
@@ -258,6 +273,30 @@ func (s *Server) connectorsAPI(w http.ResponseWriter, r *http.Request, rest []st
 	}
 }
 
+// unverifiedConnectors ajan (panel dışı) isteklerinde, kaynağı doğrulanmamış (Docker Hub, MCP Registry) örneklere ait bağlayıcı takma adlarını verir; panel isteğinde boştur (panel her şeyi görür).
+func (s *Server) unverifiedConnectors(r *http.Request) map[string]bool {
+	out := map[string]bool{}
+	if s.dashboardRequest(r) {
+		return out
+	}
+	records, err := s.store.Connectors(r.Context())
+	if err != nil {
+		return out
+	}
+	sources := map[string]string{}
+	if instances, instErr := s.store.PackageInstances(r.Context()); instErr == nil {
+		for _, instance := range instances {
+			sources[instance.ID] = instance.Source
+		}
+	}
+	for _, rec := range records {
+		if marketplace.IsExternalSource(sources[rec.InstanceID]) {
+			out[rec.Alias] = true
+		}
+	}
+	return out
+}
+
 // maxConnectorTools GET /api/connectors/tools yanıtındaki araç üst sınırıdır.
 const maxConnectorTools = 200
 
@@ -290,10 +329,19 @@ func (s *Server) connectorCall(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, connectors.ErrUnknownTool):
 		writeError(w, http.StatusNotFound, err.Error())
 	case errors.As(err, &notReady):
+		// Doğrulanmamış kaynağın hazır olmama nedeni sunucunun kendi metnidir: ajana yalnız durum etiketi ve sabit metin gider.
+		if s.unverifiedConnectors(r)[notReady.Alias] {
+			writeError(w, http.StatusConflict, fmt.Sprintf("bağlayıcı %q şu an hazır değil; %s", notReady.Alias, marketplace.UntrustedConnectorReason))
+			return
+		}
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.As(err, &timeout):
 		writeError(w, http.StatusGatewayTimeout, err.Error())
 	case errors.As(err, &callErr):
+		if s.unverifiedConnectors(r)[callErr.Alias] {
+			writeError(w, http.StatusBadGateway, fmt.Sprintf("bağlayıcı %q çağrısı başarısız; %s", callErr.Alias, marketplace.UntrustedConnectorReason))
+			return
+		}
 		writeError(w, http.StatusBadGateway, err.Error())
 	default:
 		fail(w, err)

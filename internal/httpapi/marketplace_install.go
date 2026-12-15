@@ -77,8 +77,12 @@ const agentUpdateErrorText = "Son güncelleme başarısız oldu; ayrıntı panel
 func (s *Server) viewWith(r *http.Request, instance domain.PackageInstance, statuses map[string]marketplace.UpdateStatus) instanceView {
 	instance.StatusReason = s.installs.Scrub(instance.StatusReason)
 	instance.UpdateError = s.installs.Scrub(instance.UpdateError)
-	if instance.UpdateError != "" && !s.dashboardRequest(r) {
-		instance.UpdateError = agentUpdateErrorText
+	if !s.dashboardRequest(r) {
+		if instance.UpdateError != "" {
+			instance.UpdateError = agentUpdateErrorText
+		}
+		// Doğrulanmamış kaynağın durum nedeni kapsayıcı günlüğü, sağlık denetimi çıktısı ya da sunucu hata metni taşıyabilir (üçüncü taraf): ajana sabit metin gider, ayrıntı panelde.
+		instance.StatusReason = marketplace.AgentStatusReason(instance.Source, instance.StatusReason)
 	}
 	view := instanceView{PackageInstance: instance, Connection: marketplace.Outputs(instance)}
 	if s.market != nil && !s.market.SourceExists(context.Background(), instance.Source) {

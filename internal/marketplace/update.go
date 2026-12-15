@@ -530,7 +530,7 @@ func (s *Service) syncObjects(ctx context.Context, instance domain.PackageInstan
 					name = fmt.Sprintf("%s · %s · %s", to.Title, service, short)
 				}
 				id, createErr := s.cfg.Platform.CreateLauncher(ctx, LauncherSpec{
-					Name: name, Description: to.Description, Dir: target.dir, ComposeFile: target.file, Project: project, Service: service,
+					Name: name, Description: objectDescription(instance.Source, to), Dir: target.dir, ComposeFile: target.file, Project: project, Service: service,
 					StopPolicy: app.StopPolicy, Tags: []string{"marketplace", short},
 				})
 				if createErr != nil {
@@ -542,7 +542,7 @@ func (s *Service) syncObjects(ctx context.Context, instance domain.PackageInstan
 				ids = append(ids, id)
 			}
 			if len(ids) > 1 {
-				stackID, stackErr := s.cfg.Platform.CreateStack(ctx, fmt.Sprintf("%s · %s", to.Title, short), to.Description, ids)
+				stackID, stackErr := s.cfg.Platform.CreateStack(ctx, fmt.Sprintf("%s · %s", to.Title, short), objectDescription(instance.Source, to), ids)
 				if stackErr != nil {
 					return nil, nil, fmt.Errorf("yığın oluşturulamadı: %v", stackErr)
 				}
@@ -560,7 +560,7 @@ func (s *Service) syncObjects(ctx context.Context, instance domain.PackageInstan
 		if readErr != nil {
 			return nil, nil, readErr
 		}
-		created, applyErr := s.cfg.Platform.ApplyCatalog(ctx, CatalogRequest{ShortID: short, Name: fmt.Sprintf("%s · %s", to.Title, short), Bundle: bundle})
+		created, applyErr := s.cfg.Platform.ApplyCatalog(ctx, CatalogRequest{InstanceID: instance.ID, ShortID: short, Name: fmt.Sprintf("%s · %s", to.Title, short), Bundle: bundle})
 		for _, object := range created {
 			if err = record(object.Kind, object.ID); err != nil {
 				return nil, nil, err

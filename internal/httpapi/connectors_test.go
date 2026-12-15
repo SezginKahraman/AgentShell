@@ -73,7 +73,7 @@ func newConnectorEnv(t *testing.T) *connectorEnv {
 	e.instances = filepath.Join(e.dir, "marketplace", "instances")
 	// Ekip kayıt defterleri: yerel (file://) depolar yalnız bu test ortamında açıktır (üretimde bu alan hiç ayarlanmaz).
 	e.teams = marketplace.NewTeams(marketplace.TeamsConfig{Repo: st, Dir: filepath.Join(e.dir, "registries"), AllowLocalForTests: true})
-	e.registry = marketplace.NewRegistry(marketplace.Config{CacheDir: filepath.Join(e.dir, "marketplace"), LocalDir: e.local, Teams: e.teams})
+	e.registry = marketplace.NewRegistry(marketplace.Config{CacheDir: filepath.Join(e.dir, "marketplace"), LocalDir: e.local, LocalDirs: st.MarketplaceLocalDirs, Teams: e.teams})
 	t.Cleanup(func() { e.shutdown(); e.teams.Close(); st.Close() })
 	e.boot()
 	return e

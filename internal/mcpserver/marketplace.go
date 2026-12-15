@@ -82,7 +82,7 @@ func validSource(source string) error {
 	if source == "" || source == "builtin" || source == "local" || source == "dockerhub" || source == "mcpregistry" || teamSourcePattern.MatchString(source) {
 		return nil
 	}
-	return fmt.Errorf("source must be one of builtin, local, dockerhub, mcpregistry or team:<registry-id> (as returned by search_marketplace)")
+	return fmt.Errorf("source şunlardan biri olmalı: builtin, local, dockerhub, mcpregistry ya da team:<kayıt-defteri-kimliği> (search_marketplace sonucundaki source değeri)")
 }
 
 func registerMarketplaceTools(server *mcp.Server, client *daemonClient) {
@@ -246,7 +246,7 @@ func registerMarketplaceTools(server *mcp.Server, client *daemonClient) {
 				view := summarizeInstance(instance)
 				out["status"], _ = instance["status"].(string)
 				if r, _ := instance["status_reason"].(string); r != "" {
-					out["reason"] = r
+					out["reason"] = untrustedStatusReason(instance["source"], r)
 				}
 				out["instance"] = view
 				if update, ok := view["update_available"]; ok {
@@ -319,6 +319,17 @@ func untrustedInstallReason(source any, status, reason string) string {
 		return reason
 	}
 	return untrustedInstallReasonText
+}
+
+// untrustedStatusReasonText doğrulanmamış kaynağın örnek durum nedeni yerine ajana verilen sabit metindir (kapsayıcı günlüğü, sağlık denetimi ve sunucu hata metni üçüncü taraftır).
+const untrustedStatusReasonText = "Doğrulanmamış kaynak; durum ayrıntısı panelde."
+
+// untrustedStatusReason sunucu ham metin gönderse bile doğrulanmamış kaynakta (dockerhub, mcpregistry) durum nedenini sabit metne indirger (ikinci savunma: asıl süzme daemon'dadır).
+func untrustedStatusReason(source any, reason string) string {
+	if source == "dockerhub" || source == "mcpregistry" {
+		return untrustedStatusReasonText
+	}
+	return reason
 }
 
 // untrustedDescription doğrulanmamış kaynaklarda açıklama yerine ajana verilen sabit metindir.
@@ -480,7 +491,7 @@ func summarizeInstance(instance map[string]any) map[string]any {
 		"connection": connection,
 	}
 	if reason, _ := instance["status_reason"].(string); reason != "" {
-		out["reason"] = reason
+		out["reason"] = untrustedStatusReason(instance["source"], reason)
 	}
 	// Güncelleme: ajan yalnız varlığını görür; güncellemeyi kullanıcı panelde uygular (hiçbir ajan aracı güncellemez).
 	if update, ok := instance["update_available"].(map[string]any); ok {

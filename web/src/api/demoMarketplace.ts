@@ -1,5 +1,5 @@
 import { DemoConnectors } from './demoConnectors'
-import type { MarketplaceExternalSource, MarketplaceManifest, MarketplaceRecipeResult, MarketplaceUpdateInput, MarketplaceUpdatePlan, MarketplaceApproveInput, MarketplaceRegistry, MarketplaceRegistryInput, MarketplaceSources, MarketplaceDetail, MarketplaceInstall, MarketplaceInstance, MarketplaceObject, MarketplaceOutput, MarketplaceParameter, MarketplaceRequestInput, MarketplaceSearch, MarketplaceSheet, MarketplaceSource } from '../types'
+import type { MarketplaceExternalSource, MarketplaceLocalRoots, MarketplaceManifest, MarketplaceRecipeResult, MarketplaceUpdateInput, MarketplaceUpdatePlan, MarketplaceApproveInput, MarketplaceRegistry, MarketplaceRegistryInput, MarketplaceSources, MarketplaceDetail, MarketplaceInstall, MarketplaceInstance, MarketplaceObject, MarketplaceOutput, MarketplaceParameter, MarketplaceRequestInput, MarketplaceSearch, MarketplaceSheet, MarketplaceSource } from '../types'
 
 // Demo pazar yeri: sunucusuz çalışır (Playwright ve demo kipi). Kurulum "installing" durumuna girer ve kısa süre sonra "ready" olur; gizli değerler yalnız bu sınıfta tutulur,
 // ajan tarafı çağrılarına (istek açma) asla verilmez. Gerçek sunucunun hata biçimlerini (409 paket değişti, 422 eksik parametre) taklit eder.
@@ -265,11 +265,31 @@ export class DemoMarketplace {
     this.emit()
     return { name, version: '1.0.0', source: 'local', message: 'Tarif Yerel kaynağa yazıldı; kurmak için kullanıcı onayı gerekir.' }
   }
+  // Eklenen yerel klasörler (demo): sunucudaki kuralların sadeleştirilmiş hâli (kök dizin, ev klasörü, göreli yol reddedilir).
+  private addedLocal: string[] = []
+  private localRoots(): MarketplaceLocalRoots { return { roots: ['/Users/demo/.agentshell/packages', ...this.addedLocal], added_roots: [...this.addedLocal] } }
+  async addLocalSource(path: string): Promise<MarketplaceLocalRoots> {
+    const clean = path.trim().replace(/\/+$/, '') || '/'
+    if (!clean.startsWith('/')) throw demoError('Klasör yolu mutlak olmalı (örn. /Users/ad/paketler)', 400)
+    if (clean === '/') throw demoError("Kök dizin ('/') yerel kaynak olamaz", 400)
+    if (clean === '/Users/demo') throw demoError('Ev klasörünün kendisi yerel kaynak olamaz; paketlerin durduğu bir alt klasör ekle', 400)
+    if (clean === '/Users/demo/.agentshell/packages' || this.addedLocal.includes(clean)) throw demoError('Bu klasör zaten bir yerel kaynak', 409)
+    this.addedLocal.push(clean)
+    this.emit()
+    return this.localRoots()
+  }
+  async removeLocalSource(path: string): Promise<MarketplaceLocalRoots> {
+    const clean = path.trim().replace(/\/+$/, '')
+    if (!this.addedLocal.includes(clean)) throw demoError('Bu klasör eklenen yerel kaynaklar arasında yok', 404)
+    this.addedLocal = this.addedLocal.filter(item => item !== clean)
+    this.emit()
+    return this.localRoots()
+  }
   async sources(): Promise<MarketplaceSources> {
     const teams = this.registries.filter(reg => reg.name).map(reg => ({ id: reg.source, label: `Ekip: ${reg.name}`, verified: true, description: `Ekip kayıt defteri (git): ${reg.url}`, package_count: reg.package_count, roots: [] as string[] }))
     return { sources: [
       { id: 'builtin', label: 'Yerleşik', verified: true, description: 'AgentShell ile birlikte gelen tarifler.', package_count: packages.filter(item => item.source === 'builtin').length, roots: [] },
-      { id: 'local', label: 'Yerel', verified: true, description: 'Bu makinedeki klasörlerden okunan paketler.', package_count: packages.filter(item => item.source === 'local').length, roots: ['/Users/demo/.agentshell/packages'] },
+      { id: 'local', label: 'Yerel', verified: true, description: 'Bu makinedeki klasörlerden okunan paketler.', package_count: packages.filter(item => item.source === 'local').length, roots: this.localRoots().roots, added_roots: [...this.addedLocal] },
       ...teams,
     ], registries: structuredClone(this.registries), warnings: this.registries.filter(reg => reg.status === 'error').map(reg => `Ekip kayıt defteri ${reg.name || reg.url} çekilemedi (son iyi önbellek kullanılıyor): ${reg.error}`), external: this.externalStates() }
   }

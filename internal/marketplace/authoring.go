@@ -216,7 +216,12 @@ func staticValidate(dir string) (*Package, []AuthoringProblem) {
 	if pkg != nil {
 		problems = ValidatePackage(dir, pkg)
 	}
-	return pkg, withFixes(problems)
+	out := withFixes(problems)
+	// Ayrılmış yayıncılar (yerleşik ve dış kaynaklar) arama sırasında "geçersiz" sayılır: yazar bunu liste görünümünden değil, doğrulamadan öğrensin (yazım araçları yalnız yerel kaynakta çalışır).
+	if pkg != nil && (strings.HasPrefix(pkg.Name, "agentshell/") || isExternalName(pkg.Name)) {
+		out = append(out, AuthoringProblem{Path: "name", Message: "agentshell/, dockerhub/ ve mcpregistry/ yayıncıları ayrılmıştır; yerel paket bu adları kullanamaz", Fix: "name alanında <yayıncı>/<ad> biçiminde, bu üç yayıncı dışında bir ad yaz (ör. acme/notlar)."})
+	}
+	return pkg, out
 }
 
 // withFixes sorunlara yapay zekânın uygulayabileceği düzeltme ipuçları ekler.
@@ -317,7 +322,7 @@ func (s *Service) stagePackage(ctx context.Context, path string) (*stagedPackage
 	if err != nil {
 		return nil, err
 	}
-	stage, err := os.MkdirTemp("", "agentshell-authoring-*")
+	stage, err := s.makeTemp("authoring-")
 	if err != nil {
 		return nil, errors.New("geçici klasör oluşturulamadı")
 	}

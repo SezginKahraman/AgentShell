@@ -1592,26 +1592,64 @@ func (c *countingRepo) AuthoringApprovalsByDigest(ctx context.Context, digest st
 
 // ----- M4': çökmeden kalan salt okunur geçici kopyalar açılışta silinir; M3': gizli değer temizliği sorgu yollarında da -----
 
-func TestAuthoringStartupSweepRemovesReadOnlyTempCopies(t *testing.T) {
+func TestAuthoringStartupSweepRemovesReadOnlyTempCopiesOnlyInsideThisDaemonsRoot(t *testing.T) {
 	ah := newAuthoringHarness(t)
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
-	left := filepath.Join(tmp, "agentshell-authoring-leftover")
+	root := ah.svc.tempRoot()
+	if filepath.Dir(root) != tmp || !strings.HasPrefix(filepath.Base(root), "agentshell-") {
+		t.Fatalf("kök TMPDIR altında agentshell-<uid>-<özet> olmalı: %s", root)
+	}
+	left := filepath.Join(root, "authoring-leftover")
 	if err := os.MkdirAll(filepath.Join(left, "alt"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	_ = os.WriteFile(filepath.Join(left, "alt", "a.txt"), []byte("x"), 0o644)
 	makeTreeReadOnly(left)
-	other := filepath.Join(tmp, "baska-bir-klasor")
-	_ = os.MkdirAll(other, 0o755)
+	// Eski önek adlı bir klasör (başka bir araç ya da kullanıcıya ait) kökün DIŞINDA durur ve silinmemelidir.
+	legacy := filepath.Join(tmp, "agentshell-authoring-baskasinin")
+	other := filepath.Join(tmp, "agentshell-test-kullanici-klasoru")
+	for _, dir := range []string{legacy, other} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// İkinci bir sunucunun (başka veri klasörü) kökü ve içindeki kopya.
+	second := newAuthoringHarness(t)
+	second.svc.cfg.InstancesDir = filepath.Join(tmp, "baska-veri", "marketplace", "instances")
+	secondRoot := second.svc.tempRoot()
+	if secondRoot == root {
+		t.Fatal("farklı veri klasörleri farklı kök vermeli")
+	}
+	secondCopy := filepath.Join(secondRoot, "authoring-canli")
+	if err := os.MkdirAll(secondCopy, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if removed := ah.svc.SweepAuthoringTemp(); removed != 1 {
 		t.Errorf("removed=%d", removed)
 	}
 	if _, err := os.Stat(left); err == nil {
 		t.Error("salt okunur kalıntı silinmeli")
 	}
-	if _, err := os.Stat(other); err != nil {
-		t.Error("başka klasörlere dokunulmamalı")
+	for _, kept := range []string{legacy, other, secondCopy} {
+		if _, err := os.Stat(kept); err != nil {
+			t.Errorf("başka klasöre ve ikinci sunucunun köküne dokunulmamalı: %s", kept)
+		}
+	}
+}
+
+func TestAuthoringStagesAndWorkCopiesLiveUnderTheDaemonTempRoot(t *testing.T) {
+	ah := newAuthoringHarness(t)
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	mustInit(t, ah, InitInput{Name: "acme/kok", Kind: "catalog", Description: "x"})
+	st, err := ah.svc.stagePackage(ah.ctx, "acme/kok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.release()
+	if !strings.HasPrefix(st.dir, ah.svc.tempRoot()+string(filepath.Separator)) {
+		t.Errorf("özel kopya kökün dışında: %s", st.dir)
 	}
 }
 
@@ -1631,4 +1669,132 @@ func TestAuthoringExpiredTestSecretsAreAlsoDroppedByGetTestAndTheApprovalList(t 
 	if left != 0 {
 		t.Errorf("liste çağrısı süresi dolan gizli değeri silmeli: %d", left)
 	}
+}
+
+// ----- I5: eşlenen port, kendisine başvuran parametreye de verilir -----
+
+const portParamManifest = `apiVersion: agentshell.dev/v1
+kind: Package
+name: acme/portlu
+version: 1.0.0
+title: Portlu
+description: Deneme
+parameters:
+  - name: CACHE_PORT
+    type: int
+    default: 6390
+requires:
+  docker: true
+permissions:
+  network: [127.0.0.1]
+  exec: [npx]
+provides:
+  - type: app
+    id: onbellek
+    compose: compose.yaml
+    services: [cache]
+    ready:
+      - service: cache
+        kind: docker_health
+        timeout_seconds: 1
+    stop_policy: stop
+  - type: mcp
+    id: araclar
+    transport: stdio
+    command: npx
+    args: ["-y", "ornek@1.0.0"]
+    env:
+      REDIS_URL: "redis://127.0.0.1:${CACHE_PORT}/0"
+    expose: on_demand
+    tools:
+      allow: ["*"]
+      writes: []
+`
+
+func TestPackageTestPassesTheRemappedPortIntoTheParameterThatDrivesIt(t *testing.T) {
+	ah := newAuthoringHarness(t)
+	ah.svc.cfg.LookPath = func(name string) (string, error) { return "/usr/bin/" + name, nil }
+	writeLocalPackage(t, ah.local, "acme-portlu", map[string]string{ManifestFileName: portParamManifest, "compose.yaml": cacheCompose})
+	// Kullanıcı bir değer verse bile eşlenen port onu ezer (deneme gerçek bir hizmetin portuna dokunmamalı).
+	approveTest(t, ah, "acme/portlu", map[string]string{"CACHE_PORT": "6390"}, nil)
+	result, err := ah.svc.TestPackage(ah.ctx, TestInput{Path: "acme/portlu", Parameters: map[string]string{"CACHE_PORT": "6390"}})
+	if err != nil || result.Status != "passed" {
+		t.Fatalf("%v %+v", err, result)
+	}
+	if len(ah.platform.connectedRecs) != 1 {
+		t.Fatalf("bağlayıcı bir kez bağlanmalı: %d", len(ah.platform.connectedRecs))
+	}
+	mapped := result.Ports["cache:6379"]
+	if mapped == 0 {
+		t.Fatalf("port eşlenmeli: %+v", result.Ports)
+	}
+	want := fmt.Sprintf("redis://127.0.0.1:%d/0", mapped)
+	if got := ah.platform.connectedRecs[0].Env["REDIS_URL"]; got != want || strings.Contains(got, "6390") {
+		t.Errorf("MCP env eşlenen portu izlemeli: %q (beklenen %q)", got, want)
+	}
+}
+
+func TestDocExampleThreePointThreePassesItsOwnPackageTest(t *testing.T) {
+	data, err := os.ReadFile(connectorsDoc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	example := parseDocExamples(t, string(data))["ekip-demeti"]
+	if example == nil {
+		t.Fatal("belgede ekip-demeti örneği yok")
+	}
+	ah := newAuthoringHarness(t)
+	ah.svc.cfg.LookPath = func(name string) (string, error) { return "/usr/bin/" + name, nil }
+	writeLocalPackage(t, ah.local, "acme-ekip-demeti", example.files)
+	approveTest(t, ah, "acme/ekip-demeti", nil, nil)
+	result, err := ah.svc.TestPackage(ah.ctx, TestInput{Path: "acme/ekip-demeti"})
+	if err != nil || result.Status != "passed" {
+		t.Fatalf("belgedeki 3.3 örneği kendi package_test'ini geçmeli: %v %+v", err, result)
+	}
+	mapped := result.Ports["cache:6379"]
+	if mapped == 0 || len(ah.platform.connectedRecs) != 1 {
+		t.Fatalf("port eşlenmeli ve bağlayıcı bağlanmalı: %+v %d", result.Ports, len(ah.platform.connectedRecs))
+	}
+	if got := ah.platform.connectedRecs[0].Env["REDIS_URL"]; got != fmt.Sprintf("redis://127.0.0.1:%d/0", mapped) {
+		t.Errorf("MCP env eşlenen portu görmeli (sabit 6390 değil): %q", got)
+	}
+	ah.noInstancesLeft(t)
+}
+
+func TestPackageValidateRejectsReservedPublisherNamesUpFront(t *testing.T) {
+	ah := newAuthoringHarness(t)
+	for _, name := range []string{"agentshell/notlar", "dockerhub/acme/x", "mcpregistry/io.example/x"} {
+		files := stdioFiles("npx", "npx", "[]")
+		files[ManifestFileName] = strings.Replace(files[ManifestFileName], "name: acme/isaret", "name: "+name, 1)
+		writeLocalPackage(t, ah.local, "ayrilmis", files)
+		result, err := ah.svc.ValidateWithDryRun(ah.ctx, filepath.Join(ah.local, "ayrilmis"), false, "ajan:test")
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if result.Valid || problemFor(result.Problems, "name", "ayrılmıştır") == nil {
+			t.Errorf("%s: ayrılmış yayıncı doğrulamada sorun olmalı: %+v", name, result)
+		}
+		_ = os.RemoveAll(filepath.Join(ah.local, "ayrilmis"))
+	}
+}
+
+func TestAStartupSweepDuringTestInstallCreationLeavesTheRunningTestAlone(t *testing.T) {
+	ah := newAuthoringHarness(t)
+	writeLocalPackage(t, ah.local, "acme-onbellek", cacheFiles(""))
+	approveTest(t, ah, "acme/onbellek", nil, nil)
+	swept, rowsDuring := -1, -1
+	ah.platform.onCreateLauncher = func() {
+		// Örnek kaydı yazıldı, başlatıcı oluşturuluyor: eşzamanlı açılış süpürmesi bu deneme örneğini kaldırmamalı.
+		swept = ah.svc.SweepTestInstances(ah.ctx)
+		all, _ := ah.repo.PackageInstances(ah.ctx)
+		rowsDuring = len(all)
+	}
+	result, err := ah.svc.TestPackage(ah.ctx, TestInput{Path: "acme/onbellek"})
+	if err != nil || result.Status != "passed" {
+		t.Fatalf("%v %+v", err, result)
+	}
+	if swept != 0 || rowsDuring != 1 {
+		t.Errorf("çalışan deneme süpürülmemeli: swept=%d rows=%d", swept, rowsDuring)
+	}
+	ah.noInstancesLeft(t)
 }

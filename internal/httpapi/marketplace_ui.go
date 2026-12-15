@@ -1,13 +1,17 @@
 package httpapi
 
 import (
+	"context"
+	"errors"
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/agentshell/agentshell/internal/marketplace"
+	"github.com/agentshell/agentshell/internal/store"
 )
 
 // Pazar yeri paneli için küçük okuma uçları: kaynaklar (yerel kök yollarıyla: yalnız panel), paketin kurulum özeti (servisler, imajlar, portlar, gereksinim durumu) ve bir örneğin
@@ -32,6 +36,8 @@ func (s *Server) marketplaceUIAPI(w http.ResponseWriter, r *http.Request, rest [
 	switch {
 	case len(rest) == 1 && rest[0] == "sources":
 		s.marketplaceSources(w, r)
+	case len(rest) == 2 && rest[0] == "sources" && rest[1] == "local":
+		s.marketplaceLocalSources(w, r)
 	case len(rest) == 2 && rest[0] == "sources":
 		s.marketplaceSourceToggle(w, r, rest[1])
 	case len(rest) == 3 && rest[0] == "instances" && rest[2] == "objects":
@@ -72,7 +78,7 @@ func (s *Server) marketplaceSources(w http.ResponseWriter, r *http.Request) {
 	}
 	sources := []map[string]any{
 		{"id": marketplace.SourceBuiltin, "label": "Yerleşik", "verified": true, "description": "AgentShell ile birlikte gelen tarifler.", "package_count": count(marketplace.SourceBuiltin), "roots": []string{}},
-		{"id": marketplace.SourceLocal, "label": "Yerel", "verified": true, "description": "Bu makinedeki klasörlerden okunan paketler.", "package_count": count(marketplace.SourceLocal), "roots": roots},
+		{"id": marketplace.SourceLocal, "label": "Yerel", "verified": true, "description": "Bu makinedeki klasörlerden okunan paketler.", "package_count": count(marketplace.SourceLocal), "roots": roots, "added_roots": s.addedLocalRoots(r.Context())},
 	}
 	registries := []registryView{}
 	if teams := s.market.Teams(); teams != nil {
@@ -302,4 +308,104 @@ func (s *Server) marketplaceIcon(w http.ResponseWriter, r *http.Request, source,
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "private, max-age=300")
 	_, _ = w.Write(data)
+}
+
+// addedLocalRoots kullanıcının Kaynaklar'dan eklediği yerel klasörlerdir (varsayılan ~/.agentshell/packages kaldırılamaz, burada yoktur).
+func (s *Server) addedLocalRoots(ctx context.Context) []string {
+	dirs := s.store.MarketplaceLocalDirs(ctx)
+	if dirs == nil {
+		return []string{}
+	}
+	return dirs
+}
+
+type localSourceBody struct {
+	Path string `json:"path"`
+}
+
+// marketplaceLocalSources /api/marketplace/sources/local (yalnız panel): kullanıcının eklediği yerel paket klasörleri. GET listeler, POST {path} ekler, DELETE {path} kaldırır. Bu klasörler arama kaynağı OLUR ve
+// yazım araçlarının (package_init, validate, test, pack) okuyup yazabileceği yolları tanımlar: bu yüzden ajanlar bu ucu hiçbir zaman çağıramaz (403) ve hiçbir ajan aracı yoktur.
+func (s *Server) marketplaceLocalSources(w http.ResponseWriter, r *http.Request) {
+	if !s.dashboardOnly(w, r) {
+		return
+	}
+	if s.market == nil {
+		writeError(w, http.StatusServiceUnavailable, "pazar yeri yapılandırılmadı")
+		return
+	}
+	ctx := r.Context()
+	switch r.Method {
+	case http.MethodGet:
+		writeJSON(w, http.StatusOK, map[string]any{"roots": s.market.Roots(ctx), "added_roots": s.addedLocalRoots(ctx)})
+	case http.MethodPost, http.MethodDelete:
+		var body localSourceBody
+		if !decode(w, r, &body) {
+			return
+		}
+		dirs := s.addedLocalRoots(ctx)
+		if r.Method == http.MethodPost {
+			path, err := checkLocalSourcePath(body.Path)
+			if err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			for _, root := range s.market.Roots(ctx) {
+				if canonicalPath(root) == canonicalPath(path) {
+					writeError(w, http.StatusConflict, "Bu klasör zaten bir yerel kaynak")
+					return
+				}
+			}
+			dirs = append(dirs, path)
+		} else {
+			clean := filepath.Clean(strings.TrimSpace(body.Path))
+			kept := make([]string, 0, len(dirs))
+			found := false
+			for _, dir := range dirs {
+				if dir == clean {
+					found = true
+					continue
+				}
+				kept = append(kept, dir)
+			}
+			if !found {
+				writeError(w, http.StatusNotFound, "Bu klasör eklenen yerel kaynaklar arasında yok")
+				return
+			}
+			dirs = kept
+		}
+		if err := s.store.SetMarketplaceLocalDirs(ctx, dirs); err != nil {
+			if errors.Is(err, store.ErrMarketplaceLocalDirs) {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			fail(w, err)
+			return
+		}
+		s.bus.Publish(marketplaceEvent("source.local_changed", map[string]string{"id": marketplace.SourceLocal}))
+		writeJSON(w, http.StatusOK, map[string]any{"roots": s.market.Roots(ctx), "added_roots": s.addedLocalRoots(ctx)})
+	default:
+		method(w)
+	}
+}
+
+// checkLocalSourcePath eklenecek yerel kaynak klasörünü doğrular: mutlak, var olan bir klasör; kök dizin ("/") ve ev klasörünün kendisi (yazım araçları o kökün DOĞRUDAN altındaki her klasörü okur ve yazar)
+// reddedilir. Temizlenmiş yolu (sembolik bağ çözülmeden, kullanıcının yazdığı biçimde) döner.
+func checkLocalSourcePath(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || !filepath.IsAbs(raw) {
+		return "", errors.New("Klasör yolu mutlak olmalı (örn. /Users/ad/paketler)")
+	}
+	path := filepath.Clean(raw)
+	info, err := os.Stat(path)
+	if err != nil || !info.IsDir() {
+		return "", errors.New("Klasör bulunamadı: yol var olan bir klasör olmalı")
+	}
+	real := canonicalPath(path)
+	if real == string(filepath.Separator) || path == string(filepath.Separator) {
+		return "", errors.New("Kök dizin ('/') yerel kaynak olamaz")
+	}
+	if home, homeErr := os.UserHomeDir(); homeErr == nil && home != "" && (canonicalPath(home) == real || filepath.Clean(home) == path) {
+		return "", errors.New("Ev klasörünün kendisi yerel kaynak olamaz; paketlerin durduğu bir alt klasör ekle")
+	}
+	return path, nil
 }

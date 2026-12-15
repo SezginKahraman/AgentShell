@@ -640,7 +640,9 @@ export interface MarketplaceSheetConnector {
   writes?: string[]
   expose: 'direct' | 'on_demand' | string
 }
-export interface MarketplaceSource { id: string; label: string; verified: boolean; description: string; package_count: number; roots: string[] }
+export interface MarketplaceSource { id: string; label: string; verified: boolean; description: string; package_count: number; roots: string[]; added_roots?: string[] }
+// MarketplaceLocalRoots kullanıcının eklediği yerel paket klasörleridir (varsayılan klasör roots içindedir, added_roots içinde değildir).
+export interface MarketplaceLocalRoots { roots: string[]; added_roots: string[] }
 export type MarketplaceRegistryStatus = 'pending' | 'ok' | 'error'
 // MarketplaceRegistry kullanıcının eklediği bir ekip kayıt defteridir (git). Kimlik bilgisi yoktur: kimlik doğrulama kullanıcının kendi git kimlik bilgileridir ("system").
 export interface MarketplaceRegistry {

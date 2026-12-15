@@ -3,6 +3,8 @@ package marketplace
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -68,20 +70,32 @@ func freeLoopbackPort() (int, error) {
 	return listener.Addr().(*net.TCPAddr).Port, nil
 }
 
+// paramPortPattern ana makine portunun bir parametre başvurusu olduğu durumu yakalar: ${AD} ya da ${AD:-varsayılan}.
+var paramPortPattern = regexp.MustCompile(`^\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-[^}]*)?\}$`)
+
 // remapComposePorts bir klasördeki app yeteneklerinin compose dosyalarında açık ana makine portu olan her girdiyi (${...} dahil) boş bir 127.0.0.1 portuna çevirir ve "servis:konteyner portu" -> ana makine
-// portu haritasını döner. Ana makine portu boş olan girdiyi Docker zaten boş bir porta bağlar.
-func (s *Service) remapComposePorts(dir string, pkg *Package) (map[string]int, error) {
+// portu haritasını döner. Ana makine portu boş olan girdiyi Docker zaten boş bir porta bağlar. Ana makine portu bir parametre başvurusuysa (`${AD}` ya da `${AD:-varsayılan}`; AD paketin gizli olmayan bir
+// parametresi) yeni portu o parametrenin değeri olarak da döner: MCP `env`i gibi aynı parametreye başvuran yerler eşlenen portu görür. Parametreye bağlanmayan sabit portlar (ör. katalog komutlarındaki
+// yazı) eşlenmez.
+func (s *Service) remapComposePorts(dir string, pkg *Package) (map[string]int, map[string]string, error) {
 	remapped := map[string]int{}
+	paramPorts := map[string]string{}
+	plain := map[string]bool{}
+	for _, parameter := range pkg.Parameters {
+		if parameter.Type != "secret" {
+			plain[parameter.Name] = true
+		}
+	}
 	used := map[int]bool{}
 	for _, target := range s.appTargets(dir, pkg) {
 		path := filepath.Join(target.dir, target.file)
 		data, err := os.ReadFile(path)
 		if err != nil {
-			return nil, fmt.Errorf("compose dosyası okunamadı")
+			return nil, nil, fmt.Errorf("compose dosyası okunamadı")
 		}
 		var doc map[string]any
 		if err = yaml.Unmarshal(data, &doc); err != nil {
-			return nil, fmt.Errorf("compose dosyası ayrıştırılamadı")
+			return nil, nil, fmt.Errorf("compose dosyası ayrıştırılamadı")
 		}
 		var allocErr error
 		rewriteComposePorts(doc, func(service string, port composePort) string {
@@ -99,23 +113,26 @@ func (s *Service) remapComposePorts(dir string, pkg *Package) (map[string]int, e
 				}
 				used[free] = true
 				remapped[fmt.Sprintf("%s:%d", service, firstContainerPort(port.container))] = free
+				if match := paramPortPattern.FindStringSubmatch(port.host); match != nil && plain[match[1]] {
+					paramPorts[match[1]] = fmt.Sprint(free)
+				}
 				return fmt.Sprint(free)
 			}
 			allocErr = errors.New("boş port bulunamadı")
 			return ""
 		})
 		if allocErr != nil {
-			return nil, fmt.Errorf("boş yerel port alınamadı: %v", allocErr)
+			return nil, nil, fmt.Errorf("boş yerel port alınamadı: %v", allocErr)
 		}
 		out, err := yaml.Marshal(doc)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if err = os.WriteFile(path, out, 0o644); err != nil {
-			return nil, fmt.Errorf("compose dosyası yazılamadı")
+			return nil, nil, fmt.Errorf("compose dosyası yazılamadı")
 		}
 	}
-	return remapped, nil
+	return remapped, paramPorts, nil
 }
 
 // testSummary deneme kurulumu onay ekranında gösterilen "ne çalışacak" satırlarıdır (gizli değer yok).
@@ -402,7 +419,7 @@ func (s *Service) executeTest(ctx context.Context, st *stagedPackage, given, sec
 		return result
 	}
 	// Onaylanan kopya salt okunurdur ve değişmez; eşleme ve doğrulama onun YAZILABİLİR bir çalışma kopyasında yapılır (kopyanın özeti de onaylananla karşılaştırılır).
-	runDir, err := os.MkdirTemp("", "agentshell-testrun-*")
+	runDir, err := s.makeTemp("testrun-")
 	if err != nil {
 		result.Status, result.Reason = "failed", "geçici klasör oluşturulamadı"
 		return result
@@ -419,12 +436,23 @@ func (s *Service) executeTest(ctx context.Context, st *stagedPackage, given, sec
 		result.Status, result.Reason = "failed", ErrChangedAfterApproval.Error()
 		return result
 	}
-	ports, err := s.remapComposePorts(runDir, st.pkg)
+	ports, paramPorts, err := s.remapComposePorts(runDir, st.pkg)
 	if err != nil {
 		result.Status, result.Reason = "failed", s.Scrub(err.Error())
 		return result
 	}
 	result.Ports = ports
+	// Eşlenen portu taşıyan parametre değeri, kullanıcının verdiğini ezer (kopya: çağıranın haritası değişmez).
+	if len(paramPorts) > 0 {
+		merged := make(map[string]string, len(given)+len(paramPorts))
+		for key, value := range given {
+			merged[key] = value
+		}
+		for key, value := range paramPorts {
+			merged[key] = value
+		}
+		given = merged
+	}
 	if s.authoringHook != nil {
 		s.authoringHook("remapped", st.source, runDir)
 	}
@@ -444,15 +472,17 @@ func (s *Service) executeTest(ctx context.Context, st *stagedPackage, given, sec
 		return result
 	}
 	instanceID := randomID("pk_", 8)
+	// "Çalışan deneme" işareti örnek kaydı yazılmadan ÖNCE konur: açılış süpürmesi bu kimliğe dokunamaz (kayıt ile işaret arasında dar bir pencere kalmaz).
+	s.setTesting(instanceID, true)
 	unlockInstance := s.lock("instance:" + instanceID)
 	prepared, err := s.materialise(context.WithoutCancel(ctx), instanceID, detail, detail.Digest, params, true)
 	unlockInstance() // kilit yalnız kayıt ve nesne oluşturma sırasında tutulur (Approve gibi); çalıştırma ve kaldırma kendi kilidini alır
 	if err != nil {
+		s.setTesting(instanceID, false)
 		result.Status, result.Reason = "failed", s.maskAuthoring(err.Error(), &params)
 		return result
 	}
 	result.Project = projectName(prepared.instance)
-	s.setTesting(instanceID, true)
 	defer func() {
 		// Deneme örneği HER durumda kaldırılır (birimleri dahil); başarısız olursa kayıt test bayrağıyla kalır ve açılış süpürmesi yeniden dener.
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
@@ -593,13 +623,27 @@ func (s *Service) SweepTestInstances(ctx context.Context) int {
 	return removed
 }
 
-// authoringTempPrefixes yazım araçlarının geçici klasör önekleridir (özel kopya, çalışma kopyaları).
-var authoringTempPrefixes = []string{"agentshell-authoring-", "agentshell-dryrun-", "agentshell-testrun-", "agentshell-test-"}
+// tempRoot bu sunucuya (veri klasörüne) ait geçici klasör kökünü verir: $TMPDIR/agentshell-<uid>-<veri klasörü özeti kısaltması>. Tüm özel kopyalar, çalışma kopyaları ve yazım iskeleleri yalnız burada
+// oluşur; ortak sistem geçici klasöründeki başka klasörlere (ve aynı makinede çalışan başka bir sunucunun köküne) dokunulmaz.
+func (s *Service) tempRoot() string {
+	sum := sha256.Sum256([]byte(s.cfg.InstancesDir))
+	return filepath.Join(os.TempDir(), fmt.Sprintf("agentshell-%d-%s", os.Getuid(), hex.EncodeToString(sum[:])[:10]))
+}
 
-// SweepAuthoringTemp açılışta önceki bir çökme ya da kill -9 sonrası kalan geçici klasörleri siler: onaylanan kopya salt okunurdur (0500), bu yüzden önce yazılabilir kılınır. Yalnız yazım aracı önekli
-// klasörlere dokunur; açılışta (hiçbir çağrı başlamadan) çağrılır. Silinen sayıyı döner.
+// makeTemp kök altında yeni bir geçici klasör açar (kök yoksa 0700 oluşturulur).
+func (s *Service) makeTemp(prefix string) (string, error) {
+	root := s.tempRoot()
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return "", err
+	}
+	return os.MkdirTemp(root, prefix)
+}
+
+// SweepAuthoringTemp açılışta önceki bir çökme ya da kill -9 sonrası kalan geçici klasörleri siler: onaylanan kopya salt okunurdur (0500), bu yüzden önce yazılabilir kılınır. YALNIZ bu sunucunun kendi
+// geçici kökünün içine bakar (başka bir sunucunun kökü ya da ortak geçici klasördeki öteki klasörler dokunulmaz); açılışta (hiçbir çağrı başlamadan) çağrılır. Silinen sayıyı döner.
 func (s *Service) SweepAuthoringTemp() int {
-	entries, err := os.ReadDir(os.TempDir())
+	root := s.tempRoot()
+	entries, err := os.ReadDir(root)
 	if err != nil {
 		return 0
 	}
@@ -608,15 +652,10 @@ func (s *Service) SweepAuthoringTemp() int {
 		if !entry.IsDir() {
 			continue
 		}
-		for _, prefix := range authoringTempPrefixes {
-			if strings.HasPrefix(entry.Name(), prefix) {
-				path := filepath.Join(os.TempDir(), entry.Name())
-				makeTreeWritable(path)
-				if os.RemoveAll(path) == nil {
-					removed++
-				}
-				break
-			}
+		path := filepath.Join(root, entry.Name())
+		makeTreeWritable(path)
+		if os.RemoveAll(path) == nil {
+			removed++
 		}
 	}
 	return removed

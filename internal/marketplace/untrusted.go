@@ -1,6 +1,7 @@
 package marketplace
 
 import (
+	"encoding/json"
 	"regexp"
 	"strings"
 
@@ -170,4 +171,64 @@ func (s Sheet) AgentView() Sheet {
 	}
 	s.Connectors = connectors
 	return s
+}
+
+// UntrustedConnectorReason doğrulanmamış kaynağın bağlayıcı ve örnek durum nedeni yerine ajanlara verilen sabit metindir (sunucunun kendi hata metni, kapsayıcı günlüğü ve sağlık denetimi çıktısı üçüncü taraftır; ayrıntı panelde).
+const UntrustedConnectorReason = "Doğrulanmamış kaynak; durum ayrıntısı panelde."
+
+// UntrustedToolDescription doğrulanmamış bir MCP bağlayıcısının aracı için ajanlara verilen sabit açıklamadır.
+const UntrustedToolDescription = "Doğrulanmamış bağlayıcı aracı; açıklama gösterilmiyor"
+
+// AgentStatusReason bir örneğin durum nedenini ajan görünümüne indirir: doğrulanmamış kaynakta (Docker Hub, MCP Registry) boş olmayan neden sabit metne döner, doğrulanmışta olduğu gibi kalır.
+func AgentStatusReason(source, reason string) string {
+	if reason == "" || !IsExternalSource(source) {
+		return reason
+	}
+	return UntrustedConnectorReason
+}
+
+// schemaTextKeys üçüncü tarafın serbest metin taşıyabildiği JSON Schema anahtarlarıdır (ajan görünümünde atılır; özellik adları, türler ve zorunluluk kalır).
+var schemaTextKeys = map[string]bool{"description": true, "title": true, "examples": true, "example": true, "$comment": true}
+
+// StripSchemaText bir araç giriş şemasından serbest metin anahtarlarını özyinelemeli olarak atar (özgün şemayı değiştirmez).
+func StripSchemaText(schema any) any {
+	switch schema.(type) {
+	case nil, map[string]any, []any, string, bool, float64, json.Number:
+	default:
+		// Türlü şema değerleri (ör. şema yapıları) genel JSON ağacına çevrilir.
+		var tree any
+		if encoded, err := json.Marshal(schema); err == nil && json.Unmarshal(encoded, &tree) == nil {
+			schema = tree
+		}
+	}
+	switch value := schema.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(value))
+		for key, item := range value {
+			// "properties" altındaki anahtarlar özellik adlarıdır (title/description adlı bir özellik atılmamalı): yalnız değerleri indirgenir.
+			if key == "properties" {
+				if props, ok := item.(map[string]any); ok {
+					cleaned := make(map[string]any, len(props))
+					for name, prop := range props {
+						cleaned[name] = StripSchemaText(prop)
+					}
+					out[key] = cleaned
+					continue
+				}
+			}
+			if schemaTextKeys[key] {
+				continue
+			}
+			out[key] = StripSchemaText(item)
+		}
+		return out
+	case []any:
+		out := make([]any, len(value))
+		for i, item := range value {
+			out[i] = StripSchemaText(item)
+		}
+		return out
+	default:
+		return schema
+	}
 }

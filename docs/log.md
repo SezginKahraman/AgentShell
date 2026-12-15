@@ -37,3 +37,4 @@ timestamp: 2026-08-17T17:20:00Z
 - 2026-08-24: Stack Overview member logs stay closed until the row is clicked; rows have a small gap.
 - 2026-08-24: Workspace dashboard stack list is a compact two-column rack instead of stretched full-width rows.
 - 2026-12-15: Added the connectors and packages reference (docs/connectors.md) and the `agentshell pkg` authoring commands.
+- 2026-12-15: Marketplace final-review fixes: unverified sources show agents only fixed text for status reasons, connector reasons, tool descriptions and launcher descriptions; catalog bundles never rename or overwrite an existing project (the project they create is owned and removed on uninstall); package_test passes a remapped port into the parameter that drives it; users can add local source folders from Kaynaklar; authoring temp copies live under a per-daemon root.

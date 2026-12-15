@@ -845,6 +845,8 @@ export class DemoApi implements AgentShellApi {
   marketplaceRecipe(instanceID: string, name: string) { return this.market.recipe(instanceID, name) }
   marketplaceInstanceManifest(id: string) { return this.market.instanceManifest(id) }
   marketplaceSources() { return this.market.sources() }
+  marketplaceAddLocalSource(path: string) { return this.market.addLocalSource(path) }
+  marketplaceRemoveLocalSource(path: string) { return this.market.removeLocalSource(path) }
   marketplaceRegistryPreview(input: MarketplaceRegistryInput) { return this.market.registryPreview(input) }
   marketplaceRegistryAdd(input: MarketplaceRegistryInput) { return this.market.registryAdd(input) }
   marketplaceRegistryRefresh(id: string) { return this.market.registryRefresh(id) }

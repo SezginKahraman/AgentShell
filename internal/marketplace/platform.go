@@ -25,7 +25,9 @@ const (
 	ObjectLauncher   = "launcher"
 	ObjectStack      = "stack"
 	ObjectCollection = "collection"
-	ObjectCommand    = "command"
+	// ObjectProject bir katalog kurulumunun KENDİ oluşturduğu projedir (kaldırmada yalnız hâlâ örneğin ve boşsa silinir); var olan bir kullanıcı projesi hiçbir zaman bu türle kaydedilmez.
+	ObjectProject = "project"
+	ObjectCommand = "command"
 	// ObjectConnector bir MCP bağlayıcı kaydıdır (M2); kaldırmada durdurulup silinir.
 	ObjectConnector = "connector"
 )
@@ -55,9 +57,11 @@ type ContainerStatus struct {
 
 // CatalogRequest bir katalog yeteneğinin uygulanma isteğidir: demet örneğin kısa kimliğiyle ön eklenir ve örnek adında bir koleksiyonun altına konur.
 type CatalogRequest struct {
-	ShortID string
-	Name    string
-	Bundle  []byte
+	// InstanceID kurulumu yapan örnektir: katalogdaki proje yalnız bu örneğin kendi oluşturduğu bir projeyse yeniden kullanılabilir.
+	InstanceID string
+	ShortID    string
+	Name       string
+	Bundle     []byte
 }
 
 // CreatedObject platformun oluşturduğu bir nesnedir.

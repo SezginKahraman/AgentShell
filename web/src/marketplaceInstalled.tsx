@@ -65,6 +65,7 @@ function UninstallDialog({ instance, busy, error, onCancel, onConfirm }: { insta
       <h2 id="uninstall-title" className={modalTitle}>Paketi kaldır</h2>
       <p className={modalCopy}><strong>{instance.name}</strong> ({instance.short_id}) kaldırılacak: oluşturduğu launcher, stack ve komutlar silinir, konteynerler durdurulur.</p>
       <label className="mt-4 flex cursor-pointer items-start gap-2 text-[13px] text-secondary"><input type="checkbox" className="mt-0.5 size-4 cursor-pointer accent-accent" data-testid="uninstall-volumes" checked={removeVolumes} onChange={event => setRemoveVolumes(event.target.checked)} /><span><strong className="text-strong">Verileri de sil</strong><br />Kapalıysa veri birimleri diskte kalır ve sonuçta listelenir.</span></label>
+      <p className="mt-2 mb-0 text-[12px] text-muted" data-testid="uninstall-dir-note">Örneğin klasörü her durumda silinir. Bir bağlayıcı verisini bu klasöre yazıyorsa (örneğin Notlar bağlayıcısının notes.json dosyası) o veri de gider; saklamak istediğini önce başka yere kopyala.</p>
       {error && <div className="mt-3"><ErrorBox error={error} testId="uninstall-error" /></div>}
       <div className={modalFoot}><button type="button" className={button} onClick={onCancel}>Vazgeç</button><button type="button" className={cn(button, buttonDanger)} disabled={busy} data-testid="uninstall-confirm" onClick={() => onConfirm(removeVolumes)}>{busy ? 'Kaldırılıyor…' : 'Kaldır'}</button></div>
     </div>
