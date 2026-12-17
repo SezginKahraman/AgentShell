@@ -200,7 +200,7 @@ test('dashboard navigation, details and launcher controls work', async ({ page }
   await expect(page.getByText('No MCP clients connected', { exact: true })).toBeVisible()
   await page.getByTestId('open-shutdown').click()
   await expect(page.getByRole('dialog', { name: 'Stop AgentShell?' })).toContainText('active runs')
-  await expect(page.locator('.shutdown-impact').getByText('3', { exact: true })).toBeVisible()
+  await expect(page.locator('.shutdown-impact > div').filter({ hasText: 'active runs' }).locator('strong')).toHaveText('4')
   await page.getByTestId('confirm-shutdown').click()
   await expect(page.getByRole('heading', { name: 'Demo runtime stopped' })).toBeVisible()
 })

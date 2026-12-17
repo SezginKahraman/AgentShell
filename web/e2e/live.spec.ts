@@ -61,7 +61,7 @@ test('live daemon renders managed services, stacks, ports, logs and controls', a
     await expect(page.getByText(firstName, { exact: true }).first()).toBeVisible()
 
     await page.getByRole('button', { name: 'Services' }).click()
-    const service = page.locator('article.catalog-card').filter({ hasText: firstName })
+    const service = page.getByTestId(`command-card-${first.id}`)
     await expect(service).toBeVisible()
     await expect(page.getByTestId(`stop-command-${first.id}`)).toBeVisible()
     await expect(page.getByTestId(`restart-command-${first.id}`)).toBeVisible()
