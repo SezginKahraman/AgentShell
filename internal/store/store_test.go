@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -488,5 +489,44 @@ func TestReplacementConnectionKeepsPragmas(t *testing.T) {
 	}
 	if busy != 5000 || fk != 1 {
 		t.Fatalf("busy_timeout=%d foreign_keys=%d", busy, fk)
+	}
+}
+
+// Liste penceresi yalnız bitmiş çalışmalara uygulanır: eski ama hâlâ çalışan Run'lar
+// limitin dışında kalsa da listede görünmeli, yoksa arayüz çalışan sayısını eksik gösterir.
+func TestRunsFilteredKeepsActiveRunsOutsideTheLimit(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "w.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	ctx := context.Background()
+	now := time.Now().UTC()
+	runs := []domain.Run{
+		{ID: "run_old_active", Status: domain.RunRunning, CreatedAt: now.Add(-3 * time.Hour)},
+		{ID: "run_old_done", Status: domain.RunCompleted, CreatedAt: now.Add(-2 * time.Hour)},
+		{ID: "run_new_done", Status: domain.RunCompleted, CreatedAt: now.Add(-time.Hour)},
+		{ID: "run_old_test", Status: domain.RunRunning, CreatedAt: now.Add(-4 * time.Hour), Test: true},
+	}
+	for i := range runs {
+		runs[i].Label, runs[i].Command, runs[i].Cwd, runs[i].Kind = "x", "x", "/tmp", "task"
+		if err = s.SaveRun(ctx, &runs[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.RunsFiltered(ctx, 1, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := make([]string, 0, len(got))
+	for _, r := range got {
+		ids = append(ids, r.ID)
+	}
+	if strings.Join(ids, ",") != "run_new_done,run_old_active" {
+		t.Errorf("en yeni 1 kayıt + test dışı aktif Run beklenir, en yeni önce: %v", ids)
+	}
+	all, _ := s.RunsFiltered(ctx, 1, true)
+	if len(all) != 3 {
+		t.Errorf("include_test ile test işaretli aktif Run da gelmeli: %d", len(all))
 	}
 }

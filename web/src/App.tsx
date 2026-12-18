@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity, Archive, Boxes, ChevronRight, CircleStop, Clock3, Code2, Copy, Database,
   ExternalLink, FileTerminal, Gauge, History, LayoutDashboard, ListChecks, Menu, Moon,
@@ -16,6 +16,7 @@ import { EVENT_DEBOUNCE_MS, approvalPath, createDebounced, pendingOf, sidebarSec
 import { UndoToast } from './untrack'
 import type { UndoState, UntrackFn } from './untrack'
 import { CreateWorkItemDialog, createTrailingThrottle, LinkWorkItemDialog, PhaseMapSetting, readWorkSprint, requestJiraRead, savedBoardQuery, SprintSettings, writeWorkSprint, workItemSuggestions, WorkBoardPage, WorkItemPage } from './workitems'
+import { createSingleFlight } from './singleFlight'
 import { BrandMark } from './BrandMark'
 import { resolveApi } from './api'
 import type { AgentShellApi } from './api/client'
@@ -1967,7 +1968,9 @@ export default function App() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
-  const reload = useCallback(async () => { if (!api) return; try { const [snapshot, runtimeInfo, docker] = await Promise.all([api.getSnapshot(), api.getRuntime(), api.getDockerStatus().catch(() => undefined)]); setData(snapshot); setRuntime(runtimeInfo); setDockerStatus(docker); setLoaded(true); setError(undefined) } catch (e) { if (!shutdownRequested) setError(e instanceof Error ? e.message : 'Unable to load data') } }, [api, shutdownRequested])
+  // Anlık görüntü olay başına yeniden okunur; yüklemeler tek sırada koşar ki geç biten eski yanıt taze veriyi ezmesin.
+  const loadSnapshot = useCallback(async () => { if (!api) return; try { const [snapshot, runtimeInfo, docker] = await Promise.all([api.getSnapshot(), api.getRuntime(), api.getDockerStatus().catch(() => undefined)]); setData(snapshot); setRuntime(runtimeInfo); setDockerStatus(docker); setLoaded(true); setError(undefined) } catch (e) { if (!shutdownRequested) setError(e instanceof Error ? e.message : 'Unable to load data') } }, [api, shutdownRequested])
+  const reload = useMemo(() => createSingleFlight(loadSnapshot), [loadSnapshot])
   // Ajan listesi anlık görüntüden ayrı yüklenir: hook olayları sık gelir ve yalnız bu liste yenilenmelidir.
   const reloadPending = useCallback(async () => {
     if (!api) return

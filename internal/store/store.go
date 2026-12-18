@@ -517,14 +517,17 @@ func (s *Store) Runs(ctx context.Context, limit int) ([]domain.Run, error) {
 }
 
 // RunsFiltered Run'ları en yeni önce döner; includeTest false ise deneme kurulumlarından doğan (test işaretli) Run'lar SORGUDA elenir (limit görünenler üzerinden uygulanır).
+// limit yalnız geçmiş penceresidir: hâlâ aktif (starting/running/stopping) Run'lar ne kadar eski olursa olsun eklenir,
+// yoksa çok çalışma birikince eski ama çalışan süreçler listeden ve onu sayan ekranlardan düşer.
 func (s *Store) RunsFiltered(ctx context.Context, limit int, includeTest bool) ([]domain.Run, error) {
 	if limit <= 0 {
 		limit = 200
 	}
-	query := `SELECT ` + runCols + ` FROM runs ORDER BY created_at DESC LIMIT ?`
+	visible := `1=1`
 	if !includeTest {
-		query = `SELECT ` + runCols + ` FROM runs WHERE test=0 ORDER BY created_at DESC LIMIT ?`
+		visible = `test=0`
 	}
+	query := `SELECT ` + runCols + ` FROM runs WHERE ` + visible + ` AND (id IN (SELECT id FROM runs WHERE ` + visible + ` ORDER BY created_at DESC LIMIT ?) OR status IN ('starting','running','stopping')) ORDER BY created_at DESC`
 	rows, err := s.db.QueryContext(ctx, query, limit)
 	if err != nil {
 		return nil, err
