@@ -373,7 +373,7 @@ func registerRuntimeTools(server *mcp.Server, client *daemonClient) {
 
 	addTool(server, "restart_run", "Restart run", toolIntent+"Stop a Run and start a replacement from the same immutable Run specification. The response identifies the replacement Run.", mutating("Restart run", true, false), RestartRunInput.validate,
 		func(ctx context.Context, input RestartRunInput) (map[string]any, error) {
-			result, err := client.do(ctx, http.MethodPost, runPath(input.RunID)+"/restart", nil, nil)
+			result, err := client.doSlow(ctx, http.MethodPost, runPath(input.RunID)+"/restart", nil)
 			if err != nil {
 				return nil, err
 			}
@@ -508,17 +508,32 @@ func registerCatalogTools(server *mcp.Server, client *daemonClient) {
 			return client.do(ctx, http.MethodDelete, commandPath(input.ID), nil, nil)
 		})
 
-	addTool(server, "start_command", "Start saved command", toolIntent+"Start a saved launcher through AgentShell. If it defines parameters, pass transient values by key. Never guess, save, repeat, or log a secret; prefer having the user enter it in the dashboard. Preserve and report already_running rather than launching a duplicate when its concurrency policy forbids duplicates.", mutating("Start saved command", false, false), StartCommandInput.validate,
+	addTool(server, "start_command", "Start saved command", toolIntent+"Start a saved launcher through AgentShell. If it defines parameters, pass transient values by key. Never guess, save, repeat, or log a secret; prefer having the user enter it in the dashboard. Preserve and report already_running rather than launching a duplicate when its concurrency policy forbids duplicates. worktree verilirse servis o git worktree'sinden, kaydırılmış portta, ana Run'a dokunmadan başlar; adres yanıttaki worktree.ports alanındadır. Veritabanı, Redis indeksi ve kuyruklar ana servisle ortaktır. Bu Run stop_run ve restart_run ile yönetilir.", mutating("Start saved command", false, false), StartCommandInput.validate,
 		func(ctx context.Context, input StartCommandInput) (map[string]any, error) {
 			payload, err := objectPayload(input, "id", "wait_for", "wait_timeout_ms")
 			if err != nil {
 				return nil, err
 			}
-			result, err := client.do(ctx, http.MethodPost, commandPath(input.ID)+"/start", nil, payload)
+			path := commandPath(input.ID) + "/start"
+			var result map[string]any
+			if input.Worktree != nil {
+				result, err = client.doSlow(ctx, http.MethodPost, path, payload)
+			} else {
+				result, err = client.do(ctx, http.MethodPost, path, nil, payload)
+			}
 			if err != nil {
 				return nil, err
 			}
+			// already_running yanıtında adres run içindedir; iki durumda da aynı alanda dursun.
+			if run, ok := result["run"].(map[string]any); ok && run["worktree"] != nil {
+				result["worktree"] = run["worktree"]
+			}
 			return client.waitForRun(ctx, result, input.WaitFor, input.WaitTimeoutMS)
+		})
+
+	addTool(server, "list_worktrees", "List worktrees", toolIntent+"Kayıtlı launcher'ın deposundaki git worktree'lerini (yol, dal, ana checkout mu) ve her birinde koşan etkin worktree Run'ını listeler. start_command için worktree yolu ve upstreams'te verilecek run kimliği buradan alınır. Hiçbir şey başlatmaz.", readOnly("List worktrees"), EntityIDInput.validate,
+		func(ctx context.Context, input EntityIDInput) (map[string]any, error) {
+			return client.do(ctx, http.MethodGet, commandPath(input.ID)+"/worktrees", nil, nil)
 		})
 
 	addTool(server, "stop_command", "Stop saved command", toolIntent+"Stop the active process group for a managed launcher or execute the same launcher's stop_command for an external lifecycle.", mutating("Stop saved command", true, true), StopCommandInput.validate,

@@ -227,6 +227,15 @@ func (c *daemonClient) do(ctx context.Context, method, path string, query url.Va
 	return c.doTimeout(ctx, c.config.requestTimeout, method, path, query, payload)
 }
 
+// worktreeCallTimeout worktree başlatma ve Run yeniden başlatma için köprünün daemon'u bekleme süresidir: 60 sn'ye
+// kadar süren precheck + eski sürecin durması ve git payı.
+const worktreeCallTimeout = 90 * time.Second
+
+// doSlow precheck bekleyebilen istekler içindir; daha uzun ayarlanmış genel süre korunur.
+func (c *daemonClient) doSlow(ctx context.Context, method, path string, payload any) (map[string]any, error) {
+	return c.doTimeout(ctx, max(c.config.requestTimeout, worktreeCallTimeout), method, path, nil, payload)
+}
+
 // doTimeout do ile aynıdır ama istek zaman aşımını çağıran verir (60 sn'ye kadar süren bağlayıcı çağrıları için).
 func (c *daemonClient) doTimeout(ctx context.Context, timeout time.Duration, method, path string, query url.Values, payload any) (map[string]any, error) {
 	if timeout > 0 {
@@ -287,7 +296,9 @@ func (c *daemonClient) doTimeout(ctx context.Context, timeout time.Duration, met
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		if resp.StatusCode == http.StatusConflict {
 			if conflict, decodeErr := decodeObject(raw); decodeErr == nil {
-				if message, _ := conflict["error"].(string); strings.Contains(strings.ToLower(message), "already running") {
+				// Zaten çalışıyor yanıtında "run" alanı hep vardır; worktree reddi precheck çıktısında aynı ifadeyi taşıyabilir.
+				_, hasRun := conflict["run"]
+				if message, _ := conflict["error"].(string); hasRun && strings.Contains(strings.ToLower(message), "already running") {
 					conflict["result"] = "already_running"
 					return conflict, nil
 				}

@@ -970,6 +970,32 @@ func (in ListCommandsInput) validate() error {
 	return nil
 }
 
+// WorktreeInput domain.WorktreeSpec'in araç girdisidir; bütün denetimleri daemon yapar.
+type WorktreeInput struct {
+	Ports     []WorktreePortInput     `json:"ports" jsonschema:"Taşınacak beklenen portlar; her biri expected_ports içinde olmalı"`
+	HeldPorts []int                   `json:"held_ports,omitempty" jsonschema:"Worktree başlamadan önce dinleniyor olması gereken sabit portlar (ana servis tutar)"`
+	Separate  []WorktreeSeparateInput `json:"separate,omitempty" jsonschema:"Her worktree çalışmasında farklı olması gereken env'ler"`
+	Precheck  string                  `json:"precheck,omitempty" jsonschema:"Başlatmadan önce worktree içinde koşan komut; sıfır dışı çıkış başlatmayı reddeder"`
+	Upstreams []WorktreeUpstreamInput `json:"upstreams,omitempty" jsonschema:"Başka bir launcher'ın servisini gösteren env'ler"`
+}
+
+type WorktreePortInput struct {
+	Port int    `json:"port" jsonschema:"Ana çalışmanın portu"`
+	Env  string `json:"env" jsonschema:"Servisin bu portu okuduğu ortam değişkeni"`
+}
+
+type WorktreeSeparateInput struct {
+	Env    string   `json:"env" jsonschema:"Ortam değişkeni, ör. REDIS_CACHE_DB"`
+	Values []string `json:"values" jsonschema:"Kullanılabilecek değerler; sayısı aynı anda açılabilecek çalışma sayısıdır"`
+}
+
+type WorktreeUpstreamInput struct {
+	CommandID string `json:"command_id" jsonschema:"Upstream launcher kimliği"`
+	Port      int    `json:"port" jsonschema:"Upstream launcher'ın ana portu"`
+	Env       string `json:"env" jsonschema:"Upstream adresinin yazılacağı ortam değişkeni"`
+	Format    string `json:"format" jsonschema:"Adres biçimi, {port} içermeli, ör. localhost:{port}"`
+}
+
 type SaveCommandInput struct {
 	Name              string             `json:"name" jsonschema:"Unique human-readable launcher name"`
 	Command           string             `json:"command" jsonschema:"Shell command saved for later AgentShell execution"`
@@ -990,6 +1016,7 @@ type SaveCommandInput struct {
 	VisibleIn         []string           `json:"visible_in,omitempty" jsonschema:"Extra workspace identifiers that can list this launcher; does not change ownership"`
 	Driver            string             `json:"driver,omitempty" jsonschema:"Set docker to let AgentShell manage containers through Docker instead of a shell process; requires the docker block"`
 	PackageEnv        []string           `json:"package_env,omitempty" jsonschema:"Pazar yeri örnek kimlikleri (list_installed). Komut her başlatıldığında örneklerin bağlantı çıktıları (parola içerenler dahil) sürecin ortamına verilir; yalnız kimlikler saklanır, değer asla. Parola/token isteme ya da komuta yazma; bunu kullan. docker sürücüsüyle kullanılamaz"`
+	Worktree          *WorktreeInput     `json:"worktree,omitempty" jsonschema:"Launcher'ın başka bir git worktree'den, kaydırılmış portlarda ikinci kopya olarak başlatılabilmesi için ayar. Yalnız driver boş ve lifecycle_mode=managed iken. Kayıtta boş ports listesi hatadır; update_command'de boş ports listesi bloğu kaldırır"`
 	Docker            *DockerInput       `json:"docker,omitempty" jsonschema:"Required when driver=docker. Set exactly one of compose_services (compose creates and manages these services from compose_files) or containers (existing container names). compose_files and compose_profiles are optional compose arguments. stop_policy is stop (default) or keep (leave containers running when the launcher stops). compose_project is derived by AgentShell from the compose config and is not accepted as input."`
 }
 
@@ -1057,6 +1084,7 @@ type UpdateCommandInput struct {
 	Parameters        *[]CommandParameter `json:"parameters,omitempty" jsonschema:"Replacement runtime input definitions; an empty array removes prompts"`
 	VisibleIn         *[]string           `json:"visible_in,omitempty" jsonschema:"Replacement extra workspace identifiers that can list this launcher; empty clears shortcuts"`
 	Driver            *string             `json:"driver,omitempty" jsonschema:"New driver: docker to manage containers through Docker; empty returns the launcher to a shell process and drops the docker block"`
+	Worktree          *WorktreeInput      `json:"worktree,omitempty" jsonschema:"Worktree ayarının yerine geçecek blok, bütün olarak gönderilir; verilmezse mevcut kalır, boş ports listesi bloğu kaldırır"`
 	Docker            *DockerInput        `json:"docker,omitempty" jsonschema:"Replacement container definition, sent whole (not merged). Set exactly one of compose_services (compose creates and manages these services from compose_files) or containers (existing container names). compose_files and compose_profiles are optional compose arguments. stop_policy is stop (default) or keep (leave containers running when the launcher stops). compose_project is derived by AgentShell from the compose config and is not accepted as input."`
 }
 
@@ -1161,11 +1189,19 @@ type StartCommandInput struct {
 	WaitTimeoutMS *int              `json:"wait_timeout_ms,omitempty" jsonschema:"Maximum time this MCP call waits; does not stop the command"`
 	RunTimeoutMS  *int              `json:"run_timeout_ms,omitempty" jsonschema:"Maximum lifetime of the new command run"`
 	Parameters    map[string]string `json:"parameters,omitempty" jsonschema:"Transient runtime values keyed by the saved parameter key. Never save, repeat, log, or guess secret values"`
+	Worktree      *string           `json:"worktree,omitempty" jsonschema:"Launcher'ın deposundaki bir git worktree'nin mutlak yolu (list_worktrees). Verilirse servis oradan ikinci kopya olarak başlar"`
+	Upstreams     map[string]string `json:"upstreams,omitempty" jsonschema:"Yalnız worktree ile: upstream launcher kimliği -> onun etkin worktree Run kimliği. Verilmeyen upstream ortak servisi kullanır"`
 }
 
 func (in StartCommandInput) validate() error {
 	if err := identifier("id", in.ID); err != nil {
 		return err
+	}
+	if in.Worktree != nil && !strings.HasPrefix(*in.Worktree, "/") {
+		return fmt.Errorf("worktree mutlak bir yol olmalı")
+	}
+	if in.Upstreams != nil && in.Worktree == nil {
+		return fmt.Errorf("upstreams yalnız worktree ile birlikte verilebilir")
 	}
 	if err := oneOf("wait_for", in.WaitFor, "", "spawn", "exit", "ready"); err != nil {
 		return err

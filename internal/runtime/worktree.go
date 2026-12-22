@@ -197,6 +197,10 @@ func (m *Manager) restartWorktreeRun(ctx context.Context, old *domain.Run) (*dom
 	if err != nil {
 		return nil, err
 	}
+	// .git dosyasını yitiren iç içe worktree üstteki ağaca çözülür: oradaki dal bu çalışmanın dalı değildir.
+	if info.Path != old.Worktree.Path {
+		return nil, fmt.Errorf("%w: %s artık ayrı bir worktree değil (%s olarak çözülüyor)", ErrWorktree, old.Worktree.Path, info.Path)
+	}
 
 	m.commandMu.Lock()
 	defer m.commandMu.Unlock()

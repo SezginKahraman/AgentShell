@@ -996,6 +996,11 @@ func (s *Server) commands(w http.ResponseWriter, r *http.Request, parts []string
 			respond(w, v, e)
 			return
 		}
+		if parts[1] == "worktrees" && r.Method == http.MethodGet {
+			v, e := s.commandWorktrees(ctx, id)
+			respond(w, v, e)
+			return
+		}
 		if parts[1] == "source" && r.Method == http.MethodGet {
 			command, e := s.store.Command(ctx, id)
 			if e != nil {
@@ -1019,7 +1024,17 @@ func (s *Server) commands(w http.ResponseWriter, r *http.Request, parts []string
 			if !decodeOptional(w, r, &opts) {
 				return
 			}
-			v, e := s.manager.StartCommandWithParameters(ctx, id, "", opts.Parameters)
+			var v *domain.Run
+			var e error
+			if opts.Worktree != nil || opts.Upstreams != nil {
+				if problem := worktreeStartProblem(opts); problem != "" {
+					writeError(w, http.StatusBadRequest, problem)
+					return
+				}
+				v, e = s.manager.StartWorktree(ctx, id, runtimepkg.WorktreeStart{Path: *opts.Worktree, Upstreams: opts.Upstreams, Parameters: opts.Parameters})
+			} else {
+				v, e = s.manager.StartCommandWithParameters(ctx, id, "", opts.Parameters)
+			}
 			if e == nil && v != nil {
 				if opts.RunTimeoutMS != nil {
 					s.manager.ScheduleTimeout(v.ID, durationMS(opts.RunTimeoutMS))
@@ -1042,6 +1057,10 @@ func (s *Server) commands(w http.ResponseWriter, r *http.Request, parts []string
 			}
 			var opts actionOptions
 			if !decodeOptional(w, r, &opts) {
+				return
+			}
+			if opts.Worktree != nil || opts.Upstreams != nil {
+				writeError(w, http.StatusBadRequest, "worktree çalışmaları Run kimliğiyle yeniden başlatılır; bu eylem yalnız ana çalışmayı yeniden başlatır")
 				return
 			}
 			v, e := s.manager.RestartCommandWithParameters(ctx, id, opts.Parameters)
@@ -1757,6 +1776,9 @@ type actionOptions struct {
 	RunTimeoutMS   *int              `json:"run_timeout_ms,omitempty"`
 	GraceTimeoutMS *int              `json:"grace_timeout_ms,omitempty"`
 	Parameters     map[string]string `json:"parameters,omitempty"`
+	// Worktree doluysa launcher o git worktree'sinden ikinci kopya olarak başlar; Upstreams launcher kimliği -> run kimliğidir.
+	Worktree  *string           `json:"worktree,omitempty"`
+	Upstreams map[string]string `json:"upstreams,omitempty"`
 }
 
 type stackStartInput struct {
@@ -2009,7 +2031,10 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 func method(w http.ResponseWriter) { writeError(w, http.StatusMethodNotAllowed, "method not allowed") }
 func fail(w http.ResponseWriter, e error) {
 	status := 500
-	if errors.Is(e, store.ErrNotFound) {
+	// Worktree reddi alt sebep olarak ErrNotFound taşıyabilir (ör. upstream Run'ı yok): önce o denetlenir.
+	if errors.Is(e, runtimepkg.ErrWorktree) {
+		status = http.StatusConflict
+	} else if errors.Is(e, store.ErrNotFound) {
 		status = 404
 	} else if errors.Is(e, store.ErrConflict) {
 		status = http.StatusConflict

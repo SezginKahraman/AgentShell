@@ -1320,3 +1320,23 @@ func TestWorktreePrecheckOutputIsBounded(t *testing.T) {
 		}
 	}
 }
+
+// .git dosyasını yitiren iç içe worktree ana checkout'a çözülür: yeniden başlatma başka ağacın kodunu koşmamalı.
+func TestRestartWorktreeRunRefusesPathResolvingElsewhere(t *testing.T) {
+	f := newStartFixture(t)
+	f.hold()
+	nested := filepath.Join(f.main, "nested")
+	f.git(f.main, "worktree", "add", "-q", "-b", "nested", nested)
+	writeFile(t, filepath.Join(nested, ".gitignore"), ".env\n")
+	run := f.requireActive(f.start(nested).ID)
+	if err := os.Remove(filepath.Join(nested, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := f.m.Restart(context.Background(), run.ID)
+	if restarted != nil || !errors.Is(err, ErrWorktree) || !strings.Contains(err.Error(), "artık ayrı bir worktree değil") {
+		t.Fatalf("restarted=%+v err=%v", restarted, err)
+	}
+	if got := f.requireActive(run.ID); got.RootPID != run.RootPID || len(f.activeWorktreeRuns()) != 1 {
+		t.Fatalf("old run changed: %+v", got)
+	}
+}

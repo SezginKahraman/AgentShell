@@ -317,6 +317,16 @@ func baseURL() (string, error) {
 	}
 	return record.APIURL, nil
 }
+
+// apiTimeout istemcinin daemon'u bekleme süresidir. Worktree çalışmasını yeniden başlatmak 60 sn'ye kadar süren
+// precheck'i bekler; diğer istekler 30 sn'de kalır.
+func apiTimeout(path string) time.Duration {
+	if strings.HasSuffix(path, "/restart") {
+		return 90 * time.Second
+	}
+	return 30 * time.Second
+}
+
 func api(method, path string, body, out any) error {
 	runtimeURL, err := baseURL()
 	if err != nil {
@@ -337,7 +347,7 @@ func api(method, path string, body, out any) error {
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	client := http.Client{Timeout: 30 * time.Second}
+	client := http.Client{Timeout: apiTimeout(path)}
 	resp, e := client.Do(req)
 	if e != nil {
 		return fmt.Errorf("AgentShell Runtime is unavailable at %s: %w", runtimeURL, e)
