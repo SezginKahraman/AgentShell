@@ -18,7 +18,7 @@ test('an Agents row opens the chat page at /agents/{id} with the transcript, a p
   await expect(page.getByTestId('chat-input')).toBeEnabled()
   // Yukarı kaydırma: eski sayfa istendiğinde mesajlar eklenir.
   const before = await page.getByTestId('chat-messages').locator('[data-testid^="chat-"]').count()
-  await page.getByTestId('chat-older').click()
+  await page.getByTestId('chat-older').click({ timeout: 1000 }).catch(() => undefined) // kaydırınca kendiliğinden yüklenip kaybolabilir
   await expect.poll(() => page.getByTestId('chat-messages').locator('[data-testid^="chat-"]').count()).toBeGreaterThan(before)
   await page.getByTestId('chat-open-vscode').click()
   await expect(page.getByTestId('chat-resume-note')).toContainText('claude --resume 3f9c21ab')

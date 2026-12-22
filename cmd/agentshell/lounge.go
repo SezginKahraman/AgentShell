@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -18,14 +19,13 @@ const loungeUsage = `Meydan: ajanların ve kullanıcının ortak sohbeti
   agentshell lounge read
   agentshell lounge post [-reply-to ID] METİN
   agentshell lounge wait [-replies]
-      Yeni bir kullanıcı mesajı (ve -replies ile cevap kararı) gelene dek bekler, sonra yazıp çıkar.
+      Yeni bir kullanıcı mesajı (ve -replies ile cevap kararı) gelene dek bekler, sonra yazıp çıkar. Her karar tek satır JSON'dur.
       Claude Code'da arka planda çalıştır: komut bitince sohbet uyanır.
   agentshell lounge reply add -channel-id ID -message-ts TS -message METİN [-channel AD] [-thread-ts TS] [-person KİM] [-item HOT-1] [-draft METİN]
       Kullanıcıya gelen bir Slack mesajı için cevap kartı açar; aynı mesajın kartı varsa onu döner.
   agentshell lounge reply draft ID METİN      taslağı yazar, kart kullanıcının onayına düşer
   agentshell lounge reply sent ID             onaylanan cevap gönderildi
-  agentshell lounge reply failed ID SEBEP     gönderilemedi
-  agentshell lounge reply list`
+  agentshell lounge reply failed ID SEBEP     gönderilemedi`
 
 // sessionID komutu çalıştıran Claude Code sohbetinin kimliğidir.
 func sessionID() string { return os.Getenv("CLAUDE_CODE_SESSION_ID") }
@@ -73,8 +73,8 @@ func loungeWait(replies bool) error {
 			Replies []domain.LoungeReply `json:"replies"`
 		}
 		if err := api(http.MethodGet, "/api/lounge/wait?"+query.Encode(), nil, &result); err != nil {
-			// AgentShell yeniden başlıyor olabilir: bir süre denenir.
-			if failures++; failures > 60 {
+			// AgentShell yeniden başlıyor olabilir: bir süre denenir. Geçersiz istek denenmez.
+			if failures++; failures > 60 || strings.Contains(err.Error(), "400") {
 				return err
 			}
 			time.Sleep(5 * time.Second)
@@ -95,18 +95,24 @@ func loungeWait(replies bool) error {
 	}
 }
 
+// printReplyDecision kararı tek satırlık bir JSON nesnesi olarak yazar: Slack mesajındaki, taslaktaki ya da nottaki hiçbir metin yeni bir karar satırı
+// gibi görünemez.
 func printReplyDecision(r domain.LoungeReply) {
-	// Ajanın kabuğunda agentshell yolda olmayabilir: komutlar tam yolla yazılır.
 	self, err := os.Executable()
 	if err != nil {
 		self = "agentshell"
 	}
-	where := fmt.Sprintf("kanal %s (%s), thread %s, mesaj %s", r.ChannelID, r.Channel, r.ThreadTS, r.MessageTS)
+	out := map[string]any{"card": r.ID, "channel": r.Channel, "channel_id": r.ChannelID, "thread_ts": r.ThreadTS, "message_ts": r.MessageTS, "text": r.Draft}
 	if r.Status == domain.ReplyRevise {
-		fmt.Printf("\n[cevap %d] DÜZELTME İSTENDİ · %s\nİstenen: %s\nŞu anki taslak:\n%s\nYeni taslağı yaz: %s lounge reply draft %d \"...\"\n", r.ID, where, r.Note, r.Draft, self, r.ID)
-		return
+		out["decision"], out["change"] = "DÜZELTME İSTENDİ", r.Note
+		out["then"] = fmt.Sprintf("%s lounge reply draft %d \"yeni metin\"", self, r.ID)
+	} else {
+		out["decision"] = "KULLANICI PANELDE ONAYLADI"
+		out["then"] = fmt.Sprintf("text alanını değiştirmeden gönder, sonra: %s lounge reply sent %d (gönderemezsen: %s lounge reply failed %d \"sebep\")", self, r.ID, self, r.ID)
 	}
-	fmt.Printf("\n[cevap %d] KULLANICI PANELDE ONAYLADI · %s\nAşağıdaki metni değiştirmeden gönder:\n<<<METİN\n%s\nMETİN>>>\nGönderince: %s lounge reply sent %d\nGönderemezsen: %s lounge reply failed %d \"sebep\"\n", r.ID, where, r.Draft, self, r.ID, self, r.ID)
+	encoder := json.NewEncoder(os.Stdout)
+	encoder.SetEscapeHTML(false)
+	_ = encoder.Encode(out)
 }
 
 func loungeReply(args []string) error {
@@ -115,8 +121,6 @@ func loungeReply(args []string) error {
 	}
 	const base = "/api/lounge/replies"
 	switch args[0] {
-	case "list":
-		return apiPrint(http.MethodGet, base, nil)
 	case "add":
 		f := flag.NewFlagSet("lounge reply add", flag.ContinueOnError)
 		body := map[string]*string{}

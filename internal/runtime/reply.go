@@ -19,6 +19,9 @@ const replyClosedAge = 12 * time.Hour
 func (m *Manager) AddReply(ctx context.Context, r domain.LoungeReply) (domain.LoungeReply, error) {
 	for _, field := range []*string{&r.Channel, &r.ChannelID, &r.ThreadTS, &r.MessageTS, &r.Person, &r.Message, &r.Draft} {
 		*field = strings.TrimSpace(*field)
+		if field != &r.Message && field != &r.Draft {
+			*field = strings.Join(strings.Fields(*field), " ") // tek satır: kart alanları komut çıktısına satır ekleyemez
+		}
 	}
 	r.WorkItem = domain.NormalizeWorkItemKey(r.WorkItem)
 	if r.WorkItem != "" && !domain.ValidWorkItemKey(r.WorkItem) {
@@ -57,18 +60,27 @@ func (m *Manager) DraftReply(ctx context.Context, id int64, draft, sessionID str
 		author = &sessionID
 	}
 	empty := ""
-	reply, err := m.store.MoveReply(ctx, id, []string{domain.ReplyDrafting, domain.ReplyReady, domain.ReplyRevise}, domain.ReplyReady, &draft, &empty, author, time.Now())
+	reply, err := m.store.MoveReply(ctx, id, []string{domain.ReplyDrafting, domain.ReplyReady, domain.ReplyRevise}, domain.ReplyReady, &draft, &empty, author, nil, time.Now())
 	if err == nil {
 		m.replyChanged(reply)
 	}
 	return reply, err
 }
 
-// DecideReply kullanıcının kararını yazar: approve (text gönderilecek son metindir), revise (note ajana gider) ya da reject. Yalnız panel çağırır.
-func (m *Manager) DecideReply(ctx context.Context, id int64, action, text, note string) (domain.LoungeReply, error) {
+// ReplyStuckAfter teslim alınan ama sonucu bildirilmeyen kartın takılmış sayıldığı süredir. Bundan önce ne yeniden gönderilir ne reddedilir: metin yolda olabilir.
+const ReplyStuckAfter = 10 * time.Minute
+
+// DecideReply kullanıcının kararını yazar: approve (text gönderilecek son metindir), revise (note ve kutudaki metin ajana gider) ya da reject. Yalnız panel
+// çağırır. seen kullanıcının gördüğü kartın updated_at değeridir; kart o arada değiştiyse karar kabul edilmez (çift tık, ikinci sekme, yeni taslak).
+func (m *Manager) DecideReply(ctx context.Context, id int64, action, text, note string, seen time.Time) (domain.LoungeReply, error) {
 	text, note = strings.TrimSpace(text), strings.TrimSpace(note)
 	if err := (domain.LoungeReply{ChannelID: "x", MessageTS: "x", Message: "x", Draft: text, Note: note}).Validate(); err != nil {
 		return domain.LoungeReply{}, errors.Join(ErrLoungeInvalid, err)
+	}
+	now := time.Now()
+	open := []string{domain.ReplyDrafting, domain.ReplyReady, domain.ReplyRevise, domain.ReplyFailed}
+	if now.Sub(seen) >= ReplyStuckAfter {
+		open = append(open, domain.ReplySending)
 	}
 	empty := ""
 	var reply domain.LoungeReply
@@ -78,15 +90,18 @@ func (m *Manager) DecideReply(ctx context.Context, id int64, action, text, note 
 		if text == "" {
 			return reply, errors.Join(ErrLoungeInvalid, errors.New("gönderilecek metin boş olamaz"))
 		}
-		// sending ve failed: gönderimi yarım kalan kart kullanıcı isterse yeniden gönderilir.
-		reply, err = m.store.MoveReply(ctx, id, []string{domain.ReplyDrafting, domain.ReplyReady, domain.ReplyRevise, domain.ReplySending, domain.ReplyFailed}, domain.ReplyApproved, &text, &empty, nil, time.Now())
+		reply, err = m.store.MoveReply(ctx, id, open, domain.ReplyApproved, &text, &empty, nil, &seen, now)
 	case "revise":
 		if note == "" {
 			return reply, errors.Join(ErrLoungeInvalid, errors.New("ne değişsin, bir cümle yaz"))
 		}
-		reply, err = m.store.MoveReply(ctx, id, []string{domain.ReplyReady, domain.ReplyRevise, domain.ReplyFailed}, domain.ReplyRevise, nil, &note, nil, time.Now())
+		var edited *string
+		if text != "" {
+			edited = &text
+		}
+		reply, err = m.store.MoveReply(ctx, id, []string{domain.ReplyReady, domain.ReplyRevise, domain.ReplyFailed}, domain.ReplyRevise, edited, &note, nil, &seen, now)
 	case "reject":
-		reply, err = m.store.MoveReply(ctx, id, []string{domain.ReplyDrafting, domain.ReplyReady, domain.ReplyRevise, domain.ReplyApproved, domain.ReplySending, domain.ReplyFailed}, domain.ReplyRejected, nil, nil, nil, time.Now())
+		reply, err = m.store.MoveReply(ctx, id, append(open, domain.ReplyApproved), domain.ReplyRejected, nil, nil, nil, &seen, now)
 	default:
 		return reply, errors.Join(ErrLoungeInvalid, errors.New("action approve, revise ya da reject olmalı"))
 	}
@@ -106,7 +121,7 @@ func (m *Manager) FinishReply(ctx context.Context, id int64, problem string) (do
 			note = string(runes[:500])
 		}
 	}
-	reply, err := m.store.MoveReply(ctx, id, []string{domain.ReplySending}, status, nil, &note, nil, time.Now())
+	reply, err := m.store.MoveReply(ctx, id, []string{domain.ReplySending}, status, nil, &note, nil, nil, time.Now())
 	if err == nil {
 		m.replyChanged(reply)
 	}
@@ -143,6 +158,9 @@ type LoungeWaitResult struct {
 // WaitLounge sohbete yeni bir kullanıcı mesajı ya da karar gelene ya da ctx bitene dek bekler. Arka planda bekleyen komut bitince Claude Code sohbeti
 // uyandırır: boştaki ajana ulaşmanın yolu budur.
 func (m *Manager) WaitLounge(ctx context.Context, sessionID string, replies bool) (LoungeWaitResult, error) {
+	if !replies && !m.agent.isTracked(sessionID) {
+		return LoungeWaitResult{}, errors.Join(ErrLoungeInvalid, errors.New("bu sohbet takipte değil; /agentshell:track ile takibe al"))
+	}
 	changes, cancel := m.bus.SubscribeTypes("lounge")
 	defer cancel()
 	for {

@@ -47,7 +47,7 @@ func (e *ErrPrerequisites) Error() string {
 
 type Config struct {
 	// Notify macOS bildirimi yerine çağrılır (testler).
-	Notify func(title, text string)
+	Notify              func(title, text string)
 	DataDir             string
 	StopGrace           time.Duration
 	PollInterval        time.Duration

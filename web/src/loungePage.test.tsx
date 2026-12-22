@@ -183,22 +183,25 @@ describe('ReplyCard', () => {
   }
 
   it('sends exactly the text in the box, only after the click', async () => {
-    const { api } = show()
+    const { api, reply } = show()
     const box = screen.getByRole('textbox')
     fireEvent.change(box, { target: { value: 'Yarın 11 gibi canlıda.' } })
     fireEvent.keyDown(box, { key: 'Enter' })
     expect(api.decideLoungeReply).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Onayla ve gönder' }))
-    await waitFor(() => expect(api.decideLoungeReply).toHaveBeenCalledWith(1, 'approve', { text: 'Yarın 11 gibi canlıda.' }))
+    await waitFor(() => expect(api.decideLoungeReply).toHaveBeenCalledWith(1, 'approve', { seen: reply.updated_at, text: 'Yarın 11 gibi canlıda.' }))
+    // İkinci tık ikinci karar değildir; kart yenilenene dek düğmeler kapalıdır.
+    fireEvent.click(screen.getByRole('button', { name: 'Onayla ve gönder' }))
+    expect(api.decideLoungeReply).toHaveBeenCalledTimes(1)
   })
 
   it('asks what to change before sending it back', async () => {
-    const { api } = show()
+    const { api, reply } = show()
     fireEvent.click(screen.getByRole('button', { name: 'Düzelttir' }))
     expect(api.decideLoungeReply).not.toHaveBeenCalled()
     fireEvent.change(screen.getByLabelText('Ne değişsin?'), { target: { value: 'daha kısa' } })
     fireEvent.click(screen.getByRole('button', { name: 'Ajana yolla' }))
-    await waitFor(() => expect(api.decideLoungeReply).toHaveBeenCalledWith(1, 'revise', { note: 'daha kısa' }))
+    await waitFor(() => expect(api.decideLoungeReply).toHaveBeenCalledWith(1, 'revise', { seen: reply.updated_at, note: 'daha kısa', text: reply.draft }))
   })
 
   it('keeps an edited text when the agent writes a new draft, and offers the new one', () => {
@@ -215,6 +218,22 @@ describe('ReplyCard', () => {
     expect(screen.queryByRole('textbox')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Kendim yazayım' }))
     expect(screen.getByRole('textbox')).toBeTruthy()
+  })
+
+  it('closes the approve button for a moment when a new draft replaces the unread one', async () => {
+    const { api, reply, rerender } = show()
+    rerender(<ReplyCard reply={{ ...reply, draft: 'okunmamış metin', updated_at: new Date().toISOString() }} api={api} onOpenItem={vi.fn()} />)
+    const approve = screen.getByRole('button', { name: 'Yeni taslak geldi, oku' })
+    expect(approve).toHaveProperty('disabled', true)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Onayla ve gönder' })).toHaveProperty('disabled', false), { timeout: 2500 })
+  })
+
+  it('warns when nobody collects an approved answer and lets the user take it back', async () => {
+    const old = new Date(Date.now() - 3 * 60_000).toISOString()
+    const { api } = show({ status: 'approved', updated_at: old })
+    expect(screen.getByTestId('reply-state').textContent).toContain('Slack ajanı almadı')
+    fireEvent.click(screen.getByRole('button', { name: 'Göndermekten vazgeç' }))
+    await waitFor(() => expect(api.decideLoungeReply).toHaveBeenCalledWith(1, 'reject', { seen: old }))
   })
 
   it('has no buttons while sending, and warns when the result never came', () => {

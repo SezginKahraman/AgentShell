@@ -95,7 +95,7 @@ export interface AgentShellApi {
   lounge(before?: number): Promise<LoungeSnapshot>
   postLounge(text: string, picked?: string[], replyTo?: number): Promise<void>
   deleteLoungeMessage(id: number): Promise<void>
-  decideLoungeReply(id: number, action: 'approve' | 'revise' | 'reject', input?: { text?: string; note?: string }): Promise<void>
+  decideLoungeReply(id: number, action: 'approve' | 'revise' | 'reject', input: { seen: string; text?: string; note?: string }): Promise<void>
   setLoungeNotifications(enabled: boolean): Promise<void>
   renameLounge(sessionID: string, name: string): Promise<void>
   subscribe(onChange: (event?: string) => void): () => void
@@ -399,7 +399,7 @@ export class HttpApi implements AgentShellApi {
   }
   async renameLounge(sessionID: string, name: string) { await request(`/api/lounge/names/${encodeURIComponent(sessionID)}`, { method: 'PUT', body: JSON.stringify({ name }) }) }
   async deleteLoungeMessage(id: number) { await request(`/api/lounge/messages/${id}`, { method: 'DELETE' }) }
-  async decideLoungeReply(id: number, action: 'approve' | 'revise' | 'reject', input: { text?: string; note?: string } = {}) { await request(`/api/lounge/replies/${id}/decide`, { method: 'POST', body: JSON.stringify({ action, ...input }) }) }
+  async decideLoungeReply(id: number, action: 'approve' | 'revise' | 'reject', input: { seen: string; text?: string; note?: string }) { await request(`/api/lounge/replies/${id}/decide`, { method: 'POST', body: JSON.stringify({ action, ...input }) }) }
   async setLoungeNotifications(enabled: boolean) { await request('/api/lounge/settings', { method: 'PUT', body: JSON.stringify({ mac_notifications: enabled }) }) }
   async postLounge(text: string, picked: string[] = [], replyTo = 0) { await request('/api/lounge/messages', { method: 'POST', body: JSON.stringify({ text, picked, reply_to: replyTo }) }) }
   subscribe(onChange: (event?: string) => void) {

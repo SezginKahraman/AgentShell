@@ -51,6 +51,7 @@ func (m *Manager) watchApprovals() {
 		case <-m.ctx.Done():
 			return
 		case <-ticker.C:
+			_ = m.store.PruneReplies(m.ctx, time.Now())
 			m.notifyApprovals(told, time.Now())
 		}
 	}

@@ -66,12 +66,17 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 		for i, m := range members {
 			memberViews[i] = loungeMemberView{LoungeMember: m, Color: agentColor(m.SessionID)}
 		}
-		replies, err := s.manager.Replies(r.Context())
-		if err != nil {
-			fail(w, err)
-			return
+		out := map[string]any{"messages": views, "members": memberViews}
+		// Kartlarda başkalarının Slack mesajları vardır: Meydan'ı okuyan ajanlara gitmez, yalnız panel görür.
+		if s.dashboardRequest(r) {
+			replies, repliesErr := s.manager.Replies(r.Context())
+			if repliesErr != nil {
+				fail(w, repliesErr)
+				return
+			}
+			out["replies"], out["mac_notifications"] = replies, s.store.MacNotifications(r.Context())
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"messages": views, "members": memberViews, "replies": replies, "mac_notifications": s.store.MacNotifications(r.Context())})
+		writeJSON(w, http.StatusOK, out)
 	case len(rest) == 1 && rest[0] == "messages":
 		if r.Method != http.MethodPost {
 			method(w)
@@ -184,6 +189,10 @@ func (s *Server) loungeWait(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), loungeWaitMax)
 	defer cancel()
 	result, err := s.manager.WaitLounge(ctx, r.URL.Query().Get("session"), r.URL.Query().Get("replies") == "1")
+	if errors.Is(err, runtimepkg.ErrLoungeInvalid) {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, err.Error())
 		return
@@ -193,15 +202,6 @@ func (s *Server) loungeWait(w http.ResponseWriter, r *http.Request) {
 
 // loungeReplies /api/lounge/replies: kart açma (POST), /{id}/draft ve /{id}/result (ajan), /{id}/decide (yalnız panel).
 func (s *Server) loungeReplies(w http.ResponseWriter, r *http.Request, rest []string) {
-	if len(rest) == 0 && r.Method == http.MethodGet {
-		replies, err := s.manager.Replies(r.Context())
-		if err != nil {
-			fail(w, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"replies": replies})
-		return
-	}
 	if r.Method != http.MethodPost {
 		method(w)
 		return
@@ -238,6 +238,8 @@ func (s *Server) loungeReplies(w http.ResponseWriter, r *http.Request, rest []st
 		Text      string `json:"text"`
 		Note      string `json:"note"`
 		Error     string `json:"error"`
+		// Seen kullanıcının karar verdiği kartın updated_at değeridir.
+		Seen time.Time `json:"seen"`
 	}
 	switch rest[1] {
 	case "draft", "result":
@@ -259,7 +261,7 @@ func (s *Server) loungeReplies(w http.ResponseWriter, r *http.Request, rest []st
 	case "result":
 		reply, err = s.manager.FinishReply(r.Context(), id, input.Error)
 	case "decide":
-		reply, err = s.manager.DecideReply(r.Context(), id, input.Action, input.Text, input.Note)
+		reply, err = s.manager.DecideReply(r.Context(), id, input.Action, input.Text, input.Note, input.Seen)
 	}
 	respondReply(w, reply, err)
 }
@@ -273,6 +275,7 @@ func respondReply(w http.ResponseWriter, reply domain.LoungeReply, err error) {
 	case err != nil:
 		fail(w, err)
 	default:
-		writeJSON(w, http.StatusOK, reply)
+		// Ajan kartın yalnız numarasını ve durumunu öğrenir; içerik panele ve kararı teslim alana gider.
+		writeJSON(w, http.StatusOK, map[string]any{"id": reply.ID, "status": reply.Status})
 	}
 }

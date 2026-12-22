@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -78,5 +79,25 @@ func TestLoungeCommandLinePostIsBoundToItsConversation(t *testing.T) {
 	}
 	if len(got.Messages) != 2 || got.Messages[0].SessionID != "cli-1" || !got.Messages[0].Verified || got.Messages[1].SessionID != "" || got.Messages[1].Verified {
 		t.Fatalf("%+v", got.Messages)
+	}
+}
+
+func TestSlackMessagesAreShownOnlyToTheDashboard(t *testing.T) {
+	srv, _, _ := chatServer(t)
+	if code := postRaw(t, srv.URL+"/api/lounge/replies", `{"channel_id":"C1","message_ts":"1.1","message":"gizli mesaj","draft":"taslak"}`); code != http.StatusOK {
+		t.Fatalf("kart = %d", code)
+	}
+	resp, err := http.Get(srv.URL + "/api/lounge")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	_, panel := panelDo(t, srv, http.MethodGet, "/api/lounge", nil, nil)
+	if strings.Contains(string(raw), "gizli mesaj") || !strings.Contains(string(panel), "gizli mesaj") {
+		t.Fatalf("ajan: %s\npanel: %s", raw, panel)
+	}
+	if code := postRaw(t, srv.URL+"/api/lounge/replies/1/decide", `{"action":"approve","text":"x"}`); code != http.StatusForbidden {
+		t.Fatalf("ajan onayladı: %d", code)
 	}
 }
