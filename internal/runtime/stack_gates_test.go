@@ -91,3 +91,43 @@ func TestBeforeStartTaskCheckReportsItsExitCode(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// Ön koşul yığını kapalıyken yeniden başlatma: önce o başlar, sonra kontrol koşar; kontrol geçmezse çalışan yığın durdurulmaz.
+func TestRefusedRestartWithPrerequisitesKeepsTheStackRunning(t *testing.T) {
+	m, s := testManager(t, 100*time.Millisecond)
+	ctx := context.Background()
+	infraCmd := saveTestCommand(t, s, domain.CommandDefinition{ID: "r-infra", Name: "Altyapı", Command: "sleep 30", Cwd: t.TempDir(), Kind: "service", ConcurrencyPolicy: "forbid"})
+	appCmd := saveTestCommand(t, s, domain.CommandDefinition{ID: "r-app", Name: "App", Command: "sleep 30", Cwd: t.TempDir(), Kind: "service", ConcurrencyPolicy: "forbid"})
+	infra := saveTestStack(t, s, domain.Stack{ID: "r-stack-infra", Name: "Altyapı", Members: []domain.StackMember{{CommandID: infraCmd.ID, WaitFor: "spawn", WaitTimeoutMS: 3000}}})
+	app := saveTestStack(t, s, domain.Stack{ID: "r-stack-app", Name: "App", Members: []domain.StackMember{{CommandID: appCmd.ID, WaitFor: "spawn", WaitTimeoutMS: 3000}}, DependsOnStacks: []domain.StackPrerequisite{{StackID: infra.ID, WaitTimeoutMS: 5000}}})
+	if _, err := m.StartStackMembersWithPrerequisites(ctx, app.ID, nil, nil, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.StopStack(ctx, infra.ID); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	check := domain.CheckDefinition{ID: "r-gate", OwnerType: "stack", OwnerID: app.ID, Name: "Vault", Kind: "http", HTTPMethod: "GET", HTTPURL: "http://127.0.0.1:1", Trigger: domain.CheckBeforeStart, TimeoutMS: 2000, CreatedAt: now, UpdatedAt: now}
+	if err := s.SaveCheck(ctx, &check); err != nil {
+		t.Fatal(err)
+	}
+	running := func(id string) int {
+		runs, _ := s.ActiveRunsForCommand(ctx, id)
+		return len(runs)
+	}
+	before, _ := s.ActiveRunsForCommand(ctx, appCmd.ID)
+	_, err := m.RestartStackWithPrerequisites(ctx, app.ID, nil, false, "")
+	var needed *ErrPrerequisites
+	if !errors.As(err, &needed) || running(appCmd.ID) != 1 {
+		t.Fatalf("onaysız ön koşul yığını durdurmamalı: %v", err)
+	}
+	_, err = m.RestartStackWithPrerequisites(ctx, app.ID, nil, true, "")
+	var gate *ErrStackGate
+	if !errors.As(err, &gate) {
+		t.Fatalf("err = %v", err)
+	}
+	after, _ := s.ActiveRunsForCommand(ctx, appCmd.ID)
+	if len(before) != 1 || len(after) != 1 || after[0].ID != before[0].ID || running(infraCmd.ID) != 1 {
+		t.Fatalf("çalışan yığın etkilendi: %+v -> %+v", before, after)
+	}
+}

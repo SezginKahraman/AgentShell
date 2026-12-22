@@ -231,6 +231,9 @@ func (c *daemonClient) do(ctx context.Context, method, path string, query url.Va
 // kadar süren precheck + eski sürecin durması ve git payı.
 const worktreeCallTimeout = 90 * time.Second
 
+// stackCallTimeout yığın başlatmanın bekleme süresidir: ön kontroller ve üyelerin hazır olması istek içinde beklenir.
+const stackCallTimeout = 5 * time.Minute
+
 // doSlow precheck bekleyebilen istekler içindir; daha uzun ayarlanmış genel süre korunur.
 func (c *daemonClient) doSlow(ctx context.Context, method, path string, payload any) (map[string]any, error) {
 	return c.doTimeout(ctx, max(c.config.requestTimeout, worktreeCallTimeout), method, path, nil, payload)

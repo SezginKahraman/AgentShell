@@ -36,15 +36,23 @@ func (m *Manager) startStack(ctx context.Context, id string, commandIDs []string
 	if len(needed) > 0 && !startPrerequisites {
 		return nil, &ErrPrerequisites{Needed: needed}
 	}
-	for _, prereq := range needed {
-		if _, err = m.startStackMembersOnly(ctx, prereq.ID, nil, nil); err != nil {
-			return nil, fmt.Errorf("prerequisite stack %s: %w", prereq.Name, err)
-		}
-		if err = m.waitStackReady(ctx, prereq.ID, time.Duration(prereq.WaitTimeoutMS)*time.Millisecond); err != nil {
-			return nil, err
-		}
+	if err = m.startNeededStacks(ctx, needed); err != nil {
+		return nil, err
 	}
 	return m.startStackMembersOnly(ctx, id, commandIDs, values)
+}
+
+// startNeededStacks eksik ön koşul yığınlarını sırayla başlatır ve hazır olmalarını bekler.
+func (m *Manager) startNeededStacks(ctx context.Context, needed []NeededStack) error {
+	for _, prereq := range needed {
+		if _, err := m.startStackMembersOnly(ctx, prereq.ID, nil, nil); err != nil {
+			return fmt.Errorf("prerequisite stack %s: %w", prereq.Name, err)
+		}
+		if err := m.waitStackReady(ctx, prereq.ID, time.Duration(prereq.WaitTimeoutMS)*time.Millisecond); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (m *Manager) unreadyPrerequisites(ctx context.Context, start domain.Stack) ([]NeededStack, error) {

@@ -634,7 +634,7 @@ func registerCatalogTools(server *mcp.Server, client *daemonClient) {
 			if err != nil {
 				return nil, err
 			}
-			return client.do(ctx, http.MethodPost, stackPath(input.ID)+"/start", nil, payload)
+			return client.doTimeout(ctx, max(client.config.requestTimeout, stackCallTimeout), http.MethodPost, stackPath(input.ID)+"/start", nil, payload)
 		})
 
 	addTool(server, "stop_stack", "Stop stack", toolIntent+"Stop active Runs for all members of a saved stack and preserve per-member outcomes.", mutating("Stop stack", true, true), StopStackInput.validate,
@@ -648,7 +648,7 @@ func registerCatalogTools(server *mcp.Server, client *daemonClient) {
 			if err != nil {
 				return nil, err
 			}
-			return client.do(ctx, http.MethodPost, stackPath(input.ID)+"/restart", nil, payload)
+			return client.doTimeout(ctx, max(client.config.requestTimeout, stackCallTimeout), http.MethodPost, stackPath(input.ID)+"/restart", nil, payload)
 		})
 
 	addTool(server, "list_checks", "List checks and tests", toolIntent+"List HTTP and command-backed checks, optionally filtered by a stack, command, or Run owner. Results include the last durable Run and log identity.", readOnly("List checks and tests"), ListChecksInput.validate,

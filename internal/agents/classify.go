@@ -414,7 +414,7 @@ func commandSegments(command string) []string {
 	return segments
 }
 
-var heredocStart = regexp.MustCompile(`^<<-?[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([A-Za-z0-9_.-]+))`)
+var heredocStart = regexp.MustCompile(`^<<-?[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([A-Za-z_][A-Za-z0-9_.-]*))`)
 
 // skipHeredoc start'taki "<<" yönlendirmesinin gövdesini siler ve döngünün kalacağı son dizini döner. Yönlendirmeyle aynı satırdaki kalan metin
 // ("&& git push" gibi) komuttur: gövde runes içinde boşluğa çevrilir, satırın kendisi okunmaya devam eder. Kapanmayan gövde metnin sonuna kadar sürer.
@@ -702,7 +702,7 @@ func createdTag(rest string) string {
 	if len(args) == 0 {
 		return ""
 	}
-	return strings.Trim(args[0], `"'`)
+	return strings.Trim(args[0], `"')`)
 }
 
 func buildTag(c *toolCall) Classification {

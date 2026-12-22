@@ -20,6 +20,8 @@ func TestTagNameIgnoresListing(t *testing.T) {
 		`if true; then git tag v1.3.3; fi`:                                             "v1.3.3",
 		"cat <<EOF && git tag v1.3.4\nmetin\nEOF":                                      "v1.3.4",
 		"cat <<EOF\ngit tag v9.9.9\n":                                                  "",
+		"echo $((1<<20))\ngit tag v1.3.5":                                              "v1.3.5",
+		`(git tag v1.3.6)`:                                                             "v1.3.6",
 		`echo "git tag v9.9.9"`:                                                        "",
 		`git tag --contains cce45c63c8`:                                                "",
 		`cd /x && git -C /y tag -a v1.2.5 -m "a b" && git push origin v1.2.5`:          "v1.2.5",
