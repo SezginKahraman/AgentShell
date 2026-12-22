@@ -518,9 +518,8 @@ func (s *Server) runs(w http.ResponseWriter, r *http.Request, parts []string) {
 		result := map[string]any{"run_id": id, "stream": stream}
 		if run, runErr := s.store.Run(ctx, id); e == nil && runErr == nil {
 			if s.unverifiedOutputScope(ctx, r).coversRun(*run) {
-				content = untrustedOutputNote + "\n" + content
-			}
-			if known := s.manager.RunLessons(*run); len(known) > 0 {
+				content = untrustedOutputNote + "\n" + content // ders eklenmez: eşleşen satır uyarısız ham çıktı taşırdı
+			} else if known := s.manager.RunLessons(*run); len(known) > 0 {
 				result["lessons"] = known
 			}
 		}

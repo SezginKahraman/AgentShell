@@ -25,6 +25,7 @@ import (
 	"github.com/agentshell/agentshell/internal/domain"
 	"github.com/agentshell/agentshell/internal/events"
 	"github.com/agentshell/agentshell/internal/httpapi"
+	"github.com/agentshell/agentshell/internal/lessons"
 	"github.com/agentshell/agentshell/internal/lifecycle"
 	"github.com/agentshell/agentshell/internal/marketplace"
 	"github.com/agentshell/agentshell/internal/mcpserver"
@@ -301,12 +302,19 @@ func logsCommand(args []string) error {
 		return errors.New("usage: agentshell logs [flags] RUN_ID")
 	}
 	var result struct {
-		Content string `json:"content"`
+		Content string          `json:"content"`
+		Lessons []lessons.Match `json:"lessons"`
 	}
 	if e := api(http.MethodGet, "/api/runs/"+f.Arg(0)+"/logs?stream="+*stream+"&tail="+strconv.Itoa(*tail), nil, &result); e != nil {
 		return e
 	}
 	fmt.Println(result.Content)
+	for _, known := range result.Lessons { // stderr: çıktıyı başka komuta bağlayan bozulmasın
+		fmt.Fprintf(os.Stderr, "\nBilinen hata: %s\nÇözüm: %s\n", known.Title, known.Fix)
+		if known.Doc != "" {
+			fmt.Fprintf(os.Stderr, "Ders: %s\n", known.Doc)
+		}
+	}
 	return nil
 }
 

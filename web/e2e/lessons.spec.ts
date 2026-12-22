@@ -14,3 +14,12 @@ test('a failed run with a known error shows the recorded fix', async ({ page }) 
   await expect(drawer.getByTestId('run-output-preview')).toContainText('GET /health 200')
   await expect(drawer.getByTestId('lesson-notes')).toHaveCount(0)
 })
+
+test('the launcher drawer drops the note once a new run starts', async ({ page }) => {
+  await page.goto('/tasks')
+  await page.getByTestId('command-card-cmd-build').click()
+  const drawer = page.getByTestId('command-detail-drawer')
+  await expect(drawer.getByTestId('lesson-notes')).toContainText('Paketler kurulmamış')
+  await drawer.getByRole('button', { name: /^(Start|Run|Run again)$/ }).click()
+  await expect(drawer.getByTestId('lesson-notes')).toHaveCount(0)
+})
