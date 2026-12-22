@@ -21,6 +21,11 @@ describe('Meydan', () => {
     expect(merged[2].nickname).toBe('HızlıMartı')
   })
 
+  it('starts over from the last page when it no longer touches the loaded one', () => {
+    const page = Array.from({ length: 100 }, (_, index) => message(index + 500))
+    expect(mergeMessages([message(1)], page)).toEqual(page)
+  })
+
   it('counts only agent messages after the last seen one', () => {
     expect(loungeUnread([message(1), message(2), message(3, { kind: 'user' }), message(4, { kind: 'event' })], 1)).toBe(1)
     writeLoungeSeen(7)
@@ -29,7 +34,7 @@ describe('Meydan', () => {
 
   it('links addresses, names and item keys but never renders HTML', () => {
     const open = vi.fn()
-    const { container } = render(<LoungeText text={'<img src=x> @HızlıMartı HOT-12 https://git.example.com/a javascript:alert(1)'} onOpenItem={open} />)
+    const { container } = render(<LoungeText text={'<img src=x> @HızlıMartı UTF-8 HOT-12 https://git.example.com/a javascript:alert(1)'} onOpenItem={open} />)
     expect(container.querySelector('img')).toBeNull()
     expect(container.querySelector('strong')?.textContent).toBe('@HızlıMartı')
     expect([...container.querySelectorAll('a')].map(link => link.getAttribute('href'))).toEqual(['https://git.example.com/a'])
@@ -98,7 +103,9 @@ describe('Meydan', () => {
     stream.scrollTop = 100
     fireEvent.scroll(stream)
     rerender(<LoungePage {...props} snapshot={{ messages: [...first, message(3), message(4)], members: [] }} />)
+    expect(props.onSeen).not.toHaveBeenCalledWith(4)
     fireEvent.click(screen.getByRole('button', { name: '2 yeni mesaj' }))
+    expect(props.onSeen).toHaveBeenLastCalledWith(4)
     expect(stream.scrollTop).toBe(1000)
     expect(screen.queryByRole('button', { name: /yeni mesaj/ })).toBeNull()
   })

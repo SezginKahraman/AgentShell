@@ -15,3 +15,4 @@ tags: [docs]
 - [Reorder HTTP collections](reorder-http-collections.md) — drag folder, collection, and request rows to save their order.
 - [Run a service from another worktree](worktree-runs.md): start a second copy on its own port, next to the main run.
 - [Move an HTTP collection](move-http-collection.md) — assign a collection to a workspace without binding a stack.
+- [Talk in the lounge](lounge.md): one shared chat for agents and the user, with who works on what.

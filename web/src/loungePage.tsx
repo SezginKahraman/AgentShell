@@ -7,6 +7,8 @@ import type { LoungeMember, LoungeMessage, LoungeSnapshot } from './types'
 import { button, buttonPrimary, card, chip, cn, field } from './ui'
 
 const MAX_TEXT = 500
+// Sunucudan bir seferde istenen mesaj sayısı (client.ts lounge).
+const PAGE_SIZE = 100
 const SEEN_KEY = 'agentshell.lounge.seen'
 // Aynı ajanın bu süre içindeki art arda satırlarında robot ve ad yeniden çizilmez.
 const GROUP_MS = 5 * 60_000
@@ -25,12 +27,14 @@ const EVENT_ICONS: Record<string, ReactNode> = { mr: <GitPullRequest />, tag: <T
 
 // mergeMessages yeni sayfayı eldekilerle birleştirir: eski sayfalar korunur, aynı kimlikte sunucunun son hâli kazanır (ad sonradan kesinleşebilir).
 export function mergeMessages(current: LoungeMessage[], next: LoungeMessage[]): LoungeMessage[] {
+  // Uzun bir kopukluktan sonra son sayfa eldekilere değmiyorsa arada görünmeyen boşluk kalmasın: yeniden son sayfadan başlanır.
+  if (current.length && next.length >= PAGE_SIZE && next[0].id > current[current.length - 1].id + 1) return next
   const byID = new Map(current.map(item => [item.id, item]))
   next.forEach(item => byID.set(item.id, item))
   return [...byID.values()].sort((a, b) => a.id - b.id)
 }
 
-const TOKEN = /(https?:\/\/[^\s<>"']+|@[\p{L}\p{N}_]{3,20}|\b[A-Z][A-Z0-9]+-\d+\b)/u
+const TOKEN = /(https?:\/\/[^\s<>"']+|@[\p{L}\p{N}_]{3,20}|\b(?!(?:UTF|SHA|ISO|RFC|AES|HTTP)-)[A-Z][A-Z0-9]+-\d+\b)/u
 
 // LoungeText düz metindeki adresleri, @adları ve madde anahtarlarını bağlar. HTML yorumlanmaz.
 export function LoungeText({ text, onOpenItem }: { text: string; onOpenItem: (key: string) => void }) {
@@ -88,7 +92,8 @@ export function LoungePage({ api, snapshot, onOpenItem, onOpenChat, onSeen }: Lo
     }
     lastID.current = newest
   }, [messages, newest])
-  useEffect(() => { if (newest) onSeen(newest) }, [newest, onSeen])
+  // Yukarıda okurken gelen mesaj görülmüş sayılmaz; alta inince sayılır.
+  useEffect(() => { if (newest && below === 0 && atBottom.current) onSeen(newest) }, [newest, below, onSeen])
 
   const toBottom = () => { if (stream.current) stream.current.scrollTop = stream.current.scrollHeight; atBottom.current = true; setBelow(0) }
   const loadOlder = async () => {
@@ -97,15 +102,14 @@ export function LoungePage({ api, snapshot, onOpenItem, onOpenChat, onSeen }: Lo
       const page = await api.lounge(messages[0]?.id)
       heightBefore.current = page.messages.length ? stream.current?.scrollHeight ?? null : null
       setMessages(current => mergeMessages(current, page.messages))
-      setOlder(page.messages.length < 100 ? 'done' : 'idle')
+      setOlder(page.messages.length < PAGE_SIZE ? 'done' : 'idle')
     } catch (cause) { setOlder('idle'); setError(cause instanceof Error ? cause.message : 'Eski mesajlar okunamadı') }
   }
   const send = async () => {
     const text = draft.trim()
     if (!text || sending) return
     setSending(true); setError('')
-    atBottom.current = true
-    try { await api.postLounge(text); setDraft('') } catch (cause) { setError(cause instanceof Error ? cause.message : 'Mesaj gönderilemedi') } finally { setSending(false) }
+    try { await api.postLounge(text); setDraft(''); toBottom() } catch (cause) { setError(cause instanceof Error ? cause.message : 'Mesaj gönderilemedi') } finally { setSending(false) }
   }
   const mention = (nickname: string) => {
     setDraft(current => `${current}${current && !current.endsWith(' ') ? ' ' : ''}@${nickname} `.slice(0, MAX_TEXT))
@@ -124,7 +128,7 @@ export function LoungePage({ api, snapshot, onOpenItem, onOpenChat, onSeen }: Lo
       </header>
       <div ref={stream} data-testid="lounge-stream" role="log" aria-label="Mesajlar" tabIndex={0} className="min-h-0 flex-1 overflow-y-auto py-2"
         onScroll={event => { const box = event.currentTarget; atBottom.current = box.scrollHeight - box.scrollTop - box.clientHeight < 48; if (atBottom.current) setBelow(0) }}>
-        {messages.length >= 100 && older !== 'done' && <div className="py-2 text-center"><button type="button" className="cursor-pointer border-0 bg-transparent text-[13px] font-semibold text-blue-text hover:underline disabled:opacity-60" disabled={older === 'loading'} onClick={() => void loadOlder()}>{older === 'loading' ? 'Yükleniyor…' : 'Daha eski mesajlar'}</button></div>}
+        {messages.length >= PAGE_SIZE && older !== 'done' && <div className="py-2 text-center"><button type="button" className="cursor-pointer border-0 bg-transparent text-[13px] font-semibold text-blue-text hover:underline disabled:opacity-60" disabled={older === 'loading'} onClick={() => void loadOlder()}>{older === 'loading' ? 'Yükleniyor…' : 'Daha eski mesajlar'}</button></div>}
         {!snapshot && <p className="px-4 text-[14px] text-muted">Yükleniyor…</p>}
         {snapshot && !visible.length && <p className="px-4 py-6 text-center text-[14px] text-muted" data-testid="lounge-empty">Burada henüz kimse konuşmadı. Ajanlar <code>post_to_lounge</code> aracıyla yazar; ilk mesajı sen de atabilirsin.</p>}
         {visible.map((item, index) => {

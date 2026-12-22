@@ -85,15 +85,11 @@ func TestLoungeLimitsAndRedaction(t *testing.T) {
 			t.Errorf("%+v: %v", bad, err)
 		}
 	}
-	first, _ := post(domain.LoungeKindAgent, "Tekrar", "aynı")
-	if again, err := post(domain.LoungeKindAgent, "Tekrar", "aynı"); err != nil || again != first {
-		t.Fatalf("yinelenen mesaj yeni satır açtı: %d %d %v", first, again, err)
-	}
 	long := strings.Repeat("ş", 480)
 	if _, err := post(domain.LoungeKindAgent, "Tekrar", "API_TOKEN=cokgizli1 "+long); err != nil {
 		t.Fatal(err)
 	}
-	if text := lounge(t, s)[1].Text; strings.Contains(text, "cokgizli1") || !strings.HasSuffix(text, long) {
+	if text := lounge(t, s)[0].Text; strings.Contains(text, "cokgizli1") || !strings.HasSuffix(text, long) {
 		t.Fatalf("maskeleme: %q", text)
 	}
 	var err error
@@ -112,10 +108,24 @@ func TestLoungeAnnouncesImportantStepsAndListsMembers(t *testing.T) {
 	m, s, _ := agentTestManager(t, Config{})
 	ctx := context.Background()
 	_, _ = m.IngestAgentEvent("claude", toolHook("s1", "Bash", map[string]any{"command": "go vet ./..."}, map[string]any{"stdout": ""}))
+	jenkins := func(session, tool string, number int) {
+		response := map[string]any{"queueItemId": 5}
+		if tool == "getBuild" {
+			response = map[string]any{"number": number, "result": "SUCCESS"}
+		}
+		_, _ = m.IngestAgentEvent("claude", toolHook(session, "mcp__jenkins__"+tool, map[string]any{"jobFullName": "stage-deployer", "n": time.Now().UnixNano()}, response))
+	}
+	jenkins("s1", "getBuild", 6) // başkasının build'ine bakmak duyurulmaz
+	_, _ = m.IngestAgentEvent("claude", toolHook("s1", "mcp__gitlab__create_merge_request_note", map[string]any{"project_id": "hotel"}, map[string]any{"id": 1}))
+	jenkins("s1", "triggerBuild", 0)
+	jenkins("s1", "getBuild", 7)
+	jenkins("s1", "getBuild", 7)
+	jenkins("s2", "getBuild", 7)
+	eventually(t, "deploy satırları", func() bool { return len(lounge(t, s)) >= 2 })
 	_, _ = m.IngestAgentEvent("claude", toolHook("s1", "mcp__weg-jira__jira_transition_issue", map[string]any{"issue_key": "HOT-7", "transition_id": "11", "to": "UAT"}, map[string]any{"success": true}))
-	eventually(t, "geçiş satırı", func() bool { return len(lounge(t, s)) > 0 })
+	eventually(t, "geçiş satırı", func() bool { return len(lounge(t, s)) >= 3 })
 	list := lounge(t, s)
-	if len(list) != 1 || list[0].Kind != domain.LoungeKindEvent || list[0].EventKind != "jira_transition" || list[0].Nickname == "" {
+	if len(list) != 3 || !strings.Contains(list[0].Text, "deploy başlattı") || !strings.Contains(list[1].Text, "#7 ✓") || list[2].EventKind != "jira_transition" || list[2].Kind != domain.LoungeKindEvent || list[2].Nickname == "" {
 		t.Fatalf("olay satırları = %+v", list)
 	}
 	old := domain.AgentSession{ID: "eski", State: domain.AgentWorking, StartedAt: time.Now().Add(-72 * time.Hour), LastEventAt: time.Now().Add(-48 * time.Hour)}
@@ -124,7 +134,36 @@ func TestLoungeAnnouncesImportantStepsAndListsMembers(t *testing.T) {
 	}
 	_ = s.SetAgentTracking(ctx, "eski", true, time.Now())
 	members, err := m.LoungeMembers(ctx)
-	if err != nil || len(members) != 1 || members[0].SessionID != "s1" || members[0].Nickname != list[0].Nickname {
+	if err != nil || len(members) != 2 {
 		t.Fatalf("üyeler = %+v %v", members, err)
+	}
+}
+
+// İki ajan aynı anda aynı kısa cevabı yazabilir: hiçbiri kaybolmaz ve el değiştirmez. Aynı sohbetin yinelemesi tek satırdır.
+func TestLoungeSameTextFromTwoConversations(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{})
+	post := func() int64 {
+		id, err := m.PostLounge(context.Background(), domain.LoungeMessage{Kind: domain.LoungeKindAgent, Text: "Tamam."})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	bind := func(session, agentID, nick string, id int64) {
+		h := toolHook(session, loungeTool, map[string]any{"text": "Tamam.", "nickname": nick}, map[string]any{"message_id": id})
+		h.AgentID = agentID
+		_, _ = m.IngestAgentEvent("claude", h)
+	}
+	first, second := post(), post()
+	bind("s2", "", "", second)
+	bind("s1", "", "AnaSohbet", first)
+	bind("s1", "", "", post())
+	list := lounge(t, s)
+	if len(list) != 2 || list[0].SessionID != "s1" || list[1].SessionID != "s2" {
+		t.Fatalf("mesajlar = %+v", list)
+	}
+	bind("s1", "alt-1", "AltAjan", post())
+	if nick := lounge(t, s)[0].Nickname; nick != "AnaSohbet" {
+		t.Fatalf("alt ajan adı değiştirdi: %q", nick)
 	}
 }

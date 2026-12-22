@@ -8,7 +8,7 @@ func TestValidateNickname(t *testing.T) {
 			t.Errorf("%q geçerli olmalı: %v", nick, err)
 		}
 	}
-	for _, nick := range []string{"", "ab", "bu ad çok uzun oldu işte", "a b c", "<b>x</b>", "Sen", "KULLANICI", "AgentShell"} {
+	for _, nick := range []string{"", "ab", "bu ad çok uzun oldu işte", "a b c", "<b>x</b>", "Sen", "KULLANICI", "AgentShell", "Kirpi\u0430"} {
 		if ValidateNickname(nick) == nil {
 			t.Errorf("%q reddedilmeli", nick)
 		}

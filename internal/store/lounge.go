@@ -57,15 +57,27 @@ func (s *Store) LoungeMessages(ctx context.Context, before int64, limit int) ([]
 	return out, rows.Err()
 }
 
-// RecentLoungePost since'ten sonra aynı ad ve metinle yazılmış ajan mesajının kimliğini döner; yoksa 0.
-func (s *Store) RecentLoungePost(ctx context.Context, nickname, text string, since time.Time) (int64, error) {
-	var id int64
-	err := s.db.QueryRowContext(ctx, `SELECT id FROM lounge_messages WHERE kind=? AND nickname=? AND text=? AND at>=? ORDER BY id DESC LIMIT 1`,
-		domain.LoungeKindAgent, nickname, text, agentTS(since)).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, nil
+// DropRepeatedLoungePost sohbetin aynı metni since'ten sonra daha önce de yazdığı durumda yeni satırı siler ve true döner.
+func (s *Store) DropRepeatedLoungePost(ctx context.Context, id int64, sessionID string, since time.Time) (bool, error) {
+	result, err := s.db.ExecContext(ctx, `DELETE FROM lounge_messages WHERE id=? AND session_id=? AND EXISTS (
+ SELECT 1 FROM lounge_messages old WHERE old.id<? AND old.session_id=? AND old.kind=? AND old.at>=? AND old.text=lounge_messages.text)`,
+		id, sessionID, id, sessionID, domain.LoungeKindAgent, agentTS(since))
+	if err != nil {
+		return false, err
 	}
-	return id, err
+	n, err := result.RowsAffected()
+	return n > 0, err
+}
+
+// LastLoungeEvent sohbetin verilen türdeki, metni part içeren son olay satırıdır; yoksa boş.
+func (s *Store) LastLoungeEvent(ctx context.Context, sessionID, eventKind, part string, since time.Time) (string, error) {
+	var text string
+	err := s.db.QueryRowContext(ctx, `SELECT text FROM lounge_messages WHERE session_id=? AND event_kind=? AND instr(text,?)>0 AND at>=? ORDER BY id DESC LIMIT 1`,
+		sessionID, eventKind, part, agentTS(since)).Scan(&text)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return text, err
 }
 
 // LoungePostCount since'ten sonraki ajan mesajı sayısıdır (hız sınırı).

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -76,9 +77,6 @@ func (m *Manager) PostLounge(ctx context.Context, msg domain.LoungeMessage) (int
 	msg.At = time.Now()
 	if msg.Kind == domain.LoungeKindAgent {
 		minuteAgo := msg.At.Add(-time.Minute)
-		if id, err := m.store.RecentLoungePost(ctx, msg.Nickname, msg.Text, minuteAgo); err != nil || id > 0 {
-			return id, err
-		}
 		if n, err := m.store.LoungePostCount(ctx, minuteAgo); err != nil {
 			return 0, err
 		} else if n >= loungePostsPerMinute {
@@ -104,19 +102,27 @@ func (m *Manager) bindLoungePost(h agents.HookInput) {
 	if session, err := m.store.AgentSession(ctx, h.SessionID); err == nil {
 		workItem = session.WorkItem
 	}
+	if h.AgentID != "" {
+		wanted = "" // alt ajan, ana sohbetin takma adını değiştiremez
+	}
+	// Ad bağdan önce kesinleşir: başkasının adı bir an bile doğrulanmış görünmez.
+	if _, err := m.store.LoungeNickname(ctx, h.SessionID, wanted); err != nil {
+		return
+	}
 	if m.store.BindLoungeMessage(ctx, id, h.SessionID, workItem) != nil {
 		return
 	}
-	_, _ = m.store.LoungeNickname(ctx, h.SessionID, wanted)
+	// Yineleme yalnız sahibi bilinince aranır: iki ajan aynı anda "Tamam." yazabilir.
+	_, _ = m.store.DropRepeatedLoungePost(ctx, id, h.SessionID, time.Now().Add(-time.Minute))
 	m.publishLounge(id)
 }
 
 // announceEvent takipteki bir sohbetin başarılı önemli adımını (MR, tag, deploy, Jira geçişi) Meydan'a yazar.
-func (m *Manager) announceEvent(session domain.AgentSession, cls agents.Classification, summary string, at time.Time) {
-	if !cls.OK || !loungeEventKinds[cls.Kind] || summary == "" {
+func (m *Manager) announceEvent(session domain.AgentSession, toolName string, cls agents.Classification, summary string, at time.Time) {
+	ctx := context.Background()
+	if !cls.OK || !loungeEventKinds[cls.Kind] || summary == "" || !m.worthAnnouncing(ctx, session.ID, toolName, cls, summary, at) {
 		return
 	}
-	ctx := context.Background()
 	if _, err := m.store.LoungeNickname(ctx, session.ID, ""); err != nil {
 		return
 	}
@@ -124,6 +130,30 @@ func (m *Manager) announceEvent(session domain.AgentSession, cls agents.Classifi
 	if m.store.AddLoungeMessage(ctx, &msg) == nil {
 		m.publishLounge(msg.ID)
 	}
+}
+
+// mrCommentTool MR'ın kendisini değil yorumunu yazan araçlardır.
+var mrCommentTool = regexp.MustCompile(`(?i)note|comment|discussion|thread`)
+
+// worthAnnouncing satırın bu sohbetin gerçekten yaptığı yeni bir iş olup olmadığını söyler: MR yalnız açılınca ve birleşince, build sonucu yalnız
+// deploy'u bu sohbet başlattıysa ve bir kez, diğer adımlar bir günde bir kez duyurulur.
+func (m *Manager) worthAnnouncing(ctx context.Context, sessionID, toolName string, cls agents.Classification, summary string, at time.Time) bool {
+	dayAgo := at.Add(-24 * time.Hour)
+	switch cls.Kind {
+	case "mr":
+		if mrCommentTool.MatchString(toolName) || (!strings.HasPrefix(summary, "MR açtı") && !strings.HasPrefix(summary, "MR birleştirdi")) {
+			return false
+		}
+	case "deploy":
+		if _, finished := cls.Refs["result"]; !finished {
+			return true
+		}
+		job, _ := cls.Refs["job"].(string)
+		last, err := m.store.LastLoungeEvent(ctx, sessionID, cls.Kind, ": "+job, dayAgo)
+		return err == nil && job != "" && strings.Contains(strings.ToLower(last), "deploy başlattı")
+	}
+	last, err := m.store.LastLoungeEvent(ctx, sessionID, cls.Kind, summary, dayAgo)
+	return err == nil && last == ""
 }
 
 // LoungeMembers takipteki, bitmemiş ve uykuda olmayan sohbetleri takma adlarıyla döner; en son hareket eden önce.

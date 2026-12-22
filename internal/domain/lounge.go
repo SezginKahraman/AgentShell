@@ -54,7 +54,8 @@ func ValidateNickname(nick string) error {
 		return errors.New("nickname 3-20 karakter olmalı")
 	}
 	for _, r := range nick {
-		if r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+		// Yalnız Latin harfleri: başka alfabenin aynı görünen harfiyle var olan bir ad taklit edilemez.
+		if r != '_' && !unicode.Is(unicode.Latin, r) && (r < '0' || r > '9') {
 			return errors.New("nickname yalnız harf, rakam ve alt çizgi içerebilir")
 		}
 	}

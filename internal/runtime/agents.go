@@ -771,7 +771,7 @@ func (a *agentIngest) recordEvent(session domain.AgentSession, h agents.HookInpu
 		}
 	}
 	summary := agents.RedactSummary(cls.Summary, a.secretValues())
-	a.m.announceEvent(session, cls, summary, at)
+	a.m.announceEvent(session, h.ToolName, cls, summary, at)
 	a.pending = append(a.pending, domain.AgentEvent{
 		ID: fmt.Sprintf("ev_%016x_%06x", at.UnixNano(), a.seq.Add(1)&0xffffff), SessionID: session.ID, AgentID: h.AgentID, At: at,
 		HookEvent: h.HookEventName, ToolName: h.ToolName, MCPServer: server, OK: cls.OK, DurationMS: h.DurationMS,
