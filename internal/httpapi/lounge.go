@@ -84,6 +84,8 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 			ReplyTo  int64  `json:"reply_to"`
 			// Picked panelde adına tıklanan sohbetlerdir.
 			Picked []string `json:"picked"`
+			// SessionID komut satırının çalıştığı sohbettir.
+			SessionID string `json:"session_id"`
 		}
 		if !decode(w, r, &input) {
 			return
@@ -101,6 +103,9 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 		case err != nil:
 			fail(w, err)
 		default:
+			if msg.Kind == domain.LoungeKindAgent && input.SessionID != "" {
+				s.manager.ClaimLoungePost(r.Context(), id, input.SessionID)
+			}
 			writeJSON(w, http.StatusCreated, map[string]any{"message_id": id})
 		}
 	case len(rest) == 2 && rest[0] == "messages":

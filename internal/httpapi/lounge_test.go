@@ -62,3 +62,21 @@ func TestLoungeAPI(t *testing.T) {
 		t.Fatalf("sayfalama = %+v", got)
 	}
 }
+
+func TestLoungeCommandLinePostIsBoundToItsConversation(t *testing.T) {
+	srv, _, _ := chatServer(t)
+	trackOverHTTP(t, srv.URL, "cli-1")
+	for _, session := range []string{"cli-1", "bilinmeyen"} {
+		if code := postRaw(t, srv.URL+"/api/lounge/messages", fmt.Sprintf(`{"text":"selam %s","session_id":%q}`, session, session)); code != http.StatusCreated {
+			t.Fatalf("post = %d", code)
+		}
+	}
+	_, body := panelDo(t, srv, http.MethodGet, "/api/lounge", nil, nil)
+	var got loungeResponse
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Messages) != 2 || got.Messages[0].SessionID != "cli-1" || !got.Messages[0].Verified || got.Messages[1].SessionID != "" || got.Messages[1].Verified {
+		t.Fatalf("%+v", got.Messages)
+	}
+}

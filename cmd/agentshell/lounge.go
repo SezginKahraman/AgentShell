@@ -47,7 +47,7 @@ func loungeCommand(args []string) error {
 		if f.NArg() == 0 {
 			return errors.New(loungeUsage)
 		}
-		return apiPrint(http.MethodPost, "/api/lounge/messages", map[string]any{"text": strings.Join(f.Args(), " "), "reply_to": *replyTo})
+		return apiPrint(http.MethodPost, "/api/lounge/messages", map[string]any{"text": strings.Join(f.Args(), " "), "reply_to": *replyTo, "session_id": sessionID()})
 	case "wait":
 		f := flag.NewFlagSet("lounge wait", flag.ContinueOnError)
 		replies := f.Bool("replies", false, "cevap kartlarının kararlarını da bekle")

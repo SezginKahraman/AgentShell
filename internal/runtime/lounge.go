@@ -124,23 +124,34 @@ func (m *Manager) bindLoungePost(h agents.HookInput) {
 	if !ok {
 		return
 	}
-	ctx := context.Background()
-	workItem := ""
-	if session, err := m.store.AgentSession(ctx, h.SessionID); err == nil {
-		workItem = session.WorkItem
-	}
 	if h.AgentID != "" {
 		wanted = "" // alt ajan, ana sohbetin takma adını değiştiremez
 	}
+	m.bindLounge(context.Background(), id, h.SessionID, wanted)
+}
+
+// ClaimLoungePost komut satırından yazılan mesajı, komutun çalıştığı sohbete bağlar. Kimliği komut bildirir (Claude Code'un ortam değişkeni); yalnız takipteki
+// bir sohbet kabul edilir. Kanca aynı mesajı sonra da görse değişen bir şey olmaz: ilk bağ kalır.
+func (m *Manager) ClaimLoungePost(ctx context.Context, id int64, sessionID string) {
+	if m.agent.isTracked(sessionID) {
+		m.bindLounge(ctx, id, sessionID, "")
+	}
+}
+
+func (m *Manager) bindLounge(ctx context.Context, id int64, sessionID, wanted string) {
+	workItem := ""
+	if session, err := m.store.AgentSession(ctx, sessionID); err == nil {
+		workItem = session.WorkItem
+	}
 	// Ad bağdan önce kesinleşir: başkasının adı bir an bile doğrulanmış görünmez.
-	if _, err := m.store.LoungeNickname(ctx, h.SessionID, wanted); err != nil {
+	if _, err := m.store.LoungeNickname(ctx, sessionID, wanted); err != nil {
 		return
 	}
-	if m.store.BindLoungeMessage(ctx, id, h.SessionID, workItem) != nil {
+	if m.store.BindLoungeMessage(ctx, id, sessionID, workItem) != nil {
 		return
 	}
 	// Yineleme yalnız sahibi bilinince aranır: iki ajan aynı anda "Tamam." yazabilir.
-	if dropped, _ := m.store.DropRepeatedLoungePost(ctx, id, h.SessionID, time.Now().Add(-time.Minute)); !dropped {
+	if dropped, _ := m.store.DropRepeatedLoungePost(ctx, id, sessionID, time.Now().Add(-time.Minute)); !dropped {
 		m.notifyAnswer(ctx, id)
 	}
 	m.publishLounge(id)
