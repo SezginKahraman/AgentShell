@@ -45,6 +45,8 @@ Later layers win. **References never participate.** Env always comes from the st
 4. Member overlay
 5. One-shot start parameters
 
+A worktree run adds its own layer (moved ports, separate values, chosen upstreams, `AGENTSHELL_BIN_DIR`) after the launcher env and before start parameters. See [worktree runs](how-to/worktree-runs.md).
+
 Solo `start_command` does not use the library. MCP `start_stack` / `restart_stack` accept `environment` so agents switch profiles instead of cloning stacks.
 
 ## Dashboard

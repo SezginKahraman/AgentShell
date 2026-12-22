@@ -13,4 +13,5 @@ tags: [docs]
 - [Share a stack across workspaces](share-across-workspaces.md) — add a shortcut instead of moving or copying a stack.
 - [Filter by tag](filter-by-tag.md) — narrow launchers and tests with tag pills.
 - [Reorder HTTP collections](reorder-http-collections.md) — drag folder, collection, and request rows to save their order.
+- [Run a service from another worktree](worktree-runs.md): start a second copy on its own port, next to the main run.
 - [Move an HTTP collection](move-http-collection.md) — assign a collection to a workspace without binding a stack.

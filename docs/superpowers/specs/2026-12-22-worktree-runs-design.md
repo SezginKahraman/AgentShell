@@ -8,7 +8,9 @@ tags: [worktree, launcher, ports, environment]
 
 # Worktree runs
 
-Status: approved on 2026-12-22, not built yet.
+Status: built on 2026-12-22. gateway and funnel are configured and checked live. search-core is not configured yet, because its `separate` Redis databases are not chosen; acceptance checks 1, 2 and 5 wait for that.
+
+Added while building: a main start is refused, with the reason, while a worktree run that could take its fixed port is still starting. A worktree run found listening on a held port is stopped.
 
 ## Intent
 
