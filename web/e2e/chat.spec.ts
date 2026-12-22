@@ -237,8 +237,8 @@ test('switching chats from the rail starts the other chat clean: no messages, cu
   await page.goto('/agents/3f9c21ab-5d7e-4c1a-9b0e-0a1b2c3d4e5f')
   const messages = page.getByTestId('chat-messages')
   await expect(page.getByTestId('chat-user').first()).toBeVisible()
-  // Eski sayfa yüklenmiş olsun (düğme ya da kaydırma): bu konuşmanın sayfalama imleci kullanıldı.
-  if (await page.getByTestId('chat-older').count()) await page.getByTestId('chat-older').click().catch(() => undefined)
+  // Eski sayfa yüklenmiş olsun (düğme ya da kaydırma): bu konuşmanın sayfalama imleci kullanıldı. Düğme kendiliğinden yüklenince kaybolabilir: tıklama kısa beklenir.
+  if (await page.getByTestId('chat-older').count()) await page.getByTestId('chat-older').click({ timeout: 1000 }).catch(() => undefined)
   await expect.poll(() => messages.locator('[data-testid="chat-user"], [data-testid="chat-assistant"]').count()).toBeGreaterThan(30)
   // Rail'den "Yeni sohbet": yeni konuşmada yalnız kendi mesajı vardır.
   await page.getByTestId('rail-new-chat').click()
