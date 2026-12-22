@@ -471,7 +471,7 @@ test('Kart view board filters by sprint: Bu sprint by default, Tümü shows olde
   const started = page.getByTestId('work-row-HOT-38017').getByTestId('sprint-chip-started')
   await expect(started).toHaveCount(inThisMonth(3) ? 1 : 0)
   const blocked = page.getByTestId('work-row-HOT-39734').getByTestId('sprint-chip-blocked')
-  await expect(blocked).toHaveCount(inThisMonth(2) ? 1 : 0)
+  await expect(blocked).toHaveCount(0) // hâlâ bloklu: kırmızı kutu bunu zaten söyler
   await expect(page.getByTestId('work-row-HOT-39100')).toHaveCount(0)
   await page.screenshot({ path: '/Users/sezgin.kahraman/AgentShell/.superpowers/sdd/2026-12-09-work-tracking/task-37-board.png', fullPage: true })
   // Tümü: eski biten madde de gelir; seçim yenilemeden sonra da kalır.
@@ -911,4 +911,16 @@ test('children are drawn once: a child that is a link carries the edge, an unkno
   await expect(network.getByTestId('network-node-child:HOT-41708')).toHaveCount(0)
   await expect(network.getByTestId('network-node-child:HOT-41709')).toContainText('Alt madde')
   await expect(network.getByTestId('network-node-child:HOT-41709')).toHaveAttribute('href', /HOT-41709$/)
+})
+
+test('board columns share one height, fit the screen and scroll on their own', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 720 })
+  await page.goto('/work-items?view=cards')
+  await expect(page.getByTestId('work-kanban')).toBeVisible()
+  const heights = await page.getByTestId('work-kanban').locator(':scope > section').evaluateAll(nodes => nodes.map(node => Math.round(node.getBoundingClientRect().height)))
+  expect(heights).toHaveLength(5)
+  expect(new Set(heights).size).toBe(1)
+  expect(heights[0]).toBeLessThanOrEqual(481)
+  const scrolls = await page.locator('[data-testid^="work-column-"]').evaluateAll(nodes => nodes.map(node => node.scrollHeight - node.clientHeight))
+  expect(Math.max(...scrolls)).toBeGreaterThan(0)
 })

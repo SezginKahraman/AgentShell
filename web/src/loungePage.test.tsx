@@ -1,7 +1,8 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { demoLounge, demoLoungeMembers, demoLoungeReplies } from './api/demoLounge'
-import { deliveryText, groupMessages, LoungePage, LoungeText, loungeUnread, mergeMessages, readLoungeSeen, silentText, writeLoungeSeen } from './loungePage'
+import { buildFeed, groupMessages, loungeColors, stepDigest } from './loungeFeed'
+import { deliveryText, LoungePage, LoungeText, loungeUnread, mergeMessages, readLoungeSeen, silentText, writeLoungeSeen } from './loungePage'
 import type { LoungePageProps } from './loungePage'
 import { ReplyCard, replyStateText } from './loungeReplies'
 import type { LoungeMessage } from './types'
@@ -49,7 +50,7 @@ describe('Meydan', () => {
     expect(screen.getAllByTestId('lounge-event')).toHaveLength(2)
     expect(screen.getByText('Sen')).toBeTruthy()
     expect(screen.getAllByText('doğrulanmadı')).toHaveLength(1)
-    expect(props.onSeen).toHaveBeenCalledWith(10)
+    expect(props.onSeen).toHaveBeenCalledWith(13)
     fireEvent.click(screen.getByLabelText('Otomatik satırlar'))
     expect(screen.queryAllByTestId('lounge-event')).toHaveLength(0)
   })
@@ -141,6 +142,48 @@ describe('Meydan', () => {
     expect(groups.map(group => group.ids)).toEqual([[1, 2], [3, 4], [5], [6], [7]])
     expect(groups[0].text).toBe('Jira geçişi yapıldı (2 kez) · HOT-1, HOT-2')
     expect(groups[1].text).toBe('Deploy (2 kez) · HOT-9')
+  })
+
+  it('puts answers under their question, moves the talk to its last answer and gathers the steps between talks', () => {
+    const step = (id: number, patch: Partial<LoungeMessage> = {}) => message(id, { kind: 'event', event_kind: 'deploy', text: 'Deploy', ...patch })
+    const list = [message(1, { kind: 'user', session_id: undefined }), step(2), step(3, { event_kind: 'jira_transition' }), step(4, { event_kind: 'item_update' }), step(5), message(6, { reply_to: 1, session_id: 's2' }), message(7), message(8, { reply_to: 6 })]
+    const shape = (blocks: ReturnType<typeof buildFeed>) => blocks.map(block => block.kind === 'talk' ? [block.root.id, ...block.replies.map(item => item.id)] : block.items.map(item => `s${item.id}`))
+    expect(shape(buildFeed(list))).toEqual([['s2', 's3', 's5'], [7], [1, 6, 8]])
+    expect(shape(buildFeed(list, { steps: false }))).toEqual([[7], [1, 6, 8]])
+    expect(shape(buildFeed(list, { flat: true }))).toEqual([[1], ['s2'], ['s3'], ['s4'], ['s5'], [6], [7], [8]])
+    expect(stepDigest(list.filter(item => item.kind === 'event' && item.event_kind !== 'item_update')).map(row => row.text)).toEqual(['2 deploy, 1 Jira geçişi'])
+  })
+
+  it('keeps an answer whose question is not loaded as its own talk', () => {
+    expect(buildFeed([message(9, { reply_to: 3 })])).toMatchObject([{ kind: 'talk', root: { id: 9 }, replies: [] }])
+  })
+
+  it('gives agents with the same colour different ones, and the same agent one colour everywhere', () => {
+    const members = demoLoungeMembers().map((member, index) => ({ ...member, color: 1, session_id: `m${index}` }))
+    const colorOf = loungeColors(members, [message(1, { session_id: 'x', color: 1 })])
+    const colors = [...members, message(1, { session_id: 'x', color: 1 })].map(item => colorOf(item).text)
+    expect(new Set(colors).size).toBe(4)
+    expect(colorOf(message(5, { session_id: 'm0', color: 1 })).text).toBe(colors[0])
+  })
+
+  it('folds many steps into one line that opens, and shows the item record on the agent card', () => {
+    const steps = [1, 2, 3].map(id => message(id, { kind: 'event', event_kind: id === 3 ? 'tag' : 'deploy', text: `adım ${id}` }))
+    renderPage({ snapshot: { messages: steps, members: demoLoungeMembers() } })
+    expect(screen.queryAllByTestId('lounge-event')).toHaveLength(0)
+    fireEvent.click(within(screen.getByTestId('lounge-steps')).getByRole('button'))
+    expect(screen.getAllByTestId('lounge-event')).toHaveLength(3)
+    const note = screen.getByTestId('lounge-member-note')
+    expect(note.textContent).toContain('Stage testinde.')
+    expect(note.textContent).not.toContain('prod tag')
+    fireEvent.click(within(note).getByRole('button'))
+    expect(note.textContent).toContain('prod tag')
+  })
+
+  it('finds a record line by search although the chat does not show it', () => {
+    renderPage()
+    expect(screen.getByTestId('lounge-stream').textContent).not.toContain('Migration hazır, onay bekliyor')
+    fireEvent.change(screen.getByLabelText('Sohbette ara'), { target: { value: 'migration hazır, onay' } })
+    expect(screen.getByTestId('lounge-event').textContent).toContain('Migration hazır, onay bekliyor')
   })
 
   it('tells how long a working agent has been silent', () => {

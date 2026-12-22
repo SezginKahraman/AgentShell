@@ -85,6 +85,7 @@
 :root,
 [data-theme="light"] {
   color-scheme: light;
+  --nick-l: .48;
   --bg: #f8faf9;
   --canvas-glow: #f8faf9;
   --sidebar-bg: #ffffff;
@@ -172,6 +173,7 @@
 
 [data-theme="dark"] {
   color-scheme: dark;
+  --nick-l: .8;
   --bg: #101211;
   --canvas-glow: #101211;
   --sidebar-bg: #151716;

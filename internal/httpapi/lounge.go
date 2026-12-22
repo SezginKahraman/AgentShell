@@ -26,6 +26,9 @@ type loungeMessageView struct {
 type loungeMemberView struct {
 	runtimepkg.LoungeMember
 	Color int `json:"color"`
+	// StatusNote ve NextStep ajanın maddesinin kaydıdır; uzun olabildiği için yalnız panele gider.
+	StatusNote string `json:"status_note,omitempty"`
+	NextStep   string `json:"next_step,omitempty"`
 }
 
 // loungeColorKey sahibi bilinmeyen mesajda rengi addan türetir.
@@ -67,6 +70,13 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 			memberViews[i] = loungeMemberView{LoungeMember: m, Color: agentColor(m.SessionID)}
 		}
 		out := map[string]any{"messages": views, "members": memberViews}
+		if s.dashboardRequest(r) {
+			for i, m := range members {
+				if item, itemErr := s.store.WorkItem(r.Context(), m.WorkItem); m.WorkItem != "" && itemErr == nil {
+					memberViews[i].StatusNote, memberViews[i].NextStep = item.StatusNote, item.NextStep
+				}
+			}
+		}
 		// Kartlarda başkalarının Slack mesajları vardır: Meydan'ı okuyan ajanlara gitmez, yalnız panel görür.
 		if s.dashboardRequest(r) {
 			replies, repliesErr := s.manager.Replies(r.Context())

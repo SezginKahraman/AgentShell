@@ -122,11 +122,14 @@ function ChatPill({ conversations, compact = false, className }: { conversations
   </span>
 }
 
-// BlockedNote kırmızı blokaj kutusudur: neden kalın, kim blokluyor altında.
-function BlockedNote({ item }: { item: BoardItem }) {
+// BlockedNote kırmızı blokaj kutusudur: neden kalın, kim blokluyor altında. inline (liste satırı) kutusuzdur ve aynı satırda akar: satırın kendisi zaten kırmızıdır.
+function BlockedNote({ item, inline = false }: { item: BoardItem; inline?: boolean }) {
   if (!item.blocked) return null
+  if (inline) return <span className="flex items-start gap-1.5 text-[13px] leading-[19px]"><OctagonAlert className="mt-0.5 size-4 shrink-0 text-red-text" aria-hidden="true" />
+    <span className="line-clamp-2 min-w-0 [overflow-wrap:anywhere]" data-testid="work-blocked"><strong className="font-bold text-red-text">{item.blocked_reason || 'Bloklu'}</strong>{item.blocked_by && <span className="text-muted" data-testid="work-blocked-by"> · Kim blokluyor: {item.blocked_by}</span>}</span>
+  </span>
   return <span className="mt-0.5 flex items-start gap-2 rounded-lg bg-red-soft px-3 py-2 text-[13px] leading-[19px]"><OctagonAlert className="mt-0.5 size-4 shrink-0 text-red-text" aria-hidden="true" />
-    <span className="min-w-0 [overflow-wrap:anywhere]" data-testid="work-blocked"><strong className="font-bold text-red-text">{item.blocked_reason || 'Bloklu'}</strong>{item.blocked_by && <span className="block text-[12px] leading-[18px] text-muted" data-testid="work-blocked-by">Kim blokluyor: {item.blocked_by}</span>}</span>
+    <span className="min-w-0 [overflow-wrap:anywhere]" data-testid="work-blocked"><strong className="line-clamp-2 font-bold text-red-text" title={item.blocked_reason}>{item.blocked_reason || 'Bloklu'}</strong>{item.blocked_by && <span className="line-clamp-2 text-[12px] leading-[18px] text-muted" title={item.blocked_by} data-testid="work-blocked-by">Kim blokluyor: {item.blocked_by}</span>}</span>
   </span>
 }
 
@@ -135,7 +138,7 @@ function Milestone({ item, now }: { item: BoardItem; now: Date }) {
   return <span className="flex items-start gap-1.5 text-[12px] leading-[18px] text-faint" data-testid="work-milestone"><Clock className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" /><span className="min-w-0 truncate">son: {item.last_milestone.summary} · {agoText(item.last_milestone.at, now)}</span></span>
 }
 
-const rowBase = 'flex w-full cursor-pointer flex-wrap items-center gap-x-6 gap-y-4 border-0 border-t border-line-soft bg-transparent px-5 py-4 text-left text-inherit first:border-t-0 hover:bg-hover focus-within:bg-hover'
+const rowBase = 'flex w-full cursor-pointer flex-wrap items-center gap-x-6 gap-y-3 border-0 border-t border-line-soft bg-transparent px-5 py-3 text-left text-inherit first:border-t-0 hover:bg-hover focus-within:bg-hover'
 const titleButton = 'min-w-0 cursor-pointer truncate border-0 bg-transparent p-0 text-left text-inherit focus-visible:outline-2 focus-visible:outline-blue'
 
 // RowActions kartın iç eylemleridir: eşlenmemiş durum çipi Ayarlar'ın eşleme bölümüne, "Jira'yı oku" Jira'sı hiç okunmamış maddenin okunmasını ister.
@@ -202,12 +205,14 @@ export async function requestJiraRead(item: Pick<BoardItem, 'key' | 'conversatio
 // CardNotes kart ve satırın faz çipi, eşlenmemiş durum çipi ve "Jira'yı oku" satırıdır; düğmeler kartın tıklamasını (maddeyi aç) tetiklemez.
 function CardNotes({ item, actions }: { item: BoardItem; actions?: RowActions }) {
   const stop = (handler?: () => void) => (event: { stopPropagation: () => void }) => { event.stopPropagation(); handler?.() }
-  return <>
+  // Tarihi yazan ya da kutusu görünen olay bir de sprint çipi olarak yinelenmez.
+  const repeated: Record<string, boolean> = { live: !!item.live_at, done: !!item.done_at, blocked: item.blocked }
+  return <span className="flex min-w-0 flex-wrap items-center gap-1.5 empty:hidden">
     <PhaseMismatch item={item} />
     {!!item.steps_total && !!item.step_index && <span className={cn(chipButton, 'bg-orange-soft text-orange-text')} data-testid="step-chip" title={item.step_title}>Adım {item.step_index}/{item.steps_total} · {item.step_title}</span>}
     {item.live_at && <span className={cn(chipButton, 'bg-indigo-soft text-indigo-text')} data-testid="card-live">Canlıya çıktı {formatDay(item.live_at)}</span>}
     {item.done_at && <span className={cn(chipButton, 'bg-green-soft text-green-strong')} data-testid="card-done">Jira Done {formatDay(item.done_at)}</span>}
-    {(item.sprint_events ?? []).map(event => <span key={event} className={cn(chipButton, SPRINT_CHIPS[event].tone)} data-testid={`sprint-chip-${event}`}>{SPRINT_CHIPS[event].text}</span>)}
+    {(item.sprint_events ?? []).filter(event => !repeated[event]).map(event => <span key={event} className={cn(chipButton, SPRINT_CHIPS[event].tone)} data-testid={`sprint-chip-${event}`}>{SPRINT_CHIPS[event].text}</span>)}
     {item.status_unmapped && (actions?.onMapStatus
       ? <button type="button" className={cn(chipButton, 'bg-amber-soft text-amber-text')} data-testid="status-unmapped" title="Ayarlar'da bu durum adını bir faza eşle" onClick={stop(actions.onMapStatus)}>Bilinmeyen statü: {item.status} · eşle</button>
       : <span className={cn(chipButton, 'bg-amber-soft text-amber-text')} data-testid="status-unmapped">Bilinmeyen statü: {item.status}</span>)}
@@ -215,7 +220,7 @@ function CardNotes({ item, actions }: { item: BoardItem; actions?: RowActions })
       <span className="font-semibold text-amber-text" data-testid="work-unread-reason">{UNREAD_REASON}</span>
       {actions?.onReadJira && <button type="button" className={cn(button, buttonSmall)} data-testid={`work-read-jira-${item.key}`} onClick={stop(() => actions.onReadJira?.(item))}>Jira'yı oku</button>}
     </span>}
-  </>
+  </span>
 }
 const chipButton = 'inline-flex w-fit max-w-full items-center truncate rounded-full border-0 px-2 py-0.5 text-[11px] leading-4 font-semibold'
 
@@ -226,13 +231,14 @@ function BoardRow({ item, onOpen, now, actions }: { item: BoardItem; onOpen: (ke
     <span className="flex min-w-[min(100%,300px)] flex-[999_1_480px] flex-col gap-1.5">
       <span className="flex min-w-0 items-baseline gap-2.5"><span className={keyChip}>{item.key}</span><button type="button" className={cn(titleButton, 'text-[15px] leading-[22px] font-semibold text-strong')}>{item.title}</button></span>
       {item.status_note && <span className="line-clamp-2 text-[13px] leading-[19px] text-muted" data-testid="work-status-note" title={item.status_note}>{item.status_note}</span>}
-      <BlockedNote item={item} />
+      <BlockedNote item={item} inline />
       {!item.blocked && item.waiting_reason && <span className="text-[12px] leading-[18px] font-semibold text-amber-text" data-testid="work-waiting">{item.waiting_reason}</span>}
+      <CardNotes item={item} actions={actions} />
       {!item.blocked && <Milestone item={item} now={now} />}
     </span>
     <span className="ml-auto flex flex-wrap items-center justify-end gap-x-5 gap-y-3 max-[620px]:ml-0 max-[620px]:w-full max-[620px]:justify-start">
-      <span className="flex w-[190px] flex-col gap-1.5 max-[620px]:w-full"><PhaseBar phase={item.phase} /><StageLabel phase={item.phase} /><CardNotes item={item} actions={actions} /></span>
-      <ChatPill conversations={item.conversations} className="max-w-[260px]" />
+      <span className="flex w-[190px] flex-col gap-1.5 max-[620px]:w-full"><PhaseBar phase={item.phase} /><StageLabel phase={item.phase} /></span>
+      <span className="flex w-[170px] max-[620px]:w-auto"><ChatPill conversations={item.conversations} className="max-w-full" /></span>
       <ChevronRight className="size-[18px] shrink-0 text-faint max-[620px]:ml-auto" aria-hidden="true" />
     </span>
   </div>
@@ -240,13 +246,13 @@ function BoardRow({ item, onOpen, now, actions }: { item: BoardItem; onOpen: (ke
 
 // BoardCard kart görünümündeki bir sütunun kartıdır; aynı veriyi dikey düzende gösterir.
 function BoardCard({ item, onOpen, now, actions }: { item: BoardItem; onOpen: (key: string) => void; now: Date; actions?: RowActions }) {
-  return <div role="group" aria-label={`${item.key} ${item.title}`} data-testid={`work-row-${item.key}`} className={cn('flex w-full cursor-pointer flex-col gap-2.5 rounded-[10px] border bg-surface p-3.5 text-left text-inherit shadow-card hover:border-line-strong focus-within:border-line-strong', item.blocked ? 'border-red-border' : 'border-line')} onClick={() => onOpen(item.key)}>
+  return <div role="group" aria-label={`${item.key} ${item.title}`} data-testid={`work-row-${item.key}`} className={cn('flex w-full shrink-0 cursor-pointer flex-col gap-2 rounded-[10px] border bg-surface p-3 text-left text-inherit shadow-card hover:border-line-strong focus-within:border-line-strong', item.blocked ? 'border-red-border' : 'border-line')} onClick={() => onOpen(item.key)}>
     <span className="flex flex-wrap items-center justify-between gap-2"><span className={keyChip}>{item.key}</span><ChatPill conversations={item.conversations} compact className="min-h-6" /></span>
-    <button type="button" className={cn(titleButton, 'line-clamp-3 w-full whitespace-normal text-[14px] leading-5 font-bold text-strong')}>{item.title}</button>
-    {item.status_note && <span className="line-clamp-3 text-[13px] leading-[19px] text-muted" data-testid="work-status-note" title={item.status_note}>{item.status_note}</span>}
+    <button type="button" className={cn(titleButton, 'line-clamp-2 w-full whitespace-normal text-[14px] leading-5 font-bold text-strong')} title={item.title}>{item.title}</button>
+    {item.status_note && <span className="line-clamp-2 text-[13px] leading-[19px] text-muted" data-testid="work-status-note" title={item.status_note}>{item.status_note}</span>}
     <BlockedNote item={item} />
     {!item.blocked && item.waiting_reason && <span className="text-[12px] leading-[18px] font-semibold text-amber-text" data-testid="work-waiting">{item.waiting_reason}</span>}
-    <span className="flex flex-col gap-1.5 border-t border-line-soft pt-3"><PhaseBar phase={item.phase} /><StageLabel phase={item.phase} /><CardNotes item={item} actions={actions} /></span>
+    <span className="flex flex-col gap-1.5 border-t border-line-soft pt-2.5"><PhaseBar phase={item.phase} /><StageLabel phase={item.phase} /><CardNotes item={item} actions={actions} /></span>
     {!item.blocked && <Milestone item={item} now={now} />}
   </div>
 }
@@ -483,11 +489,11 @@ export function WorkBoardPage({ board, onOpen, onLink, onCreate, onNewChat, onOp
       </section>}
     </>}
     {view === 'cards' && <>
-      {groups.length > 0 && <div className="grid items-start gap-4 @[640px]:grid-cols-2 @[1000px]:grid-cols-5" data-testid="work-kanban">
-        {kanbanColumns.map(column => <section key={column.id} data-testid={`work-group-${column.id}`} className={cn('flex min-w-0 flex-col gap-2.5 rounded-xl p-3', column.id === 'blocked' ? 'bg-red-soft/50' : 'bg-inset/70')}>
+      {groups.length > 0 && <div className="grid items-start gap-4 @[640px]:grid-cols-2 @[1000px]:max-h-[max(480px,calc(100dvh-262px))] @[1000px]:grid-cols-5 @[1000px]:grid-rows-[minmax(0,1fr)] @[1000px]:items-stretch" data-testid="work-kanban">
+        {kanbanColumns.map(column => <section key={column.id} data-testid={`work-group-${column.id}`} className={cn('flex min-h-0 min-w-0 flex-col gap-2.5 rounded-xl p-3', column.id === 'blocked' ? 'bg-red-soft/50' : 'bg-inset/70')}>
           <div className="flex items-center gap-2.5 px-1 pt-1 pb-0.5"><span className={cn('size-2.5 shrink-0 rounded-full', groupDot[column.id])} /><h2 className={cn(groupTitle, 'min-w-0 flex-1')}>{column.label}</h2><span className={cn(countPill, 'border border-line bg-surface')} data-testid={`work-count-${column.id}`}>{column.items.length}</span></div>
           {column.items.length === 0 && <p className="m-0 px-1 py-2 text-[12px] text-faint">Madde yok</p>}
-          <CollapsibleList items={column.items} limit={column.id === 'done' ? 3 : 8} testId={`work-${column.id}-more`} render={item => <BoardCard key={item.key} item={item} onOpen={onOpen} now={now} actions={actions} />} />
+          {column.items.length > 0 && <div tabIndex={0} role="group" aria-label={`${column.label} maddeleri`} className="-mx-1.5 flex min-h-0 flex-col gap-2.5 overflow-y-auto px-1.5 pb-1 [scrollbar-width:thin]" data-testid={`work-column-${column.id}`}><CollapsibleList items={column.items} limit={column.id === 'done' ? 3 : 8} testId={`work-${column.id}-more`} render={item => <BoardCard key={item.key} item={item} onOpen={onOpen} now={now} actions={actions} />} /></div>}
         </section>)}
       </div>}
       {sideGroups.map(group => <section key={group.id} data-testid={`work-group-${group.id}`} className="flex flex-col gap-2">

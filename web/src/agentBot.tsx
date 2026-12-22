@@ -69,6 +69,8 @@ export interface AgentBotProps {
   size?: number
   // animate kapalıysa karakter durağandır; açıkken bile hareket azaltma tercihi hareketi kapatır.
   animate?: boolean
+  // colors verilirse gövde bu iki renkle çizilir (Meydan aynı renge düşen ajanları ayırır).
+  colors?: readonly [string, string]
   label?: string
   className?: string
 }
@@ -77,10 +79,10 @@ const OPEN_EYES = new Set<BotState>(['working', 'approval', 'waiting', 'idle'])
 
 // AgentBot karakteri çizer. Çalışıyor: göz açık, hızlı sallanma ve küçük yeşil nabız noktası. Onay bekliyor ve sırada sende: göz açık, etrafa bakar. Boşta: yavaş sallanma.
 // Uyuyor: kapalı gözler, nefes alma, soluk renk ve uçuşan "zz". Bitti: kapalı gözler, durağan, soluk.
-export function AgentBot({ color, state, size = 64, animate = true, label, className }: AgentBotProps) {
+export function AgentBot({ color, state, size = 64, animate = true, colors, label, className }: AgentBotProps) {
   const reduced = usePrefersReducedMotion()
   const moving = animate && !reduced
-  const [c1, c2] = botColors(color)
+  const [c1, c2] = colors ?? botColors(color)
   const id = useId().replace(/[^a-zA-Z0-9]/g, '')
   const hero = size >= 100
   const open = OPEN_EYES.has(state)

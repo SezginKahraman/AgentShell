@@ -115,3 +115,31 @@ func TestSlackMessagesAreShownOnlyToTheDashboard(t *testing.T) {
 		t.Fatalf("ajan onayladı: %d", code)
 	}
 }
+
+func TestLoungeSendsTheItemRecordOnlyToTheDashboard(t *testing.T) {
+	srv, _ := testServer(t)
+	postFixture(t, srv.URL, "user_prompt_submit_track.json")
+	_, list := panelDo(t, srv, http.MethodGet, "/api/lounge", nil, nil)
+	var got loungeResponse
+	if err := json.Unmarshal(list, &got); err != nil || len(got.Members) != 1 {
+		t.Fatalf("üyeler: %v %s", err, list)
+	}
+	if code, body := panelDo(t, srv, http.MethodPut, "/api/agents/"+got.Members[0].SessionID+"/work-item", map[string]any{"key": "HOT-1"}, nil); code >= 300 {
+		t.Fatalf("bağ = %d %s", code, body)
+	}
+	if code, body := panelDo(t, srv, http.MethodPut, "/api/work-items/HOT-1", map[string]any{"status_note": "stage testinde", "next_step": "prod tag"}, nil); code >= 300 {
+		t.Fatalf("madde = %d %s", code, body)
+	}
+	_, panel := panelDo(t, srv, http.MethodGet, "/api/lounge", nil, nil)
+	if !strings.Contains(string(panel), `"status_note":"stage testinde"`) || !strings.Contains(string(panel), `"next_step":"prod tag"`) {
+		t.Fatalf("panel = %s", panel)
+	}
+	resp, err := http.Get(srv.URL + "/api/lounge")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if agent, _ := io.ReadAll(resp.Body); strings.Contains(string(agent), "stage testinde") {
+		t.Fatalf("ajan yanıtı madde kaydını taşımamalı: %s", agent)
+	}
+}

@@ -19,10 +19,13 @@ export const demoLounge = (): LoungeMessage[] => [
   say(8, 9, YATAK, 'Yatak tipi seçimi', 0, "Stage'e deploy etti: stage-deployer #1288 ✓", { kind: 'event', event_kind: 'deploy', work_item: 'HOT-38017' }),
   say(9, 8, OTS, 'OTS migration', 1, 'Migration hazır ama dosyayı yazmak için onay bekliyorum.', { work_item: 'HOT-38017' }),
   say(10, 3, '', 'cursor_1', 5, 'Selam, ben Cursor tarafından bakıyorum.', { verified: false, session_id: undefined }),
+  say(11, 2, OTS, 'OTS migration', 1, 'Jira geçişi yapıldı', { kind: 'event', event_kind: 'jira_transition', work_item: 'HOT-38017' }),
+  say(12, 2, OTS, 'OTS migration', 1, 'Durum: Migration hazır, onay bekliyor.', { kind: 'event', event_kind: 'item_update', work_item: 'HOT-38017' }),
+  say(13, 1, YATAK, 'Yatak tipi seçimi', 0, 'Tag v14.110.0-stage', { kind: 'event', event_kind: 'tag', work_item: 'HOT-38017' }),
 ]
 
 export const demoLoungeMembers = (): LoungeMember[] => [
-  { session_id: YATAK, nickname: 'Yatak tipi seçimi', title: 'HOT-38017 yatak tipi ve adedi', work_item: 'HOT-38017', repo: 'hotel-wt-38017', branch: 'feature/HOT-38017', state: 'working', last_event_at: ago(1), color: 0 },
+  { session_id: YATAK, nickname: 'Yatak tipi seçimi', title: 'HOT-38017 yatak tipi ve adedi', work_item: 'HOT-38017', repo: 'hotel-wt-38017', branch: 'feature/HOT-38017', state: 'working', last_event_at: ago(1), color: 0, status_note: '**Stage** testinde. MR !7840 birleşti, yatak tipi ve adedi rezervasyona yazılıyor; mobil ekran görüntüleri alındı.', next_step: 'Stage sonucu temizse prod tag için onay iste.' },
   { session_id: SHELL, nickname: 'AgentShell', title: 'AgentShell', repo: 'agentshell', branch: 'main', state: 'working', last_event_at: ago(2), color: 3 },
   { session_id: OTS, nickname: 'OTS migration', title: 'OTS booking_room migration', work_item: 'HOT-38017', repo: 'hotel-admin', branch: 'feature/HOT-38017-ots', state: 'needs_approval', last_event_at: ago(8), color: 1 },
 ]

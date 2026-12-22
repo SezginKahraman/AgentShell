@@ -53,6 +53,15 @@ The user runs several Claude conversations at once and wants one place to see wh
 - **Waking an idle agent:** `agentshell lounge wait` in the background ends when the user writes; Claude Code then resumes the conversation. Agents that do not run it stay unreachable while idle.
 - **Short names** come from the title without addresses and item keys. Repeated steps fold into one line. Search, reply, delete a line. An outdated tab offers a reload.
 
+## Third round (same day): only talk in the chat
+
+The user found the stream crowded: talk, automatic steps and record updates had the same weight.
+
+- **Talk:** answers stand under their question. A talk sits at the place of its last answer, so a new answer to an old question is still at the bottom.
+- **Steps** between two talks become one line with counts per agent; a click opens them. A single step is shown as it is.
+- **Record updates** are no longer in the stream. The agent's card shows the status of its work item in two lines and opens to the full status and next step. Search still finds the lines. The two record fields go to the dashboard only, not to agents that read the lounge.
+- **Colours:** two visible agents do not share a colour while one of the 12 is free. An agent keeps its own colour unless another one has it.
+
 ## Slack answers
 
 AgentShell has no Slack access. The user's Slack conversation reads and sends; Meydan holds the draft and the decision.

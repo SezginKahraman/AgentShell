@@ -390,6 +390,9 @@ export interface LoungeMember {
   last_event_at: string
   // shares_repo son iki saatte aynı klasöre yazan diğer ajanlardır.
   shares_repo?: string[]
+  // status_note ve next_step ajanın maddesinin kaydındaki Durum ve Sıradaki alanlarıdır (Markdown olabilir).
+  status_note?: string
+  next_step?: string
   color: number
 }
 export type LoungeReplyStatus = 'drafting' | 'ready' | 'revise' | 'approved' | 'sending' | 'sent' | 'failed' | 'rejected'

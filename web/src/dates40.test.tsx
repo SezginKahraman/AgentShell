@@ -93,16 +93,16 @@ describe('cards', () => {
   const card = (key: string, patch: Partial<BoardItem> = {}): BoardItem => ({ key, title: `${key} başlığı`, status: 'Done', phase: 'live', jira_phase: 'live', children: [], blocked: false, last_milestone: null, conversations: [], ...patch })
   const sprints = [defaultSprint('2026-11'), { ...defaultSprint('2026-12'), current: true }]
 
-  it('shows live first and Jira Done second, whichever exist, and the sprint chip "bu sprintte canlıya çıktı"', () => {
+  it('shows live first and Jira Done second, whichever exist, and does not repeat a dated event as a sprint chip', () => {
     render(<WorkBoardPage board={{ groups: [{ id: 'done', label: 'Tamamlananlar', items: [
-      card('HOT-1', { live_at: day(8), done_at: day(9), sprint_events: ['live', 'done'] }), card('HOT-2', { done_at: day(9) }), card('HOT-3', { live_at: day(8) }), card('HOT-4'),
+      card('HOT-1', { live_at: day(8), done_at: day(9), sprint_events: ['started', 'live', 'done'] }), card('HOT-2', { done_at: day(9), sprint_events: ['live'] }), card('HOT-3', { live_at: day(8) }), card('HOT-4'),
     ] }], unlinked: [], waiting_count: 0, sprints }} sprint="current" onSprint={() => undefined} onOpen={() => undefined} onLink={() => undefined} now={now} />)
     fireEvent.click(screen.getByTestId('work-done-toggle'))
     const first = screen.getByTestId('work-row-HOT-1')
     const chips = within(first).getAllByTestId(/^card-(live|done)$/).map(node => node.textContent)
     expect(chips).toEqual(['Canlıya çıktı 08.12', 'Jira Done 09.12'])
-    expect(within(first).getByTestId('sprint-chip-live')).toHaveTextContent('bu sprintte canlıya çıktı')
-    expect(within(first).getByTestId('sprint-chip-done')).toHaveTextContent('bu sprintte Jira Done oldu')
+    expect(within(first).getAllByTestId(/^sprint-chip-/).map(node => node.textContent)).toEqual(['bu sprintte başladı'])
+    expect(within(screen.getByTestId('work-row-HOT-2')).getByTestId('sprint-chip-live')).toHaveTextContent('bu sprintte canlıya çıktı')
     expect(within(screen.getByTestId('work-row-HOT-2')).queryByTestId('card-live')).not.toBeInTheDocument()
     expect(within(screen.getByTestId('work-row-HOT-2')).getByTestId('card-done')).toHaveTextContent('Jira Done 09.12')
     expect(within(screen.getByTestId('work-row-HOT-3')).getByTestId('card-live')).toBeInTheDocument()
