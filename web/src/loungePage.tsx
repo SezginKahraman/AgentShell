@@ -188,7 +188,7 @@ function LoungeLine({ item, grouped, parent, names, idle, onMention, onOpenItem 
   const time = <time dateTime={item.at} title={new Date(item.at).toLocaleString('tr-TR')} className="w-10 shrink-0 pt-px text-[12px] leading-5 text-faint tabular-nums">{clock(item.at)}</time>
   if (item.kind === 'event') return <div className="flex items-start gap-2 px-4 py-1 text-[13px] leading-5 text-muted" data-testid="lounge-event">
     {time}<span className="flex w-6 shrink-0 justify-center pt-0.5 [&_svg]:size-4">{EVENT_ICONS[item.event_kind ?? ''] ?? <Tag />}</span>
-    <span className="min-w-0 [overflow-wrap:anywhere]"><strong className={cn('font-semibold', nickColor(item.color))}>{item.nickname}</strong> · <LoungeText text={item.text} onOpenItem={onOpenItem} /></span>
+    <span className="min-w-0 [overflow-wrap:anywhere]"><strong className={cn('font-semibold', nickColor(item.color))}>{item.nickname}</strong> · <LoungeText text={item.work_item && !item.text.includes(item.work_item) ? `${item.text} · ${item.work_item}` : item.text} onOpenItem={onOpenItem} /></span>
   </div>
   const user = item.kind === 'user'
   return <div className={cn('flex items-start gap-2 px-4 py-1 text-[14px] leading-5 hover:bg-hover', user && 'bg-blue-soft hover:bg-blue-soft', !grouped && 'mt-1')} data-testid="lounge-message" data-kind={item.kind}>

@@ -7,12 +7,16 @@ import (
 
 func TestTagNameIgnoresListing(t *testing.T) {
 	for command, want := range map[string]string{
-		`git tag --sort=-creatordate --format '%(refname:short)' | head -3`: "",
-		`git tag --format '%(refname:short)' --sort -v:refname`:             "",
-		`git tag --points-at HEAD`:                                          "",
-		`git tag -n5 v1.2.3`:                                                "",
-		`git tag -a v1.2.3-stage -m "HOT-1"`:                                "v1.2.3-stage",
-		`git tag v1.2.4`:                                                    "v1.2.4",
+		`git tag --sort=-creatordate --format '%(refname:short)' | head -3`:   "",
+		`git tag --format '%(refname:short)' --sort -v:refname`:               "",
+		`git tag --points-at HEAD`:                                            "",
+		`git tag -n5 v1.2.3`:                                                  "",
+		`git tag -a v1.2.3-stage -m "HOT-1"`:                                  "v1.2.3-stage",
+		"cat > a.go <<'E'\n// `git tag -a v9.9.9` örneği\nE":                  "",
+		`echo "git tag v9.9.9"`:                                               "",
+		`git tag --contains cce45c63c8`:                                       "",
+		`cd /x && git -C /y tag -a v1.2.5 -m "a b" && git push origin v1.2.5`: "v1.2.5",
+		`git tag v1.2.4`:                                                      "v1.2.4",
 	} {
 		if got := tagName(command); got != want {
 			t.Errorf("%s: %q, beklenen %q", command, got, want)

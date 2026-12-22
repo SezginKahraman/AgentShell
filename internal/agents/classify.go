@@ -555,7 +555,8 @@ func buildBrowserTest(c *toolCall) Classification {
 var (
 	gitCommitPattern = regexp.MustCompile(`\bgit\s+(?:-C\s+\S+\s+)?commit\b`)
 	gitPushPattern   = regexp.MustCompile(`\bgit\s+(?:-C\s+\S+\s+)?push\b`)
-	gitTagPattern    = regexp.MustCompile(`\bgit\s+(?:-C\s+\S+\s+)?tag\b(.*)`)
+	// Yalnız bir komut bölümünün başında aranır: metnin, tırnağın ya da heredoc'un içindeki "git tag" etiket değildir.
+	gitTagPattern    = regexp.MustCompile(`(?s)^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*git\s+(?:(?:-C|-c)\s+\S+\s+)*tag\b(.*)`)
 	heredocPattern   = regexp.MustCompile(`<<-?\s*['"]?\w+['"]?\n([^\n]*)`)
 	messagePattern   = regexp.MustCompile(`(?s)(?:-m|--message)[ =]\s*("(?:[^"\\]|\\.)*"|'[^']*'|\S+)`)
 	commitOutPattern = regexp.MustCompile(`(?m)^\[(\S+) (?:\(root-commit\) )?[0-9a-f]+\] (.*)$`)
@@ -642,11 +643,17 @@ var tagReadFlag = regexp.MustCompile(`^(?:-l|-d|-v|-n\d*|--(?:list|delete|verify
 
 // tagName `git tag` ile oluşturulan etiketin adını döner; listeleme, silme ve doğrulama boş döner.
 func tagName(command string) string {
-	m := gitTagPattern.FindStringSubmatch(command)
-	if m == nil {
-		return ""
+	for _, segment := range commandSegments(command) {
+		if m := gitTagPattern.FindStringSubmatch(segment); m != nil {
+			if name := createdTag(strings.Fields(m[1])); name != "" {
+				return name
+			}
+		}
 	}
-	words := strings.Fields(m[1])
+	return ""
+}
+
+func createdTag(words []string) string {
 	for _, w := range words {
 		if tagReadFlag.MatchString(w) {
 			return ""
