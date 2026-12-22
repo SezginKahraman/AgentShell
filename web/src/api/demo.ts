@@ -35,7 +35,7 @@ const history: Run[] = [
   ...runs.filter(run => !run.worktree),
 	{ id: 'run-external-infra', label: 'Detached infrastructure', command: 'docker compose up -d mysql redis', cwd: '~/projects/shared', kind: 'service', source: 'catalog', status: 'completed', exit_code: 0, command_definition_id: 'cmd-external-infra', lifecycle_action: 'start', started_at: iso(20), ended_at: iso(19.9), expected_ports: [{ port: 3306, name: 'MySQL' }], port_verifications: [{ port: 3306, name: 'MySQL', before: 'closed', after: 'listening', current: 'listening', status: 'verified', confidence: 'high', checked_at: iso(19.9) }] },
   { id: 'hist-test', label: 'Go tests', command: 'go test ./...', cwd: '~/projects/butcembu-api', kind: 'task', source: 'Cursor', output_preview: 'ok github.com/agentshell/runtime\nok github.com/agentshell/store', status: 'completed', exit_code: 0, started_at: iso(29), ended_at: iso(28.95) },
-  { id: 'hist-build', label: 'Web build', command: 'npm run build', cwd: '~/projects/butcembu-web', kind: 'task', source: 'Claude Code', output_preview: 'building application\nERROR build failed: module not found', status: 'failed', exit_code: 1, command_definition_id: 'cmd-build', started_at: iso(36), ended_at: iso(35.75) },
+  { id: 'hist-build', label: 'Web build', command: 'npm run build', cwd: '~/projects/butcembu-web', kind: 'task', source: 'Claude Code', output_preview: 'building application\nERROR build failed: module not found', known_error: 'Paketler kurulmamış', status: 'failed', exit_code: 1, command_definition_id: 'cmd-build', started_at: iso(36), ended_at: iso(35.75) },
   // Backend API'nin biten eski ana çalışması: çalışan ana Run durdurulunca launcher'ın "son çalışması" budur.
   { id: 'hist-api', label: 'Backend API', command: 'make go', cwd: '~/projects/butcembu-api', project_id: 'project-api', kind: 'service', source: 'User', output_preview: '[18:02:40] server listening and ready\n[18:31:05] shutting down', status: 'stopped', command_definition_id: 'cmd-api', started_at: iso(52), ended_at: iso(44) },
   ...runs.filter(run => run.worktree),
@@ -235,7 +235,8 @@ export class DemoApi implements AgentShellApi {
     const content = stream === 'stderr' ? stderr : stream === 'stdout' ? stdout : stdout + stderr
     const lines = content.split('\n')
     if (lines.at(-1) === '') lines.pop()
-    return { run_id: id, stream, content: lines.slice(-tail).join('\n') + (lines.length ? '\n' : '') }
+    const lessons = id === 'hist-build' ? [{ title: 'Paketler kurulmamış', fix: 'Branch değişince paketler eski kalır. Önce npm ci çalıştır, sonra http://127.0.0.1:4873 açık mı bak.', doc: '/Users/dev/projects/.claude/lessons/web-packages.md', line: 'ERROR build failed: module not found' }] : undefined
+    return { run_id: id, stream, content: lines.slice(-tail).join('\n') + (lines.length ? '\n' : ''), ...(lessons ? { lessons } : {}) }
   }
 	async getCommandRuns(id: string) { return structuredClone(history.filter(run => commands.find(command => command.id === id)?.active_run_id === run.id || run.command_definition_id === id)) }
 	async getCommandSource(id: string) { const command = commands.find(item => item.id === id); return command?.command.endsWith('.sh') ? { available: true, path: command.command.replace(/^exec\s+/, ''), content: '#!/usr/bin/env bash\nset -euo pipefail\n\necho "Demo script source"\n' } : { available: false, reason: 'This launcher does not directly reference a .sh file.' } }

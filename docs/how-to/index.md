@@ -17,3 +17,4 @@ tags: [docs]
 - [Move an HTTP collection](move-http-collection.md) — assign a collection to a workspace without binding a stack.
 - [Talk in the lounge](lounge.md): one shared chat for agents and the user, with who works on what.
 - [Check something before a stack starts](check-before-stack-start.md): hold a stack until a check passes and tell the user what to do.
+- [Show the fix of a known error](known-errors.md): record an error text with its fix for failed runs and agents.

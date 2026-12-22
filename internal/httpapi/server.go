@@ -515,10 +515,17 @@ func (s *Server) runs(w http.ResponseWriter, r *http.Request, parts []string) {
 			stream = "combined"
 		}
 		content, e := s.manager.Log(ctx, id, stream, tail)
-		if run, runErr := s.store.Run(ctx, id); e == nil && runErr == nil && s.unverifiedOutputScope(ctx, r).coversRun(*run) {
-			content = untrustedOutputNote + "\n" + content
+		result := map[string]any{"run_id": id, "stream": stream}
+		if run, runErr := s.store.Run(ctx, id); e == nil && runErr == nil {
+			if s.unverifiedOutputScope(ctx, r).coversRun(*run) {
+				content = untrustedOutputNote + "\n" + content
+			}
+			if known := s.manager.RunLessons(*run); len(known) > 0 {
+				result["lessons"] = known
+			}
 		}
-		respond(w, map[string]any{"run_id": id, "stream": stream, "content": content}, e)
+		result["content"] = content
+		respond(w, result, e)
 	case "promote":
 		s.promoteRun(w, r, id)
 	default:
@@ -612,6 +619,7 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request) {
 	type historyRun struct {
 		domain.Run
 		OutputPreview string `json:"output_preview,omitempty"`
+		KnownError    string `json:"known_error,omitempty"`
 	}
 	views := make([]historyRun, 0, len(runs))
 	for i := range runs {
@@ -619,7 +627,11 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request) {
 		if logErr != nil {
 			preview = ""
 		}
-		views = append(views, historyRun{Run: runs[i], OutputPreview: preview})
+		view := historyRun{Run: runs[i], OutputPreview: preview}
+		if known := s.manager.RunLessons(runs[i]); len(known) > 0 {
+			view.KnownError = known[0].Title
+		}
+		views = append(views, view)
 	}
 	writeJSON(w, http.StatusOK, views)
 }

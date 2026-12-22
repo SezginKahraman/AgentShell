@@ -46,6 +46,7 @@ export interface Run {
   kind?: 'service' | 'task' | 'connector'
   source?: string
 	output_preview?: string
+	known_error?: string
   status: RunStatus
   readiness?: Readiness
   root_pid?: number
@@ -146,7 +147,9 @@ export interface StackPrerequisite { stack_id: string; wait_timeout_ms?: number 
 export interface NeededStack { id: string; name: string; up_count: number; total_count: number; wait_timeout_ms: number }
 export interface Stack { id: string; name: string; description?: string; members?: StackMember[]; commands?: StackMember[]; depends_on_stacks?: StackPrerequisite[]; status?: RunStatus | 'partial'; running_count?: number; unknown_count?: number; total_count?: number; favorite?: boolean; project_id?: string; visible_in?: string[]; origin?: 'owned' | 'referenced'; foreign_member_count?: number; collection_id?: string; created_by?: string; start_strategy?: 'parallel' | 'sequential'; failure_policy?: 'continue' | 'stop'; environment?: string; env?: Record<string, Record<string, string>>; resolved_environment?: string }
 export interface StackInput { name: string; description?: string; project_id?: string; visible_in?: string[]; collection_id?: string; members: StackMember[]; depends_on_stacks?: StackPrerequisite[]; favorite?: boolean; start_strategy?: 'parallel' | 'sequential'; failure_policy?: 'continue' | 'stop'; environment?: string; env?: Record<string, Record<string, string>> }
-export interface LogResponse { run_id: string; stream: string; content: string }
+// KnownError düşen bir çalıştırmanın çıktısında bulunan, çözümü kayıtlı hatadır.
+export interface KnownError { title: string; fix: string; doc?: string; line: string }
+export interface LogResponse { run_id: string; stream: string; content: string; lessons?: KnownError[] }
 
 export type CheckAssertionOp = 'exists' | 'not_empty' | 'equals' | 'contains'
 export interface CheckAssertion { path: string; op: CheckAssertionOp; value?: string }

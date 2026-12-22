@@ -370,7 +370,7 @@ func registerRuntimeTools(server *mcp.Server, client *daemonClient) {
 			return client.do(ctx, http.MethodGet, runPath(input.RunID), nil, nil)
 		})
 
-	addTool(server, "get_logs", "Get run logs", toolIntent+"Read recent stdout, stderr, or combined logs for an AgentShell Run.", readOnly("Get run logs"), GetLogsInput.validate,
+	addTool(server, "get_logs", "Get run logs", toolIntent+"Read recent stdout, stderr, or combined logs for an AgentShell Run. For a failed Run, lessons lists known errors found in the output with their recorded fix and lesson file: try that fix before diagnosing from scratch.", readOnly("Get run logs"), GetLogsInput.validate,
 		func(ctx context.Context, input GetLogsInput) (map[string]any, error) {
 			query := make(url.Values)
 			if input.Tail != nil {

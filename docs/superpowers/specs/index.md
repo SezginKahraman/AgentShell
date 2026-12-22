@@ -20,3 +20,4 @@ timestamp: 2026-08-17T14:15:00Z
 - [Agents, work items and timeline](2026-12-09-work-tracking-design.md): Claude Code hooks tell which conversation does what; work items get a timeline.
 - [Worktree runs](2026-12-22-worktree-runs-design.md): start a saved launcher from another git worktree on its own ports, with shared infrastructure.
 - [Lounge and sidebar](2026-12-22-lounge-design.md): a shared chat where every agent has a nickname, and a shorter sidebar.
+- [Known errors](2026-12-22-known-errors-design.md): a failed run or command shows the recorded fix of an error that was solved before.

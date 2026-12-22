@@ -11,7 +11,7 @@ export const isStackGateError = (error: unknown): error is Error & { failed_chec
 const ADDRESS = /(https?:\/\/[^\s<>"')]+)/
 
 // Linked düz metindeki adresleri bağlantıya çevirir; HTML yorumlanmaz.
-function Linked({ text }: { text: string }) {
+export function Linked({ text }: { text: string }) {
   return <>{text.split(ADDRESS).map((part, index) => index % 2 ? <a key={index} href={part.replace(/[.,;:]+$/, '')} target="_blank" rel="noreferrer noopener" className="font-semibold text-blue-text underline">{part}</a> : part)}</>
 }
 

@@ -43,3 +43,4 @@ timestamp: 2026-08-17T17:20:00Z
 - 2026-12-22: New conversations can be tracked automatically (Settings, Claude Code); untracking is remembered.
 - 2026-12-22: Stack checks can run before start and hold the stack until they pass ([how-to](how-to/check-before-stack-start.md)).
 - 2026-12-22: Meydan shows what waits for the user, work item changes and Slack answers to approve; `agentshell lounge wait` wakes an idle conversation.
+- 2026-12-22: A failed run and the agent that got the error show the recorded fix of a known error ([how-to](how-to/known-errors.md)).
