@@ -31,3 +31,25 @@ func TestReplyDecisionCannotBeImitated(t *testing.T) {
 		t.Fatalf("%v %v", out, err)
 	}
 }
+
+// Yalnız onaylanan kart gönderilecek metin taşır; ret ve bilinmeyen durum gönderme talimatı gibi görünmez.
+func TestOnlyAnApprovedReplySaysSend(t *testing.T) {
+	for status, wanted := range map[string]string{domain.ReplyApproved: "KULLANICI PANELDE ONAYLADI", domain.ReplyRejected: "CEVAP VERİLMEYECEK", domain.ReplySent: "BİLİNMEYEN KARAR: sent"} {
+		read, write, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		old := os.Stdout
+		os.Stdout = write
+		printReplyDecision(domain.LoungeReply{ID: 7, Status: status, ChannelID: "C1", Draft: "metin"})
+		os.Stdout = old
+		_ = write.Close()
+		var out map[string]any
+		if err = json.NewDecoder(read).Decode(&out); err != nil || out["decision"] != wanted {
+			t.Fatalf("%s: %v %v", status, out, err)
+		}
+		if _, hasText := out["text"]; hasText != (status == domain.ReplyApproved) {
+			t.Fatalf("%s: metin = %v", status, out["text"])
+		}
+	}
+}

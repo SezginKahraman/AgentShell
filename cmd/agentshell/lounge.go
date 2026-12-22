@@ -103,12 +103,20 @@ func printReplyDecision(r domain.LoungeReply) {
 		self = "agentshell"
 	}
 	out := map[string]any{"card": r.ID, "channel": r.Channel, "channel_id": r.ChannelID, "thread_ts": r.ThreadTS, "message_ts": r.MessageTS, "text": r.Draft}
-	if r.Status == domain.ReplyRevise {
+	switch r.Status {
+	case domain.ReplyRejected:
+		delete(out, "text") // gönderilmeyecek metin karar satırında durmasın
+		out["decision"], out["then"] = "CEVAP VERİLMEYECEK", "Slack'e bir şey gönderme; bu mesajı bekleyenlerden çıkar"
+	case domain.ReplyRevise:
 		out["decision"], out["change"] = "DÜZELTME İSTENDİ", r.Note
 		out["then"] = fmt.Sprintf("%s lounge reply draft %d \"yeni metin\"", self, r.ID)
-	} else {
+	case domain.ReplyApproved:
 		out["decision"] = "KULLANICI PANELDE ONAYLADI"
 		out["then"] = fmt.Sprintf("text alanını değiştirmeden gönder, sonra: %s lounge reply sent %d (gönderemezsen: %s lounge reply failed %d \"sebep\")", self, r.ID, self, r.ID)
+	default:
+		// Bilinmeyen durum onay sayılmaz.
+		delete(out, "text")
+		out["decision"], out["then"] = "BİLİNMEYEN KARAR: "+r.Status, "Slack'e bir şey gönderme, kullanıcıya sor"
 	}
 	encoder := json.NewEncoder(os.Stdout)
 	encoder.SetEscapeHTML(false)

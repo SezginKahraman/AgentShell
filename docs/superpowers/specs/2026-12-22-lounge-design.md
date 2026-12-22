@@ -69,7 +69,7 @@ AgentShell has no Slack access. The user's Slack conversation reads and sends; M
 1. The Slack conversation opens a card (`lounge reply add`) and wakes the agent that knows the subject.
 2. That agent writes the draft (`lounge reply draft`). The card then waits for the user.
 3. The user edits and approves, asks for a change with a note, or decides not to answer. Only the dashboard can decide.
-4. `lounge wait -replies` of the Slack conversation ends with the exact text to send. It reports `sent` or `failed`.
+4. `lounge wait -replies` of the Slack conversation ends with the exact text to send. It reports `sent` or `failed`. A change request and "no answer" end the wait as well, so the conversation knows about every decision.
 
 Rules: nothing is handed out before approval; after approval an agent cannot change the text; a decision counts only for the state of the card the user saw, so a double click or a second tab decides nothing; a card that is being sent cannot be decided again for ten minutes; a decision is handed out once, as one line of JSON, so a lost sender leads to a warning on the card and never to a second message by itself; one Slack message has one card; cards are deleted after 30 days because they hold other people's words, and only the dashboard can read them. As with other dashboard-only actions, a local process that forges the dashboard's headers could approve.
 

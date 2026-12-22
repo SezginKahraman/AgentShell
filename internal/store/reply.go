@@ -110,9 +110,9 @@ func (s *Store) MoveReply(ctx context.Context, id int64, from []string, to strin
 	return reply, nil
 }
 
-// ReplyDecisions henüz teslim edilmemiş kararlardır (onay ve düzeltme isteği).
+// ReplyDecisions henüz teslim edilmemiş kararlardır (onay, düzeltme isteği ve ret).
 func (s *Store) ReplyDecisions(ctx context.Context) ([]domain.LoungeReply, error) {
-	return s.replies(ctx, `WHERE id IN (SELECT id FROM lounge_replies WHERE handed=0 AND status IN ('approved','revise'))`)
+	return s.replies(ctx, `WHERE id IN (SELECT id FROM lounge_replies WHERE handed=0 AND status IN ('approved','revise','rejected'))`)
 }
 
 // HandReply kararı teslim edilmiş işaretler; onaylanan kart sending olur (gönderim en çok bir kez istenir). Başka bir bekleyen aldıysa false döner.

@@ -271,15 +271,21 @@ func TestReplyDecisionIsBoundToWhatTheUserSaw(t *testing.T) {
 	if _, err = m.DecideReply(ctx, shown.ID, "approve", "yeniden", "", stuck.UpdatedAt); err != nil {
 		t.Fatal(err)
 	}
-	// Alınmamış onay geri çekilebilir; sonra teslim edilmez.
+	// Alınmamış onay geri çekilebilir; Slack sohbeti metni değil, ret kararını bir kez alır.
 	approved, _ := s.Reply(ctx, shown.ID)
 	if _, err = m.DecideReply(ctx, shown.ID, "reject", "", "", approved.UpdatedAt); err != nil {
 		t.Fatal(err)
 	}
+	if got, err = m.WaitLounge(ctx, "", true); err != nil || len(got.Replies) != 1 || got.Replies[0].Status != domain.ReplyRejected {
+		t.Fatalf("ret kararı iletilmeli: %+v %v", got, err)
+	}
 	short, cancel := context.WithTimeout(ctx, 30*time.Millisecond)
 	defer cancel()
 	if got, _ = m.WaitLounge(short, "", true); len(got.Replies) != 0 {
-		t.Fatalf("geri çekilen onay teslim edildi: %+v", got)
+		t.Fatalf("ret ikinci kez teslim edildi: %+v", got)
+	}
+	if _, err = m.FinishReply(ctx, shown.ID, ""); !IsReplyConflict(err) {
+		t.Fatalf("reddedilen kart gönderildi sayılamaz: %v", err)
 	}
 }
 
