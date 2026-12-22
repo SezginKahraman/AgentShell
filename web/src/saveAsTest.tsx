@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Check, Plus, TestTube2, X } from 'lucide-react'
 import type { AgentShellApi } from './api/client'
 import { assertionNeedsValue, ASSERTION_OPS, buildAssertions, defaultExpectedStatus, MAX_ASSERTIONS, suggestAssertionPaths } from './checkAssertions'
-import type { CheckAssertion, CheckAssertionOp, HTTPCollection, HTTPRequest, Stack } from './types'
+import type { CheckTrigger, CheckAssertion, CheckAssertionOp, HTTPCollection, HTTPRequest, Stack } from './types'
 import { button, buttonPrimary, cn, iconButtonGhost, modalControl, modalLabel } from './ui'
 
 const control = 'h-8 min-w-0 rounded-md border border-line-strong bg-subtle px-2 text-[12px] text-strong outline-none focus:border-blue'
@@ -39,7 +39,7 @@ export function SaveAsTestDialog({ request, collection, stacks, dirty, api, refr
 }) {
   const [name, setName] = useState(request.name)
   const [stackID, setStackID] = useState(() => stacks.find(stack => stack.id === collection?.stack_id)?.id ?? stacks[0]?.id ?? '')
-  const [trigger, setTrigger] = useState<'manual' | 'after_ready'>('manual')
+  const [trigger, setTrigger] = useState<CheckTrigger>('manual')
   const [expectedStatus, setExpectedStatus] = useState(() => String(defaultExpectedStatus(request.last_result?.status)))
   const [rows, setRows] = useState<CheckAssertion[]>([])
   const [error, setError] = useState('')
@@ -66,7 +66,7 @@ export function SaveAsTestDialog({ request, collection, stacks, dirty, api, refr
       <span className="flex size-[42px] items-center justify-center rounded-lg border border-green-border bg-green-soft text-green [&_svg]:h-5"><TestTube2 /></span>
       <h2 id="save-test-title" className="mt-[18px] mb-2 text-[18px]">Save as test</h2>
       {savedName ? <>
-        <p className="m-0 flex items-center gap-1.5 text-[13px] text-green-strong" data-testid="save-as-test-done"><Check className="size-4" /> Saved “{savedName}”. It now appears on the Tests page and can run manually{trigger === 'after_ready' ? ' or automatically after the stack is ready' : ''}.</p>
+        <p className="m-0 flex items-center gap-1.5 text-[13px] text-green-strong" data-testid="save-as-test-done"><Check className="size-4" /> Saved “{savedName}”. It now appears on the Tests page and can run manually{trigger === 'after_ready' ? ' or automatically after the stack is ready' : trigger === 'before_start' ? ' and runs before the stack starts' : ''}.</p>
         <footer className="mt-[22px] flex justify-end gap-2">
           <button type="button" className={button} onClick={close}>Close</button>
           <button type="button" className={cn(button, buttonPrimary)} data-testid="save-as-test-open-tests" onClick={() => { close(); openTests() }}>Open Tests</button>
@@ -77,7 +77,7 @@ export function SaveAsTestDialog({ request, collection, stacks, dirty, api, refr
         <label className={modalLabel}>Name<input className={modalControl} autoFocus data-testid="save-as-test-name" value={name} onChange={event => setName(event.target.value)} required /></label>
         <div className="grid grid-cols-2 gap-3 max-[520px]:grid-cols-1">
           <label className={modalLabel}>Owner stack<select className={modalControl} data-testid="save-as-test-stack" value={stackID} onChange={event => setStackID(event.target.value)} required>{stacks.map(stack => <option key={stack.id} value={stack.id}>{stack.name}</option>)}</select></label>
-          <label className={modalLabel}>Trigger<select className={modalControl} data-testid="save-as-test-trigger" value={trigger} onChange={event => setTrigger(event.target.value as typeof trigger)}><option value="manual">Manual</option><option value="after_ready">After stack ready</option></select></label>
+          <label className={modalLabel}>Trigger<select className={modalControl} data-testid="save-as-test-trigger" value={trigger} onChange={event => setTrigger(event.target.value as typeof trigger)}><option value="manual">Manual</option><option value="before_start">Before stack starts</option><option value="after_ready">After stack ready</option></select></label>
         </div>
         {!stacks.length && <p className="mt-2 mb-0 text-[12px] text-amber-text" role="alert">A test belongs to a stack. Create a stack first.</p>}
         <label className={modalLabel}>Expected status<input className={cn(modalControl, 'w-28')} inputMode="numeric" data-testid="save-as-test-status" value={expectedStatus} onChange={event => setExpectedStatus(event.target.value)} required /></label>

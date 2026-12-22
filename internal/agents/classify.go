@@ -356,7 +356,7 @@ func newRunnerExpr(needleExpr, name, label string) testRunner {
 }
 
 // commandSegments komutu &&, ||, ;, | ve satır sonlarında böler. Tırnak içindeki ayırıcılar bölmez; "#" ile başlayan yorumdan
-// ve heredoc'tan ("<<") sonrası komut sayılmaz.
+// yalnız satır sonuna kadarı, heredoc'ta ("<<") yalnız gövdesi atlanır; sonrası okunmaya devam eder.
 func commandSegments(command string) []string {
 	var segments []string
 	var cur strings.Builder
@@ -368,7 +368,6 @@ func commandSegments(command string) []string {
 	}
 	runes := []rune(command)
 	inSingle, inDouble := false, false
-scan:
 	for i := 0; i < len(runes); i++ {
 		c := runes[i]
 		switch {
@@ -394,9 +393,14 @@ scan:
 			i++
 			cur.WriteRune(runes[i])
 		case c == '#' && (cur.Len() == 0 || strings.HasSuffix(cur.String(), " ") || strings.HasSuffix(cur.String(), "\t")):
-			break scan
+			for i+1 < len(runes) && runes[i+1] != '\n' {
+				i++
+			}
+		case c == '<' && i+2 < len(runes) && runes[i+1] == '<' && runes[i+2] == '<':
+			cur.WriteString("<<<") // here-string: gövdesi yoktur
+			i += 2
 		case c == '<' && i+1 < len(runes) && runes[i+1] == '<':
-			break scan
+			i = skipHeredoc(runes, i)
 		case (c == '&' || c == '|') && i+1 < len(runes) && runes[i+1] == c:
 			flush()
 			i++
@@ -408,6 +412,38 @@ scan:
 	}
 	flush()
 	return segments
+}
+
+var heredocStart = regexp.MustCompile(`^<<-?[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([A-Za-z0-9_.-]+))`)
+
+// skipHeredoc start'taki "<<" yönlendirmesinin gövdesini siler ve döngünün kalacağı son dizini döner. Yönlendirmeyle aynı satırdaki kalan metin
+// ("&& git push" gibi) komuttur: gövde runes içinde boşluğa çevrilir, satırın kendisi okunmaya devam eder. Kapanmayan gövde metnin sonuna kadar sürer.
+func skipHeredoc(runes []rune, start int) int {
+	m := heredocStart.FindStringSubmatch(string(runes[start:]))
+	if m == nil {
+		return start + 1
+	}
+	word := firstNonEmpty(m[1], m[2], m[3])
+	end := start + len([]rune(m[0])) - 1
+	line := end
+	for line < len(runes) && runes[line] != '\n' {
+		line++
+	}
+	for at := line + 1; at < len(runes); {
+		stop := at
+		for stop < len(runes) && runes[stop] != '\n' {
+			stop++
+		}
+		closing := strings.TrimLeft(string(runes[at:stop]), "\t") == word
+		for k := at; k < stop; k++ {
+			runes[k] = ' '
+		}
+		if closing {
+			break
+		}
+		at = stop + 1
+	}
+	return end
 }
 
 var testRunners = []testRunner{
@@ -556,7 +592,7 @@ var (
 	gitCommitPattern = regexp.MustCompile(`\bgit\s+(?:-C\s+\S+\s+)?commit\b`)
 	gitPushPattern   = regexp.MustCompile(`\bgit\s+(?:-C\s+\S+\s+)?push\b`)
 	// Yalnız bir komut bölümünün başında aranır: metnin, tırnağın ya da heredoc'un içindeki "git tag" etiket değildir.
-	gitTagPattern    = regexp.MustCompile(`(?s)^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*git\s+(?:(?:-C|-c)\s+\S+\s+)*tag\b(.*)`)
+	gitTagPattern    = regexp.MustCompile(`(?s)^(?:(?:then|do|else|\{|\()\s*)*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*git\s+(?:(?:-C|-c)\s+\S+\s+)*tag\b(.*)`)
 	heredocPattern   = regexp.MustCompile(`<<-?\s*['"]?\w+['"]?\n([^\n]*)`)
 	messagePattern   = regexp.MustCompile(`(?s)(?:-m|--message)[ =]\s*("(?:[^"\\]|\\.)*"|'[^']*'|\S+)`)
 	commitOutPattern = regexp.MustCompile(`(?m)^\[(\S+) (?:\(root-commit\) )?[0-9a-f]+\] (.*)$`)

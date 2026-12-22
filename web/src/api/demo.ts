@@ -328,7 +328,8 @@ export class DemoApi implements AgentShellApi {
 		})
 		this.emit()
 	}
-  async stackAction(id: string, action: 'start' | 'stop' | 'restart', commandIDs?: string[], _parameters?: Record<string, Record<string, string>>, startPrerequisites?: boolean, environment?: string) {
+  private passedGates = new Set<string>()
+  async stackAction(id: string, action: 'start' | 'stop' | 'restart', commandIDs?: string[], _parameters?: Record<string, Record<string, string>>, startPrerequisites?: boolean, environment?: string, skipChecks?: boolean) {
 		const stack = stacks.find(s => s.id === id); if (!stack) return
 		if (environment) {
 			stack.environment = environment
@@ -351,6 +352,14 @@ export class DemoApi implements AgentShellApi {
 				error.status = 409
 				error.needed_stacks = needed
 				throw error
+			}
+		}
+		// Demoda her before_start kontrolü ilk denemede geçmez, sonrakinde geçer.
+		if (action !== 'stop' && !skipChecks) {
+			const failed = checks.filter(check => check.owner_id === id && check.trigger === 'before_start' && !this.passedGates.has(check.id))
+			if (failed.length) {
+				failed.forEach(check => this.passedGates.add(check.id))
+				throw Object.assign(new Error('başlamadan önceki kontrol geçmedi'), { status: 409, failed_checks: failed.map(check => ({ check_id: check.id, name: check.name, description: check.description, stack_name: stack.name, reason: 'expected status 200; received 503' })) })
 			}
 		}
 		if ((action === 'start' || action === 'restart') && startPrerequisites) {

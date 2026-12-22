@@ -121,7 +121,10 @@ export function LoungePage({ api, snapshot, onOpenItem, onOpenChat, onSeen }: Lo
   // picked adına tıklanan sohbetlerdir: aynı adlı iki ajandan hangisinin istendiğini sunucuya söyler.
   const picked = useRef(new Map<string, string>())
   const mention = (nickname: string, sessionID?: string) => {
-    if (sessionID) picked.current.set(sessionID, nickname)
+    if (sessionID) {
+      picked.current.forEach((name, id) => { if (name === nickname) picked.current.delete(id) })
+      picked.current.set(sessionID, nickname)
+    }
     setDraft(current => `${current}${current && !current.endsWith(' ') ? ' ' : ''}@${nickname} `.slice(0, MAX_TEXT))
     input.current?.focus()
   }
@@ -161,7 +164,7 @@ export function LoungePage({ api, snapshot, onOpenItem, onOpenChat, onSeen }: Lo
       <form className="border-t border-line-soft p-3" onSubmit={event => { event.preventDefault(); void send() }}>
         {error && <p role="alert" className="mt-0 mb-2 text-[13px] text-red-text">{error}</p>}
         <div className="flex items-end gap-2">
-          <textarea ref={input} rows={1} maxLength={MAX_TEXT} value={draft} aria-label="Meydana yaz" placeholder="Herkese yaz ya da sağdan bir ada tıkla…" className={cn(field, 'h-11 min-w-0 flex-1 resize-none py-[11px] leading-5')} onChange={event => setDraft(event.target.value)}
+          <textarea ref={input} rows={1} maxLength={MAX_TEXT} value={draft} aria-label="Meydana yaz" placeholder="Herkese yaz ya da sağdan bir ada tıkla…" className={cn(field, 'h-11 min-w-0 flex-1 resize-none py-[11px] leading-5')} onChange={event => { setDraft(event.target.value); picked.current.forEach((name, id) => { if (!event.target.value.includes(`@${name}`)) picked.current.delete(id) }) }}
             onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send() } }} />
           <button type="submit" className={cn(button, buttonPrimary)} disabled={!draft.trim() || sending}><Send />Gönder</button>
         </div>

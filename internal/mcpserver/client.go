@@ -306,6 +306,10 @@ func (c *daemonClient) doTimeout(ctx context.Context, timeout time.Duration, met
 					conflict["result"] = "prerequisites_required"
 					return conflict, nil
 				}
+				if _, ok := conflict["failed_checks"]; ok {
+					conflict["result"] = "checks_failed"
+					return conflict, nil
+				}
 			}
 		}
 		return nil, &HTTPError{

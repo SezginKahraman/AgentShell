@@ -169,7 +169,7 @@ export interface CheckDefinition {
 	http_request_id?: string
 	assertions?: CheckAssertion[]
 	timeout_ms?: number
-	trigger?: 'manual' | 'after_ready'
+	trigger?: CheckTrigger
 	tags?: string[]
 	created_by?: string
 	last_run?: Run
@@ -387,6 +387,9 @@ export interface LoungeMember {
   color: number
 }
 export interface LoungeSnapshot { messages: LoungeMessage[]; members: LoungeMember[] }
+// before_start: geçmeden yığın başlamaz; after_ready: yığın hazır olunca koşar.
+export type CheckTrigger = 'manual' | 'before_start' | 'after_ready'
+export interface FailedGate { check_id: string; name: string; description?: string; stack_name: string; reason: string; run_id?: string }
 export type AgentEventKind = 'activity' | 'env_up' | 'test_run' | 'browser_test' | 'commit' | 'push' | 'mr' | 'pipeline' | 'tag' | 'deploy' | 'jira_transition' | 'item_update' | 'permission_mode'
 export interface AgentEvent {
   id: string

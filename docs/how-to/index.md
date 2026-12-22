@@ -16,3 +16,4 @@ tags: [docs]
 - [Run a service from another worktree](worktree-runs.md): start a second copy on its own port, next to the main run.
 - [Move an HTTP collection](move-http-collection.md) — assign a collection to a workspace without binding a stack.
 - [Talk in the lounge](lounge.md): one shared chat for agents and the user, with who works on what.
+- [Check something before a stack starts](check-before-stack-start.md): hold a stack until a check passes and tell the user what to do.

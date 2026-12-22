@@ -1538,6 +1538,7 @@ type StartStackInput struct {
 	CommandIDs         []string                     `json:"command_ids,omitempty" jsonschema:"Optional non-empty subset of this stack's command identifiers to start; omitted starts all non-running members"`
 	Parameters         map[string]map[string]string `json:"parameters,omitempty" jsonschema:"Transient values by command ID and then saved parameter key; include selected dependencies too"`
 	StartPrerequisites bool                         `json:"start_prerequisites,omitempty" jsonschema:"Set true only after the user confirmed starting listed prerequisite stacks; default false returns needed_stacks instead of starting them"`
+	SkipChecks         bool                         `json:"skip_checks,omitempty" jsonschema:"Set true only after the user decided to start although a before_start check failed"`
 	Environment        string                       `json:"environment,omitempty" jsonschema:"Optional workspace environment name to persist as the stack's active profile, clear member pins, and inject on start; do not create a second stack"`
 }
 
@@ -1690,7 +1691,7 @@ type SaveCheckInput struct {
 	HTTPRequestID  string            `json:"http_request_id,omitempty" jsonschema:"Optional saved HTTP request identifier (see list_http_collections). The check then sends that request as it is at run time, with {{KEY}} resolved like run_http_request but without its pre/post scripts and without touching its last_result; http_url, http_method, http_scope, http_headers and http_body are ignored. Scope is derived from the resolved host (loopback is local, otherwise remote)"`
 	Assertions     []CheckAssertion  `json:"assertions,omitempty" jsonschema:"Optional JSON field assertions on the response body (at most 20), evaluated after the status and body_contains checks; each result is logged line by line in the Run"`
 	TimeoutMS      int               `json:"timeout_ms,omitempty" jsonschema:"Execution timeout; HTTP allows 100..120000 ms (default 10000), command allows up to 1800000 ms (default 300000)"`
-	Trigger        string            `json:"trigger,omitempty" jsonschema:"manual or stack-only after_ready; defaults to manual"`
+	Trigger        string            `json:"trigger,omitempty" jsonschema:"manual, or stack-only before_start (the stack does not start until it passes; write in description what the user must do) or after_ready; defaults to manual"`
 	Tags           []string          `json:"tags,omitempty" jsonschema:"Searchable check labels"`
 	CreatedBy      string            `json:"created_by,omitempty" jsonschema:"Source label such as ai"`
 	VisibleIn      []string          `json:"visible_in,omitempty" jsonschema:"Extra workspace identifiers that can list this check; does not change owner"`
@@ -1712,11 +1713,11 @@ func (in SaveCheckInput) validate() error {
 	if err := oneOf("kind", in.Kind, "http", "command"); err != nil {
 		return err
 	}
-	if err := oneOf("trigger", in.Trigger, "", "manual", "after_ready"); err != nil {
+	if err := oneOf("trigger", in.Trigger, "", "manual", "before_start", "after_ready"); err != nil {
 		return err
 	}
-	if in.Trigger == "after_ready" && in.OwnerType != "stack" {
-		return fmt.Errorf("after_ready is stack-only")
+	if (in.Trigger == "before_start" || in.Trigger == "after_ready") && in.OwnerType != "stack" {
+		return fmt.Errorf("%s is stack-only", in.Trigger)
 	}
 	if in.TimeoutMS != 0 && (in.TimeoutMS < 100 || in.TimeoutMS > 1800000) {
 		return fmt.Errorf("timeout_ms must be between 100 and 1800000")
@@ -1777,7 +1778,7 @@ type UpdateCheckInput struct {
 	HTTPRequestID  *string            `json:"http_request_id,omitempty" jsonschema:"Saved HTTP request identifier to run as it is at run time; empty string unlinks"`
 	Assertions     *[]CheckAssertion  `json:"assertions,omitempty" jsonschema:"Replacement JSON field assertions (at most 20); empty list clears them"`
 	TimeoutMS      *int               `json:"timeout_ms,omitempty" jsonschema:"Timeout from 100 through 1800000 milliseconds; HTTP is limited to 120000"`
-	Trigger        *string            `json:"trigger,omitempty" jsonschema:"manual or stack-only after_ready"`
+	Trigger        *string            `json:"trigger,omitempty" jsonschema:"manual, or stack-only before_start or after_ready"`
 	Tags           *[]string          `json:"tags,omitempty" jsonschema:"Replacement tags"`
 	VisibleIn      *[]string          `json:"visible_in,omitempty" jsonschema:"Replacement extra workspace identifiers that can list this check; empty clears shortcuts"`
 }
@@ -1807,7 +1808,7 @@ func (in UpdateCheckInput) validate() error {
 		}
 	}
 	if in.Trigger != nil {
-		if err := oneOf("trigger", *in.Trigger, "manual", "after_ready"); err != nil {
+		if err := oneOf("trigger", *in.Trigger, "manual", "before_start", "after_ready"); err != nil {
 			return err
 		}
 	}

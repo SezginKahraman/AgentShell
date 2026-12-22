@@ -41,3 +41,4 @@ timestamp: 2026-08-17T17:20:00Z
 - 2026-12-22: Added worktree runs: a launcher can start a second copy from another git worktree on shifted ports (docs/how-to/worktree-runs.md). gateway, funnel and search-core are configured.
 - 2026-12-22: Added the lounge (Meydan), one shared chat for agents and the user with nicknames and a who-works-on-what list; the sidebar is regrouped and Runs, History and Logs became tabs of one page ([design](superpowers/specs/2026-12-22-lounge-design.md)).
 - 2026-12-22: New conversations can be tracked automatically (Settings, Claude Code); untracking is remembered.
+- 2026-12-22: Stack checks can run before start and hold the stack until they pass ([how-to](how-to/check-before-stack-start.md)).

@@ -1,0 +1,25 @@
+import { expect, test } from '@playwright/test'
+
+test('a before-start check holds the stack, says what to do and lets it start on retry', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Stacks' }).click()
+  await page.getByTestId('stack-card-stack-internal').getByText('Internal', { exact: false }).first().click()
+  await page.getByRole('tab', { name: 'Checks & Tests' }).click()
+  await page.getByTestId('select-check-check-health').click()
+  await page.getByTestId('check-edit-tab').click()
+  const editor = page.getByTestId('check-editor')
+  await editor.getByLabel('Name').fill('Vault açık mı')
+  await editor.getByLabel('Description').fill('http://127.0.0.1:8200/ui adresinden aç.')
+  await editor.getByLabel('Trigger').selectOption('before_start')
+  await page.getByTestId('save-check-copy').click()
+  await expect(page.getByTestId('checks-tests-panel')).toContainText('before start')
+  await page.getByRole('button', { name: 'Close stack details' }).last().click()
+
+  await page.getByTestId('restart-stack-stack-internal').click()
+  const dialog = page.getByTestId('stack-gate-dialog')
+  await expect(dialog).toContainText('Vault açık mı')
+  await expect(dialog.getByRole('link')).toHaveAttribute('href', 'http://127.0.0.1:8200/ui')
+  await page.getByTestId('stack-gate-retry').click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByTestId('stop-stack-stack-internal')).toBeVisible()
+})

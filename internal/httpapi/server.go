@@ -1252,6 +1252,9 @@ func (s *Server) stacks(w http.ResponseWriter, r *http.Request, parts []string) 
 				writeError(w, http.StatusBadRequest, "command_ids must not be empty when provided")
 				return
 			}
+			if input.SkipChecks {
+				ctx = runtimepkg.WithSkippedStackChecks(ctx)
+			}
 			v, e := s.manager.StartStackMembersWithPrerequisites(ctx, id, sliceValue(input.CommandIDs), input.Parameters, input.StartPrerequisites, input.Environment)
 			respondAction(w, v, e)
 		case "stop":
@@ -1264,6 +1267,9 @@ func (s *Server) stacks(w http.ResponseWriter, r *http.Request, parts []string) 
 			var input stackStartInput
 			if !decodeOptional(w, r, &input) {
 				return
+			}
+			if input.SkipChecks {
+				ctx = runtimepkg.WithSkippedStackChecks(ctx)
 			}
 			v, e := s.manager.RestartStackWithPrerequisites(ctx, id, input.Parameters, input.StartPrerequisites, input.Environment)
 			respondAction(w, v, e)
@@ -1801,7 +1807,9 @@ type stackStartInput struct {
 	CommandIDs         *[]string                    `json:"command_ids,omitempty"`
 	Parameters         map[string]map[string]string `json:"parameters,omitempty"`
 	StartPrerequisites bool                         `json:"start_prerequisites,omitempty"`
-	Environment        string                       `json:"environment,omitempty"`
+	// SkipChecks kullanıcının before_start kontrollerine rağmen başlatma kararıdır.
+	SkipChecks  bool   `json:"skip_checks,omitempty"`
+	Environment string `json:"environment,omitempty"`
 }
 
 func sliceValue(value *[]string) []string {
@@ -2078,6 +2086,11 @@ func respondAction(w http.ResponseWriter, v any, e error) {
 	var prereq *runtimepkg.ErrPrerequisites
 	if errors.As(e, &prereq) {
 		writeJSON(w, http.StatusConflict, map[string]any{"error": prereq.Error(), "needed_stacks": prereq.Needed})
+		return
+	}
+	var gate *runtimepkg.ErrStackGate
+	if errors.As(e, &gate) {
+		writeJSON(w, http.StatusConflict, map[string]any{"error": gate.Error(), "failed_checks": gate.Failed})
 		return
 	}
 	if e != nil {

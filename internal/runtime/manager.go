@@ -1114,6 +1114,21 @@ func (m *Manager) RestartStackWithPrerequisites(ctx context.Context, id string, 
 			return nil, fmt.Errorf("%w: stack member %s: %v", domain.ErrInvalidCommandParameters, member.CommandID, commandErr)
 		}
 	}
+	// Kontroller durdurmadan ÖNCE koşar: geçmeyecek bir başlatma için çalışan yığın kapatılmaz. Eksik ön koşul yığını varsa kontrol, o başladıktan sonra
+	// (startStack içinde) anlamlıdır.
+	needed, err := m.unreadyPrerequisites(ctx, stack)
+	if err != nil {
+		return nil, err
+	}
+	if len(needed) > 0 && !startPrerequisites {
+		return nil, &ErrPrerequisites{Needed: needed}
+	}
+	if len(needed) == 0 {
+		if err = m.runStackGates(ctx, stack); err != nil {
+			return nil, err
+		}
+		ctx = WithSkippedStackChecks(ctx) // aynı istekte ikinci kez koşmasın
+	}
 	release, err := m.claimRestartPorts(ctx, stack, startPrerequisites)
 	if err != nil {
 		return nil, err
@@ -1161,6 +1176,9 @@ func (m *Manager) startStackMembersOnly(ctx context.Context, id string, commandI
 	}
 	members, err := stackMembersForStart(s, commandIDs)
 	if err != nil {
+		return nil, err
+	}
+	if err = m.runStackGates(ctx, s); err != nil {
 		return nil, err
 	}
 	// Preflight every selected member so a missing/invalid value cannot leave a

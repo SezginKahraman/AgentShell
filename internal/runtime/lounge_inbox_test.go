@@ -89,7 +89,7 @@ func TestLoungeDeliversUserMessages(t *testing.T) {
 	if _, err = m.PostLounge(ctx, domain.LoungeMessage{Kind: domain.LoungeKindUser, Text: "lütfen @AgentShel bak"}); !errors.Is(err, ErrLoungeInvalid) {
 		t.Fatalf("metin içindeki yanlış ad herkese gitmemeli: %v", err)
 	}
-	post("a@b.co ve @playwright/test herkese")
+	post("a@b.co ve @playwright/test ile @Override herkese")
 	_ = m.LoungeInbox(hook("s2", "PostToolUse"))
 	// Ajan mesajları kimseye kendiliğinden iletilmez.
 	say(t, m, "s1", "", "@AgentShell sohbet takibi bana bak")

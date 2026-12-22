@@ -459,6 +459,13 @@ type HTTPResult struct {
 // HTTPRequestID bir HTTP check'i kayıtlı bir HTTPRequest'e bağlar: istek her
 // çalıştırmada o isteğin güncel hâlinden kurulur, http_url/http_method boş kalabilir.
 // Assertions yanıt gövdesindeki JSON alanlarına beklenti koyar.
+// Check tetikleyicileri: elle, yığın başlamadan önce (geçmezse yığın başlamaz) ve yığın hazır olduktan sonra.
+const (
+	CheckManual      = "manual"
+	CheckBeforeStart = "before_start"
+	CheckAfterReady  = "after_ready"
+)
+
 type CheckDefinition struct {
 	ID             string            `json:"id"`
 	OwnerType      string            `json:"owner_type"`

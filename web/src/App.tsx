@@ -34,13 +34,14 @@ import { ModalClose } from './modalClose'
 import { ComposeImportDialog, ConvertDockerButton, DockerBanner, DockerContainerRows, DockerHealthBadge, DockerContainersSection, DockerNote, dockerDisplayState, dockerOverviewRows } from './dockerLauncher'
 import { HTTPCollectionsPage, methodTone, StackHTTPPanel } from './httpCollections'
 import { collectTags, hasAllTags, TagFilter, toggleTag } from './tags'
-import type { LoungeSnapshot, MarketplaceInstall, MarketplaceObject, PendingApproval, AgentEvent, AgentSession, BoardItem, CheckAssertion, CheckDefinition, CheckInput, Collection, CollectionInput, CommandParameter, EnvironmentLibrary, ExpectedPort, HTTPCollection, HTTPRequest, Listener, NeededStack, PortVerification, Project, ProjectInput, PromoteRunInput, PromoteRunResult, DockerStatus, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, StackMember, StackPrerequisite, WorkAgent, WorkBoard } from './types'
+import type { CheckTrigger, LoungeSnapshot, MarketplaceInstall, MarketplaceObject, PendingApproval, AgentEvent, AgentSession, BoardItem, CheckAssertion, CheckDefinition, CheckInput, Collection, CollectionInput, CommandParameter, EnvironmentLibrary, ExpectedPort, HTTPCollection, HTTPRequest, Listener, NeededStack, PortVerification, Project, ProjectInput, PromoteRunInput, PromoteRunResult, DockerStatus, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, StackMember, StackPrerequisite, WorkAgent, WorkBoard } from './types'
 import { ConnectorManaged, ConnectorPageContext, isConnectorRun } from './connectorRun'
 import { type AppPage, buildPath, parseLocation, projectForSlug, projectSlug, scopeSnapshot } from './workspace'
 import { WorkspaceCreateDialog, WorkspaceManageDialog, WorkspacePicker } from './workspacePicker'
 import { button, buttonCopied, buttonDanger, buttonDangerSubtle, buttonPrimary, buttonSmall, card, chip, cn, iconButton, iconButtonGhost, modalControl, modalCopy, modalFoot, modalIcon, modalIconDanger, modalIconSafe, modalLabel, modalScrim, modalShell, modalTitle } from './ui'
 import { GraphCanvas } from './graph'
 import { StackGraphPage } from './stackGraphPage'
+import { isStackGateError, StackGateDialog, type StackGateRequest } from './stackGate'
 import { buildStackGraph } from './stackGraph'
 import { InfoTip, Panel, PageActions, PageHeader, PAGE_ACTIONS_ID, shortLine, StatCard } from './pageKit'
 import { field, iconButtonDangerSubtle, segmentItem, segmentItemActive, segmented, tableWrap } from './ui'
@@ -141,7 +142,7 @@ type Theme = 'light' | 'dark'
 type CheckDetailView = 'request' | 'response' | 'edit'
 type ParameterRequest = { title: string; commands: SavedCommand[]; submit: (values: Record<string, Record<string, string>>) => void }
 type PrerequisiteRequest = { stack: Stack; action: 'start' | 'restart'; commandIDs?: string[]; parameters?: Record<string, Record<string, string>>; needed: NeededStack[]; confirm: () => void }
-type CheckDraft = { name: string; description: string; kind: 'http' | 'command'; commandID: string; method: NonNullable<CheckDefinition['http_method']>; url: string; scope: 'local' | 'remote'; headers: string; body: string; expectedStatus: string; bodyContains: string; assertions: CheckAssertion[]; timeoutMS: string; trigger: 'manual' | 'after_ready'; tags: string }
+type CheckDraft = { name: string; description: string; kind: 'http' | 'command'; commandID: string; method: NonNullable<CheckDefinition['http_method']>; url: string; scope: 'local' | 'remote'; headers: string; body: string; expectedStatus: string; bodyContains: string; assertions: CheckAssertion[]; timeoutMS: string; trigger: CheckTrigger ; tags: string }
 
 const isPrerequisiteError = (error: unknown): error is Error & { status?: number; needed_stacks?: NeededStack[] } =>
 	error instanceof Error && (error as Error & { status?: number }).status === 409 && Array.isArray((error as Error & { needed_stacks?: NeededStack[] }).needed_stacks)
@@ -178,6 +179,7 @@ const mcpSourceLabel = (source?: string) => {
 	if (normalized === 'ai') return 'AI Started'
 	return ['user', 'cli', 'catalog', 'check', 'system'].includes(normalized) ? '' : source
 }
+const triggerLabel = (trigger?: CheckTrigger) => trigger === 'before_start' ? 'Before the stack starts; the stack does not start until it passes' : trigger === 'after_ready' ? 'Automatically after stack readiness' : 'Manual only'
 const checkDraft = (check: CheckDefinition): CheckDraft => ({ name: check.name, description: check.description ?? '', kind: check.kind, commandID: check.command_id ?? '', method: check.http_method ?? 'GET', url: check.http_url ?? '', scope: check.http_scope ?? 'local', headers: JSON.stringify(check.http_headers ?? {}, null, 2), body: check.http_body ?? '', expectedStatus: (check.expected_status ?? []).join(', '), bodyContains: check.body_contains ?? '', assertions: (check.assertions ?? []).map(item => ({ ...item })), timeoutMS: String(check.timeout_ms ?? (check.kind === 'http' ? 10000 : 300000)), trigger: check.trigger ?? 'manual', tags: (check.tags ?? []).join(', ') })
 const checkInput = (selected: CheckDefinition, draft: CheckDraft, createdBy?: string): CheckInput => {
   let headers: Record<string, string> = {}
@@ -1229,13 +1231,13 @@ function ChecksPanel({ checks, commands, httpRequests, api, run, busy, accepting
 		['Body contains', selected.body_contains || 'No body assertion'],
 		['Field assertions', selected.assertions?.length ? selected.assertions.map(describeAssertion).join(' · ') : 'None'],
 		['Timeout', `${selected.timeout_ms ?? 10000} ms`],
-		['Trigger', selected.trigger === 'after_ready' ? 'Automatically after stack readiness' : 'Manual only'],
+		['Trigger', triggerLabel(selected.trigger)],
 	] : [
 		['Task launcher', selectedCommand?.name ?? 'Missing task launcher'],
 		['Command', selectedCommand?.command ?? '—'],
 		['Directory', selectedCommand?.cwd ?? '—'],
 		['Timeout', `${selected.timeout_ms ?? 300000} ms`],
-		['Trigger', selected.trigger === 'after_ready' ? 'Automatically after stack readiness' : 'Manual only'],
+		['Trigger', triggerLabel(selected.trigger)],
 	]
 	const methodBadge = 'min-w-[38px] rounded-md px-2 py-0.5 text-center font-mono text-[11px] font-extrabold'
 	return <div className="flex flex-col gap-4" data-testid="checks-tests-panel">
@@ -1247,7 +1249,7 @@ function ChecksPanel({ checks, commands, httpRequests, api, run, busy, accepting
 			const knownRuns = check.run_count ?? runs[check.id]?.length ?? (check.last_run ? 1 : 0)
 			const closed = collapsed.has(check.id)
 			return <article key={check.id} className={cn('flex cursor-pointer flex-col gap-0 overflow-hidden rounded-lg border border-line bg-surface p-0 transition-[border-color,background] duration-150 hover:border-line-strong focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue', selected.id === check.id && 'border-green-border bg-green-soft')} data-testid={`check-card-${check.id}`} tabIndex={0} onClick={() => selectCheck(check)} onKeyDown={event => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); selectCheck(check) } }}>
-				<header className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-[3px] py-[5px] pr-1.5 pl-[5px]"><div className="grid w-full min-w-0 cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 border-0 bg-transparent p-[7px] text-left text-inherit hover:[&_strong]:text-blue-text max-[620px]:grid-cols-[auto_minmax(0,1fr)]" data-testid={`select-check-${check.id}`}><span className={cn(methodBadge, testKindTone(check.kind === 'http' ? checkMethod(check, httpRequests) : 'TASK'))}>{check.kind === 'http' ? checkMethod(check, httpRequests) : 'TASK'}</span><span className="flex min-w-0 items-center gap-2"><strong className="truncate text-[13px]">{check.name}</strong><Status value={check.last_run?.status ?? 'unknown'} /></span><span className="flex items-center gap-[5px] max-[620px]:hidden">{check.kind === 'http' && !check.http_request_id && <em className={cn('rounded-full border border-line-strong px-1.5 py-[3px] text-[11px] text-faint uppercase not-italic', check.http_scope === 'remote' && 'border-amber-border bg-amber-soft text-amber-text')}>{check.http_scope === 'remote' ? 'Remote' : 'Local'}</em>}{check.trigger === 'after_ready' && <em className="text-[11px] text-purple-text not-italic whitespace-nowrap">after ready</em>}</span></div><span onClick={event => event.stopPropagation()}><IconButton testId={`toggle-check-${check.id}`} label={`${closed ? 'Expand' : 'Collapse'} ${check.name}`} pressed={!closed} onClick={() => toggle(check.id)}>{closed ? <Plus /> : <Minus />}</IconButton></span></header>
+				<header className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-[3px] py-[5px] pr-1.5 pl-[5px]"><div className="grid w-full min-w-0 cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 border-0 bg-transparent p-[7px] text-left text-inherit hover:[&_strong]:text-blue-text max-[620px]:grid-cols-[auto_minmax(0,1fr)]" data-testid={`select-check-${check.id}`}><span className={cn(methodBadge, testKindTone(check.kind === 'http' ? checkMethod(check, httpRequests) : 'TASK'))}>{check.kind === 'http' ? checkMethod(check, httpRequests) : 'TASK'}</span><span className="flex min-w-0 items-center gap-2"><strong className="truncate text-[13px]">{check.name}</strong><Status value={check.last_run?.status ?? 'unknown'} /></span><span className="flex items-center gap-[5px] max-[620px]:hidden">{check.kind === 'http' && !check.http_request_id && <em className={cn('rounded-full border border-line-strong px-1.5 py-[3px] text-[11px] text-faint uppercase not-italic', check.http_scope === 'remote' && 'border-amber-border bg-amber-soft text-amber-text')}>{check.http_scope === 'remote' ? 'Remote' : 'Local'}</em>}{check.trigger && check.trigger !== 'manual' && <em className="text-[11px] text-purple-text not-italic whitespace-nowrap">{check.trigger === 'before_start' ? 'before start' : 'after ready'}</em>}</span></div><span onClick={event => event.stopPropagation()}><IconButton testId={`toggle-check-${check.id}`} label={`${closed ? 'Expand' : 'Collapse'} ${check.name}`} pressed={!closed} onClick={() => toggle(check.id)}>{closed ? <Plus /> : <Minus />}</IconButton></span></header>
 				{!closed && <div className="check-card-body flex flex-col gap-[9px] border-t border-line px-3 pt-[11px] pb-3">{check.description && <p className="m-0 flex items-center gap-1 text-[12px] leading-[1.5] text-muted"><span className="min-w-0 truncate">{shortLine(check.description).line}</span>{shortLine(check.description).truncated && <InfoTip text={check.description} label={`${check.name} açıklaması`} />}</p>}<code className="block truncate font-mono text-[12px] leading-[1.45] text-secondary" title={check.kind === 'http' ? (check.http_request_id ? checkTargetText(check, commands, httpRequests) : check.http_url) : command?.command}>{check.kind === 'http' ? (check.http_request_id ? checkTargetText(check, commands, httpRequests) : check.http_url) : command ? `${command.name} · ${command.command}` : 'Missing task launcher'}</code><footer className="flex items-center justify-between border-t border-line pt-[9px] max-[620px]:flex-col max-[620px]:items-stretch"><small className="text-[11px] text-faint">{knownRuns} Run{knownRuns === 1 ? '' : 's'}{check.last_run?.started_at ? ` · last ${new Date(check.last_run.started_at).toLocaleString()}` : ''}</small><div className="flex gap-1.5" onClick={event => event.stopPropagation()}>{knownRuns > 0 ? <button type="button" className={cn(button, buttonSmall, '!min-h-[30px]')} onClick={() => selectCheck(check, 'response')}><ScrollText /> Response</button> : null}<button type="button" className={cn(button, buttonSmall, buttonPrimary, '!min-h-[30px]')} data-testid={`run-check-${check.id}`} onClick={() => execute(check)} disabled={busy === check.id || active || !accepting}><Play /> {busy === check.id || active ? 'Running…' : 'Run'}</button></div></footer></div>}
 			</article>
 		})}</div>}
@@ -1258,7 +1260,7 @@ function ChecksPanel({ checks, commands, httpRequests, api, run, busy, accepting
 				<div className={formRow}><label>Name<input value={draft.name} onChange={event => setDraft(current => ({ ...current, name: event.target.value }))} required /></label><label>Kind<select value={draft.kind} onChange={event => setDraft(current => ({ ...current, kind: event.target.value as CheckDraft['kind'], timeoutMS: event.target.value === 'http' ? '10000' : '300000' }))}><option value="http">HTTP request</option><option value="command">Saved task</option></select></label></div>
 				<label>Description<textarea value={draft.description} onChange={event => setDraft(current => ({ ...current, description: event.target.value }))} rows={2} /></label>
 				{draft.kind === 'http' ? <>{selected.http_request_id ? <div className={checkEditorNote} data-testid="check-linked-note"><strong>Linked request</strong><span>{linkedTarget}. Method, URL, headers and body come from the saved HTTP request each time the test runs.</span></div> : <><div className={checkHttpTarget}><label>Method<select value={draft.method} onChange={event => setDraft(current => ({ ...current, method: event.target.value as CheckDraft['method'] }))}>{['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'].map(method => <option key={method}>{method}</option>)}</select></label><label>URL<input value={draft.url} onChange={event => setDraft(current => ({ ...current, url: event.target.value }))} placeholder="http://127.0.0.1:8080/health" required /></label><label>Scope<select value={draft.scope} onChange={event => setDraft(current => ({ ...current, scope: event.target.value as CheckDraft['scope'] }))}><option value="local">Local</option><option value="remote">Remote</option></select></label></div><label>Headers (JSON)<textarea value={draft.headers} onChange={event => setDraft(current => ({ ...current, headers: event.target.value }))} rows={3} spellCheck={false} /></label><label>Request body<textarea value={draft.body} onChange={event => setDraft(current => ({ ...current, body: event.target.value }))} rows={4} spellCheck={false} /></label></>}<div className={formRow}><label>Expected status<input value={draft.expectedStatus} onChange={event => setDraft(current => ({ ...current, expectedStatus: event.target.value }))} placeholder="200, 204" /></label><label>Body contains<input value={draft.bodyContains} onChange={event => setDraft(current => ({ ...current, bodyContains: event.target.value }))} /></label></div><div className="flex flex-col gap-1.5 text-[12px] text-muted"><span>Field assertions on the JSON response</span><AssertionRowsEditor testId="check-assertions" rows={draft.assertions} onChange={assertions => setDraft(current => ({ ...current, assertions }))} /></div></> : <label>Task launcher<select value={draft.commandID} onChange={event => setDraft(current => ({ ...current, commandID: event.target.value }))} required><option value="">Select a saved task…</option>{eligibleTasks.map(command => <option key={command.id} value={command.id}>{command.name} · {command.command}</option>)}</select></label>}
-				<div className={formRow}><label>Timeout (ms)<input type="number" min="100" max={draft.kind === 'http' ? 120000 : 1800000} value={draft.timeoutMS} onChange={event => setDraft(current => ({ ...current, timeoutMS: event.target.value }))} required /></label><label>Trigger<select value={draft.trigger} onChange={event => setDraft(current => ({ ...current, trigger: event.target.value as CheckDraft['trigger'] }))}><option value="manual">Manual</option>{selected.owner_type === 'stack' && <option value="after_ready">After ready</option>}</select></label></div><label>Tags<input value={draft.tags} onChange={event => setDraft(current => ({ ...current, tags: event.target.value }))} placeholder="smoke, api" /></label>
+				<div className={formRow}><label>Timeout (ms)<input type="number" min="100" max={draft.kind === 'http' ? 120000 : 1800000} value={draft.timeoutMS} onChange={event => setDraft(current => ({ ...current, timeoutMS: event.target.value }))} required /></label><label>Trigger<select value={draft.trigger} onChange={event => setDraft(current => ({ ...current, trigger: event.target.value as CheckDraft['trigger'] }))}><option value="manual">Manual</option>{selected.owner_type === 'stack' && <><option value="before_start">Before start</option><option value="after_ready">After ready</option></>}</select></label></div><label>Tags<input value={draft.tags} onChange={event => setDraft(current => ({ ...current, tags: event.target.value }))} placeholder="smoke, api" /></label>
 				{draftError && <p className={inlineError} role="alert">{draftError}</p>}{deleteConfirm && <div className={checkDeleteConfirm}><span>Delete this saved test definition? Previous Runs and logs will remain.</span><button type="button" className={button} onClick={() => setDeleteConfirm(false)}>Cancel</button><button type="button" className={cn(button, buttonDanger)} data-testid="confirm-delete-check" onClick={remove} disabled={saving === 'delete'}><Trash2 /> {saving === 'delete' ? 'Deleting…' : 'Delete test'}</button></div>}
 				<footer><button type="button" className={cn(button, buttonDangerSubtle)} data-testid="delete-check" onClick={() => setDeleteConfirm(true)} disabled={!!saving}><Trash2 /> Delete</button><span /><button type="button" className={button} onClick={() => { setDraft(checkDraft(selected)); setDraftError('') }} disabled={!!saving}>Reset</button><button type="button" className={cn(button, buttonPrimary)} data-testid="run-check-draft" onClick={runDraft} disabled={!!saving || busy === selected.id || !accepting || !draft.name.trim()}><Play /> {busy === selected.id ? 'Running…' : 'Run draft'}</button><button type="button" className={button} data-testid="save-check-copy" onClick={saveCopy} disabled={!!saving || !draft.name.trim()}><Copy /> {saving === 'copy' ? 'Saving…' : 'Save as new'}</button></footer>
 			</form>}
@@ -1323,7 +1325,7 @@ function TestsPage({ data, query, busy, accepting, run, open, openOwner }: { dat
 				{testLine.line && <p className="m-0 flex items-center gap-1 text-[13px] leading-[19px] text-secondary"><span className="min-w-0 truncate">{testLine.line}</span>{testLine.truncated && <InfoTip text={check.description} label={`${check.name} açıklaması`} testId={`test-info-${check.id}`} />}</p>}
 				<code className="block truncate rounded-lg bg-raised px-2.5 py-1.5 font-mono text-[12px] leading-[1.45] text-ink" title={target}>{target}</code>
 				<button type="button" className="block cursor-pointer self-start border-0 bg-transparent p-0 text-left text-[12px] font-semibold text-blue-text hover:text-strong disabled:cursor-default disabled:text-faint" data-testid={`open-test-owner-${check.id}`} disabled={!exists} onClick={event => { event.stopPropagation(); openOwner(check) }}>{ownerInfo.kind} · {ownerInfo.name}</button>
-				<div className="flex min-h-[22px] flex-wrap gap-1">{check.kind === 'http' && !check.http_request_id && <span className={pill}>{check.http_scope === 'remote' ? 'Remote' : 'Local'}</span>}{check.http_request_id && <span className={pill}>Linked request</span>}{!!check.assertions?.length && <span className={pill}>{check.assertions.length} assertion{check.assertions.length === 1 ? '' : 's'}</span>}{check.trigger === 'after_ready' && <span className={pill}>after ready</span>}{check.tags?.map(tag => <button className={cn(pill, 'cursor-pointer font-[inherit] hover:border-green-border hover:bg-green-soft hover:text-green-strong')} type="button" key={tag} data-testid={`test-tag-${tag}`} onClick={event => { event.stopPropagation(); setSelectedTags(current => toggleTag(current, tag)) }}>{tag}</button>)}</div>
+				<div className="flex min-h-[22px] flex-wrap gap-1">{check.kind === 'http' && !check.http_request_id && <span className={pill}>{check.http_scope === 'remote' ? 'Remote' : 'Local'}</span>}{check.http_request_id && <span className={pill}>Linked request</span>}{!!check.assertions?.length && <span className={pill}>{check.assertions.length} assertion{check.assertions.length === 1 ? '' : 's'}</span>}{check.trigger && check.trigger !== 'manual' && <span className={pill}>{check.trigger === 'before_start' ? 'before start' : 'after ready'}</span>}{check.tags?.map(tag => <button className={cn(pill, 'cursor-pointer font-[inherit] hover:border-green-border hover:bg-green-soft hover:text-green-strong')} type="button" key={tag} data-testid={`test-tag-${tag}`} onClick={event => { event.stopPropagation(); setSelectedTags(current => toggleTag(current, tag)) }}>{tag}</button>)}</div>
 				<footer className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-line-soft pt-3" onClick={event => event.stopPropagation()}><small className="text-[12px] text-faint">{knownRuns} Run{knownRuns === 1 ? '' : 's'}{check.last_run?.started_at ? ` · last ${new Date(check.last_run.started_at).toLocaleString()}` : ''}</small><div className="flex gap-1.5">{knownRuns > 0 ? <button type="button" className={cn(button, buttonSmall)} onClick={() => open(check, 'response')}><ScrollText /> Response</button> : null}<button type="button" className={cn(button, buttonSmall, buttonPrimary)} data-testid={`run-test-${check.id}`} onClick={() => { open(check, 'response'); run(check) }} disabled={busy === check.id || active || !accepting}><Play /> {busy === check.id || active ? 'Running…' : 'Run'}</button></div></footer>
 			</article>
 		})}</div>}
@@ -1808,6 +1810,7 @@ export default function App() {
   // Penceresi kapatılmış bir isteğin reddi. error her yenilemede silindiği için ayrı tutulur ve kullanıcı kapatana dek kalır.
   const [lateError, setLateError] = useState('')
   const [prereqRequest, setPrereqRequest] = useState<PrerequisiteRequest | null>(null)
+  const [gateRequest, setGateRequest] = useState<StackGateRequest | null>(null)
   const shutdownPollFailures = useRef(0)
   const quietCatalogUntil = useRef(0)
 	const setPage = useCallback((next: Page) => {
@@ -2102,10 +2105,19 @@ export default function App() {
   }
   const stackAction = (stack: Stack, action: 'start' | 'stop' | 'restart', commandIDs?: string[], environment?: string) => {
     if (!api || (action !== 'stop' && !accepting)) return
-    const execute = (parameters?: Record<string, Record<string, string>>, startPrerequisites = false) => perform(stack.id, async () => {
+    const execute = (parameters?: Record<string, Record<string, string>>, startPrerequisites = false, skipChecks = false): Promise<void> => perform(stack.id, async () => {
       try {
-        await api.stackAction(stack.id, action, commandIDs, parameters, startPrerequisites, environment)
+        await api.stackAction(stack.id, action, commandIDs, parameters, startPrerequisites, environment, skipChecks)
       } catch (error) {
+        if (action !== 'stop' && isStackGateError(error)) {
+          setGateRequest({
+            stack, action, failed: error.failed_checks,
+            retry: () => void execute(parameters, startPrerequisites),
+            force: () => void execute(parameters, startPrerequisites, true),
+            openRun: runID => { const run = [...data.runs, ...data.history].find(item => item.id === runID); if (run) select(run, 'Logs'); else void api.getSnapshot().then(next => { const found = [...next.runs, ...next.history].find(item => item.id === runID); if (found) select(found, 'Logs') }) },
+          })
+          return
+        }
         if (!startPrerequisites && action !== 'stop' && isPrerequisiteError(error)) {
           setPrereqRequest({
             stack,
@@ -2123,11 +2135,11 @@ export default function App() {
     if (action !== 'stop') {
       const parameterCommands = stackParameterCommands(stack, action, commandIDs)
       if (parameterCommands.length) {
-        setParameterRequest({ title: (action === 'restart' ? 'Restart ' : 'Start ') + stack.name, commands: parameterCommands, submit: execute })
+        setParameterRequest({ title: (action === 'restart' ? 'Restart ' : 'Start ') + stack.name, commands: parameterCommands, submit: values => { void execute(values) } })
         return
       }
     }
-    execute()
+    void execute()
   }
 	const checkAction = (check: CheckDefinition, draft?: Partial<CheckInput>) => {
 		if (!api || !accepting) return
@@ -2401,6 +2413,7 @@ export default function App() {
 	{composeOpen && api && <ComposeImportDialog api={api} projects={data.projects} collections={data.collections} selectedProject={workspaceID ?? undefined} close={() => setComposeOpen(false)} created={() => { setComposeOpen(false); void reload() }} />}
     {parameterRequest && <ParameterDialog request={parameterRequest} close={() => setParameterRequest(null)} />}
     {worktreeCommand && api && <WorktreeStartDialog command={worktreeCommand} commands={data.commands} runs={data.runs} api={api} close={() => setWorktreeCommandID('')} started={() => void reload()} failed={setLateError} />}
+	{gateRequest && <StackGateDialog request={gateRequest} close={() => setGateRequest(null)} />}
 	{prereqRequest && <StackPrerequisitesDialog request={prereqRequest} close={() => setPrereqRequest(null)} />}
   </div></ConnectorPageContext.Provider>
 }

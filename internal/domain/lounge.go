@@ -63,10 +63,27 @@ func CleanLoungeName(name string) (string, error) {
 	return name, nil
 }
 
-var mentionStart = regexp.MustCompile(`(?:^|\s)@[\p{L}\p{N}][^\s/]*(?:\s|$|[.,:;!?])`)
+var mentionStart = regexp.MustCompile(`(?:^|\s)@([\p{L}\p{N}][^\s/@]*)`)
 
-// HasMention metnin bir ada seslenmeye benzeyen bir @ taşıdığını söyler; e-posta ve @kapsam/paket sayılmaz.
-func HasMention(text string) bool { return mentionStart.MatchString(text) }
+// MistypedMention tanınmayan bir @sözcüğün ad yazım hatası sayılıp sayılmayacağını söyler: metin onunla başlıyorsa ya da bilinen bir adla aynı üç harfle
+// başlıyorsa evet. "@Override ekledim" gibi metinler, e-posta ve @kapsam/paket sayılmaz.
+func MistypedMention(text string, names []string) bool {
+	if strings.HasPrefix(text, "@") {
+		return true
+	}
+	for _, m := range mentionStart.FindAllStringSubmatch(text, -1) {
+		word := []rune(FoldNickname(m[1]))
+		if len(word) < 3 {
+			continue
+		}
+		for _, name := range names {
+			if strings.HasPrefix(FoldNickname(name), string(word[:3])) {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // MentionedNames metinde @ ile seslenilen adları döner. Adlar boşluk içerebilir: her @ için uyan en uzun ad seçilir; büyük/küçük ve Türkçe harf farkı yok sayılır.
 func MentionedNames(text string, names []string) map[string]bool {

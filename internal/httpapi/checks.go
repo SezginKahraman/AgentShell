@@ -286,11 +286,12 @@ func (s *Server) validateCheck(ctx context.Context, check *domain.CheckDefinitio
 	if check.TimeoutMS < 100 || check.TimeoutMS > 1800000 {
 		return errors.New("timeout_ms must be between 100 and 1800000")
 	}
-	if check.Trigger != "manual" && check.Trigger != "after_ready" {
-		return errors.New("trigger must be manual or after_ready")
+	automatic := check.Trigger == domain.CheckBeforeStart || check.Trigger == domain.CheckAfterReady
+	if check.Trigger != domain.CheckManual && !automatic {
+		return errors.New("trigger must be manual, before_start, or after_ready")
 	}
-	if check.Trigger == "after_ready" && check.OwnerType != "stack" {
-		return errors.New("after_ready checks can only belong to a stack")
+	if automatic && check.OwnerType != "stack" {
+		return fmt.Errorf("%s checks can only belong to a stack", check.Trigger)
 	}
 	switch check.OwnerType {
 	case "stack":
@@ -317,10 +318,10 @@ func (s *Server) validateCheck(ctx context.Context, check *domain.CheckDefinitio
 		if command.Kind != "task" || command.LifecycleMode == "external" {
 			return errors.New("command checks must reference a managed task launcher")
 		}
-		if check.Trigger == "after_ready" {
+		if automatic {
 			for _, parameter := range command.Parameters {
 				if parameter.Required && parameter.Default == "" {
-					return errors.New("after_ready command checks cannot require interactive parameters")
+					return fmt.Errorf("%s command checks cannot require interactive parameters", check.Trigger)
 				}
 			}
 		}

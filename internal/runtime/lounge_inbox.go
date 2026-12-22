@@ -158,7 +158,7 @@ func (m *Manager) loungeTargets(ctx context.Context, text string, picked []strin
 		targets = append(targets, same...)
 	}
 	slices.Sort(targets)
-	if len(targets) == 0 && domain.HasMention(text) {
+	if len(targets) == 0 && domain.MistypedMention(text, list) {
 		return nil, errors.Join(ErrLoungeInvalid, errors.New("bu adda takipte bir ajan yok; sağdaki listeden ada tıkla"))
 	}
 	return targets, nil
