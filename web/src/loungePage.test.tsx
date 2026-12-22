@@ -1,13 +1,15 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { demoLounge, demoLoungeMembers } from './api/demoLounge'
-import { deliveryText, LoungePage, LoungeText, loungeUnread, mergeMessages, readLoungeSeen, writeLoungeSeen } from './loungePage'
+import { demoLounge, demoLoungeMembers, demoLoungeReplies } from './api/demoLounge'
+import { deliveryText, groupMessages, LoungePage, LoungeText, loungeUnread, mergeMessages, readLoungeSeen, silentText, writeLoungeSeen } from './loungePage'
 import type { LoungePageProps } from './loungePage'
+import { ReplyCard, replyStateText } from './loungeReplies'
 import type { LoungeMessage } from './types'
 
 const message = (id: number, patch: Partial<LoungeMessage> = {}): LoungeMessage => ({ id, at: new Date(2026, 11, 22, 10, id % 60).toISOString(), kind: 'agent', session_id: 's1', nickname: 'HızlıMartı', verified: true, text: `mesaj ${id}`, color: 1, ...patch })
+const rest = () => ({ deleteLoungeMessage: vi.fn(async () => undefined), decideLoungeReply: vi.fn(async () => undefined), setLoungeNotifications: vi.fn(async () => undefined) })
 const renderPage = (patch: Partial<LoungePageProps> = {}) => {
-  const props: LoungePageProps = { api: { lounge: vi.fn(async () => ({ messages: [], members: [] })), postLounge: vi.fn(async () => undefined), renameLounge: vi.fn(async () => undefined) }, snapshot: { messages: demoLounge(), members: demoLoungeMembers() }, onOpenItem: vi.fn(), onOpenChat: vi.fn(), onSeen: vi.fn(), ...patch }
+  const props: LoungePageProps = { api: { lounge: vi.fn(async () => ({ messages: [], members: [] })), postLounge: vi.fn(async () => undefined), renameLounge: vi.fn(async () => undefined), ...rest() }, snapshot: { messages: demoLounge(), members: demoLoungeMembers() }, onOpenItem: vi.fn(), onOpenChat: vi.fn(), onSeen: vi.fn(), ...patch }
   return { props, ...render(<LoungePage {...props} />) }
 }
 
@@ -48,7 +50,7 @@ describe('Meydan', () => {
     expect(screen.getByText('Sen')).toBeTruthy()
     expect(screen.getAllByText('doğrulanmadı')).toHaveLength(1)
     expect(props.onSeen).toHaveBeenCalledWith(10)
-    fireEvent.click(screen.getByLabelText('MR, tag ve deploy satırları'))
+    fireEvent.click(screen.getByLabelText('Otomatik satırlar'))
     expect(screen.queryAllByTestId('lounge-event')).toHaveLength(0)
   })
 
@@ -73,11 +75,11 @@ describe('Meydan', () => {
     expect(props.api.postLounge).not.toHaveBeenCalled()
     fireEvent.keyDown(box, { key: 'Enter' })
     await waitFor(() => expect(box.value).toBe(''))
-    expect(props.api.postLounge).toHaveBeenCalledWith('@AgentShell selam', [demoLoungeMembers()[1].session_id])
+    expect(props.api.postLounge).toHaveBeenCalledWith('@AgentShell selam', [demoLoungeMembers()[1].session_id], undefined)
   })
 
   it('keeps the text and shows the reason when sending fails', async () => {
-    renderPage({ api: { lounge: vi.fn(), postLounge: vi.fn(async () => { throw new Error('sunucu kapalı') }), renameLounge: vi.fn() } })
+    renderPage({ api: { lounge: vi.fn(), postLounge: vi.fn(async () => { throw new Error('sunucu kapalı') }), renameLounge: vi.fn(), ...rest() } })
     const box = screen.getByLabelText('Meydana yaz') as HTMLTextAreaElement
     fireEvent.change(box, { target: { value: 'selam' } })
     fireEvent.click(screen.getByRole('button', { name: 'Gönder' }))
@@ -88,7 +90,7 @@ describe('Meydan', () => {
   it('loads older messages before the first one', async () => {
     const full = Array.from({ length: 100 }, (_, index) => message(index + 11))
     const lounge = vi.fn(async () => ({ messages: [message(10, { text: 'en eski' })], members: [] }))
-    renderPage({ snapshot: { messages: full, members: [] }, api: { lounge, postLounge: vi.fn(), renameLounge: vi.fn() } })
+    renderPage({ snapshot: { messages: full, members: [] }, api: { lounge, postLounge: vi.fn(), renameLounge: vi.fn(), ...rest() } })
     fireEvent.click(screen.getByRole('button', { name: 'Daha eski mesajlar' }))
     expect(await screen.findByText('en eski')).toBeTruthy()
     expect(lounge).toHaveBeenCalledWith(11)
@@ -131,5 +133,93 @@ describe('Meydan', () => {
     edit('Kabuk', 'Enter')
     edit('  ', 'Enter')
     expect(vi.mocked(props.api.renameLounge).mock.calls.map(call => call[1])).toEqual(['Kabuk', ''])
+  })
+
+  it('folds repeated steps of one agent into one line and leaves the rest alone', () => {
+    const step = (id: number, patch: Partial<LoungeMessage>) => message(id, { kind: 'event', event_kind: 'jira_transition', text: 'Jira geçişi yapıldı', ...patch })
+    const groups = groupMessages([step(1, { work_item: 'HOT-1' }), step(2, { work_item: 'HOT-2' }), step(3, { event_kind: 'deploy', text: 'Deploy', work_item: 'HOT-9' }), step(4, { event_kind: 'deploy', text: 'Deploy', work_item: 'HOT-9' }), step(5, { event_kind: 'tag', text: 'Tag v1' }), step(6, { event_kind: 'tag', text: 'Tag v2' }), message(7)])
+    expect(groups.map(group => group.ids)).toEqual([[1, 2], [3, 4], [5], [6], [7]])
+    expect(groups[0].text).toBe('Jira geçişi yapıldı (2 kez) · HOT-1, HOT-2')
+    expect(groups[1].text).toBe('Deploy (2 kez) · HOT-9')
+  })
+
+  it('tells how long a working agent has been silent', () => {
+    const now = Date.parse('2026-12-22T12:00:00Z')
+    expect(silentText({ state: 'working', last_event_at: '2026-12-22T11:55:00Z' }, now)).toBe('')
+    expect(silentText({ state: 'working', last_event_at: '2026-12-22T11:32:00Z' }, now)).toContain('28 dk')
+    expect(silentText({ state: 'your_turn', last_event_at: '2026-12-22T09:00:00Z' }, now)).toBe('')
+  })
+
+  it('searches, replies to the clicked message and deletes a line', async () => {
+    const { props } = renderPage()
+    fireEvent.change(screen.getByLabelText('Sohbette ara'), { target: { value: 'KENAR ÇUBUĞU' } })
+    expect(screen.getAllByTestId('lounge-message')).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'AgentShell mesajını yanıtla' }))
+    const box = screen.getByLabelText('Meydana yaz')
+    fireEvent.change(box, { target: { value: 'süper' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(props.api.postLounge).toHaveBeenCalledWith('süper', [], 4))
+    fireEvent.click(screen.getByRole('button', { name: 'Satırı sil' }))
+    await waitFor(() => expect(props.api.deleteLoungeMessage).toHaveBeenCalledWith(4))
+  })
+
+  it('collects everything that waits for the user, replies first', () => {
+    const { props } = renderPage({ snapshot: { messages: demoLounge(), members: demoLoungeMembers(), replies: demoLoungeReplies() }, waitingItems: [{ key: 'HOT-9', title: 'Başlık', reason: 'İki onay gerekiyor' }] })
+    const rows = within(screen.getByTestId('lounge-waiting')).getAllByRole('listitem').map(row => row.textContent)
+    expect(rows[0]).toContain('cevabı onayını bekliyor')
+    expect(rows[1]).toContain('OTS migration')
+    expect(rows[2]).toBe('HOT-9İki onay gerekiyor')
+    fireEvent.click(screen.getByText('HOT-9'))
+    expect(props.onOpenItem).toHaveBeenCalledWith('HOT-9')
+  })
+})
+
+describe('ReplyCard', () => {
+  afterEach(cleanup)
+  const show = (patch = {}) => {
+    const api = { decideLoungeReply: vi.fn(async () => undefined) }
+    const reply = { ...demoLoungeReplies()[0], ...patch }
+    return { api, reply, ...render(<ReplyCard reply={reply} api={api} onOpenItem={vi.fn()} />) }
+  }
+
+  it('sends exactly the text in the box, only after the click', async () => {
+    const { api } = show()
+    const box = screen.getByRole('textbox')
+    fireEvent.change(box, { target: { value: 'Yarın 11 gibi canlıda.' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    expect(api.decideLoungeReply).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Onayla ve gönder' }))
+    await waitFor(() => expect(api.decideLoungeReply).toHaveBeenCalledWith(1, 'approve', { text: 'Yarın 11 gibi canlıda.' }))
+  })
+
+  it('asks what to change before sending it back', async () => {
+    const { api } = show()
+    fireEvent.click(screen.getByRole('button', { name: 'Düzelttir' }))
+    expect(api.decideLoungeReply).not.toHaveBeenCalled()
+    fireEvent.change(screen.getByLabelText('Ne değişsin?'), { target: { value: 'daha kısa' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Ajana yolla' }))
+    await waitFor(() => expect(api.decideLoungeReply).toHaveBeenCalledWith(1, 'revise', { note: 'daha kısa' }))
+  })
+
+  it('keeps an edited text when the agent writes a new draft, and offers the new one', () => {
+    const { reply, api, rerender } = show()
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'benim metnim' } })
+    rerender(<ReplyCard reply={{ ...reply, draft: 'ajanın yeni metni' }} api={api} onOpenItem={vi.fn()} />)
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('benim metnim')
+    fireEvent.click(screen.getByText('Ajan yeni taslak yazdı, onu göster'))
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('ajanın yeni metni')
+  })
+
+  it('stays one line while the agent drafts, and opens when the user wants to write', () => {
+    show({ status: 'drafting', draft: '' })
+    expect(screen.queryByRole('textbox')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Kendim yazayım' }))
+    expect(screen.getByRole('textbox')).toBeTruthy()
+  })
+
+  it('has no buttons while sending, and warns when the result never came', () => {
+    const { reply } = show({ status: 'sending', updated_at: new Date().toISOString() })
+    expect(screen.queryByRole('button', { name: /gönder/ })).toBeNull()
+    expect(replyStateText({ ...reply, updated_at: new Date(Date.now() - 11 * 60_000).toISOString() })).toContain("Slack'e bak")
   })
 })

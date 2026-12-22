@@ -38,3 +38,20 @@ func TestGeneratedNicknameIsStableValidAndUnique(t *testing.T) {
 		}
 	}
 }
+
+func TestShortLoungeName(t *testing.T) {
+	for title, want := range map[string]string{
+		"VCC":                           "VCC",
+		"HOT-41274 WhatsApp şablonları": "WhatsApp şablonları",
+		"Region sıralama , landing HOT-40093 alt bölge vitrin sıralaması": "Region sıralama",
+		"white label affiliate https://jira.example.com/browse/HOT-40480": "white label affiliate",
+		"HOT-38017":                              "HOT-38017",
+		"Üstü çizili fiyat stratejisi":           "Üstü çizili fiyat stratejisi",
+		"çok uzun bir başlık yazıldı ve sürüyor": "çok uzun bir başlık yazıldı",
+		"": "",
+	} {
+		if got := ShortLoungeName(title); got != want {
+			t.Errorf("%q -> %q, beklenen %q", title, got, want)
+		}
+	}
+}

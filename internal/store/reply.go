@@ -1,0 +1,122 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/agentshell/agentshell/internal/domain"
+)
+
+// ReplyRetention kapanmış ya da unutulmuş cevap kartlarının saklanma süresidir: içlerinde başkasının mesajı vardır, gereğinden uzun durmaz.
+const ReplyRetention = 30 * 24 * time.Hour
+
+const replyCols = `id,created_at,updated_at,status,source,channel,channel_id,thread_ts,message_ts,person,message,draft,note,work_item,session_id`
+
+func scanReply(row interface{ Scan(...any) error }) (domain.LoungeReply, error) {
+	var r domain.LoungeReply
+	var created, updated string
+	err := row.Scan(&r.ID, &created, &updated, &r.Status, &r.Source, &r.Channel, &r.ChannelID, &r.ThreadTS, &r.MessageTS, &r.Person, &r.Message, &r.Draft, &r.Note, &r.WorkItem, &r.SessionID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return r, ErrNotFound
+	}
+	r.CreatedAt, r.UpdatedAt = parseTime(created), parseTime(updated)
+	return r, err
+}
+
+// AddReply kartı yazar. Aynı Slack mesajının kartı zaten varsa yenisi açılmaz; var olan döner (created false).
+func (s *Store) AddReply(ctx context.Context, r domain.LoungeReply, now time.Time) (reply domain.LoungeReply, created bool, err error) {
+	if _, err = s.db.ExecContext(ctx, `DELETE FROM lounge_replies WHERE updated_at<?`, agentTS(now.Add(-ReplyRetention))); err != nil {
+		return reply, false, err
+	}
+	result, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO lounge_replies(created_at,updated_at,status,source,channel,channel_id,thread_ts,message_ts,person,message,draft,work_item,session_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		agentTS(now), agentTS(now), r.Status, r.Source, r.Channel, r.ChannelID, r.ThreadTS, r.MessageTS, r.Person, r.Message, r.Draft, r.WorkItem, r.SessionID)
+	if err != nil {
+		return reply, false, err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return reply, false, err
+	}
+	reply, err = scanReply(s.db.QueryRowContext(ctx, `SELECT `+replyCols+` FROM lounge_replies WHERE source=? AND channel_id=? AND message_ts=?`, r.Source, r.ChannelID, r.MessageTS))
+	return reply, n > 0, err
+}
+
+func (s *Store) Reply(ctx context.Context, id int64) (domain.LoungeReply, error) {
+	return scanReply(s.db.QueryRowContext(ctx, `SELECT `+replyCols+` FROM lounge_replies WHERE id=?`, id))
+}
+
+// Replies açık kartları ve since'ten sonra kapananları yeniden eskiye verir.
+func (s *Store) Replies(ctx context.Context, since time.Time) ([]domain.LoungeReply, error) {
+	return s.replies(ctx, `WHERE status NOT IN ('sent','rejected') OR updated_at>=? ORDER BY id DESC LIMIT 100`, agentTS(since))
+}
+
+func (s *Store) replies(ctx context.Context, where string, args ...any) ([]domain.LoungeReply, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+replyCols+` FROM lounge_replies `+where, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []domain.LoungeReply{}
+	for rows.Next() {
+		r, scanErr := scanReply(rows)
+		if scanErr != nil {
+			return nil, scanErr
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// MoveReply kartı yalnız from durumlarından birindeyken to durumuna geçirir (iki pencereden gelen çift onay tek kez işler); değilse ErrConflict.
+// nil metinlere dokunulmaz.
+func (s *Store) MoveReply(ctx context.Context, id int64, from []string, to string, draft, note, sessionID *string, now time.Time) (domain.LoungeReply, error) {
+	set, args := `status=?,updated_at=?,handed=0`, []any{to, agentTS(now)}
+	for _, field := range []struct {
+		name  string
+		value *string
+	}{{"draft", draft}, {"note", note}, {"session_id", sessionID}} {
+		if field.value != nil {
+			set += "," + field.name + "=?"
+			args = append(args, *field.value)
+		}
+	}
+	args = append(args, id)
+	for _, status := range from {
+		args = append(args, status)
+	}
+	result, err := s.db.ExecContext(ctx, `UPDATE lounge_replies SET `+set+` WHERE id=? AND status IN (?`+strings.Repeat(",?", len(from)-1)+`)`, args...)
+	if err != nil {
+		return domain.LoungeReply{}, err
+	}
+	reply, err := s.Reply(ctx, id)
+	if err != nil {
+		return reply, err
+	}
+	if n, _ := result.RowsAffected(); n == 0 {
+		return reply, fmt.Errorf("%w: kart şu an %q durumunda", ErrConflict, reply.Status)
+	}
+	return reply, nil
+}
+
+// ReplyDecisions henüz teslim edilmemiş kararlardır (onay ve düzeltme isteği).
+func (s *Store) ReplyDecisions(ctx context.Context) ([]domain.LoungeReply, error) {
+	return s.replies(ctx, `WHERE id IN (SELECT id FROM lounge_replies WHERE handed=0 AND status IN ('approved','revise'))`)
+}
+
+// HandReply kararı teslim edilmiş işaretler; onaylanan kart sending olur (gönderim en çok bir kez istenir). Başka bir bekleyen aldıysa false döner.
+func (s *Store) HandReply(ctx context.Context, r domain.LoungeReply, now time.Time) (bool, error) {
+	next := r.Status
+	if r.Status == domain.ReplyApproved {
+		next = domain.ReplySending
+	}
+	result, err := s.db.ExecContext(ctx, `UPDATE lounge_replies SET handed=1,status=?,updated_at=? WHERE id=? AND handed=0 AND status=?`, next, agentTS(now), r.ID, r.Status)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n > 0, err
+}

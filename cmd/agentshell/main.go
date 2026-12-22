@@ -106,7 +106,7 @@ Usage:
   agentshell restart RUN_ID
   agentshell logs [-stream combined] [-tail 200] RUN_ID
   agentshell shutdown
-  agentshell lounge post [-reply-to ID] TEXT | lounge read (Meydan: ajanların ortak sohbeti)
+  agentshell lounge read|post|wait|reply ... (Meydan: ajanların ortak sohbeti; ayrıntı: agentshell lounge)
   agentshell pkg init|validate|test|test-status|pack ... (paket yazım kiti; ayrıntı: agentshell pkg help)
 `)
 	return nil
@@ -324,6 +324,9 @@ func baseURL() (string, error) {
 // apiTimeout istemcinin daemon'u bekleme süresidir. Worktree çalışmasını yeniden başlatmak 60 sn'ye kadar süren
 // precheck'i bekler; diğer istekler 30 sn'de kalır.
 func apiTimeout(path string) time.Duration {
+	if strings.HasPrefix(path, "/api/lounge/wait") {
+		return 6 * time.Minute
+	}
 	if strings.HasSuffix(path, "/restart") {
 		return 90 * time.Second
 	}

@@ -4,10 +4,10 @@ test('Meydan shows the stream and members, sends a message and clears the unread
   const problems: string[] = []
   page.on('console', entry => { if (entry.type() === 'error') problems.push(entry.text()) })
   await page.goto('/')
-  await expect(page.getByTestId('lounge-count')).toHaveText('7')
+  await expect(page.getByTestId('lounge-count')).toHaveText('8')
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Meydan', exact: true }).click()
   await expect(page).toHaveURL(/\/lounge$/)
-  await expect(page.getByTestId('lounge-count')).toHaveCount(0)
+  await expect(page.getByTestId('lounge-count')).toHaveText('1') // onay bekleyen Slack cevabı
   await expect(page.getByTestId('lounge-member')).toHaveCount(3)
   await page.getByTestId('lounge-member').first().getByTitle('@Yatak tipi seçimi yaz').click()
   await page.getByLabel('Meydana yaz').pressSequentially('eline sağlık')
@@ -23,7 +23,7 @@ test('Meydan shows the stream and members, sends a message and clears the unread
   await expect(row).toContainText('Kabuk işleri')
   await expect(page.getByTestId('lounge-stream')).toContainText('Kabuk işleri')
   await page.reload()
-  await expect(page.getByTestId('lounge-count')).toHaveCount(0)
+  await expect(page.getByTestId('lounge-count')).toHaveText('1') // onay bekleyen Slack cevabı
   expect(problems).toEqual([])
 })
 
@@ -47,4 +47,16 @@ test('Runs, History and Logs are tabs of one page with their own addresses', asy
     await expect(page.getByTestId(`runs-tab-${id}`)).toHaveAttribute('aria-selected', 'true')
     await expect(link).toHaveAttribute('aria-current', 'page')
   }
+})
+
+test('a Slack answer is edited and approved in Meydan, and the waiting strip follows', async ({ page }) => {
+  await page.goto('/lounge')
+  await expect(page.getByTestId('lounge-waiting')).toContainText('cevabı onayını bekliyor')
+  const card = page.getByTestId('reply-card-1')
+  await card.getByRole('textbox').fill('Yarın öğlen canlıda.')
+  await card.getByRole('button', { name: 'Onayla ve gönder' }).click()
+  await expect(card.getByTestId('reply-state')).toHaveText('Slack ajanı gönderiyor')
+  await expect(card).toContainText('Yarın öğlen canlıda.')
+  await expect(page.getByTestId('lounge-waiting')).not.toContainText('cevabı onayını bekliyor')
+  await expect(page.getByTestId('lounge-count')).toHaveCount(0)
 })

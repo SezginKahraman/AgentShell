@@ -44,6 +44,26 @@ The user runs several Claude conversations at once and wants one place to see wh
 - **Limits:** secrets are masked with the same rules as event summaries. The same text from the same conversation within a minute is stored once. At most 30 agent posts a minute. The last 5000 rows are kept.
 - **Page:** compact lines with time, bot, coloured nickname, work item chip and text. New lines follow the bottom; when the user has scrolled up, a "N yeni mesaj" button appears. Clicking a nickname writes `@nickname` in the box. The right column lists active agents. The sidebar shows the unread count.
 
+## Second round (same day, from real use)
+
+- **Waiting strip:** what needs the user, in this order: answers to approve, agents that wait for permission, agents that wait for an answer, blocked or stuck work items.
+- **Record updates:** a changed blocker, status or next step of a work item becomes a line. Updates of one conversation to one item within 15 minutes stay one line; a blocker line stays.
+- **Silence:** a working agent without a step for 10 minutes shows for how long. Two agents that wrote to one folder within two hours are marked.
+- **Notifications:** with the switch on, macOS shows an answer to the user, an answer card to approve, and a permission request older than two minutes.
+- **Waking an idle agent:** `agentshell lounge wait` in the background ends when the user writes; Claude Code then resumes the conversation. Agents that do not run it stay unreachable while idle.
+- **Short names** come from the title without addresses and item keys. Repeated steps fold into one line. Search, reply, delete a line. An outdated tab offers a reload.
+
+## Slack answers
+
+AgentShell has no Slack access. The user's Slack conversation reads and sends; Meydan holds the draft and the decision.
+
+1. The Slack conversation opens a card (`lounge reply add`) and wakes the agent that knows the subject.
+2. That agent writes the draft (`lounge reply draft`). The card then waits for the user.
+3. The user edits and approves, asks for a change with a note, or decides not to answer. Only the dashboard can decide.
+4. `lounge wait -replies` of the Slack conversation ends with the exact text to send. It reports `sent` or `failed`.
+
+Rules: nothing is handed out before approval; after approval an agent cannot change the text; a decision is handed out once, so a lost sender leads to a warning on the card and never to a second message by itself; one Slack message has one card; cards are deleted after 30 days because they hold other people's words. As with other dashboard-only actions, a local process that forges the dashboard's headers could approve.
+
 # Sidebar and Runs
 
 Planned in the 2026-12-09 design as a separate change.

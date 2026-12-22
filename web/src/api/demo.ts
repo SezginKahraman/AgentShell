@@ -7,7 +7,7 @@ import { parseCurl, rewriteURLWithVars } from '../parseCurl'
 import { assertionLine, evaluateAssertions } from '../checkAssertions'
 import { diffJSONBodies } from '../compareDiff'
 import { effectiveAgentState } from '../agents'
-import { demoLounge, demoLoungeMembers } from './demoLounge'
+import { demoLounge, demoLoungeMembers, demoLoungeReplies } from './demoLounge'
 import { DemoChats } from './demoChat'
 import { DemoMarketplace } from './demoMarketplace'
 import { sprintsAround } from '../sprints'
@@ -963,7 +963,7 @@ export class DemoApi implements AgentShellApi {
   async lounge(before?: number): Promise<LoungeSnapshot> {
     const list = before ? this.loungeMessages.filter(item => item.id < before) : this.loungeMessages
     const named = <T extends { session_id?: string; nickname: string }>(item: T): T => ({ ...item, nickname: this.loungeNames.get(item.session_id ?? '') ?? item.nickname })
-    return { messages: list.slice(-100).map(named), members: demoLoungeMembers().map(named) }
+    return { messages: list.slice(-100).map(named), members: demoLoungeMembers().map(named), replies: this.loungeReplies, mac_notifications: this.loungeNotify }
   }
   private loungeNames = new Map<string, string>()
   async renameLounge(sessionID: string, name: string) {
@@ -971,8 +971,17 @@ export class DemoApi implements AgentShellApi {
     else this.loungeNames.delete(sessionID)
     this.listeners.forEach(listener => listener('lounge'))
   }
-  async postLounge(text: string) {
-    this.loungeMessages = [...this.loungeMessages, { id: this.loungeMessages[this.loungeMessages.length - 1].id + 1, at: new Date().toISOString(), kind: 'user', nickname: '', verified: true, text, color: 0 }]
+  private loungeReplies = demoLoungeReplies()
+  private loungeNotify = false
+  async setLoungeNotifications(enabled: boolean) { this.loungeNotify = enabled; this.listeners.forEach(listener => listener('lounge')) }
+  async deleteLoungeMessage(id: number) { this.loungeMessages = this.loungeMessages.filter(item => item.id !== id); this.listeners.forEach(listener => listener('lounge')) }
+  async decideLoungeReply(id: number, action: 'approve' | 'revise' | 'reject', input: { text?: string; note?: string } = {}) {
+    const status = action === 'approve' ? 'sending' as const : action === 'revise' ? 'revise' as const : 'rejected' as const
+    this.loungeReplies = this.loungeReplies.map(item => item.id === id ? { ...item, status, draft: input.text ?? item.draft, note: input.note ?? '', updated_at: new Date().toISOString() } : item)
+    this.listeners.forEach(listener => listener('lounge'))
+  }
+  async postLounge(text: string, _picked: string[] = [], replyTo = 0) {
+    this.loungeMessages = [...this.loungeMessages, { id: this.loungeMessages[this.loungeMessages.length - 1].id + 1, at: new Date().toISOString(), kind: 'user', nickname: '', verified: true, text, color: 0, reply_to: replyTo || undefined }]
     this.listeners.forEach(listener => listener('lounge'))
   }
   subscribe(onChange: (event?: string) => void) { this.listeners.add(onChange); return () => this.listeners.delete(onChange) }

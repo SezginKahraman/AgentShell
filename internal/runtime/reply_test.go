@@ -1,0 +1,231 @@
+package runtime
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/agentshell/agentshell/internal/domain"
+	"github.com/agentshell/agentshell/internal/store"
+)
+
+func slackMessage(ts string) domain.LoungeReply {
+	return domain.LoungeReply{Channel: "#hot", ChannelID: "C1", ThreadTS: "1.0", MessageTS: ts, Person: "Ekip", Message: "ne zaman canlıda?", SessionID: "slack"}
+}
+
+func TestReplyIsHandedOutOnlyAfterTheUserApproves(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{})
+	ctx := context.Background()
+	wait := func() LoungeWaitResult {
+		t.Helper()
+		short, cancel := context.WithTimeout(ctx, 30*time.Millisecond)
+		defer cancel()
+		result, err := m.WaitLounge(short, "", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	card, err := m.AddReply(ctx, slackMessage("1.1"))
+	if err != nil || card.Status != domain.ReplyDrafting {
+		t.Fatalf("%+v %v", card, err)
+	}
+	if again, _ := m.AddReply(ctx, slackMessage("1.1")); again.ID != card.ID {
+		t.Fatal("aynı mesaja ikinci kart açıldı")
+	}
+	if _, err = m.FinishReply(ctx, card.ID, ""); !IsReplyConflict(err) {
+		t.Fatalf("onaysız kart gönderilmiş sayıldı: %v", err)
+	}
+	if card, err = m.DraftReply(ctx, card.ID, "yarın", "s1"); err != nil || card.Status != domain.ReplyReady || card.SessionID != "s1" {
+		t.Fatalf("%+v %v", card, err)
+	}
+	if got := wait(); len(got.Replies) != 0 {
+		t.Fatalf("onaysız kart teslim edildi: %+v", got)
+	}
+	// Düzeltme isteği gider, yeni taslak yine onay ister.
+	if _, err = m.DecideReply(ctx, card.ID, "revise", "", ""); !errors.Is(err, ErrLoungeInvalid) {
+		t.Fatalf("boş düzeltme: %v", err)
+	}
+	if _, err = m.DecideReply(ctx, card.ID, "revise", "", "daha kısa"); err != nil {
+		t.Fatal(err)
+	}
+	if got := wait(); len(got.Replies) != 1 || got.Replies[0].Note != "daha kısa" || got.Replies[0].Status != domain.ReplyRevise {
+		t.Fatalf("%+v", got)
+	}
+	if card, _ = m.DraftReply(ctx, card.ID, "yarın öğlen", ""); card.Status != domain.ReplyReady || card.Note != "" || card.SessionID != "s1" {
+		t.Fatalf("%+v", card)
+	}
+	if _, err = m.DecideReply(ctx, card.ID, "approve", "Yarın öğlen canlıda.", ""); err != nil {
+		t.Fatal(err)
+	}
+	// Onaydan sonra ajan metni değiştiremez.
+	if _, err = m.DraftReply(ctx, card.ID, "başka bir şey", "s1"); !IsReplyConflict(err) {
+		t.Fatalf("onaylı metin değişti: %v", err)
+	}
+	// Aynı anda bekleyen iki komuttan yalnız biri alır.
+	var mu sync.Mutex
+	var taken []domain.LoungeReply
+	var group sync.WaitGroup
+	for range 4 {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			short, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+			defer cancel()
+			got, _ := m.WaitLounge(short, "", true)
+			mu.Lock()
+			taken = append(taken, got.Replies...)
+			mu.Unlock()
+		}()
+	}
+	group.Wait()
+	if len(taken) != 1 || taken[0].Draft != "Yarın öğlen canlıda." {
+		t.Fatalf("teslim = %+v", taken)
+	}
+	if card, err = m.FinishReply(ctx, card.ID, ""); err != nil || card.Status != domain.ReplySent {
+		t.Fatalf("%+v %v", card, err)
+	}
+	if _, err = m.DecideReply(ctx, card.ID, "approve", "tekrar", ""); !IsReplyConflict(err) {
+		t.Fatalf("gönderilmiş kart yeniden onaylandı: %v", err)
+	}
+	if stored, _ := s.Reply(ctx, card.ID); stored.Draft != "Yarın öğlen canlıda." {
+		t.Fatalf("%+v", stored)
+	}
+}
+
+func TestReplyFailureRejectionAndRetention(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{})
+	ctx := context.Background()
+	first := slackMessage("2.1")
+	first.Draft = "hazır"
+	card, _ := m.AddReply(ctx, first)
+	if card.Status != domain.ReplyReady {
+		t.Fatalf("%+v", card)
+	}
+	_, _ = m.DecideReply(ctx, card.ID, "approve", "hazır", "")
+	if _, err := m.WaitLounge(ctx, "", true); err != nil {
+		t.Fatal(err)
+	}
+	if card, _ = m.FinishReply(ctx, card.ID, "kanal bulunamadı"); card.Status != domain.ReplyFailed || card.Note != "kanal bulunamadı" {
+		t.Fatalf("%+v", card)
+	}
+	if card, _ = m.DecideReply(ctx, card.ID, "reject", "", ""); card.Status != domain.ReplyRejected {
+		t.Fatalf("%+v", card)
+	}
+	for _, bad := range []domain.LoungeReply{{}, {ChannelID: "C1", MessageTS: "3.1"}, {ChannelID: "C1", MessageTS: "3.1", Message: strings.Repeat("a", 4001)}} {
+		if _, err := m.AddReply(ctx, bad); !errors.Is(err, ErrLoungeInvalid) {
+			t.Errorf("%+v kabul edildi: %v", bad.MessageTS, err)
+		}
+	}
+	if _, _, err := s.AddReply(ctx, slackMessage("4.1"), time.Now().Add(store.ReplyRetention+time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Reply(ctx, card.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("eski kart silinmeli: %v", err)
+	}
+}
+
+func TestWaitWakesOnAUserMessage(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{})
+	loungeSession(t, s, "s1", "AgentShell", time.Now().Add(-time.Hour))
+	got := make(chan LoungeWaitResult, 1)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	go func() { r, _ := m.WaitLounge(ctx, "s1", false); got <- r }()
+	time.Sleep(50 * time.Millisecond)
+	if _, err := m.PostLounge(ctx, domain.LoungeMessage{Kind: domain.LoungeKindUser, Text: "@AgentShell uyan"}); err != nil {
+		t.Fatal(err)
+	}
+	if r := <-got; !strings.Contains(r.Note, "uyan") {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestItemUpdatesBecomeOneReadableLine(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{})
+	ctx := context.Background()
+	text := func(v string) *string { return &v }
+	yes, no := true, false
+	update := func(patch domain.WorkItemRecordPatch) {
+		t.Helper()
+		u, _, err := s.ApplyWorkItemRecord(ctx, "HOT-5", patch, "agent", "", time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = m.IngestAgentEvent("claude", toolHook("s1", "mcp__agentshell__update_work_item", map[string]any{"key": "HOT-5"}, map[string]any{"key": "HOT-5", "update_id": u.ID, "summary": u.Summary}))
+	}
+	last := func() string {
+		list := lounge(t, s)
+		if len(list) == 0 {
+			return ""
+		}
+		return list[len(list)-1].Text
+	}
+	update(domain.WorkItemRecordPatch{Blocked: &yes, BlockedReason: text("iki onay gerekiyor")})
+	eventually(t, "engel", func() bool { return last() == "Engel: iki onay gerekiyor" })
+	update(domain.WorkItemRecordPatch{StatusNote: text("testler koşuyor")})
+	eventually(t, "durum", func() bool { return last() == "Durum: testler koşuyor" })
+	update(domain.WorkItemRecordPatch{StatusNote: text("testler geçti"), NextStep: text("MR aç")})
+	eventually(t, "yeni durum", func() bool { return last() == "Durum: testler geçti · Sıradaki: MR aç" })
+	update(domain.WorkItemRecordPatch{Blocked: &no})
+	eventually(t, "engel kalktı", func() bool { return strings.HasPrefix(last(), "Engel kalktı") })
+	if list := lounge(t, s); len(list) != 2 || list[0].Text != "Engel: iki onay gerekiyor" || list[1].WorkItem != "HOT-5" {
+		t.Fatalf("satırlar = %+v", list)
+	}
+}
+
+func TestNotifications(t *testing.T) {
+	var mu sync.Mutex
+	var sent []string
+	m, s, _ := agentTestManager(t, Config{Notify: func(title, text string) { mu.Lock(); sent = append(sent, title+"|"+text); mu.Unlock() }})
+	ctx := context.Background()
+	card := slackMessage("1.1")
+	card.Draft = "taslak"
+	_, _ = m.AddReply(ctx, card)
+	if len(sent) != 0 {
+		t.Fatal("ayar kapalıyken bildirim çıktı")
+	}
+	_ = s.SetMacNotifications(ctx, true)
+	card.MessageTS = "1.2"
+	_, _ = m.AddReply(ctx, card)
+	id, _ := m.PostLounge(ctx, domain.LoungeMessage{Kind: domain.LoungeKindUser, Text: "ne durumda?"})
+	answer, _ := m.PostLounge(ctx, domain.LoungeMessage{Kind: domain.LoungeKindAgent, Text: "bitti", ReplyTo: id})
+	_, _ = m.IngestAgentEvent("claude", toolHook("s1", loungeTool, map[string]any{}, map[string]any{"message_id": answer}))
+	now := time.Now()
+	waiting := domain.AgentSession{ID: "s2", Title: "VCC", TitleSource: "custom", State: domain.AgentNeedsApproval, StartedAt: now, StateSince: now.Add(-3 * time.Minute), LastEventAt: now}
+	_ = s.UpsertAgentSession(ctx, &waiting)
+	_ = s.SetAgentTracking(ctx, "s2", true, now)
+	told := map[string]time.Time{}
+	m.notifyApprovals(told, now)
+	m.notifyApprovals(told, now)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(sent) != 3 || sent[0] != "Onay bekleyen cevap: Ekip|taslak" || !strings.HasSuffix(sent[1], "cevap verdi|bitti") || !strings.HasPrefix(sent[2], "VCC onayını bekliyor") {
+		t.Fatalf("bildirimler = %q", sent)
+	}
+}
+
+func TestMembersWarnAboutASharedFolder(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{})
+	ctx, now := context.Background(), time.Now()
+	old := now.Add(-3 * time.Hour)
+	for id, wrote := range map[string]*time.Time{"s1": &now, "s2": &now, "s3": &old} {
+		loungeSession(t, s, id, "Ajan "+id, now)
+		if err := s.UpsertAgentSessionRepo(ctx, id, domain.AgentSessionRepo{RepoRoot: "/repo", LastSeenAt: now, WroteAt: wrote}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	members, err := m.LoungeMembers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, member := range members {
+		want := map[string]string{"s1": "Ajan s2", "s2": "Ajan s1", "s3": ""}[member.SessionID]
+		if got := strings.Join(member.SharesRepo, ","); got != want {
+			t.Errorf("%s: %q, beklenen %q", member.SessionID, got, want)
+		}
+	}
+}

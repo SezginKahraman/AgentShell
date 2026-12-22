@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -624,6 +625,15 @@ func scanWorkItemUpdate(row scanner) (domain.WorkItemUpdate, error) {
 		u.Changes = []domain.WorkItemFieldChange{}
 	}
 	return u, nil
+}
+
+// WorkItemUpdate tek bir güncelleme satırını döner; yoksa ErrNotFound.
+func (s *Store) WorkItemUpdate(ctx context.Context, id int64) (domain.WorkItemUpdate, error) {
+	u, err := scanWorkItemUpdate(s.db.QueryRowContext(ctx, `SELECT id,key,at,session_id,source,changes,summary FROM work_item_updates WHERE id=?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		err = ErrNotFound
+	}
+	return u, err
 }
 
 // SetWorkItemUpdateSession güncelleme satırının konuşmasını yazar; yalnız satırın konuşması boşsa (ilk yazan kazanır). Satır yoksa ErrNotFound döner.

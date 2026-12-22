@@ -383,10 +383,31 @@ export interface LoungeMember {
   repo?: string
   branch?: string
   state: AgentState
+  state_since?: string
   last_event_at: string
+  // shares_repo son iki saatte aynı klasöre yazan diğer ajanlardır.
+  shares_repo?: string[]
   color: number
 }
-export interface LoungeSnapshot { messages: LoungeMessage[]; members: LoungeMember[] }
+export type LoungeReplyStatus = 'drafting' | 'ready' | 'revise' | 'approved' | 'sending' | 'sent' | 'failed' | 'rejected'
+// LoungeReply Slack'ten kullanıcıya gelen mesaj ve onay bekleyen cevabıdır.
+export interface LoungeReply {
+  id: number
+  created_at: string
+  updated_at: string
+  status: LoungeReplyStatus
+  channel?: string
+  channel_id: string
+  thread_ts?: string
+  message_ts: string
+  person?: string
+  message: string
+  draft?: string
+  note?: string
+  work_item?: string
+  session_id?: string
+}
+export interface LoungeSnapshot { messages: LoungeMessage[]; members: LoungeMember[]; replies?: LoungeReply[]; mac_notifications?: boolean }
 // before_start: geçmeden yığın başlamaz; after_ready: yığın hazır olunca koşar.
 export type CheckTrigger = 'manual' | 'before_start' | 'after_ready'
 export interface FailedGate { check_id: string; name: string; description?: string; stack_name: string; reason: string; run_id?: string }

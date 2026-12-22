@@ -172,6 +172,12 @@ CREATE TABLE IF NOT EXISTS work_item_updates (
 );
 CREATE TABLE IF NOT EXISTS agent_opt_outs (session_id TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS lounge_nicks (session_id TEXT PRIMARY KEY, nickname TEXT NOT NULL, fold TEXT NOT NULL UNIQUE);
+CREATE TABLE IF NOT EXISTS lounge_replies (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, status TEXT NOT NULL,
+ source TEXT NOT NULL DEFAULT 'slack', channel TEXT NOT NULL DEFAULT '', channel_id TEXT NOT NULL, thread_ts TEXT NOT NULL DEFAULT '', message_ts TEXT NOT NULL,
+ person TEXT NOT NULL DEFAULT '', message TEXT NOT NULL, draft TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', work_item TEXT NOT NULL DEFAULT '',
+ session_id TEXT NOT NULL DEFAULT '', handed INTEGER NOT NULL DEFAULT 0, UNIQUE(source, channel_id, message_ts)
+);
 CREATE TABLE IF NOT EXISTS lounge_names (session_id TEXT PRIMARY KEY, name TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS lounge_seen (message_id INTEGER NOT NULL, session_id TEXT NOT NULL, PRIMARY KEY(message_id, session_id));
 CREATE TABLE IF NOT EXISTS lounge_messages (

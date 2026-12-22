@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -18,6 +19,8 @@ import (
 const (
 	loungePostsPerMinute = 30
 	loungeMemberLimit    = 100
+	sharedRepoWindow     = 2 * time.Hour
+	itemUpdateMerge      = 15 * time.Minute
 )
 
 var (
@@ -28,17 +31,20 @@ var (
 )
 
 // loungeEventKinds Meydan'a kendiliğinden düşen önemli adımlardır.
-var loungeEventKinds = map[string]bool{"mr": true, "tag": true, "deploy": true, "jira_transition": true}
+var loungeEventKinds = map[string]bool{"mr": true, "tag": true, "deploy": true, "jira_transition": true, domain.EventKindItemUpdate: true}
 
 // LoungeMember etkin bir ajanı ve ne üzerinde çalıştığını gösterir.
 type LoungeMember struct {
-	SessionID   string    `json:"session_id"`
-	Nickname    string    `json:"nickname"`
-	Title       string    `json:"title,omitempty"`
-	WorkItem    string    `json:"work_item,omitempty"`
-	Repo        string    `json:"repo,omitempty"`
-	Branch      string    `json:"branch,omitempty"`
-	State       string    `json:"state"`
+	SessionID  string    `json:"session_id"`
+	Nickname   string    `json:"nickname"`
+	Title      string    `json:"title,omitempty"`
+	WorkItem   string    `json:"work_item,omitempty"`
+	Repo       string    `json:"repo,omitempty"`
+	Branch     string    `json:"branch,omitempty"`
+	State      string    `json:"state"`
+	StateSince time.Time `json:"state_since"`
+	// SharesRepo son iki saatte aynı klasöre yazan diğer etkin ajanlardır: birbirlerinin değişikliğini ezebilirler.
+	SharesRepo  []string  `json:"shares_repo,omitempty"`
 	LastEventAt time.Time `json:"last_event_at"`
 }
 
@@ -46,6 +52,21 @@ func (m *Manager) publishLounge(id int64) {
 	if m.bus != nil {
 		m.bus.Publish(events.Event{Type: "lounge", Data: map[string]any{"id": id}})
 	}
+}
+
+// librarySecrets ortam kütüphanesindeki gizli değerlerdir (maskeleme için).
+func (m *Manager) librarySecrets(ctx context.Context) []string {
+	var secrets []string
+	if lib, err := m.store.EnvironmentLibrary(ctx); err == nil {
+		for _, key := range lib.SecretKeys {
+			for _, v := range lib.Values[key] {
+				if len(v) >= minAgentSecretSize {
+					secrets = append(secrets, v)
+				}
+			}
+		}
+	}
+	return secrets
 }
 
 // PostLounge mesajı denetleyip yazar. Ajan mesajının sahibi burada bilinmez; aynı çağrının PostToolUse olayı bağlar (bindLoungePost).
@@ -64,17 +85,7 @@ func (m *Manager) PostLounge(ctx context.Context, msg domain.LoungeMessage) (int
 			return 0, errors.Join(ErrLoungeInvalid, err)
 		}
 	}
-	var secrets []string
-	if lib, err := m.store.EnvironmentLibrary(ctx); err == nil {
-		for _, key := range lib.SecretKeys {
-			for _, v := range lib.Values[key] {
-				if len(v) >= minAgentSecretSize {
-					secrets = append(secrets, v)
-				}
-			}
-		}
-	}
-	msg.Text = agents.RedactText(msg.Text, secrets)
+	msg.Text = agents.RedactText(msg.Text, m.librarySecrets(ctx))
 	msg.At = time.Now()
 	if msg.Kind == domain.LoungeKindAgent {
 		minuteAgo := msg.At.Add(-time.Minute)
@@ -88,6 +99,11 @@ func (m *Manager) PostLounge(ctx context.Context, msg domain.LoungeMessage) (int
 		targets, err := m.loungeTargets(ctx, msg.Text, msg.Targets)
 		if err != nil {
 			return 0, err
+		}
+		if len(targets) == 0 && msg.ReplyTo > 0 {
+			if parent, parentErr := m.store.LoungeMessage(ctx, msg.ReplyTo); parentErr == nil && parent.SessionID != "" {
+				targets = []string{parent.SessionID} // yanıt, yazarına gider
+			}
 		}
 		msg.Targets = targets
 	}
@@ -124,8 +140,21 @@ func (m *Manager) bindLoungePost(h agents.HookInput) {
 		return
 	}
 	// Yineleme yalnız sahibi bilinince aranır: iki ajan aynı anda "Tamam." yazabilir.
-	_, _ = m.store.DropRepeatedLoungePost(ctx, id, h.SessionID, time.Now().Add(-time.Minute))
+	if dropped, _ := m.store.DropRepeatedLoungePost(ctx, id, h.SessionID, time.Now().Add(-time.Minute)); !dropped {
+		m.notifyAnswer(ctx, id)
+	}
 	m.publishLounge(id)
+}
+
+// notifyAnswer ajanın kullanıcı mesajına verdiği cevabı bildirir.
+func (m *Manager) notifyAnswer(ctx context.Context, id int64) {
+	msg, err := m.store.LoungeMessage(ctx, id)
+	if err != nil || msg.ReplyTo == 0 {
+		return
+	}
+	if asked, askErr := m.store.LoungeMessage(ctx, msg.ReplyTo); askErr == nil && asked.Kind == domain.LoungeKindUser {
+		m.notifyUser(msg.Nickname+" cevap verdi", msg.Text)
+	}
 }
 
 // announceEvent takipteki bir sohbetin başarılı önemli adımını (MR, tag, deploy, Jira geçişi) Meydan'a yazar.
@@ -140,6 +169,15 @@ func (m *Manager) announceEvent(session domain.AgentSession, toolName string, cl
 	msg := domain.LoungeMessage{At: at, Kind: domain.LoungeKindEvent, SessionID: session.ID, Text: summary, WorkItem: session.WorkItem, EventKind: cls.Kind}
 	if key, _ := cls.Refs["key"].(string); domain.ValidWorkItemKey(key) {
 		msg.WorkItem = key // Jira geçişi, sohbetin maddesinden başka bir maddede olabilir
+	}
+	if version, _ := cls.Refs["version"].(string); cls.Kind == "deploy" && version != "" {
+		msg.Text += " · " + version
+	}
+	if cls.Kind == domain.EventKindItemUpdate {
+		if msg.Text = m.itemUpdateLine(ctx, cls); msg.Text == "" {
+			return
+		}
+		_ = m.store.ReplaceLoungeEvent(ctx, session.ID, cls.Kind, msg.WorkItem, at.Add(-itemUpdateMerge))
 	}
 	if m.store.AddLoungeMessage(ctx, &msg) == nil {
 		m.publishLounge(msg.ID)
@@ -170,7 +208,7 @@ func (m *Manager) worthAnnouncing(ctx context.Context, sessionID, toolName strin
 		// Tetiklemeden önce başlamış build başka bir deploy'dur (saat farkı için bir dakika pay).
 		started, known := cls.Refs["build_started_ms"].(int64)
 		return !known || time.UnixMilli(started).After(triggeredAt.Add(-time.Minute))
-	case "jira_transition":
+	case "jira_transition", domain.EventKindItemUpdate:
 		return true // her başarılı geçiş ayrı bir iştir; özet madde anahtarını taşımayabilir
 	}
 	exists, err := m.store.LoungeEventExists(ctx, sessionID, cls.Kind, summary, dayAgo)
@@ -184,6 +222,7 @@ func (m *Manager) LoungeMembers(ctx context.Context) ([]LoungeMember, error) {
 		return nil, err
 	}
 	now, out := time.Now(), []LoungeMember{}
+	writers := map[string][]int{}
 	for _, session := range sessions {
 		state := domain.EffectiveAgentState(session, now)
 		if state == domain.AgentDormant || state == domain.AgentEnded {
@@ -200,7 +239,26 @@ func (m *Manager) LoungeMembers(ctx context.Context) ([]LoungeMember, error) {
 			return nil, nameErr
 		}
 		out = append(out, LoungeMember{SessionID: session.ID, Nickname: names[session.ID], Title: session.Title, WorkItem: session.WorkItem,
-			Repo: repoName(session.RepoRoot), Branch: session.Branch, State: state, LastEventAt: session.LastEventAt})
+			Repo: repoName(session.RepoRoot), Branch: session.Branch, State: state, StateSince: session.StateSince, LastEventAt: session.LastEventAt})
+		full, loadErr := m.store.AgentSession(ctx, session.ID)
+		if loadErr != nil {
+			continue
+		}
+		for _, repo := range full.Repos {
+			if repo.WroteAt != nil && now.Sub(*repo.WroteAt) < sharedRepoWindow {
+				writers[repo.RepoRoot] = append(writers[repo.RepoRoot], len(out)-1)
+			}
+		}
+	}
+	for _, indexes := range writers {
+		for _, i := range indexes {
+			for _, k := range indexes {
+				if k != i && !slices.Contains(out[i].SharesRepo, out[k].Nickname) {
+					out[i].SharesRepo = append(out[i].SharesRepo, out[k].Nickname)
+				}
+			}
+			slices.Sort(out[i].SharesRepo)
+		}
 	}
 	return out, nil
 }

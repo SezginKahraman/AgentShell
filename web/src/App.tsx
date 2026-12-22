@@ -12,7 +12,9 @@ import { activeAgentCount, AgentDetail, AgentHeading, agentTitle, ClaudeCodeSett
 import { AgentsPage } from './agentsPage'
 import { MarketplacePage } from './marketplacePage'
 import { EVENT_DEBOUNCE_MS, approvalPath, createDebounced, pendingOf, sidebarSection } from './marketplaceKit'
-import { LoungePage, loungeUnread, readLoungeSeen, writeLoungeSeen } from './loungePage'
+import { VersionBanner } from './versionBanner'
+import { needsUser } from './loungeReplies'
+import { LoungePage, type WaitingItem, loungeUnread, readLoungeSeen, writeLoungeSeen } from './loungePage'
 import { UndoToast } from './untrack'
 import type { UndoState, UntrackFn } from './untrack'
 import { CreateWorkItemDialog, createTrailingThrottle, LinkWorkItemDialog, PhaseMapSetting, readWorkSprint, requestJiraRead, savedBoardQuery, SprintSettings, writeWorkSprint, workItemSuggestions, WorkBoardPage, WorkItemPage } from './workitems'
@@ -411,6 +413,9 @@ function PageLoading() {
 }
 
 // Başlıktaki arama kutusunun süzdüğü sayfalar.
+// loungeWaiting tahtada kullanıcıdan bir şey bekleyen ya da engelli açık maddelerdir. Onay bekleyen sohbet Meydan'da ajanın kendisiyle görünür.
+const loungeWaiting = (board: WorkBoard | null): WaitingItem[] => (board?.groups ?? []).filter(group => group.id !== 'done').flatMap(group => group.items).filter(item => item.waiting_reason && item.waiting_reason !== 'Onay bekleyen chat').map(item => ({ key: item.key, title: item.title, reason: item.waiting_reason! }))
+
 // Runs sayfasının üç sekmesi vardır; her sekmenin kendi adresi korunur (/runs, /history, /logs).
 const runTabs: [Page, string][] = [['runs', 'Aktif'], ['history', 'Geçmiş'], ['logs', 'Loglar']]
 const isRunTab = (page: Page) => runTabs.some(([id]) => id === page)
@@ -2011,12 +2016,15 @@ export default function App() {
     return () => { throttle.cancel(); workThrottle.current = null }
   }, [reloadBoard])
   const [lounge, setLounge] = useState<LoungeSnapshot | null>(null)
+  // serverConnects sunucuya yeniden bağlanma sayısıdır: güncelleme çoğu zaman yeniden başlatmayla gelir.
+  const [serverConnects, setServerConnects] = useState(0)
   const [loungeSeen, setLoungeSeen] = useState(readLoungeSeen)
   const markLoungeSeen = useCallback((id: number) => setLoungeSeen(current => { if (id <= current) return current; writeLoungeSeen(id); return id }), [])
   // Okunamayan Meydan paneli bozmaz: eldeki mesajlar kalır, sonraki olay yeniden dener.
   const reloadLounge = useCallback(async () => { if (api) try { setLounge(await api.lounge()) } catch { /* sonraki olay */ } }, [api])
   useEffect(() => { if (!api || runtime?.status === 'stopped') return; reload(); void reloadLounge(); const soonPending = createDebounced(() => void reloadPending(), EVENT_DEBOUNCE_MS); const soonLounge = createDebounced(() => void reloadLounge(), EVENT_DEBOUNCE_MS); const off = api.subscribe(event => {
     if (event === 'lounge' || event === 'agent' || event === 'reconnect') soonLounge.call()
+    if (event === 'reconnect') setServerConnects(count => count + 1)
     if (event === 'agent' || event === 'reconnect') { void reloadAgents(); workThrottle.current?.call() }
     if (event === 'connector_approval') soonPending.call()
     if (event === 'marketplace' || event === 'reconnect' || event === undefined) void reloadPending()
@@ -2342,7 +2350,7 @@ export default function App() {
   })
 
   return <ConnectorPageContext.Provider value={() => openMarketplace('installed')}><div className={cn('app-shell group/shell min-h-screen', `runtime-${runtime?.status ?? 'loading'}`, sidebarOpen ? 'sidebar-pinned' : 'sidebar-collapsed')} data-testid="app-shell">
-    <Sidebar loungeCount={loungeUnread(lounge?.messages ?? [], loungeSeen)} agentCount={activeAgentCount(agents)} workCount={board?.waiting_count ?? 0} page={page} setPage={setPage} open={sidebar} close={() => setSidebar(false)} runtime={runtime} mode={api?.mode ?? 'live'} pinned={sidebarOpen} onTogglePin={toggleSidebarPin} data={data} workspaceID={workspaceID} onWorkspace={id => setWorkspace(id)} onNewWorkspace={() => setWorkspaceCreateOpen(true)} onManageWorkspaces={() => setWorkspaceManageOpen(true)} marketRest={marketRest} pendingInstalls={pendingInstalls.length} pendingApprovals={pendingApprovals.length} onMarketplace={openMarketplace} />
+    <Sidebar loungeCount={loungeUnread(lounge?.messages ?? [], loungeSeen) + (lounge?.replies ?? []).filter(reply => needsUser(reply)).length} agentCount={activeAgentCount(agents)} workCount={board?.waiting_count ?? 0} page={page} setPage={setPage} open={sidebar} close={() => setSidebar(false)} runtime={runtime} mode={api?.mode ?? 'live'} pinned={sidebarOpen} onTogglePin={toggleSidebarPin} data={data} workspaceID={workspaceID} onWorkspace={id => setWorkspace(id)} onNewWorkspace={() => setWorkspaceCreateOpen(true)} onManageWorkspaces={() => setWorkspaceManageOpen(true)} marketRest={marketRest} pendingInstalls={pendingInstalls.length} pendingApprovals={pendingApprovals.length} onMarketplace={openMarketplace} />
     <main className={cn('main ml-0 min-h-screen min-[881px]:group-[.sidebar-pinned]/shell:ml-60 min-[881px]:group-[.sidebar-collapsed]/shell:ml-16', chatFull && 'flex h-screen flex-col')}>
       {!chatFull && <PageHeader
         hideTitle={page === 'agents'}
@@ -2358,6 +2366,7 @@ export default function App() {
           <IconButton className="!size-11 max-[620px]:!hidden" label="Open settings" onClick={() => setPage('settings')}><Settings /></IconButton>
         </div>}
       />}
+      {api?.mode === 'live' && <VersionBanner signal={serverConnects} />}
       <DiskBanner disk={runtime?.disk} />
       {data.commands.some(command => command.driver === 'docker') && <DockerBanner status={dockerStatus} />}
       {runtime?.status === 'stopping' && <div className="mx-6 mb-4 flex items-center gap-2.5 rounded-md border border-amber-border bg-amber-soft px-3 py-[9px] text-[11px] text-amber-text max-[620px]:mx-3.5 max-[620px]:mb-3 [&_svg]:size-[15px] [&_svg]:animate-spin" role="status"><RefreshCw /><span><strong>AgentShell is stopping.</strong> New starts are disabled while managed processes shut down.</span></div>}
@@ -2375,7 +2384,7 @@ export default function App() {
             : <section className="rounded-[7px] border border-line bg-glass p-6 text-center text-[12px] text-muted shadow-card" data-testid="chat-missing">{agentsLoaded ? 'Sohbet bulunamadı ya da takipte değil.' : 'Yükleniyor…'}<div className="mt-3"><button type="button" className={button} onClick={() => setPage('agents')}>Agents</button></div></section>
           : <AgentsPage agents={agents} onOpen={agent => openChat(agent.id)} onNewChat={() => setNewChat({ from: 'agents' })} onDetails={agent => setSelectedAgentID(agent.id)} onLink={agent => setLinkTarget({ agent })} onUntrack={untrackAgents} loadLastMessage={id => api!.agentLastMessage(id)} pendingInstalls={pendingInstalls} pendingApprovals={pendingApprovals} onOpenApproval={approval => approval.instance_id && openMarketplace(approvalPath(approval.instance_id, approval.id))} approvalHref={approval => buildPath(workspaceSlug, 'marketplace', undefined, undefined, undefined, approval.instance_id ? approvalPath(approval.instance_id, approval.id) : 'installed')} onOpenInstall={install => openMarketplace(`installs/${encodeURIComponent(install.id)}`)} installHref={install => buildPath(workspaceSlug, 'marketplace', undefined, undefined, undefined, `installs/${encodeURIComponent(install.id)}`)} />)}
         {isRunTab(page) && <div className={cn(segmented, 'mb-4')} role="tablist" aria-label="Runs">{runTabs.map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={page === id} data-testid={`runs-tab-${id}`} className={cn(segmentItem, page === id && segmentItemActive)} onClick={() => setPage(id)}>{label}</button>)}</div>}
-        {page === 'lounge' && api && <LoungePage api={api} snapshot={lounge} onOpenItem={openWorkItem} onOpenChat={openChat} onSeen={markLoungeSeen} />}
+        {page === 'lounge' && api && <LoungePage api={api} snapshot={lounge} waitingItems={loungeWaiting(board)} onOpenItem={openWorkItem} onOpenChat={openChat} onSeen={markLoungeSeen} />}
         {page === 'runs' && <Panel title={`${filter(view.runs).filter(r => running(r.status)).length} active runs`}><div>{filter(view.runs).filter(r => running(r.status)).map(r => <RunCard key={r.id} run={r} select={tab => select(r, tab)} act={a => runAction(r, a)} busy={busy === r.id} accepting={accepting} />)}</div></Panel>}
         {page === 'ports' && <Panel title={`${view.ports.length} listening ports`}><PortsTable ports={view.ports} full /></Panel>}
         {page === 'logs' && api && <LogsPage data={view} api={api} workspaceLocked={!!workspaceID} />}

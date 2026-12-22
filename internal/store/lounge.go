@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,9 +15,20 @@ import (
 const LoungeRetention = 5000
 
 // loungeName bir sohbetin Meydan'daki adıdır: kullanıcının verdiği ad, sohbetin başlığı, yoksa takma adı. Sorguda u, s ve n takma adlı tablolar bağlanır.
-const loungeName = `COALESCE(NULLIF(u.name,''),NULLIF(s.title,''),n.nickname`
-const loungeCols = `m.id,m.at,m.kind,m.session_id,` + loungeName + `,m.nickname),m.text,m.work_item,m.reply_to,m.event_kind,m.targets`
+const loungeName = `COALESCE(u.name,''),COALESCE(s.title,''),COALESCE(n.nickname,'')`
+const loungeCols = `m.id,m.at,m.kind,m.session_id,` + loungeName + `,m.nickname,m.text,m.work_item,m.reply_to,m.event_kind,m.targets`
 const loungeFrom = ` FROM lounge_messages m LEFT JOIN lounge_names u ON u.session_id=m.session_id LEFT JOIN agent_sessions s ON s.id=m.session_id LEFT JOIN lounge_nicks n ON n.session_id=m.session_id`
+
+// loungeDisplayName sırayla kullanıcının verdiği adı, başlığın kısa hâlini ve takma adı dener.
+func loungeDisplayName(given, title, nick string) string {
+	if given != "" {
+		return given
+	}
+	if short := domain.ShortLoungeName(title); short != "" {
+		return short
+	}
+	return nick
+}
 
 // AddLoungeMessage mesajı yazar, kimliğini doldurur ve eski satırları budar.
 func (s *Store) AddLoungeMessage(ctx context.Context, m *domain.LoungeMessage) error {
@@ -50,9 +62,12 @@ func (s *Store) LoungeMessages(ctx context.Context, before int64, limit int) ([]
 	out := []domain.LoungeMessage{}
 	for rows.Next() {
 		var m domain.LoungeMessage
-		var at, targets string
-		if err = rows.Scan(&m.ID, &at, &m.Kind, &m.SessionID, &m.Nickname, &m.Text, &m.WorkItem, &m.ReplyTo, &m.EventKind, &targets); err != nil {
+		var at, targets, given, title, nick string
+		if err = rows.Scan(&m.ID, &at, &m.Kind, &m.SessionID, &given, &title, &nick, &m.Nickname, &m.Text, &m.WorkItem, &m.ReplyTo, &m.EventKind, &targets); err != nil {
 			return nil, err
+		}
+		if name := loungeDisplayName(given, title, nick); name != "" {
+			m.Nickname = name
 		}
 		m.Targets = strings.Fields(targets)
 		m.At, m.Verified = parseTime(at), m.Kind != domain.LoungeKindAgent || m.SessionID != ""
@@ -147,12 +162,12 @@ func (s *Store) SetLoungeName(ctx context.Context, sessionID, name string) error
 func (s *Store) LoungeNames(ctx context.Context, sessionIDs []string) (map[string]string, error) {
 	out := map[string]string{}
 	for _, id := range sessionIDs {
-		var name string
-		err := s.db.QueryRowContext(ctx, `SELECT `+loungeName+`,'') FROM (SELECT ? AS id) x LEFT JOIN lounge_names u ON u.session_id=x.id LEFT JOIN agent_sessions s ON s.id=x.id LEFT JOIN lounge_nicks n ON n.session_id=x.id`, id).Scan(&name)
+		var given, title, nick string
+		err := s.db.QueryRowContext(ctx, `SELECT `+loungeName+` FROM (SELECT ? AS id) x LEFT JOIN lounge_names u ON u.session_id=x.id LEFT JOIN agent_sessions s ON s.id=x.id LEFT JOIN lounge_nicks n ON n.session_id=x.id`, id).Scan(&given, &title, &nick)
 		if err != nil {
 			return nil, err
 		}
-		if name != "" {
+		if name := loungeDisplayName(given, title, nick); name != "" {
 			out[id] = name
 		}
 	}
@@ -206,4 +221,45 @@ func (s *Store) LoungeSeen(ctx context.Context, from, to int64) (map[int64][]str
 		out[id] = append(out[id], session)
 	}
 	return out, rows.Err()
+}
+
+// DeleteLoungeMessage satırı ve iletim kayıtlarını siler; yoksa ErrNotFound.
+func (s *Store) DeleteLoungeMessage(ctx context.Context, id int64) error {
+	if err := affected(s.db.ExecContext(ctx, `DELETE FROM lounge_messages WHERE id=?`, id)); err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `DELETE FROM lounge_seen WHERE message_id=?`, id)
+	return err
+}
+
+// ReplaceLoungeEvent sohbetin aynı maddeye since'ten sonra yazdığı aynı türdeki olay satırlarını siler: art arda güncellemeler tek satır kalır. Engel bildiren satır kalır.
+func (s *Store) ReplaceLoungeEvent(ctx context.Context, sessionID, eventKind, workItem string, since time.Time) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM lounge_messages WHERE kind=? AND session_id=? AND event_kind=? AND work_item=? AND at>=? AND text NOT LIKE 'Engel%'`,
+		domain.LoungeKindEvent, sessionID, eventKind, workItem, agentTS(since))
+	return err
+}
+
+// LoungeMessage tek bir mesajı döner; yoksa ErrNotFound.
+func (s *Store) LoungeMessage(ctx context.Context, id int64) (domain.LoungeMessage, error) {
+	list, err := s.LoungeMessages(ctx, id+1, 1)
+	if err != nil {
+		return domain.LoungeMessage{}, err
+	}
+	if len(list) == 0 || list[0].ID != id {
+		return domain.LoungeMessage{}, ErrNotFound
+	}
+	return list[0], nil
+}
+
+const macNotificationsKey = "mac_notifications"
+
+// MacNotifications Meydan'ın macOS bildirimi gönderip göndermeyeceğini döner; yazılmamışsa kapalıdır.
+func (s *Store) MacNotifications(ctx context.Context) bool {
+	var raw string
+	return s.db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key=?`, macNotificationsKey).Scan(&raw) == nil && raw == "true"
+}
+
+func (s *Store) SetMacNotifications(ctx context.Context, on bool) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, macNotificationsKey, strconv.FormatBool(on))
+	return err
 }

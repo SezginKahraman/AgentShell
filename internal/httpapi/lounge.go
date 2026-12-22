@@ -1,11 +1,14 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/agentshell/agentshell/internal/domain"
+	"github.com/agentshell/agentshell/internal/events"
 	runtimepkg "github.com/agentshell/agentshell/internal/runtime"
 )
 
@@ -63,7 +66,12 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 		for i, m := range members {
 			memberViews[i] = loungeMemberView{LoungeMember: m, Color: agentColor(m.SessionID)}
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"messages": views, "members": memberViews})
+		replies, err := s.manager.Replies(r.Context())
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"messages": views, "members": memberViews, "replies": replies, "mac_notifications": s.store.MacNotifications(r.Context())})
 	case len(rest) == 1 && rest[0] == "messages":
 		if r.Method != http.MethodPost {
 			method(w)
@@ -95,6 +103,44 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 		default:
 			writeJSON(w, http.StatusCreated, map[string]any{"message_id": id})
 		}
+	case len(rest) == 2 && rest[0] == "messages":
+		if r.Method != http.MethodDelete {
+			method(w)
+			return
+		}
+		if !s.dashboardOnly(w, r) {
+			return
+		}
+		id, _ := strconv.ParseInt(rest[1], 10, 64)
+		if err := s.store.DeleteLoungeMessage(r.Context(), id); err != nil {
+			fail(w, err)
+			return
+		}
+		s.bus.Publish(events.Event{Type: "lounge", Data: map[string]any{"id": 0}})
+		w.WriteHeader(http.StatusNoContent)
+	case len(rest) == 1 && rest[0] == "settings":
+		if r.Method != http.MethodPut {
+			method(w)
+			return
+		}
+		if !s.dashboardOnly(w, r) {
+			return
+		}
+		var input struct {
+			MacNotifications bool `json:"mac_notifications"`
+		}
+		if !decode(w, r, &input) {
+			return
+		}
+		if err := s.store.SetMacNotifications(r.Context(), input.MacNotifications); err != nil {
+			fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, input)
+	case len(rest) == 1 && rest[0] == "wait":
+		s.loungeWait(w, r)
+	case len(rest) >= 1 && rest[0] == "replies":
+		s.loungeReplies(w, r, rest[1:])
 	case len(rest) == 2 && rest[0] == "names":
 		if r.Method != http.MethodPut {
 			method(w)
@@ -118,5 +164,110 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 		}
 	default:
 		writeError(w, http.StatusNotFound, "not found")
+	}
+}
+
+// loungeWaitMax tek bir bekleme isteğinin en uzun süresidir; komut satırı süre dolunca yeniden sorar.
+const loungeWaitMax = 5 * time.Minute
+
+// loungeWait GET /api/lounge/wait?session=&replies=1: sohbete yeni bir kullanıcı mesajı ya da cevap kararı gelene dek bekler.
+func (s *Server) loungeWait(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		method(w)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), loungeWaitMax)
+	defer cancel()
+	result, err := s.manager.WaitLounge(ctx, r.URL.Query().Get("session"), r.URL.Query().Get("replies") == "1")
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+// loungeReplies /api/lounge/replies: kart açma (POST), /{id}/draft ve /{id}/result (ajan), /{id}/decide (yalnız panel).
+func (s *Server) loungeReplies(w http.ResponseWriter, r *http.Request, rest []string) {
+	if len(rest) == 0 && r.Method == http.MethodGet {
+		replies, err := s.manager.Replies(r.Context())
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"replies": replies})
+		return
+	}
+	if r.Method != http.MethodPost {
+		method(w)
+		return
+	}
+	if len(rest) == 0 {
+		var input struct {
+			Channel   string `json:"channel"`
+			ChannelID string `json:"channel_id"`
+			ThreadTS  string `json:"thread_ts"`
+			MessageTS string `json:"message_ts"`
+			Person    string `json:"person"`
+			Message   string `json:"message"`
+			Draft     string `json:"draft"`
+			WorkItem  string `json:"work_item"`
+			SessionID string `json:"session_id"`
+		}
+		if !decode(w, r, &input) {
+			return
+		}
+		reply, err := s.manager.AddReply(r.Context(), domain.LoungeReply{Channel: input.Channel, ChannelID: input.ChannelID, ThreadTS: input.ThreadTS, MessageTS: input.MessageTS,
+			Person: input.Person, Message: input.Message, Draft: input.Draft, WorkItem: input.WorkItem, SessionID: input.SessionID})
+		respondReply(w, reply, err)
+		return
+	}
+	id, err := strconv.ParseInt(rest[0], 10, 64)
+	if err != nil || len(rest) != 2 {
+		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	var input struct {
+		Draft     string `json:"draft"`
+		SessionID string `json:"session_id"`
+		Action    string `json:"action"`
+		Text      string `json:"text"`
+		Note      string `json:"note"`
+		Error     string `json:"error"`
+	}
+	switch rest[1] {
+	case "draft", "result":
+	case "decide":
+		if !s.dashboardOnly(w, r) {
+			return
+		}
+	default:
+		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	if !decode(w, r, &input) {
+		return
+	}
+	var reply domain.LoungeReply
+	switch rest[1] {
+	case "draft":
+		reply, err = s.manager.DraftReply(r.Context(), id, input.Draft, input.SessionID)
+	case "result":
+		reply, err = s.manager.FinishReply(r.Context(), id, input.Error)
+	case "decide":
+		reply, err = s.manager.DecideReply(r.Context(), id, input.Action, input.Text, input.Note)
+	}
+	respondReply(w, reply, err)
+}
+
+func respondReply(w http.ResponseWriter, reply domain.LoungeReply, err error) {
+	switch {
+	case errors.Is(err, runtimepkg.ErrLoungeInvalid):
+		writeError(w, http.StatusBadRequest, err.Error())
+	case runtimepkg.IsReplyConflict(err):
+		writeError(w, http.StatusConflict, err.Error())
+	case err != nil:
+		fail(w, err)
+	default:
+		writeJSON(w, http.StatusOK, reply)
 	}
 }

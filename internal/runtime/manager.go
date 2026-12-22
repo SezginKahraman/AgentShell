@@ -46,6 +46,8 @@ func (e *ErrPrerequisites) Error() string {
 }
 
 type Config struct {
+	// Notify macOS bildirimi yerine çağrılır (testler).
+	Notify func(title, text string)
 	DataDir             string
 	StopGrace           time.Duration
 	PollInterval        time.Duration
@@ -149,6 +151,7 @@ func NewManager(s *store.Store, b *events.Bus, cfg Config) *Manager {
 	m.reconcile()
 	go m.poll()
 	go m.agent.run()
+	go m.watchApprovals()
 	if !cfg.dockerNoWatcher {
 		m.docker.watchStopped = make(chan struct{})
 		go m.watchDocker()

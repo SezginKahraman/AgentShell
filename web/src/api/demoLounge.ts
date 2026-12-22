@@ -1,4 +1,4 @@
-import type { LoungeMember, LoungeMessage } from '../types'
+import type { LoungeMember, LoungeMessage, LoungeReply } from '../types'
 
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
 const YATAK = '3f9c21ab-5d7e-4c1a-9b0e-0a1b2c3d4e5f'
@@ -25,4 +25,9 @@ export const demoLoungeMembers = (): LoungeMember[] => [
   { session_id: YATAK, nickname: 'Yatak tipi seçimi', title: 'HOT-38017 yatak tipi ve adedi', work_item: 'HOT-38017', repo: 'hotel-wt-38017', branch: 'feature/HOT-38017', state: 'working', last_event_at: ago(1), color: 0 },
   { session_id: SHELL, nickname: 'AgentShell', title: 'AgentShell', repo: 'agentshell', branch: 'main', state: 'working', last_event_at: ago(2), color: 3 },
   { session_id: OTS, nickname: 'OTS migration', title: 'OTS booking_room migration', work_item: 'HOT-38017', repo: 'hotel-admin', branch: 'feature/HOT-38017-ots', state: 'needs_approval', last_event_at: ago(8), color: 1 },
+]
+
+export const demoLoungeReplies = (): LoungeReply[] => [
+  { id: 1, created_at: ago(6), updated_at: ago(4), status: 'ready', channel: '#hot-odeme', channel_id: 'C0DEMO', thread_ts: '1.0', message_ts: '1.1', person: 'Ürün ekibi', message: 'Yatak tipi seçimi ne zaman canlıda olur?', draft: 'Stage testleri bugün bitiyor. Sorun çıkmazsa yarın öğleden önce canlıya alırız.', work_item: 'HOT-38017', session_id: YATAK },
+  { id: 2, created_at: ago(2), updated_at: ago(2), status: 'drafting', channel: 'DM', channel_id: 'D0DEMO', message_ts: '2.1', person: 'Ödeme ekibi', message: 'Webhook anahtarını yeniler misin?' },
 ]

@@ -48,6 +48,34 @@ type LoungeMessage struct {
 
 const loungeNameMax = 60
 
+var (
+	loungeNameNoise = regexp.MustCompile(`https?://\S+|\b[A-Z][A-Z0-9]+-\d+\b`)
+	loungeNameEdge  = " \t,;:.-–·|/"
+)
+
+const shortNameMax = 28
+
+// ShortLoungeName sohbet başlığından okunur kısa bir ad çıkarır: adresler ve madde anahtarları (yanında zaten görünür) atılır, ilk virgülden ya da kelime
+// sınırından kesilir. Geriye bir şey kalmazsa başlığın kendisi kullanılır.
+func ShortLoungeName(title string) string {
+	name := strings.Trim(strings.Join(strings.Fields(loungeNameNoise.ReplaceAllString(title, " ")), " "), loungeNameEdge)
+	if name == "" {
+		name = strings.TrimSpace(title)
+	}
+	if first := strings.Trim(strings.SplitN(name, ",", 2)[0], loungeNameEdge); utf8.RuneCountInString(first) >= 6 {
+		name = first
+	}
+	runes := []rune(name)
+	if len(runes) <= shortNameMax {
+		return name
+	}
+	cut := string(runes[:shortNameMax+1])
+	if at := strings.LastIndex(cut, " "); at > shortNameMax/2 {
+		return strings.Trim(cut[:at], loungeNameEdge)
+	}
+	return string(runes[:shortNameMax])
+}
+
 // CleanLoungeName kullanıcının bir sohbete verdiği adı düzeltir: boşluklar teke iner; satır sonu ve @ kullanılamaz.
 func CleanLoungeName(name string) (string, error) {
 	name = strings.Join(strings.Fields(name), " ")
