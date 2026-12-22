@@ -649,3 +649,66 @@ func TestRuntimeStatusMCPLeasesAndConfirmedShutdown(t *testing.T) {
 		t.Fatalf("start while stopping status=%d", status)
 	}
 }
+
+func TestCommandViewIgnoresWorktreeRuns(t *testing.T) {
+	srv, m := testServer(t)
+	client := srv.Client()
+	var created map[string]any
+	if status := request(t, client, http.MethodPost, srv.URL+"/api/commands", map[string]any{"name": "Service", "command": "sleep 30", "cwd": t.TempDir(), "kind": "service"}, &created); status != http.StatusCreated {
+		t.Fatalf("create status=%d body=%v", status, created)
+	}
+	id := created["id"].(string)
+	run, err := m.Start(context.Background(), domain.StartSpec{Command: "sleep 30", Cwd: t.TempDir(), CommandDefinitionID: id, Worktree: &domain.WorktreeRun{Path: "/tmp/worktree", Branch: "feature/x"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var view map[string]any
+	if status := request(t, client, http.MethodGet, srv.URL+"/api/commands/"+id, nil, &view); status != http.StatusOK {
+		t.Fatalf("get status=%d", status)
+	}
+	var list []map[string]any
+	if status := request(t, client, http.MethodGet, srv.URL+"/api/commands", nil, &list); status != http.StatusOK || len(list) != 1 {
+		t.Fatalf("list status=%d value=%v", status, list)
+	}
+	for _, v := range []map[string]any{view, list[0]} {
+		if v["status"] != "stopped" || v["active_run_id"] != nil {
+			t.Fatalf("worktree run shown as main: %v", v)
+		}
+	}
+	// Ana çalışma yok ama worktree çalışması varken launcher silinemez.
+	var refused map[string]any
+	if status := request(t, client, http.MethodDelete, srv.URL+"/api/commands/"+id, nil, &refused); status != http.StatusConflict {
+		t.Fatalf("delete status=%d body=%v", status, refused)
+	}
+	request(t, client, http.MethodPost, srv.URL+"/api/runs/"+run.ID+"/stop", map[string]any{}, &map[string]any{})
+}
+
+func TestCommandWorktreeBlockSaveAndPatch(t *testing.T) {
+	srv, _ := testServer(t)
+	client := srv.Client()
+	body := map[string]any{"name": "Service", "command": "sleep 30", "cwd": t.TempDir(), "kind": "service",
+		"expected_ports": []map[string]any{{"port": 8081}},
+		"worktree":       map[string]any{"ports": []map[string]any{}}}
+	var response map[string]any
+	if status := request(t, client, http.MethodPost, srv.URL+"/api/commands", body, &response); status != http.StatusBadRequest {
+		t.Fatalf("empty ports on create status=%d body=%v", status, response)
+	}
+	body["worktree"] = map[string]any{"ports": []map[string]any{{"port": 8081, "env": "HTTP_PORT"}}}
+	var created map[string]any
+	if status := request(t, client, http.MethodPost, srv.URL+"/api/commands", body, &created); status != http.StatusCreated || created["worktree"] == nil {
+		t.Fatalf("create status=%d body=%v", status, created)
+	}
+	url := srv.URL + "/api/commands/" + created["id"].(string)
+	var renamed map[string]any
+	if status := request(t, client, http.MethodPut, url, map[string]any{"name": "Renamed"}, &renamed); status != http.StatusOK || renamed["worktree"] == nil {
+		t.Fatalf("omitted field status=%d body=%v", status, renamed)
+	}
+	var invalid map[string]any
+	if status := request(t, client, http.MethodPut, url, map[string]any{"worktree": map[string]any{"ports": []map[string]any{{"port": 9999, "env": "HTTP_PORT"}}}}, &invalid); status != http.StatusBadRequest {
+		t.Fatalf("unknown port status=%d body=%v", status, invalid)
+	}
+	var cleared map[string]any
+	if status := request(t, client, http.MethodPut, url, map[string]any{"worktree": map[string]any{"ports": []map[string]any{}}}, &cleared); status != http.StatusOK || cleared["worktree"] != nil {
+		t.Fatalf("clear status=%d body=%v", status, cleared)
+	}
+}

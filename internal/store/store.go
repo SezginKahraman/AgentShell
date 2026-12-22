@@ -206,9 +206,9 @@ CREATE TABLE IF NOT EXISTS package_objects (
 	columns := map[string][]string{
 		"package_instances":   {"secret_outputs TEXT NOT NULL DEFAULT '[]'", "files TEXT NOT NULL DEFAULT '[]'", "history TEXT NOT NULL DEFAULT '[]'", "update_error TEXT NOT NULL DEFAULT ''", "update_marker TEXT NOT NULL DEFAULT ''", "test INTEGER NOT NULL DEFAULT 0"},
 		"package_installs":    {"decided_by TEXT NOT NULL DEFAULT ''"},
-		"runs":                {"project_id TEXT NOT NULL DEFAULT ''", "lifecycle_action TEXT NOT NULL DEFAULT ''", "port_verifications TEXT NOT NULL DEFAULT '[]'", "check_definition_id TEXT NOT NULL DEFAULT ''", "check_owner_type TEXT NOT NULL DEFAULT ''", "check_owner_id TEXT NOT NULL DEFAULT ''", "containers TEXT NOT NULL DEFAULT '[]'", "docker_note TEXT NOT NULL DEFAULT ''", "agent_session_id TEXT NOT NULL DEFAULT ''", "argv TEXT NOT NULL DEFAULT '[]'", "test INTEGER NOT NULL DEFAULT 0"},
+		"runs":                {"project_id TEXT NOT NULL DEFAULT ''", "lifecycle_action TEXT NOT NULL DEFAULT ''", "port_verifications TEXT NOT NULL DEFAULT '[]'", "check_definition_id TEXT NOT NULL DEFAULT ''", "check_owner_type TEXT NOT NULL DEFAULT ''", "check_owner_id TEXT NOT NULL DEFAULT ''", "containers TEXT NOT NULL DEFAULT '[]'", "docker_note TEXT NOT NULL DEFAULT ''", "agent_session_id TEXT NOT NULL DEFAULT ''", "argv TEXT NOT NULL DEFAULT '[]'", "test INTEGER NOT NULL DEFAULT 0", "worktree TEXT NOT NULL DEFAULT ''"},
 		"projects":            {"kind TEXT NOT NULL DEFAULT 'product'", "archive_at TEXT NOT NULL DEFAULT ''"},
-		"commands":            {"collection_id TEXT NOT NULL DEFAULT ''", "description TEXT NOT NULL DEFAULT ''", "created_by TEXT NOT NULL DEFAULT ''", "created_from_run_id TEXT NOT NULL DEFAULT ''", "discovery_source TEXT NOT NULL DEFAULT ''", "fingerprint TEXT NOT NULL DEFAULT ''", "stable_key TEXT NOT NULL DEFAULT ''", "lifecycle_mode TEXT NOT NULL DEFAULT 'managed'", "stop_command TEXT NOT NULL DEFAULT ''", "restart_command TEXT NOT NULL DEFAULT ''", "parameters TEXT NOT NULL DEFAULT '[]'", "visible_in TEXT NOT NULL DEFAULT '[]'", "driver TEXT NOT NULL DEFAULT ''", "docker TEXT NOT NULL DEFAULT ''", "package_env TEXT NOT NULL DEFAULT '[]'"},
+		"commands":            {"collection_id TEXT NOT NULL DEFAULT ''", "description TEXT NOT NULL DEFAULT ''", "created_by TEXT NOT NULL DEFAULT ''", "created_from_run_id TEXT NOT NULL DEFAULT ''", "discovery_source TEXT NOT NULL DEFAULT ''", "fingerprint TEXT NOT NULL DEFAULT ''", "stable_key TEXT NOT NULL DEFAULT ''", "lifecycle_mode TEXT NOT NULL DEFAULT 'managed'", "stop_command TEXT NOT NULL DEFAULT ''", "restart_command TEXT NOT NULL DEFAULT ''", "parameters TEXT NOT NULL DEFAULT '[]'", "visible_in TEXT NOT NULL DEFAULT '[]'", "driver TEXT NOT NULL DEFAULT ''", "docker TEXT NOT NULL DEFAULT ''", "package_env TEXT NOT NULL DEFAULT '[]'", "worktree TEXT NOT NULL DEFAULT ''"},
 		"stacks":              {"project_id TEXT NOT NULL DEFAULT ''", "collection_id TEXT NOT NULL DEFAULT ''", "stable_key TEXT NOT NULL DEFAULT ''", "depends_on_stacks TEXT NOT NULL DEFAULT '[]'", "environment TEXT NOT NULL DEFAULT 'local'", "env TEXT NOT NULL DEFAULT '{}'", "visible_in TEXT NOT NULL DEFAULT '[]'"},
 		"checks":              {"http_scope TEXT NOT NULL DEFAULT 'local'", "visible_in TEXT NOT NULL DEFAULT '[]'", "http_request_id TEXT NOT NULL DEFAULT ''", "assertions TEXT NOT NULL DEFAULT '[]'"},
 		"http_requests":       {"body_templates TEXT NOT NULL DEFAULT '[]'", "active_body_id TEXT NOT NULL DEFAULT ''", "pre_script TEXT NOT NULL DEFAULT ''", "post_script TEXT NOT NULL DEFAULT ''", "package_env TEXT NOT NULL DEFAULT '[]'"},
@@ -442,7 +442,7 @@ func parseTimePtr(v sql.NullString) *time.Time {
 }
 
 func (s *Store) SaveRun(ctx context.Context, r *domain.Run) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO runs (`+runCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO runs (`+runCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(id) DO UPDATE SET label=excluded.label,command=excluded.command,cwd=excluded.cwd,shell=excluded.shell,
 kind=excluded.kind,source=excluded.source,status=excluded.status,readiness=excluded.readiness,root_pid=excluded.root_pid,
 pgid=excluded.pgid,process_start_token=excluded.process_start_token,exit_code=excluded.exit_code,stop_reason=excluded.stop_reason,
@@ -451,13 +451,13 @@ listeners=excluded.listeners,cpu_percent=excluded.cpu_percent,memory_bytes=exclu
 stderr_path=excluded.stderr_path,combined_path=excluded.combined_path,env=excluded.env,command_definition_id=excluded.command_definition_id,
 stack_run_id=excluded.stack_run_id,restart_of_run_id=excluded.restart_of_run_id,project_id=excluded.project_id,lifecycle_action=excluded.lifecycle_action,
 port_verifications=excluded.port_verifications,check_definition_id=excluded.check_definition_id,check_owner_type=excluded.check_owner_type,
-check_owner_id=excluded.check_owner_id,containers=excluded.containers,docker_note=excluded.docker_note,argv=excluded.argv,test=MAX(runs.test,excluded.test),
+check_owner_id=excluded.check_owner_id,containers=excluded.containers,docker_note=excluded.docker_note,argv=excluded.argv,test=MAX(runs.test,excluded.test),worktree=excluded.worktree,
 agent_session_id=CASE WHEN excluded.agent_session_id<>'' THEN excluded.agent_session_id ELSE runs.agent_session_id END`,
 		r.ID, r.Label, r.Command, r.Cwd, r.Shell, r.Kind, r.Source, r.Status, r.Readiness, r.RootPID, r.ProcessGroupID,
 		r.ProcessStartToken, nullableInt(r.ExitCode), r.StopReason, ts(r.CreatedAt), tsp(r.StartedAt), tsp(r.EndedAt), js(r.ExpectedPorts),
 		js(r.Processes), js(r.Listeners), r.CPUPercent, r.MemoryBytes, r.StdoutPath, r.StderrPath, r.CombinedPath, js(r.Env),
 		r.CommandDefinitionID, r.StackRunID, r.RestartOfRunID, r.ProjectID, r.LifecycleAction, js(r.PortVerifications),
-		r.CheckDefinitionID, r.CheckOwnerType, r.CheckOwnerID, js(r.Containers), r.DockerNote, r.AgentSessionID, js(nonNilList(r.Argv)), boolInt(r.Test))
+		r.CheckDefinitionID, r.CheckOwnerType, r.CheckOwnerID, js(r.Containers), r.DockerNote, r.AgentSessionID, js(nonNilList(r.Argv)), boolInt(r.Test), jsonOrEmpty(r.Worktree))
 	return err
 }
 
@@ -471,20 +471,20 @@ func nullableInt(v *int) any {
 const runCols = `id,label,command,cwd,shell,kind,source,status,readiness,root_pid,pgid,process_start_token,
 exit_code,stop_reason,created_at,started_at,ended_at,expected_ports,processes,listeners,cpu_percent,memory_bytes,
 stdout_path,stderr_path,combined_path,env,command_definition_id,stack_run_id,restart_of_run_id,project_id,lifecycle_action,port_verifications,
-check_definition_id,check_owner_type,check_owner_id,containers,docker_note,agent_session_id,argv,test`
+check_definition_id,check_owner_type,check_owner_id,containers,docker_note,agent_session_id,argv,test,worktree`
 
 type scanner interface{ Scan(...any) error }
 
 func scanRun(row scanner) (*domain.Run, error) {
 	var r domain.Run
-	var status, ready, created, ports, procs, listeners, env, portVerifications, containers, argv string
+	var status, ready, created, ports, procs, listeners, env, portVerifications, containers, argv, worktree string
 	var test int
 	var started, ended sql.NullString
 	var exit sql.NullInt64
 	err := row.Scan(&r.ID, &r.Label, &r.Command, &r.Cwd, &r.Shell, &r.Kind, &r.Source, &status, &ready, &r.RootPID,
 		&r.ProcessGroupID, &r.ProcessStartToken, &exit, &r.StopReason, &created, &started, &ended, &ports, &procs, &listeners,
 		&r.CPUPercent, &r.MemoryBytes, &r.StdoutPath, &r.StderrPath, &r.CombinedPath, &env, &r.CommandDefinitionID, &r.StackRunID, &r.RestartOfRunID, &r.ProjectID, &r.LifecycleAction, &portVerifications,
-		&r.CheckDefinitionID, &r.CheckOwnerType, &r.CheckOwnerID, &containers, &r.DockerNote, &r.AgentSessionID, &argv, &test)
+		&r.CheckDefinitionID, &r.CheckOwnerType, &r.CheckOwnerID, &containers, &r.DockerNote, &r.AgentSessionID, &argv, &test, &worktree)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -505,6 +505,7 @@ func scanRun(row scanner) (*domain.Run, error) {
 	_ = json.Unmarshal([]byte(containers), &r.Containers)
 	_ = json.Unmarshal([]byte(argv), &r.Argv)
 	r.Test = test != 0
+	r.Worktree = decodeJSONPtr[domain.WorktreeRun](worktree)
 	return &r, nil
 }
 
@@ -544,8 +545,18 @@ func (s *Store) RunsFiltered(ctx context.Context, limit int, includeTest bool) (
 	return out, rows.Err()
 }
 
+// ActiveRunsForCommand launcher'ın etkin ANA çalışmalarını döner; worktree çalışmaları başlatma, durdurma ve yığın yollarına görünmez.
 func (s *Store) ActiveRunsForCommand(ctx context.Context, id string) ([]domain.Run, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+runCols+` FROM runs WHERE command_definition_id=? AND status IN ('starting','running','stopping') ORDER BY created_at DESC`, id)
+	return s.queryRuns(ctx, `SELECT `+runCols+` FROM runs WHERE command_definition_id=? AND worktree='' AND status IN ('starting','running','stopping') ORDER BY created_at DESC`, id)
+}
+
+// ActiveWorktreeRuns etkin worktree çalışmalarını döner; commandID boşsa bütün launcher'larınkini.
+func (s *Store) ActiveWorktreeRuns(ctx context.Context, commandID string) ([]domain.Run, error) {
+	return s.queryRuns(ctx, `SELECT `+runCols+` FROM runs WHERE worktree<>'' AND (?='' OR command_definition_id=?) AND status IN ('starting','running','stopping') ORDER BY created_at DESC`, commandID, commandID)
+}
+
+func (s *Store) queryRuns(ctx context.Context, query string, args ...any) ([]domain.Run, error) {
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -817,7 +828,7 @@ func (s *Store) SaveCommand(ctx context.Context, c *domain.CommandDefinition) er
 		c.Fingerprint = domain.CommandFingerprint(*c)
 	}
 	c.VisibleIn = domain.NormalizeVisibleIn(c.ProjectID, c.VisibleIn)
-	_, e := s.db.ExecContext(ctx, `INSERT INTO commands(`+commandCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET project_id=excluded.project_id,collection_id=excluded.collection_id,name=excluded.name,description=excluded.description,command=excluded.command,cwd=excluded.cwd,shell=excluded.shell,kind=excluded.kind,concurrency_policy=excluded.concurrency_policy,env=excluded.env,expected_ports=excluded.expected_ports,tags=excluded.tags,favorite=excluded.favorite,created_by=excluded.created_by,created_from_run_id=excluded.created_from_run_id,discovery_source=excluded.discovery_source,fingerprint=excluded.fingerprint,stable_key=excluded.stable_key,lifecycle_mode=excluded.lifecycle_mode,stop_command=excluded.stop_command,restart_command=excluded.restart_command,parameters=excluded.parameters,visible_in=excluded.visible_in,driver=excluded.driver,docker=excluded.docker,package_env=excluded.package_env,updated_at=excluded.updated_at`, c.ID, c.ProjectID, c.CollectionID, c.Name, c.Description, c.Command, c.Cwd, c.Shell, c.Kind, c.ConcurrencyPolicy, js(c.Env), js(c.ExpectedPorts), js(c.Tags), c.Favorite, c.CreatedBy, c.CreatedFromRunID, c.DiscoverySource, c.Fingerprint, c.StableKey, c.LifecycleMode, c.StopCommand, c.RestartCommand, js(c.Parameters), js(c.VisibleIn), ts(c.CreatedAt), ts(c.UpdatedAt), c.Driver, dockerJSON(c.Docker), js(nonNilList(c.PackageEnv)))
+	_, e := s.db.ExecContext(ctx, `INSERT INTO commands(`+commandCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET project_id=excluded.project_id,collection_id=excluded.collection_id,name=excluded.name,description=excluded.description,command=excluded.command,cwd=excluded.cwd,shell=excluded.shell,kind=excluded.kind,concurrency_policy=excluded.concurrency_policy,env=excluded.env,expected_ports=excluded.expected_ports,tags=excluded.tags,favorite=excluded.favorite,created_by=excluded.created_by,created_from_run_id=excluded.created_from_run_id,discovery_source=excluded.discovery_source,fingerprint=excluded.fingerprint,stable_key=excluded.stable_key,lifecycle_mode=excluded.lifecycle_mode,stop_command=excluded.stop_command,restart_command=excluded.restart_command,parameters=excluded.parameters,visible_in=excluded.visible_in,driver=excluded.driver,docker=excluded.docker,package_env=excluded.package_env,worktree=excluded.worktree,updated_at=excluded.updated_at`, c.ID, c.ProjectID, c.CollectionID, c.Name, c.Description, c.Command, c.Cwd, c.Shell, c.Kind, c.ConcurrencyPolicy, js(c.Env), js(c.ExpectedPorts), js(c.Tags), c.Favorite, c.CreatedBy, c.CreatedFromRunID, c.DiscoverySource, c.Fingerprint, c.StableKey, c.LifecycleMode, c.StopCommand, c.RestartCommand, js(c.Parameters), js(c.VisibleIn), ts(c.CreatedAt), ts(c.UpdatedAt), c.Driver, dockerJSON(c.Docker), js(nonNilList(c.PackageEnv)), jsonOrEmpty(c.Worktree))
 	if e != nil && strings.Contains(strings.ToLower(e.Error()), "unique constraint") {
 		return fmt.Errorf("%w: equivalent command or stable key already exists", ErrConflict)
 	}
@@ -825,9 +836,9 @@ func (s *Store) SaveCommand(ctx context.Context, c *domain.CommandDefinition) er
 }
 func scanCommand(row scanner) (domain.CommandDefinition, error) {
 	var c domain.CommandDefinition
-	var env, ports, tags, parameters, visible, created, updated, docker, packageEnv string
+	var env, ports, tags, parameters, visible, created, updated, docker, packageEnv, worktree string
 	var fav int
-	err := row.Scan(&c.ID, &c.ProjectID, &c.CollectionID, &c.Name, &c.Description, &c.Command, &c.Cwd, &c.Shell, &c.Kind, &c.ConcurrencyPolicy, &env, &ports, &tags, &fav, &c.CreatedBy, &c.CreatedFromRunID, &c.DiscoverySource, &c.Fingerprint, &c.StableKey, &c.LifecycleMode, &c.StopCommand, &c.RestartCommand, &parameters, &visible, &created, &updated, &c.Driver, &docker, &packageEnv)
+	err := row.Scan(&c.ID, &c.ProjectID, &c.CollectionID, &c.Name, &c.Description, &c.Command, &c.Cwd, &c.Shell, &c.Kind, &c.ConcurrencyPolicy, &env, &ports, &tags, &fav, &c.CreatedBy, &c.CreatedFromRunID, &c.DiscoverySource, &c.Fingerprint, &c.StableKey, &c.LifecycleMode, &c.StopCommand, &c.RestartCommand, &parameters, &visible, &created, &updated, &c.Driver, &docker, &packageEnv, &worktree)
 	if errors.Is(err, sql.ErrNoRows) {
 		return c, ErrNotFound
 	}
@@ -843,6 +854,7 @@ func scanCommand(row scanner) (domain.CommandDefinition, error) {
 	_ = json.Unmarshal([]byte(parameters), &c.Parameters)
 	c.VisibleIn = domain.NormalizeVisibleIn(c.ProjectID, decodeStringSlice(visible))
 	c.Docker = decodeDockerSpec(docker)
+	c.Worktree = decodeJSONPtr[domain.WorktreeSpec](worktree)
 	_ = json.Unmarshal([]byte(packageEnv), &c.PackageEnv)
 	if len(c.PackageEnv) == 0 {
 		c.PackageEnv = nil // boş liste ile nil katalog karşılaştırmasında fark sayılmasın
@@ -870,7 +882,26 @@ func decodeDockerSpec(raw string) *domain.DockerSpec {
 	return &spec
 }
 
-const commandCols = `id,project_id,collection_id,name,description,command,cwd,shell,kind,concurrency_policy,env,expected_ports,tags,favorite,created_by,created_from_run_id,discovery_source,fingerprint,stable_key,lifecycle_mode,stop_command,restart_command,parameters,visible_in,created_at,updated_at,driver,docker,package_env`
+// jsonOrEmpty isteğe bağlı bir bloğu saklanacak metne çevirir; nil blok boş metindir.
+func jsonOrEmpty[T any](v *T) string {
+	if v == nil {
+		return ""
+	}
+	return js(v)
+}
+
+func decodeJSONPtr[T any](raw string) *T {
+	if raw == "" {
+		return nil
+	}
+	var v T
+	if json.Unmarshal([]byte(raw), &v) != nil {
+		return nil
+	}
+	return &v
+}
+
+const commandCols = `id,project_id,collection_id,name,description,command,cwd,shell,kind,concurrency_policy,env,expected_ports,tags,favorite,created_by,created_from_run_id,discovery_source,fingerprint,stable_key,lifecycle_mode,stop_command,restart_command,parameters,visible_in,created_at,updated_at,driver,docker,package_env,worktree`
 
 func (s *Store) Command(ctx context.Context, id string) (domain.CommandDefinition, error) {
 	return scanCommand(s.db.QueryRowContext(ctx, `SELECT `+commandCols+` FROM commands WHERE id=?`, id))

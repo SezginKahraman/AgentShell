@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1112,6 +1113,16 @@ func (s *Server) commands(w http.ResponseWriter, r *http.Request, parts []string
 			fail(w, fmt.Errorf("%w: stop the launcher before deleting it", store.ErrConflict))
 			return
 		}
+		// Görünüm worktree çalışmalarını saymaz; silme onları ayrıca denetler.
+		worktreeRuns, runsErr := s.store.ActiveWorktreeRuns(ctx, id)
+		if runsErr != nil {
+			respond(w, nil, runsErr)
+			return
+		}
+		if len(worktreeRuns) > 0 {
+			fail(w, fmt.Errorf("%w: silmeden önce launcher'ın worktree çalışmalarını durdurun", store.ErrConflict))
+			return
+		}
 		e := s.store.DeleteCommand(ctx, id)
 		if e == nil {
 			s.catalog("command.deleted", map[string]string{"id": id})
@@ -1419,6 +1430,8 @@ func (s *Server) commandView(ctx context.Context, id string) (commandView, error
 	return view, nil
 }
 func makeCommandView(c domain.CommandDefinition, runs []domain.Run) commandView {
+	// Worktree çalışmaları launcher'ın durumuna, son çalışmasına ve sayacına girmez.
+	runs = slices.DeleteFunc(slices.Clone(runs), func(r domain.Run) bool { return r.Worktree != nil })
 	v := commandView{CommandDefinition: c, Status: "stopped", RunCount: len(runs)}
 	// Docker launcher'ının durumu Docker'dan gelir; external (port) dalları ona hiç uygulanmaz.
 	if c.Driver == domain.DriverDocker {
@@ -1798,6 +1811,7 @@ type commandPatch struct {
 	Favorite          *bool                      `json:"favorite,omitempty"`
 	Driver            *string                    `json:"driver,omitempty"`
 	Docker            *domain.DockerSpec         `json:"docker,omitempty"`
+	Worktree          *domain.WorktreeSpec       `json:"worktree,omitempty"`
 }
 
 func (p commandPatch) apply(v *domain.CommandDefinition) {
@@ -1877,6 +1891,14 @@ func (p commandPatch) apply(v *domain.CommandDefinition) {
 	if p.Docker != nil {
 		spec := *p.Docker
 		v.Docker = &spec
+	}
+	// Boş ports listeli blok ayarı kaldırır; alan hiç verilmezse ayar korunur.
+	if p.Worktree != nil {
+		v.Worktree = nil
+		if len(p.Worktree.Ports) > 0 {
+			spec := *p.Worktree
+			v.Worktree = &spec
+		}
 	}
 }
 
@@ -2119,7 +2141,7 @@ func validateCommand(v *domain.CommandDefinition) error {
 	if err := domain.ValidateCommandParameters(v.Parameters); err != nil {
 		return err
 	}
-	return nil
+	return domain.ValidateWorktreeSpec(*v)
 }
 func (s *Server) validateCommandRelations(ctx context.Context, v *domain.CommandDefinition) error {
 	if e := s.requireProductOwner(ctx, v.ProjectID, "launchers"); e != nil {

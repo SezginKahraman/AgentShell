@@ -239,7 +239,7 @@ func (m *Manager) Start(ctx context.Context, spec domain.StartSpec) (*domain.Run
 		source = "user"
 	}
 	now := time.Now().UTC()
-	r := &domain.Run{ID: NewID("run"), Label: label, Command: spec.Command, Cwd: cwd, Shell: shell, Kind: kind, Source: source, Status: domain.RunStarting, Readiness: domain.ReadinessUnknown, CreatedAt: now, ExpectedPorts: spec.ExpectedPorts, Env: spec.Env, CommandDefinitionID: spec.CommandDefinitionID, StackRunID: spec.StackRunID, ProjectID: spec.ProjectID, LifecycleAction: spec.LifecycleAction, CheckDefinitionID: spec.CheckDefinitionID, CheckOwnerType: spec.CheckOwnerType, CheckOwnerID: spec.CheckOwnerID, Argv: append([]string(nil), spec.Argv...)}
+	r := &domain.Run{ID: NewID("run"), Label: label, Command: spec.Command, Cwd: cwd, Shell: shell, Kind: kind, Source: source, Status: domain.RunStarting, Readiness: domain.ReadinessUnknown, CreatedAt: now, ExpectedPorts: spec.ExpectedPorts, Env: spec.Env, CommandDefinitionID: spec.CommandDefinitionID, StackRunID: spec.StackRunID, ProjectID: spec.ProjectID, LifecycleAction: spec.LifecycleAction, CheckDefinitionID: spec.CheckDefinitionID, CheckOwnerType: spec.CheckOwnerType, CheckOwnerID: spec.CheckOwnerID, Argv: append([]string(nil), spec.Argv...), Worktree: spec.Worktree}
 	// Deneme kurulumundan (package_test) doğan Run oluşturulurken işaretlenir: açıkça belirtilmişse ya da komut tanımı deneme etiketi taşıyorsa.
 	r.Test = spec.Test || m.commandIsTest(ctx, spec.CommandDefinitionID)
 	if len(spec.ExpectedPorts) > 0 {
@@ -681,7 +681,7 @@ func (m *Manager) Restart(ctx context.Context, id string) (*domain.Run, error) {
 			}
 		}
 	}
-	r, err := m.Start(ctx, domain.StartSpec{Command: old.Command, Cwd: old.Cwd, Label: old.Label, Shell: old.Shell, Env: old.Env, ExpectedPorts: old.ExpectedPorts, Kind: old.Kind, Source: RunSource(ctx, old.Source), CommandDefinitionID: old.CommandDefinitionID, StackRunID: old.StackRunID, ProjectID: old.ProjectID, LifecycleAction: old.LifecycleAction, Argv: old.Argv})
+	r, err := m.Start(ctx, domain.StartSpec{Command: old.Command, Cwd: old.Cwd, Label: old.Label, Shell: old.Shell, Env: old.Env, ExpectedPorts: old.ExpectedPorts, Kind: old.Kind, Source: RunSource(ctx, old.Source), CommandDefinitionID: old.CommandDefinitionID, StackRunID: old.StackRunID, ProjectID: old.ProjectID, LifecycleAction: old.LifecycleAction, Argv: old.Argv, Worktree: old.Worktree})
 	if r != nil {
 		r.RestartOfRunID = id
 		_ = m.store.SaveRun(ctx, r)
@@ -1005,7 +1005,7 @@ func (m *Manager) externalStarted(ctx context.Context, id string) (bool, *domain
 	}
 	for i := range runs {
 		r := &runs[i]
-		if r.LifecycleAction == "" {
+		if r.LifecycleAction == "" || r.Worktree != nil {
 			continue
 		}
 		switch r.LifecycleAction {
@@ -1721,7 +1721,7 @@ func (m *Manager) observeExternalPortHealth(runs []domain.Run) {
 	seen := map[string]bool{}
 	for i := range runs {
 		run := &runs[i]
-		if run.CommandDefinitionID == "" || run.LifecycleAction == "" || seen[run.CommandDefinitionID] {
+		if run.CommandDefinitionID == "" || run.LifecycleAction == "" || run.Worktree != nil || seen[run.CommandDefinitionID] {
 			continue
 		}
 		seen[run.CommandDefinitionID] = true

@@ -134,6 +134,8 @@ type Run struct {
 	AgentSessionID string   `json:"agent_session_id,omitempty"`
 	// Test bu Run'ın bir deneme kurulumundan (package_test) doğduğunu söyler: oluşturulurken işaretlenir, kalıcıdır (deneme örneği silinse de) ve Run/geçmiş listelerinden varsayılan olarak süzülür.
 	Test bool `json:"test,omitempty"`
+	// Worktree doluysa Run bir worktree çalışmasıdır: ana Run sorguları ve launcher durumu onu görmez.
+	Worktree *WorktreeRun `json:"worktree,omitempty"`
 }
 
 func (r Run) Active() bool {
@@ -269,9 +271,11 @@ type CommandDefinition struct {
 	Driver            string             `json:"driver,omitempty"`
 	Docker            *DockerSpec        `json:"docker,omitempty"`
 	// PackageEnv pazar yeri örneklerinin kimlikleridir: başlatılırken örneklerin bağlantı çıktıları (gizliler dahil) sürecin ortamına verilir. Değerler hiçbir yerde saklanmaz ve ajana dönmez.
-	PackageEnv []string  `json:"package_env,omitempty"`
-	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	PackageEnv []string `json:"package_env,omitempty"`
+	// Worktree launcher'ın başka bir worktree'den ikinci kopya olarak başlatılabilmesi için ayarıdır; yoksa worktree başlatma reddedilir.
+	Worktree  *WorktreeSpec `json:"worktree,omitempty"`
+	CreatedAt time.Time     `json:"created_at"`
+	UpdatedAt time.Time     `json:"updated_at"`
 }
 
 type StackMember struct {
@@ -512,6 +516,8 @@ type StartSpec struct {
 	Pipes *StdioPipes `json:"-"`
 	// Test Run'ı deneme kurulumundan doğan olarak işaretler (API'ye alınmaz).
 	Test bool `json:"-"`
+	// Worktree Run kaydına aynen kopyalanır (API'ye alınmaz: yalnız çalışma zamanı doldurur).
+	Worktree *WorktreeRun `json:"-"`
 }
 
 // StdioPipes bir sürecin stdin (yazma) ve stdout (okuma) uçlarıdır; Start doldurur.
