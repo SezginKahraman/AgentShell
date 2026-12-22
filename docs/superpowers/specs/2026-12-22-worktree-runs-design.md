@@ -8,7 +8,7 @@ tags: [worktree, launcher, ports, environment]
 
 # Worktree runs
 
-Status: waiting for approval.
+Status: approved on 2026-12-22, not built yet.
 
 ## Intent
 
