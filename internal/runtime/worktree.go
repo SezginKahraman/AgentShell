@@ -11,15 +11,18 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/agentshell/agentshell/internal/agents"
 	"github.com/agentshell/agentshell/internal/domain"
 	"github.com/agentshell/agentshell/internal/platform"
+	"github.com/agentshell/agentshell/internal/store"
 )
 
 // ErrWorktree worktree çalışmasının neden başlatılamadığını saran hatadır; HTTP katmanı 409 döner.
@@ -89,19 +92,17 @@ func (m *Manager) StartWorktree(ctx context.Context, commandID string, in Worktr
 	// Port ve ayrı değer seçimi ile Start aynı kilit altındadır: iki başlatma aynı adımı alamaz.
 	m.commandMu.Lock()
 	defer m.commandMu.Unlock()
+	if err = m.requireUnchangedLauncher(ctx, c); err != nil {
+		return nil, err
+	}
 	active, err := m.store.ActiveWorktreeRuns(ctx, "")
 	if err != nil {
 		return nil, err
 	}
-	var own []domain.Run
 	for i := range active {
-		if active[i].CommandDefinitionID != c.ID {
-			continue
-		}
-		if active[i].Worktree.Path == info.Path {
+		if active[i].CommandDefinitionID == c.ID && active[i].Worktree.Path == info.Path {
 			return &active[i], ErrAlreadyRunning
 		}
-		own = append(own, active[i])
 	}
 	if err = requireHeldPorts(c.Worktree.HeldPorts); err != nil {
 		return nil, err
@@ -120,7 +121,7 @@ func (m *Manager) StartWorktree(ctx context.Context, commandID string, in Worktr
 	if err != nil {
 		return nil, err
 	}
-	separate, err := pickSeparate(c.Worktree.Separate, own)
+	separate, err := pickSeparate(c.Worktree.Separate, active)
 	if err != nil {
 		return nil, err
 	}
@@ -145,11 +146,25 @@ func (m *Manager) StartWorktree(ctx context.Context, commandID string, in Worktr
 	if i := slices.IndexFunc(list, func(w WorktreeInfo) bool { return w.Main }); i >= 0 {
 		mainRoot = list[i].Path
 	}
+	record := domain.WorktreeRun{Path: info.Path, Branch: info.Branch, Ports: moved, Separate: separate, Upstreams: upstreams}
+	dropWorktreeEnv(transientEnv, c, record, in.Parameters)
+	// Disk dolu diye reddedilecek bir başlatma worktree'de iz bırakmasın.
+	if err = m.guardDisk(); err != nil {
+		return nil, err
+	}
+	link := filepath.Join(info.Path, ".env")
+	_, before := os.Lstat(link)
 	if err = linkEnvFile(git, mainRoot, info.Path); err != nil {
 		return nil, err
 	}
-	return m.Start(ctx, domain.StartSpec{Command: c.Command, Cwd: dir, Label: c.Name + " · " + info.Branch, Shell: c.Shell, Env: env, ExpectedPorts: expected, Kind: c.Kind, Source: RunSource(ctx, "catalog"), CommandDefinitionID: c.ID, ProjectID: c.ProjectID, LifecycleAction: "start", TransientEnv: transientEnv, Stdin: stdin,
-		Worktree: &domain.WorktreeRun{Path: info.Path, Branch: info.Branch, Ports: moved, Separate: separate, Upstreams: upstreams}})
+	after, afterErr := os.Lstat(link)
+	linked := errors.Is(before, fs.ErrNotExist) && afterErr == nil && after.Mode()&fs.ModeSymlink != 0
+	r, err := m.Start(ctx, domain.StartSpec{Command: c.Command, Cwd: dir, Label: worktreeLabel(c, info.Branch), Shell: c.Shell, Env: env, ExpectedPorts: expected, Kind: c.Kind, Source: RunSource(ctx, "catalog"), CommandDefinitionID: c.ID, ProjectID: c.ProjectID, LifecycleAction: "start", TransientEnv: transientEnv, Stdin: stdin, Worktree: &record})
+	// Başlamayan çalışma için bu çağrının kurduğu bağlantı geride kalmaz.
+	if err != nil && linked {
+		_ = os.Remove(link)
+	}
+	return r, err
 }
 
 // restartWorktreeRun worktree çalışmasını aynı port, env ve worktree ile yeniden başlatır. Bütün denetimler eski Run
@@ -178,9 +193,16 @@ func (m *Manager) restartWorktreeRun(ctx context.Context, old *domain.Run) (*dom
 	if err = m.runPrecheck(ctx, c.Worktree.Precheck, old.Cwd, c.Env); err != nil {
 		return nil, err
 	}
+	info, _, err := resolveWorktree(m.git(), c.Cwd, old.Worktree.Path)
+	if err != nil {
+		return nil, err
+	}
 
 	m.commandMu.Lock()
 	defer m.commandMu.Unlock()
+	if err = m.requireUnchangedLauncher(ctx, c); err != nil {
+		return nil, err
+	}
 	// Kilit beklenirken Run bitmiş ya da yerine başkası başlamış olabilir.
 	current, err := m.store.Run(ctx, old.ID)
 	if err != nil {
@@ -201,13 +223,22 @@ func (m *Manager) restartWorktreeRun(ctx context.Context, old *domain.Run) (*dom
 	}
 	// Çalışan Run'ın portlarının açık olması normaldir; biten Run'ınkiler arada başkasına geçmiş olabilir.
 	if !current.Active() {
-		if err = requireFreeResources(*current.Worktree, others); err != nil {
+		reserved, reservedErr := m.reservedPorts(ctx, others)
+		if reservedErr != nil {
+			return nil, reservedErr
+		}
+		if err = requireFreeResources(*current.Worktree, reserved, others); err != nil {
 			return nil, err
 		}
 	}
 	if err = m.guardDisk(); err != nil {
 		return nil, err
 	}
+	record := *current.Worktree
+	record.Branch = info.Branch
+	dropWorktreeEnv(transientEnv, c, record, nil)
+	// Bundan sonra isteğin iptali servisi kapalı bırakmamalı: eski Run durdurulursa yenisi de başlatılır.
+	ctx = context.WithoutCancel(ctx)
 	if current.Active() {
 		if _, err = m.Stop(ctx, current.ID); err != nil {
 			return nil, err
@@ -220,7 +251,7 @@ func (m *Manager) restartWorktreeRun(ctx context.Context, old *domain.Run) (*dom
 			return nil, fmt.Errorf("%w: eski çalışma durmadı", ErrWorktree)
 		}
 	}
-	r, err := m.Start(ctx, domain.StartSpec{Command: current.Command, Cwd: current.Cwd, Label: current.Label, Shell: current.Shell, Env: current.Env, ExpectedPorts: current.ExpectedPorts, Kind: current.Kind, Source: RunSource(ctx, current.Source), CommandDefinitionID: current.CommandDefinitionID, StackRunID: current.StackRunID, ProjectID: current.ProjectID, LifecycleAction: current.LifecycleAction, TransientEnv: transientEnv, Worktree: current.Worktree})
+	r, err := m.Start(ctx, domain.StartSpec{Command: current.Command, Cwd: current.Cwd, Label: worktreeLabel(c, record.Branch), Shell: current.Shell, Env: current.Env, ExpectedPorts: current.ExpectedPorts, Kind: current.Kind, Source: RunSource(ctx, current.Source), CommandDefinitionID: current.CommandDefinitionID, StackRunID: current.StackRunID, ProjectID: current.ProjectID, LifecycleAction: current.LifecycleAction, TransientEnv: transientEnv, Worktree: &record})
 	if r != nil {
 		// wait ile aynı kilit: hemen biten bir sürecin son durumu eski kopyayla ezilmez.
 		m.mu.Lock()
@@ -247,6 +278,63 @@ func requireWorktreeSpec(c domain.CommandDefinition) error {
 	return nil
 }
 
+// requireUnchangedLauncher precheck sürerken launcher'ın silinmediğini ve değişmediğini doğrular: başta okunan kopya
+// artık geçerli değilse ondan başlatılmaz.
+func (m *Manager) requireUnchangedLauncher(ctx context.Context, read domain.CommandDefinition) error {
+	saved, err := m.store.Command(ctx, read.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		return fmt.Errorf("%w: launcher bu sırada silindi; tekrar deneyin: %w", ErrWorktree, err)
+	}
+	if err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(saved, read) {
+		return fmt.Errorf("%w: launcher bu sırada değişti; tekrar deneyin", ErrWorktree)
+	}
+	return nil
+}
+
+func worktreeLabel(c domain.CommandDefinition, branch string) string { return c.Name + " · " + branch }
+
+// dropWorktreeEnv paket env'inden worktree'nin yazdığı anahtarları çıkarır: Start geçici env'i Run env'inin üstüne
+// yazar, taşınan port ve ayrı değerler ezilmemeli. Açıkça verilen parametreler (given) ezmeye devam eder.
+func dropWorktreeEnv(transient map[string]string, c domain.CommandDefinition, run domain.WorktreeRun, given map[string]string) {
+	keys := []string{"AGENTSHELL_BIN_DIR"}
+	for _, port := range c.Worktree.Ports {
+		keys = append(keys, port.Env)
+	}
+	for env := range run.Separate {
+		keys = append(keys, env)
+	}
+	for _, upstream := range c.Worktree.Upstreams {
+		if slices.ContainsFunc(run.Upstreams, func(u domain.WorktreeRunUpstream) bool { return u.CommandID == upstream.CommandID && !u.Shared }) {
+			keys = append(keys, upstream.Env)
+		}
+	}
+	for _, parameter := range c.Parameters {
+		if _, ok := given[parameter.Key]; ok {
+			keys = slices.DeleteFunc(keys, func(key string) bool { return key == parameter.EnvVar })
+		}
+	}
+	for _, key := range keys {
+		delete(transient, key)
+	}
+}
+
+// tailBuffer yazılanın yalnız son limit baytını tutar.
+type tailBuffer struct {
+	limit int
+	data  []byte
+}
+
+func (b *tailBuffer) Write(p []byte) (int, error) {
+	b.data = append(b.data, p...)
+	if extra := len(b.data) - b.limit; extra > 0 {
+		b.data = append(b.data[:0], b.data[extra:]...)
+	}
+	return len(p), nil
+}
+
 // runPrecheck launcher'ın precheck komutunu worktree'de koşar; sıfır dışı çıkış, çıktısıyla birlikte ret sebebidir.
 func (m *Manager) runPrecheck(ctx context.Context, command, dir string, env map[string]string) error {
 	if strings.TrimSpace(command) == "" {
@@ -260,7 +348,12 @@ func (m *Manager) runPrecheck(ctx context.Context, command, dir string, env map[
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = time.Second
-	out, err := cmd.CombinedOutput()
+	// Maske kesimden ÖNCE uygulanır: tamponun böldüğü bir gizli değerin parçası açıkta kalamaz.
+	tail := &tailBuffer{limit: precheckOutputLimit * utf8.UTFMax}
+	mask := newMaskWriter(tail, maskPatterns(m.secretValues()))
+	cmd.Stdout, cmd.Stderr = mask, mask
+	err := cmd.Run()
+	_ = mask.Close()
 	if cmd.Process != nil {
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	}
@@ -272,7 +365,7 @@ func (m *Manager) runPrecheck(ctx context.Context, command, dir string, env map[
 	if ctx.Err() != nil {
 		reason, err = "süresinde tamamlanamadı", ctx.Err()
 	}
-	output := []rune(strings.TrimSpace(MaskSecrets(string(out), m.secretValues())))
+	output := []rune(strings.TrimSpace(string(tail.data)))
 	output = output[max(0, len(output)-precheckOutputLimit):]
 	return fmt.Errorf("%w: precheck %s (%w): %s", ErrWorktree, reason, err, string(output))
 }
@@ -309,12 +402,9 @@ func (m *Manager) reservedPorts(ctx context.Context, active []domain.Run) (map[i
 }
 
 // requireFreeResources biten bir worktree çalışmasının portlarının ve ayrı değerlerinin hâlâ boş olduğunu doğrular.
-func requireFreeResources(run domain.WorktreeRun, others []domain.Run) error {
+func requireFreeResources(run domain.WorktreeRun, reserved map[int]bool, others []domain.Run) error {
 	for _, port := range run.Ports {
-		taken := slices.ContainsFunc(others, func(r domain.Run) bool {
-			return slices.ContainsFunc(r.ExpectedPorts, func(e domain.ExpectedPort) bool { return e.Port == port.Port })
-		})
-		if taken || portOpen(port.Port) {
+		if reserved[port.Port] || portOpen(port.Port) {
 			return fmt.Errorf("%w: %d portu artık boş değil; worktree'den yeniden başlatın", ErrWorktree, port.Port)
 		}
 	}
@@ -501,7 +591,7 @@ func pickWorktreePorts(ports []domain.WorktreePort, reserved map[int]bool, open 
 	return nil, fmt.Errorf("%w: %d portu için +100 ile +900 arasında boş port yok", ErrWorktree, blocked)
 }
 
-// pickSeparate her env için etkin çalışmaların tutmadığı ilk değeri seçer.
+// pickSeparate her env için hiçbir etkin çalışmanın (hangi launcher'ın olursa olsun) tutmadığı ilk değeri seçer.
 func pickSeparate(specs []domain.WorktreeSeparate, active []domain.Run) (map[string]string, error) {
 	if len(specs) == 0 {
 		return nil, nil
@@ -512,7 +602,7 @@ func pickSeparate(specs []domain.WorktreeSeparate, active []domain.Run) (map[str
 			return !slices.ContainsFunc(active, func(r domain.Run) bool { return r.Worktree != nil && r.Worktree.Separate[spec.Env] == value })
 		})
 		if i < 0 {
-			return nil, fmt.Errorf("%w: %s için boş değer kalmadı; bu launcher aynı anda en fazla %d worktree çalışması açabilir", ErrWorktree, spec.Env, len(spec.Values))
+			return nil, fmt.Errorf("%w: %s için boş değer kalmadı; bu değerlerle aynı anda en fazla %d worktree çalışması açılabilir", ErrWorktree, spec.Env, len(spec.Values))
 		}
 		picked[spec.Env] = spec.Values[i]
 	}

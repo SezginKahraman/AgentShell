@@ -912,6 +912,16 @@ func TestRestartEndedWorktreeRun(t *testing.T) {
 		other(t, "other_port", domain.Run{CommandDefinitionID: "else", ExpectedPorts: []domain.ExpectedPort{{Port: port}}, Worktree: &domain.WorktreeRun{Path: "/tmp/else"}})
 		refused(t, ErrWorktree, strconv.Itoa(port))
 	})
+	t.Run("port kayıtlı bir launcher'ın", func(t *testing.T) {
+		claimer := domain.CommandDefinition{ID: "claimer", Name: "claimer", Command: "true", Cwd: f.main, Kind: "service", ConcurrencyPolicy: "forbid", ExpectedPorts: []domain.ExpectedPort{{Port: port}}}
+		f.save(claimer)
+		defer func() {
+			if err := f.s.DeleteCommand(ctx, claimer.ID); err != nil {
+				t.Fatal(err)
+			}
+		}()
+		refused(t, ErrWorktree, strconv.Itoa(port))
+	})
 	t.Run("ayrı değer başka çalışmada", func(t *testing.T) {
 		other(t, "other_value", domain.Run{CommandDefinitionID: f.c.ID, Worktree: &domain.WorktreeRun{Path: "/tmp/else", Separate: map[string]string{"REDIS_DB": "11"}}})
 		refused(t, ErrWorktree, "REDIS_DB=11")
@@ -1019,31 +1029,294 @@ func TestRestartSeesRunEndedDuringPrecheck(t *testing.T) {
 	f := newStartFixture(t)
 	f.hold()
 	run := f.start(f.linked)
-	marks := t.TempDir()
-	started, release := filepath.Join(marks, "started"), filepath.Join(marks, "release")
-	t.Cleanup(func() { _ = os.WriteFile(release, nil, 0o600) })
-	f.change(func(c *domain.CommandDefinition) {
-		c.Worktree.Precheck = `touch "` + started + `"; while [ ! -f "` + release + `" ]; do sleep 0.05; done`
-	})
+	waiting, release := f.blockPrecheck()
 	result := make(chan error, 1)
 	go func() {
 		_, err := f.m.Restart(context.Background(), run.ID)
 		result <- err
 	}()
-	deadline := time.Now().Add(10 * time.Second)
-	for _, err := os.Stat(started); err != nil; _, err = os.Stat(started) {
-		if time.Now().After(deadline) {
-			t.Fatal("precheck did not start")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	waiting()
 	f.stop(run.ID)
 	f.seed(domain.Run{ID: "taker", CommandDefinitionID: f.c.ID, Status: domain.RunRunning, Worktree: &domain.WorktreeRun{Path: "/tmp/else", Separate: map[string]string{"REDIS_DB": "11"}}})
-	writeFile(t, release, "")
+	release()
 	if err := <-result; !errors.Is(err, ErrWorktree) || !strings.Contains(err.Error(), "REDIS_DB=11") {
 		t.Fatalf("err=%v", err)
 	}
 	if active := f.activeWorktreeRuns(); len(active) != 1 || active[0].ID != "taker" {
 		t.Fatalf("active=%+v", active)
+	}
+}
+
+// blockPrecheck launcher'ın precheck'ini release çağrılana dek bekletir; waiting precheck başlayınca döner.
+func (f *startFixture) blockPrecheck() (waiting, release func()) {
+	f.t.Helper()
+	marks := f.t.TempDir()
+	started, gate := filepath.Join(marks, "started"), filepath.Join(marks, "release")
+	release = func() { writeFile(f.t, gate, "") }
+	f.t.Cleanup(release)
+	f.change(func(c *domain.CommandDefinition) {
+		c.Worktree.Precheck = `touch "` + started + `"; while [ ! -f "` + gate + `" ]; do sleep 0.05; done`
+	})
+	return func() {
+		f.t.Helper()
+		waitUntil(f.t, "precheck did not start", func() bool {
+			_, err := os.Stat(started)
+			return err == nil
+		})
+	}, release
+}
+
+func waitUntil(t *testing.T, message string, done func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !done() {
+		if time.Now().After(deadline) {
+			t.Fatal(message)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestWorktreeEnvWinsOverPackageEnv(t *testing.T) {
+	f := newStartFixture(t)
+	ctx := context.Background()
+	f.m.SetPackageEnvResolver(func(context.Context, []string) (map[string]string, error) {
+		return map[string]string{"HTTP_PORT": "1", "REDIS_DB": "99", "GATEWAY_ADDRESS": "paket:1", "AGENTSHELL_BIN_DIR": "/paket", "FOO": "paket", "PKG_ONLY": "gizli-paket-degeri"}, nil
+	})
+	f.c.PackageEnv = []string{"instance"}
+	f.c.Command = `echo "port=$HTTP_PORT db=$REDIS_DB gw=$GATEWAY_ADDRESS bin=$AGENTSHELL_BIN_DIR foo=$FOO pkg=$PKG_ONLY."; sleep 30`
+	f.save(f.c)
+	f.hold()
+	check := func(run *domain.Run, gateway string) {
+		t.Helper()
+		waitOutput(t, f.m, run.ID, "port="+strconv.Itoa(run.Worktree.Ports[0].Port)+" db=11 gw="+gateway+" bin="+run.Env["AGENTSHELL_BIN_DIR"]+" foo=paket pkg=gizli-paket-degeri.")
+		// Paket env'i saklanmaz: gizli değer taşıyabilir.
+		saved, err := f.s.Run(ctx, run.ID)
+		if err != nil || saved.Env["PKG_ONLY"] != "" || saved.Env["FOO"] != "bar" {
+			t.Fatalf("stored env=%v err=%v", saved.Env, err)
+		}
+	}
+	startAndRestart := func(path, gateway string, upstreams map[string]string) {
+		t.Helper()
+		run, err := f.m.StartWorktree(ctx, f.c.ID, WorktreeStart{Path: path, Upstreams: upstreams})
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(run, gateway)
+		restarted, err := f.m.Restart(ctx, run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(restarted, gateway)
+		f.stop(restarted.ID)
+	}
+	// Upstream seçilmediyse worktree o env'i yazmaz: paketinki geçerlidir.
+	startAndRestart(f.linked, "paket:1", nil)
+	f.seed(domain.Run{ID: "gw_run", CommandDefinitionID: "gw", Status: domain.RunRunning,
+		Worktree: &domain.WorktreeRun{Path: "/tmp/gw", Ports: []domain.WorktreeMovedPort{{Base: 2222, Port: 2322}}}})
+	startAndRestart(f.addWorktree("other"), "localhost:2322", map[string]string{"gw": "gw_run"})
+
+	// Açıkça verilen parametre worktree değerini ezer; verilmeyen parametrenin varsayılanı ezmez.
+	f.c.Parameters = []domain.CommandParameter{
+		{Key: "port", Label: "Port", Type: "text", Binding: "env", EnvVar: "HTTP_PORT"},
+		{Key: "db", Label: "DB", Type: "text", Default: "5", Binding: "env", EnvVar: "REDIS_DB"},
+	}
+	f.save(f.c)
+	run, err := f.m.StartWorktree(ctx, f.c.ID, WorktreeStart{Path: f.linked, Parameters: map[string]string{"port": "1234"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitOutput(t, f.m, run.ID, "port=1234 db=11 ")
+}
+
+func TestStartWorktreeFailedStartRemovesItsEnvLink(t *testing.T) {
+	f := newStartFixture(t)
+	ctx := context.Background()
+	f.hold()
+	link := filepath.Join(f.linked, ".env")
+	fail := func() {
+		t.Helper()
+		f.change(func(c *domain.CommandDefinition) { c.Shell = "/olmayan/sh" })
+		defer f.save(f.c)
+		if _, err := f.m.StartWorktree(ctx, f.c.ID, WorktreeStart{Path: f.linked}); err == nil || !strings.Contains(err.Error(), "shell") {
+			t.Fatalf("err=%v", err)
+		}
+	}
+	fail()
+	if _, err := os.Lstat(link); !os.IsNotExist(err) {
+		t.Fatalf("link left behind: %v", err)
+	}
+	f.stop(f.start(f.linked).ID)
+	// Önceden var olan bağlantı bu çağrının değildir.
+	fail()
+	if _, err := os.Readlink(link); err != nil {
+		t.Fatalf("existing link removed: %v", err)
+	}
+}
+
+func TestRestartWorktreeRunSurvivesCancelAfterStop(t *testing.T) {
+	f := newStartFixture(t)
+	f.c.Command = `trap '' TERM; echo ready; sleep 30`
+	f.save(f.c)
+	f.hold()
+	run := f.start(f.linked)
+	waitOutput(t, f.m, run.ID, "ready")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var restarted *domain.Run
+	result := make(chan error, 1)
+	go func() {
+		var err error
+		restarted, err = f.m.Restart(ctx, run.ID)
+		result <- err
+	}()
+	waitUntil(t, "old run was not asked to stop", func() bool {
+		r, err := f.s.Run(context.Background(), run.ID)
+		return err == nil && r.Status != domain.RunRunning
+	})
+	cancel()
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+	f.requireActive(restarted.ID)
+}
+
+func TestStartWorktreeRefusesLauncherChangedDuringPrecheck(t *testing.T) {
+	ctx := context.Background()
+	for name, edit := range map[string]func(*testing.T, *startFixture){
+		"değişti": func(_ *testing.T, f *startFixture) {
+			f.change(func(c *domain.CommandDefinition) { c.Description = "yeni" })
+		},
+		"silindi": func(t *testing.T, f *startFixture) {
+			if err := f.s.DeleteCommand(ctx, f.c.ID); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newStartFixture(t)
+			f.hold()
+			waiting, release := f.blockPrecheck()
+			result := make(chan error, 1)
+			go func() {
+				_, err := f.m.StartWorktree(ctx, f.c.ID, WorktreeStart{Path: f.linked})
+				result <- err
+			}()
+			waiting()
+			edit(t, f)
+			release()
+			if err := <-result; !errors.Is(err, ErrWorktree) || !strings.Contains(err.Error(), "tekrar deneyin") {
+				t.Fatalf("err=%v", err)
+			}
+			if runs, err := f.s.RunsForCommand(ctx, f.c.ID, 10); err != nil || len(runs) != 0 {
+				t.Fatalf("runs=%+v err=%v", runs, err)
+			}
+			if _, err := os.Lstat(filepath.Join(f.linked, ".env")); !os.IsNotExist(err) {
+				t.Fatalf("link left behind: %v", err)
+			}
+		})
+	}
+}
+
+func TestRestartRefusesLauncherChangedDuringPrecheck(t *testing.T) {
+	f := newStartFixture(t)
+	f.hold()
+	run := f.requireActive(f.start(f.linked).ID)
+	waiting, release := f.blockPrecheck()
+	result := make(chan error, 1)
+	go func() {
+		_, err := f.m.Restart(context.Background(), run.ID)
+		result <- err
+	}()
+	waiting()
+	f.change(func(c *domain.CommandDefinition) { c.Description = "yeni" })
+	release()
+	if err := <-result; !errors.Is(err, ErrWorktree) || !strings.Contains(err.Error(), "tekrar deneyin") {
+		t.Fatalf("err=%v", err)
+	}
+	if got := f.requireActive(run.ID); got.RootPID != run.RootPID || len(f.activeWorktreeRuns()) != 1 {
+		t.Fatalf("old run changed: %+v", got)
+	}
+}
+
+func TestSeparateValuesAreSharedAcrossLaunchers(t *testing.T) {
+	f := newStartFixture(t)
+	f.hold()
+	f.seed(domain.Run{ID: "foreign", CommandDefinitionID: "other", Status: domain.RunRunning, Worktree: &domain.WorktreeRun{Path: "/tmp/else", Separate: map[string]string{"REDIS_DB": "11"}}})
+	if run := f.start(f.linked); run.Worktree.Separate["REDIS_DB"] != "12" {
+		t.Fatalf("separate=%v", run.Worktree.Separate)
+	}
+}
+
+// TestHelperListenPort gerçek bir servis gibi HTTP_PORT'u dinler; yalnız bir launcher'ın alt süreci olarak koşar.
+func TestHelperListenPort(t *testing.T) {
+	if os.Getenv("AGENTSHELL_TEST_LISTEN") != "1" {
+		t.Skip("yalnız alt süreç olarak koşar")
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:"+os.Getenv("HTTP_PORT"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	time.Sleep(time.Minute)
+}
+
+func TestRestartWorktreeRunThatHoldsItsPort(t *testing.T) {
+	f := newStartFixture(t)
+	f.c.Env["AGENTSHELL_TEST_LISTEN"] = "1"
+	f.c.Command = `exec "` + os.Args[0] + `" -test.run='^TestHelperListenPort$'`
+	f.save(f.c)
+	f.hold()
+	run := f.start(f.linked)
+	port := run.Worktree.Ports[0].Port
+	listening := func() bool { return platform.PortOpen(port, "tcp") }
+	waitUntil(t, "worktree process did not bind its port", listening)
+	restarted, err := f.m.Restart(context.Background(), run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitInactive(t, f.s, run.ID)
+	waitUntil(t, "restarted process did not bind its port", listening)
+	f.requireActive(restarted.ID)
+}
+
+func TestRestartWorktreeRunRefreshesBranch(t *testing.T) {
+	f := newStartFixture(t)
+	f.hold()
+	run := f.start(f.linked)
+	f.git(f.linked, "checkout", "-q", "-b", "feature/y")
+	restarted, err := f.m.Restart(context.Background(), run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := waitInactive(t, f.s, run.ID)
+	saved := f.requireActive(restarted.ID)
+	want := *old.Worktree
+	want.Branch = "feature/y"
+	if old.Worktree.Branch != "feature/x" || old.Label != "svc · feature/x" || saved.Label != "svc · feature/y" || !reflect.DeepEqual(*saved.Worktree, want) {
+		t.Fatalf("old=%q %+v new=%q %+v", old.Label, old.Worktree, saved.Label, saved.Worktree)
+	}
+}
+
+func TestWorktreePrecheckOutputIsBounded(t *testing.T) {
+	tail := &tailBuffer{limit: 10}
+	for _, chunk := range []string{"0123", "456789abc", strings.Repeat("x", 100), "son"} {
+		if n, err := tail.Write([]byte(chunk)); err != nil || n != len(chunk) || len(tail.data) > 10 {
+			t.Fatalf("n=%d err=%v len=%d", n, err, len(tail.data))
+		}
+	}
+	if string(tail.data) != "xxxxxxxson" {
+		t.Fatalf("data=%q", tail.data)
+	}
+	// Maskeleme çıktıyı kısaltır; kesim bir gizli değeri bölse bile parçası mesaja girmemeli.
+	m, _ := testManager(t, 200*time.Millisecond)
+	m.SetSecretValuesProvider(func() []string { return []string{"cok-gizli-deger"} })
+	// Sondaki dolgu kesimi gizli değerin her konumuna kaydırır.
+	for padding := range len("cok-gizli-deger") {
+		command := `for i in $(seq 1 3000); do printf cok-gizli-deger; done; printf ` + strings.Repeat("z", padding) + `SON; exit 1`
+		err := m.runPrecheck(context.Background(), command, t.TempDir(), nil)
+		if !errors.Is(err, ErrWorktree) || !strings.HasSuffix(err.Error(), "SON") || strings.Contains(err.Error(), "gizli") || strings.Contains(err.Error(), "deger") || len([]rune(err.Error())) > 2100 {
+			t.Fatalf("padding=%d err=%v", padding, err)
+		}
 	}
 }
