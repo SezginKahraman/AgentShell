@@ -111,21 +111,28 @@ func TestLoungeAnnouncesImportantStepsAndListsMembers(t *testing.T) {
 	jenkins := func(session, tool string, number int) {
 		response := map[string]any{"queueItemId": 5}
 		if tool == "getBuild" {
-			response = map[string]any{"number": number, "result": "SUCCESS"}
+			started := time.Now()
+			if number < 7 {
+				started = started.Add(-time.Hour)
+			}
+			response = map[string]any{"number": number, "result": "SUCCESS", "timestamp": started.UnixMilli()}
 		}
 		_, _ = m.IngestAgentEvent("claude", toolHook(session, "mcp__jenkins__"+tool, map[string]any{"jobFullName": "stage-deployer", "n": time.Now().UnixNano()}, response))
 	}
 	jenkins("s1", "getBuild", 6) // başkasının build'ine bakmak duyurulmaz
 	_, _ = m.IngestAgentEvent("claude", toolHook("s1", "mcp__gitlab__create_merge_request_note", map[string]any{"project_id": "hotel"}, map[string]any{"id": 1}))
 	jenkins("s1", "triggerBuild", 0)
+	jenkins("s1", "getBuild", 6) // tetiklemeden önceki build
 	jenkins("s1", "getBuild", 7)
 	jenkins("s1", "getBuild", 7)
 	jenkins("s2", "getBuild", 7)
 	eventually(t, "deploy satırları", func() bool { return len(lounge(t, s)) >= 2 })
 	_, _ = m.IngestAgentEvent("claude", toolHook("s1", "mcp__weg-jira__jira_transition_issue", map[string]any{"issue_key": "HOT-7", "transition_id": "11", "to": "UAT"}, map[string]any{"success": true}))
 	eventually(t, "geçiş satırı", func() bool { return len(lounge(t, s)) >= 3 })
+	_, _ = m.IngestAgentEvent("claude", toolHook("s1", "mcp__weg-jira__jira_transition_issue", map[string]any{"issue_key": "HOT-8", "transition_id": "11", "to": "UAT"}, map[string]any{"success": true}))
+	eventually(t, "ikinci geçiş", func() bool { return len(lounge(t, s)) >= 4 })
 	list := lounge(t, s)
-	if len(list) != 3 || !strings.Contains(list[0].Text, "deploy başlattı") || !strings.Contains(list[1].Text, "#7 ✓") || list[2].EventKind != "jira_transition" || list[2].Kind != domain.LoungeKindEvent || list[2].Nickname == "" {
+	if len(list) != 4 || list[2].WorkItem != "HOT-7" || list[3].WorkItem != "HOT-8" || !strings.Contains(list[0].Text, "deploy başlattı") || !strings.Contains(list[1].Text, "#7 ✓") || list[2].EventKind != "jira_transition" || list[2].Kind != domain.LoungeKindEvent || list[2].Nickname == "" {
 		t.Fatalf("olay satırları = %+v", list)
 	}
 	old := domain.AgentSession{ID: "eski", State: domain.AgentWorking, StartedAt: time.Now().Add(-72 * time.Hour), LastEventAt: time.Now().Add(-48 * time.Hour)}

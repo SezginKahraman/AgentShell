@@ -29,7 +29,9 @@ const EVENT_ICONS: Record<string, ReactNode> = { mr: <GitPullRequest />, tag: <T
 export function mergeMessages(current: LoungeMessage[], next: LoungeMessage[]): LoungeMessage[] {
   // Uzun bir kopukluktan sonra son sayfa eldekilere değmiyorsa arada görünmeyen boşluk kalmasın: yeniden son sayfadan başlanır.
   if (current.length && next.length >= PAGE_SIZE && next[0].id > current[current.length - 1].id + 1) return next
-  const byID = new Map(current.map(item => [item.id, item]))
+  // Son sayfanın kapsadığı aralıkta artık olmayan satır (yinelenen mesaj silindi) ekranda kalmaz.
+  const from = next[0]?.id ?? Infinity, kept = new Set(next.map(item => item.id))
+  const byID = new Map(current.filter(item => item.id < from || kept.has(item.id) || item.id > next[next.length - 1].id).map(item => [item.id, item]))
   next.forEach(item => byID.set(item.id, item))
   return [...byID.values()].sort((a, b) => a.id - b.id)
 }

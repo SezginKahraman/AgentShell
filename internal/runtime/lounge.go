@@ -127,6 +127,9 @@ func (m *Manager) announceEvent(session domain.AgentSession, toolName string, cl
 		return
 	}
 	msg := domain.LoungeMessage{At: at, Kind: domain.LoungeKindEvent, SessionID: session.ID, Text: summary, WorkItem: session.WorkItem, EventKind: cls.Kind}
+	if key, _ := cls.Refs["key"].(string); domain.ValidWorkItemKey(key) {
+		msg.WorkItem = key // Jira geçişi, sohbetin maddesinden başka bir maddede olabilir
+	}
 	if m.store.AddLoungeMessage(ctx, &msg) == nil {
 		m.publishLounge(msg.ID)
 	}
@@ -136,7 +139,7 @@ func (m *Manager) announceEvent(session domain.AgentSession, toolName string, cl
 var mrCommentTool = regexp.MustCompile(`(?i)note|comment|discussion|thread`)
 
 // worthAnnouncing satırın bu sohbetin gerçekten yaptığı yeni bir iş olup olmadığını söyler: MR yalnız açılınca ve birleşince, build sonucu yalnız
-// deploy'u bu sohbet başlattıysa ve bir kez, diğer adımlar bir günde bir kez duyurulur.
+// deploy'u bu sohbet başlattıysa ve bir kez, aynı MR ve tag satırı günde bir kez duyurulur.
 func (m *Manager) worthAnnouncing(ctx context.Context, sessionID, toolName string, cls agents.Classification, summary string, at time.Time) bool {
 	dayAgo := at.Add(-24 * time.Hour)
 	switch cls.Kind {
@@ -149,11 +152,18 @@ func (m *Manager) worthAnnouncing(ctx context.Context, sessionID, toolName strin
 			return true
 		}
 		job, _ := cls.Refs["job"].(string)
-		last, err := m.store.LastLoungeEvent(ctx, sessionID, cls.Kind, ": "+job, dayAgo)
-		return err == nil && job != "" && strings.Contains(strings.ToLower(last), "deploy başlattı")
+		last, triggeredAt, err := m.store.LastLoungeDeploy(ctx, sessionID, job, dayAgo)
+		if err != nil || job == "" || !strings.Contains(strings.ToLower(last), "deploy başlattı") {
+			return false
+		}
+		// Tetiklemeden önce başlamış build başka bir deploy'dur (saat farkı için bir dakika pay).
+		started, known := cls.Refs["build_started_ms"].(int64)
+		return !known || time.UnixMilli(started).After(triggeredAt.Add(-time.Minute))
+	case "jira_transition":
+		return true // her başarılı geçiş ayrı bir iştir; özet madde anahtarını taşımayabilir
 	}
-	last, err := m.store.LastLoungeEvent(ctx, sessionID, cls.Kind, summary, dayAgo)
-	return err == nil && last == ""
+	exists, err := m.store.LoungeEventExists(ctx, sessionID, cls.Kind, summary, dayAgo)
+	return err == nil && !exists
 }
 
 // LoungeMembers takipteki, bitmemiş ve uykuda olmayan sohbetleri takma adlarıyla döner; en son hareket eden önce.

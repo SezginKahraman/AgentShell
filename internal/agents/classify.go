@@ -850,6 +850,9 @@ func buildDeploy(c *toolCall) Classification {
 	}
 	result := str(c.response, "result")
 	refs["result"] = result
+	if started, ok := c.response["timestamp"].(float64); ok {
+		refs["build_started_ms"] = int64(started)
+	}
 	ok := result == "SUCCESS"
 	verb, mark := "Deploy etti", "✓"
 	switch {

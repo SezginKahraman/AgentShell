@@ -69,15 +69,23 @@ func (s *Store) DropRepeatedLoungePost(ctx context.Context, id int64, sessionID 
 	return n > 0, err
 }
 
-// LastLoungeEvent sohbetin verilen türdeki, metni part içeren son olay satırıdır; yoksa boş.
-func (s *Store) LastLoungeEvent(ctx context.Context, sessionID, eventKind, part string, since time.Time) (string, error) {
-	var text string
-	err := s.db.QueryRowContext(ctx, `SELECT text FROM lounge_messages WHERE session_id=? AND event_kind=? AND instr(text,?)>0 AND at>=? ORDER BY id DESC LIMIT 1`,
-		sessionID, eventKind, part, agentTS(since)).Scan(&text)
+// LoungeEventExists sohbetin since'ten sonra aynı olay satırını yazıp yazmadığını söyler.
+func (s *Store) LoungeEventExists(ctx context.Context, sessionID, eventKind, text string, since time.Time) (bool, error) {
+	var found bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM lounge_messages WHERE session_id=? AND event_kind=? AND text=? AND at>=?)`,
+		sessionID, eventKind, text, agentTS(since)).Scan(&found)
+	return found, err
+}
+
+// LastLoungeDeploy sohbetin bu iş (job) için yazdığı son deploy satırını ve zamanını verir; yoksa metin boştur.
+func (s *Store) LastLoungeDeploy(ctx context.Context, sessionID, job string, since time.Time) (text string, at time.Time, err error) {
+	var stamp string
+	err = s.db.QueryRowContext(ctx, `SELECT text,at FROM lounge_messages WHERE session_id=? AND event_kind='deploy' AND (text LIKE '%: '||? OR instr(text,': '||?||' ')>0) AND at>=? ORDER BY id DESC LIMIT 1`,
+		sessionID, job, job, agentTS(since)).Scan(&text, &stamp)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
+		return "", time.Time{}, nil
 	}
-	return text, err
+	return text, parseTime(stamp), err
 }
 
 // LoungePostCount since'ten sonraki ajan mesajı sayısıdır (hız sınırı).
