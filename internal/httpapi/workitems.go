@@ -405,6 +405,33 @@ type itemConversationView struct {
 	Agent workItemAgentView     `json:"agent"`
 }
 
+// issueTypes sayfadaki Jira işlerinin (linkler, üst, alt ve kardeş maddeler) bilinen türlerini döner ve linklerin IssueType alanını doldurur.
+func (s *Server) issueTypes(ctx context.Context, item domain.WorkItem, children []string, refs []domain.WorkItemRef) (map[string]string, error) {
+	keys := append([]string{}, children...)
+	if item.ParentKey != "" {
+		siblings, err := s.store.WorkItemChildKeys(ctx, item.ParentKey)
+		if err != nil {
+			return nil, err
+		}
+		keys = append(append(keys, item.ParentKey), siblings...)
+	}
+	for _, ref := range refs {
+		if key := domain.JiraBrowseKey(ref.URL); ref.Kind == domain.RefKindJira && key != "" {
+			keys = append(keys, key)
+		}
+	}
+	types, err := s.store.JiraIssueTypes(ctx, keys)
+	if err != nil {
+		return nil, err
+	}
+	for i := range refs {
+		if refs[i].Kind == domain.RefKindJira {
+			refs[i].IssueType = types[domain.JiraBrowseKey(refs[i].URL)]
+		}
+	}
+	return types, nil
+}
+
 // workItemDetail GET /api/work-items/{key}: madde, çocukları, maddeye hiç bağlanmış her konuşma (alt ajanlar ve dalla; bitmiş ve takipsizler dahil) ve faz süreleri.
 func (s *Server) workItemDetail(w http.ResponseWriter, r *http.Request, key string) {
 	s.writeWorkItemDetail(w, r, key, http.StatusOK)
@@ -503,6 +530,11 @@ func (s *Server) writeWorkItemDetail(w http.ResponseWriter, r *http.Request, key
 		fail(w, err)
 		return
 	}
+	issueTypes, err := s.issueTypes(ctx, item, children, refs)
+	if err != nil {
+		fail(w, err)
+		return
+	}
 	updates, err := s.store.WorkItemUpdates(ctx, key, time.Time{}, detailUpdates)
 	if err != nil {
 		fail(w, err)
@@ -517,7 +549,7 @@ func (s *Server) writeWorkItemDetail(w http.ResponseWriter, r *http.Request, key
 		"journey":  journeyOf(journeyEvents),
 		"item":     workItemView{WorkItem: item, Phase: string(phase), PhaseLabel: phase.Label(), JiraPhase: string(jiraPhase), JiraPhaseLabel: jiraPhase.Label(), StatusUnmapped: item.Status != "" && !phases.Known(item.Status), URL: workItemURL(s.store.WorkItemURLTemplate(ctx), key)},
 		"children": children, "conversations": conversations, "phase_durations": durations, "waiting_reason": wait.Reason,
-		"record": recordOf(item), "refs": refs, "updates": updates,
+		"record": recordOf(item), "refs": refs, "updates": updates, "issue_types": issueTypes,
 	}
 	if !wait.QuietSince.IsZero() {
 		response["quiet_since"] = wait.QuietSince

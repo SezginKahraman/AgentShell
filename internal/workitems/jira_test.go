@@ -100,3 +100,17 @@ func TestJiraGarbageParsesToNothingWithoutPanicking(t *testing.T) {
 		t.Error("error alanlı yanıt issue sayılmamalı")
 	}
 }
+
+func TestParseJiraSearchTypesReadsOnlyKeysAndTypes(t *testing.T) {
+	// weg-jira'nın düz biçimi, ham REST biçimi, türü istenmemiş iş ve anahtarsız kayıt bir arada.
+	resp := json.RawMessage(`[{"type":"text","text":"{\"total\":4,\"issues\":[{\"key\":\"HOT-1\",\"issuetype\":\"Epic\"},{\"key\":\"HOT-2\",\"fields\":{\"issuetype\":{\"name\":\"Task\"}}},{\"key\":\"HOT-3\",\"summary\":\"S\"},{\"issuetype\":\"Bug\"}]}"}]`)
+	got := ParseJiraSearchTypes(resp)
+	if len(got) != 2 || got["HOT-1"] != "Epic" || got["HOT-2"] != "Task" {
+		t.Fatalf("got = %v", got)
+	}
+	for _, bad := range []string{``, `"düz metin"`, `{"issues":"x"}`, `{"error":"no"}`, `{"issues":[1,null]}`} {
+		if got := ParseJiraSearchTypes(json.RawMessage(bad)); len(got) != 0 {
+			t.Errorf("%q: %v", bad, got)
+		}
+	}
+}

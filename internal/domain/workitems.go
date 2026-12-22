@@ -172,9 +172,11 @@ type WorkItemRef struct {
 	// Type düğümün rozetidir ("SQL Request", "BE Task", "Test", "Deployment", "Epic", "Bug"; en çok RefTypeMax karakter, serbest metin); tür (Kind) simge ve varsayılan renk için kalır.
 	// Color sabit palet adıdır (RefColors, hex asla), Icon sabit simge adıdır (RefIcons); ikisi boşsa Type'a göre varsayılan (SQL Request amber + db...) ya da türün rengi kullanılır.
 	// Yazımda boş değer mevcut değeri korur, "none" kaldırır.
-	Type  string `json:"type,omitempty"`
-	Color string `json:"color,omitempty"`
-	Icon  string `json:"icon,omitempty"`
+	Type string `json:"type,omitempty"`
+	// IssueType Jira linkinin Jira'daki türüdür (Epic, Task...): okurken doldurulur, linkle saklanmaz; elle yazılan Type önce gelir.
+	IssueType string `json:"issue_type,omitempty"`
+	Color     string `json:"color,omitempty"`
+	Icon      string `json:"icon,omitempty"`
 	// ClearFields yazım isteğinde açıkça boşaltılacak alanlardır (RefClearable): verilmeyen alan mevcut değeri korur, bir alanı silmenin tek yolu budur. Saklanmaz.
 	ClearFields []string `json:"-"`
 }

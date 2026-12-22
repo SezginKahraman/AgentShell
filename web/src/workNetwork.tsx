@@ -6,7 +6,7 @@ import { GraphCanvas } from './graph'
 import type { GraphEdgeModel, GraphNodeModel } from './graph'
 import { safeHref } from './markdown'
 import { InfoTip } from './pageKit'
-import { boxClass, ClaudeMark, NODE_STYLES, PaletteLegend, refAppearance, typeIcon } from './palette'
+import { boxClass, ClaudeMark, NODE_STYLES, PaletteLegend, refAppearance, refTypeName, typeIcon } from './palette'
 import type { NodeType } from './palette'
 import { formatDay } from './sprints'
 import type { BlockedPeriod, JourneyEvent, WorkStep, WorkStepStatus, WorkItem, WorkItemConversation, WorkJourney, WorkRef } from './types'
@@ -54,6 +54,8 @@ export interface ItemNetworkInput {
   conversations: WorkItemConversation[]
   children: string[]
   siblings: string[]
+  // issueTypes Jira anahtarlarının bilinen türleridir; üst, alt ve kardeş düğümler linklerle aynı renkte çizilir.
+  issueTypes?: Record<string, string>
   journey?: WorkJourney
   // steps maddenin planıdır; ref'i olan adım o linkin düğümüne numara ve durum (tamam, şu an, sırada, bloklu) verir.
   steps?: WorkStep[]
@@ -94,7 +96,7 @@ const STEP_FRAME: Record<WorkStepStatus, string> = { done: '', current: 'ring-2 
 // sağda bloklayanlar, bloklananlar, ilişkililer ve üst/alt/kardeş maddeler. Veri yoksa düğüm uydurulmaz. Her düğüm türüne göre boyanır (palette.tsx)
 // ve eylemi refAction kuralıyla belirlenir; Jira kökenli düğümler (üst, alt, kardeş, Jira linkleri) Jira'yı açar, panodaki maddeler ayrıca kendi sayfasına ikinci eylem verir.
 export function buildItemNetwork(input: ItemNetworkInput): ItemNetwork {
-  const { item, refs, conversations, children, siblings, journey, steps = [], titleOf, now, onOpenChat, onOpenItem, onCopy, onOpenRefs } = input
+  const { item, refs, conversations, children, siblings, issueTypes = {}, journey, steps = [], titleOf, now, onOpenChat, onOpenItem, onCopy, onOpenRefs } = input
   const nodes: GraphNodeModel[] = []
   const edges: GraphEdgeModel[] = []
   const name = item.key
@@ -109,7 +111,7 @@ export function buildItemNetwork(input: ItemNetworkInput): ItemNetwork {
     const look = refAppearance(ref, blocked)
     const action = refAction(ref)
     const key = ref.kind === 'jira' ? JIRA_KEY.exec(ref.label || ref.url)?.[1] : undefined
-    const node: GraphNodeModel = { id: `ref:${idOf(ref)}`, layer, ...fields, badge: ref.type?.trim() || refKindLabel[ref.kind], className: cn(look.className, step && STEP_FRAME[step.status]), icon: look.icon, description: ref.note?.trim() || undefined, testId: `network-node-ref:${idOf(ref)}` }
+    const node: GraphNodeModel = { id: `ref:${idOf(ref)}`, layer, ...fields, badge: refTypeName(ref) ?? refKindLabel[ref.kind], className: cn(look.className, step && STEP_FRAME[step.status]), icon: look.icon, description: ref.note?.trim() || undefined, testId: `network-node-ref:${idOf(ref)}` }
     if (step) node.extra = <span className={cn('w-fit rounded px-1.5 text-[10px] leading-4 font-bold', STEP_CHIP[step.status].tone)} data-testid="network-step-badge" data-status={step.status}>Adım {step.position} · {STEP_CHIP[step.status].text}</span>
     if (action.kind === 'open') { node.href = action.href; node.hint = 'Yeni sekmede aç' }
     if (action.kind === 'copy' && onCopy) { node.onSelect = () => onCopy(action.text); node.trailing = <Copy />; node.hint = 'Yolu kopyala' }
@@ -256,7 +258,8 @@ export function buildItemNetwork(input: ItemNetworkInput): ItemNetwork {
     const sentence = (familyOf.get(key) as { sentence: string }).sentence
     const href = jiraUrlFor(key, item)
     const onBoard = titleOf?.(key) !== undefined
-    const node: GraphNodeModel = { id, layer: RIGHT_ROOT, title: key, subtitle: titleOf?.(key) ? SHORT(titleOf(key) as string, 40) : word, badge: 'Jira', tone: 'info', className: boxClass('jira'), icon: typeIcon('jira'), description: sentence, testId: `network-node-${id}` }
+    const look = refAppearance({ kind: 'jira', issue_type: issueTypes[key] })
+    const node: GraphNodeModel = { id, layer: RIGHT_ROOT, title: key, subtitle: titleOf?.(key) ? SHORT(titleOf(key) as string, 40) : word, badge: issueTypes[key] || 'Jira', tone: 'info', className: look.className, icon: look.icon, description: sentence, testId: `network-node-${id}` }
     if (href) {
       node.href = href; node.hint = "Jira'da aç"
       if (onBoard && onOpenItem) node.secondary = { onSelect: () => onOpenItem(key), label: `${key} madde sayfasını aç`, icon: <ArrowRight /> }

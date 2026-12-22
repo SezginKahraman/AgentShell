@@ -596,6 +596,8 @@ export interface WorkRef {
   type?: string
   color?: string
   icon?: string
+  // issue_type Jira'daki türdür (Epic, Task...); sunucu okurken doldurur, elle yazılan type önce gelir.
+  issue_type?: string
 }
 // Yolculuk panelinin son MR, pipeline ve ortam başına son deploy olayı.
 export interface JourneyEvent { at: string; summary: string; ok: boolean; version?: string; url?: string }
@@ -613,6 +615,8 @@ export interface WorkItemDetail {
   record: WorkRecord
   refs: WorkRef[]
   updates: WorkUpdate[]
+  // issue_types sayfadaki Jira anahtarlarının bilinen türleridir (üst, alt ve kardeş düğümler bununla boyanır).
+  issue_types?: Record<string, string>
   journey?: WorkJourney
   // Tarihler: geçişlerden ve güncellemelerden türer; *_explicit açıkça yazılmış olduğunu söyler. live_at canlıya çıkış, done_at Jira Done'dır; ayrı tutulur.
   started_at?: string

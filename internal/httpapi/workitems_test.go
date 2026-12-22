@@ -2056,3 +2056,33 @@ func TestWorkItemRoutesNormaliseTheKey(t *testing.T) {
 		t.Errorf("Türkçe harfli anahtar agent-update: %d, want 400", status)
 	}
 }
+
+// Detay yanıtı Jira linklerinin ve üst, alt, kardeş maddelerin türünü taşır; panoda olmayan anahtarın türü de bilinir.
+func TestWorkItemDetailCarriesIssueTypes(t *testing.T) {
+	srv, m := testServer(t)
+	st := m.Store()
+	ctx := context.Background()
+	for _, item := range []domain.WorkItem{{Key: "HOT-1", ParentKey: "HOT-9"}, {Key: "HOT-2", ParentKey: "HOT-9", IssueType: "Bug"}, {Key: "HOT-9", IssueType: "Epic"}} {
+		if err := st.UpsertWorkItem(ctx, &item); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.SetJiraIssueTypes(ctx, map[string]string{"DEV-5": "SQL Request"}); err != nil {
+		t.Fatal(err)
+	}
+	refs := []map[string]any{{"url": "https://jira.example.com/browse/DEV-5", "kind": "jira"}, {"url": "https://jira.example.com/browse/DEV-6", "kind": "jira"}}
+	if status := request(t, srv.Client(), "PUT", srv.URL+"/api/work-items/HOT-1", map[string]any{"add_refs": refs}, nil); status >= 300 {
+		t.Fatalf("put = %d", status)
+	}
+	var detail struct {
+		Refs       []domain.WorkItemRef `json:"refs"`
+		IssueTypes map[string]string    `json:"issue_types"`
+	}
+	request(t, srv.Client(), "GET", srv.URL+"/api/work-items/HOT-1", nil, &detail)
+	if len(detail.Refs) != 2 || detail.Refs[0].IssueType != "SQL Request" || detail.Refs[1].IssueType != "" {
+		t.Fatalf("refs = %+v", detail.Refs)
+	}
+	if detail.IssueTypes["HOT-9"] != "Epic" || detail.IssueTypes["HOT-2"] != "Bug" || detail.IssueTypes["DEV-5"] != "SQL Request" {
+		t.Fatalf("issue_types = %v", detail.IssueTypes)
+	}
+}

@@ -56,7 +56,7 @@ func (a *agentIngest) lookupTransition(sessionID, issueKey, transitionID string,
 }
 
 // observeJira takipteki bir konuşmanın kendi Jira araç çağrılarından (sunucu adında "jira" geçen herhangi bir MCP sunucusu) madde
-// verisini gözler: jira_get_issue maddeyi ve üstünü günceller, jira_get_transitions geçiş eşlemesini bir saat hatırlar,
+// verisini gözler: jira_get_issue maddeyi ve üstünü günceller, jira_search yalnız işlerin türünü öğretir, jira_get_transitions geçiş eşlemesini bir saat hatırlar,
 // başarılı jira_transition_issue bir geçiş yazar. Yalnız anahtar, özet, durum, kategori, tür ve üst anahtar okunur; kişisel alanlar
 // ve yorumlar ayrıştırıcıya hiç girmez. Anlaşılmayan ya da hatalı yanıtlar hiçbir şey saklamaz. cls geçiş olayının özetini ve refs'ini
 // zenginleştirmek için güncellenebilir.
@@ -73,12 +73,19 @@ func (a *agentIngest) observeJira(ctx context.Context, sessionID string, h agent
 		}
 		a.recordJiraRead(sessionID, issue.Key, at)
 		setJiraKey(cls, issue.Key)
+		types := map[string]string{issue.Key: issue.IssueType}
+		if issue.Parent != nil {
+			types[issue.Parent.Key] = issue.Parent.IssueType
+		}
+		a.learnIssueTypes(ctx, types)
 		parentKey := ""
 		if issue.Parent != nil {
 			parentKey = issue.Parent.Key
 			a.upsertObserved(ctx, issue.Parent.Key, issue.Parent.Summary, issue.Parent.Status, issue.Parent.StatusCategory, issue.Parent.IssueType, "", at)
 		}
 		a.upsertObserved(ctx, issue.Key, issue.Summary, issue.Status, issue.StatusCategory, issue.IssueType, parentKey, at)
+	case strings.HasSuffix(tool, "search"):
+		a.learnIssueTypes(ctx, workitems.ParseJiraSearchTypes(h.ToolResponse))
 	case strings.HasSuffix(tool, "get_transitions"):
 		var input struct {
 			IssueKey string `json:"issue_key"`
@@ -100,6 +107,17 @@ func (a *agentIngest) observeJira(ctx context.Context, sessionID string, h agent
 			a.observeTransition(ctx, sessionID, h, cls, at)
 		}
 	}
+}
+
+// learnIssueTypes okunan işlerin türünü saklar (Jira linkleri epik, task ve hatayı bununla ayırır); bozuk anahtar yazılmaz.
+func (a *agentIngest) learnIssueTypes(ctx context.Context, types map[string]string) {
+	valid := map[string]string{}
+	for key, issueType := range types {
+		if key = normalizeWorkItemKey(key); ValidWorkItemKey(key) {
+			valid[key] = issueType
+		}
+	}
+	_ = a.m.store.SetJiraIssueTypes(ctx, valid)
 }
 
 // upsertObserved gözlenen bir maddeyi yazar. Başlık önceliği elle > not > gözlenen'dir: gözlenen özet yalnız boş ya da gözlenen

@@ -2552,3 +2552,36 @@ func TestUpdateEventAttributesTheObservedJiraTransitionToTheSession(t *testing.T
 		t.Errorf("yapan değişmemeli: %q", transitions[0].Actor)
 	}
 }
+
+// Aramada görülen işin türü öğrenilir ama panoya madde açılmaz; bozuk anahtar saklanmaz, tür içermeyen sonraki yanıt bilineni silmez.
+func TestJiraSearchTeachesIssueTypesWithoutOpeningItems(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{})
+	ctx := context.Background()
+	search := func(text string) {
+		h := jiraFixture(t, "post_tool_use_jira_get_issue.json")
+		h.ToolName = "mcp__weg-jira__jira_search"
+		h.ToolUseID = text // aynı kimlikli olay ikinci kez işlenmez
+		h.ToolResponse, _ = json.Marshal([]any{map[string]any{"type": "text", "text": text}})
+		_, _ = m.IngestAgentEvent("claude", h)
+	}
+	types := func() map[string]string {
+		got, err := s.JiraIssueTypes(ctx, []string{"DEV-7", "HOT-8", "x"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	search(`{"issues":[{"key":"DEV-7","issuetype":"SQL Request"},{"key":"HOT-8","issuetype":"Epic"},{"key":"x","issuetype":"Bug"}]}`)
+	eventually(t, "türler öğrenildi", func() bool { return len(types()) == 2 })
+	if got := types(); got["DEV-7"] != "SQL Request" || got["HOT-8"] != "Epic" {
+		t.Fatalf("types = %v", got)
+	}
+	if _, err := s.WorkItem(ctx, "HOT-8"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("arama madde açmamalı: %v", err)
+	}
+	search(`{"issues":[{"key":"HOT-8","summary":"S"},{"key":"DEV-7","issuetype":"Task"}]}`)
+	eventually(t, "tür güncellendi", func() bool { return types()["DEV-7"] == "Task" })
+	if got := types(); got["HOT-8"] != "Epic" {
+		t.Fatalf("türsüz yanıt bilineni sildi: %v", got)
+	}
+}

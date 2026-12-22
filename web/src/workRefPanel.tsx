@@ -3,7 +3,7 @@ import { useEffect } from 'react'
 import type { ReactNode } from 'react'
 import { agoText } from './agents'
 import { safeHref } from './markdown'
-import { COLOR_STYLES, REF_COLOR_LABEL, REF_COLORS } from './palette'
+import { COLOR_STYLES, REF_COLOR_LABEL, REF_COLORS, refAppearance, refTypeName } from './palette'
 import type { RefColor } from './palette'
 import type { JourneyEvent, WorkItemConversation, WorkRef } from './types'
 import { cn, iconButtonGhost, modalScrim, modalShell } from './ui'
@@ -28,10 +28,11 @@ function RefCard({ entry, focused, allRefs, conversations, now }: { entry: WorkR
   const chatTitle = chat ? chat.title.trim() || chat.short_id : ''
   const depends = (entry.depends_on ?? []).map(id => allRefs.find(candidate => idOf(candidate) === id)).filter((found): found is WorkRef => !!found).map(refName)
   const color = isColor(entry.color) ? entry.color : undefined
-  return <li className={cn('flex flex-col gap-1.5 rounded-lg border bg-raised p-3', focused ? 'border-blue' : 'border-line')} data-testid={`ref-detail-${idOf(entry)}`} aria-current={focused ? 'true' : undefined}>
+  const look = refAppearance(entry)
+  return <li className={cn('flex flex-col gap-1.5 rounded-lg border bg-raised p-3', focused ? 'border-blue' : 'border-line', look.edge && `border-l-4 ${look.edge}`)} data-testid={`ref-detail-${idOf(entry)}`} aria-current={focused ? 'true' : undefined}>
     <div className="flex flex-wrap items-center gap-1.5">
       <strong className="text-[14px] leading-5 text-strong [overflow-wrap:anywhere]">{refName(entry)}</strong>
-      <span className="rounded bg-chip px-1.5 text-[10px] leading-4 font-bold tracking-[.04em] text-secondary uppercase">{entry.type?.trim() || refKindLabel[entry.kind]}</span>
+      <span className={cn('inline-flex items-center gap-1 rounded px-1.5 text-[10px] leading-4 font-bold tracking-[.04em] uppercase [&_svg]:size-3', look.edge ? look.soft : 'bg-chip text-secondary')} data-testid="ref-detail-type">{look.edge && <span aria-hidden="true">{look.icon}</span>}{refTypeName(entry) ?? refKindLabel[entry.kind]}</span>
       {color && <span className={cn('rounded px-1.5 text-[10px] leading-4 font-bold', COLOR_STYLES[color].soft)}>{REF_COLOR_LABEL[color]}</span>}
     </div>
     {entry.title && entry.title !== refName(entry) && <div className="text-[13px] leading-[18px] text-strong">{entry.title}</div>}

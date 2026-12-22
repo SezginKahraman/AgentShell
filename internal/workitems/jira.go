@@ -154,6 +154,24 @@ func ParseJiraIssue(resp json.RawMessage) (JiraIssue, bool) {
 	return issue, true
 }
 
+// ParseJiraSearchTypes bir jira_search yanıtındaki işlerin yalnız anahtarını ve türünü okur; tür istenmemiş ya da yanıt anlaşılmamışsa boş döner.
+func ParseJiraSearchTypes(resp json.RawMessage) map[string]string {
+	out := map[string]string{}
+	list, _ := jiraObject(resp)["issues"].([]any)
+	for _, item := range list {
+		issue, _ := item.(map[string]any)
+		fields, _ := issue["fields"].(map[string]any)
+		issueType := typeOf(issue["issuetype"])
+		if issueType == "" {
+			issueType = typeOf(fields["issuetype"])
+		}
+		if key := text(issue, "key"); key != "" && issueType != "" {
+			out[key] = issueType
+		}
+	}
+	return out
+}
+
 // ParseJiraTransitions bir jira_get_transitions yanıtından geçiş kimliği -> hedef durum eşlemesini çıkarır; yanıt anlaşılmazsa boş eşleme.
 func ParseJiraTransitions(resp json.RawMessage) map[string]JiraStatus {
 	out := map[string]JiraStatus{}

@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DemoApi } from './api/demo'
 import { GraphCanvas, layoutGraph } from './graph'
-import { COLOR_STYLES, REF_COLORS, REF_ICONS, refAppearance } from './palette'
+import { COLOR_STYLES, REF_COLORS, REF_ICONS, refAppearance, refTypeName } from './palette'
 import type { WorkItemPatch, WorkRef, WorkStep } from './types'
 import { RecordRefs } from './workitems'
 import { buildItemNetwork } from './workNetwork'
@@ -51,6 +51,25 @@ describe('palette names', () => {
     const blocked = refAppearance({ kind: 'jira', color: 'pink' }, true).className
     expect(blocked).toContain('border-2 border-red')
     expect(blocked).not.toContain('border-pink-border')
+  })
+
+  it("tells Jira's own types apart, and a comment on an epic is not an epic", () => {
+    const soft = (issue_type: string) => refAppearance({ kind: 'jira', issue_type }).edge
+    expect(soft('Epic')).toBe('border-l-purple')
+    for (const task of ['Task', 'BE Technical Task', 'FE Technical Task', 'Support Task']) expect(soft(task)).toBe('border-l-blue')
+    for (const test of ['Sub Test Execution', 'Manuel Test Sub-Task']) expect(soft(test)).toBe('border-l-teal')
+    for (const bug of ['Bug', 'Problem']) expect(soft(bug)).toBe('border-l-red')
+    for (const security of ['Security Vulnerability', 'Security Test']) expect(soft(security)).toBe('border-l-pink')
+    expect(soft('SQL Request')).toBe('border-l-amber')
+    expect(soft('Devops Support Task')).toBe('border-l-indigo')
+    const comment = { kind: 'jira', url: 'https://jira.example.com/browse/HOT-1?focusedCommentId=5', issue_type: 'Epic' }
+    expect(refTypeName(comment)).toBe('Yorum')
+    expect(refAppearance(comment).edge).toBe('border-l-line-strong')
+    // Elle yazılan tür Jira'dakinin önüne geçer; türü bilinmeyen link eskisi gibi kalır.
+    expect(refTypeName({ kind: 'jira', type: 'Test', issue_type: 'Task' })).toBe('Test')
+    expect(refAppearance({ kind: 'jira', type: 'Test', issue_type: 'Task' }).edge).toBe('border-l-teal')
+    expect(refTypeName({ kind: 'jira' })).toBeUndefined()
+    expect(refAppearance({ kind: 'jira' }).edge).toBeUndefined()
   })
 })
 

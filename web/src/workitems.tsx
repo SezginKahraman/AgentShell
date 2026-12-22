@@ -7,7 +7,7 @@ import { Markdown, safeHref } from './markdown'
 import { ModalClose } from './modalClose'
 import { CollapsibleList, InfoTip, PageActions, StatCard } from './pageKit'
 import { defaultSprint, formatDay } from './sprints'
-import { eventIcon, NODE_STYLES, REF_COLOR_LABEL, REF_COLORS, REF_ICON_LABEL, REF_ICONS, refAppearance, typeIcon, typeOfEvent, typeOfRef } from './palette'
+import { eventIcon, NODE_STYLES, REF_COLOR_LABEL, REF_COLORS, REF_ICON_LABEL, REF_ICONS, refAppearance, refTypeName, typeIcon, typeOfEvent, typeOfRef } from './palette'
 import { RefDetailsPanel } from './workRefPanel'
 import type { RefPanelState } from './workRefPanel'
 import { buildItemNetwork, daysText, refTreeOrder, journeyLanes, JourneyPanel, journeySummary, NetworkSection, REF_RELATION_LABEL, refRelation, reminderDraft } from './workNetwork'
@@ -827,7 +827,7 @@ function RefLabel({ reference }: { reference: WorkRef }) {
 const refTitle = (reference: WorkRef) => reference.label || reference.title || reference.url
 // refStyleLook Linkler satırının simge kutusudur: tür/renk/simge verildiyse onlar, yoksa kind'ın paleti (refLook).
 const refStyleLook = (reference: WorkRef): { icon: ReactNode; tone: string } => {
-  if (!reference.type && !reference.color && !reference.icon) return refLook(reference.kind)
+  if (!refTypeName(reference) && !reference.color && !reference.icon) return refLook(reference.kind)
   const look = refAppearance(reference)
   return { icon: look.icon, tone: look.soft }
 }
@@ -872,7 +872,7 @@ function RefRow({ reference, depth, refs, save }: { reference: WorkRef; depth: n
       <span className={cn('flex size-8 shrink-0 items-center justify-center rounded-lg [&_svg]:size-4', look.tone)} aria-hidden="true">{look.icon}</span>
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="min-w-0 text-[14px] leading-5"><RefLabel reference={reference} /></span>
-        <span className="flex flex-wrap items-center gap-1.5 text-[12px] leading-[18px] text-muted"><span className="rounded bg-chip px-1.5 font-semibold text-secondary" data-testid="ref-kind">{kindLabel(reference.kind)}</span>{reference.type && <span className={cn('rounded px-1.5 font-semibold', look.tone)} data-testid="ref-type">{reference.type}</span>}{refRelation(reference) !== 'related' && <span className={cn('rounded px-1.5 font-semibold', refRelation(reference) === 'blocked_by' ? 'bg-red-soft text-red-text' : 'bg-inset text-secondary')} data-testid="ref-relation">{REF_RELATION_LABEL[refRelation(reference)]}</span>}{reference.status && <span>{reference.status}</span>}{reference.note && <span>{reference.note}</span>}{dependencies.length > 0 && <span className="font-semibold text-purple-text" data-testid="ref-depends">Şundan sonra: {dependencies.map(id => names.get(id) ?? id).join(', ')}</span>}</span>
+        <span className="flex flex-wrap items-center gap-1.5 text-[12px] leading-[18px] text-muted"><span className="rounded bg-chip px-1.5 font-semibold text-secondary" data-testid="ref-kind">{kindLabel(reference.kind)}</span>{refTypeName(reference) && <span className={cn('rounded px-1.5 font-semibold', look.tone)} data-testid="ref-type">{refTypeName(reference)}</span>}{refRelation(reference) !== 'related' && <span className={cn('rounded px-1.5 font-semibold', refRelation(reference) === 'blocked_by' ? 'bg-red-soft text-red-text' : 'bg-inset text-secondary')} data-testid="ref-relation">{REF_RELATION_LABEL[refRelation(reference)]}</span>}{reference.status && <span>{reference.status}</span>}{reference.note && <span>{reference.note}</span>}{dependencies.length > 0 && <span className="font-semibold text-purple-text" data-testid="ref-depends">Şundan sonra: {dependencies.map(id => names.get(id) ?? id).join(', ')}</span>}</span>
       </div>
       <button type="button" className={cn(editLink, 'h-7 shrink-0 px-1.5 text-[12px] text-muted')} aria-label={`${refTitle(reference)} linkini düzenle`} data-testid="ref-edit" disabled={section.busy || section.editing} onClick={open}>Düzenle</button>
       <button type="button" className={cn(editLink, 'h-7 shrink-0 px-1.5 text-[12px] text-muted')} aria-label={`${refTitle(reference)} linkini kaldır`} data-testid="ref-remove" disabled={section.busy} onClick={() => void section.run({ remove_refs: [reference.ref_id || reference.url] })}>Kaldır</button>
@@ -1158,7 +1158,7 @@ export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged
   const agents = useMemo(() => (detail?.conversations ?? []).map(conversation => conversation.agent), [detail])
   if (!detail) return <section className={cn(card, 'p-6 text-center text-[13px] text-muted')} data-testid="work-item-page"><span data-testid={error === 'Madde bulunamadı' ? 'work-item-missing' : undefined}>{error ? (error === 'Madde bulunamadı' ? `Madde bulunamadı: ${itemKey}` : error) : 'Yükleniyor…'}</span><div className="mt-3"><button type="button" className={button} onClick={onBack}><ArrowLeft /> Work items</button></div></section>
   const item = detail.item
-  const network = buildItemNetwork({ item, refs: detail.refs, conversations: detail.conversations, children: detail.children, siblings, journey: detail.journey, steps: detail.steps, titleOf, now, onOpenItem, onCopy: copyPath, onOpenRefs: (title, refs) => setRefPanel({ title, refs }), onOpenChat: onOpenChat ? id => { const found = detail.conversations.find(conversation => conversation.agent.id === id); if (found) onOpenChat(found.agent) } : undefined })
+  const network = buildItemNetwork({ item, refs: detail.refs, conversations: detail.conversations, children: detail.children, siblings, issueTypes: detail.issue_types, journey: detail.journey, steps: detail.steps, titleOf, now, onOpenItem, onCopy: copyPath, onOpenRefs: (title, refs) => setRefPanel({ title, refs }), onOpenChat: onOpenChat ? id => { const found = detail.conversations.find(conversation => conversation.agent.id === id); if (found) onOpenChat(found.agent) } : undefined })
   const lanes = journeyLanes({ item, refs: detail.refs, blockedBy: detail.record.blocked_by, journey: detail.journey, blockedPeriods: detail.blocked_periods, steps: detail.steps, now })
   const meta = [item.parent_key && `üst madde ${item.parent_key}`, detail.children.length > 0 && `alt maddeler ${detail.children.join(', ')}`].filter(Boolean)
   return <div className="flex flex-col gap-5" data-testid="work-item-page">
