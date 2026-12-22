@@ -114,6 +114,11 @@ func (s *Server) agentEventsAPI(w http.ResponseWriter, r *http.Request, rest []s
 		writeJSON(w, http.StatusOK, map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": "UserPromptSubmit", "additionalContext": reply}})
 		return
 	}
+	// Kullanıcının Meydan'daki mesajı çalışan ajana kancanın yanıtıyla ulaşır.
+	if note := s.manager.LoungeInbox(h); note != "" {
+		writeJSON(w, http.StatusOK, map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": h.HookEventName, "additionalContext": note}})
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

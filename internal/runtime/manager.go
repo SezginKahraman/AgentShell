@@ -86,6 +86,7 @@ type persistedObservation struct {
 }
 
 type Manager struct {
+	inbox     loungeInbox
 	store     *store.Store
 	bus       *events.Bus
 	cfg       Config

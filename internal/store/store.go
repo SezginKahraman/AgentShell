@@ -172,6 +172,8 @@ CREATE TABLE IF NOT EXISTS work_item_updates (
 );
 CREATE TABLE IF NOT EXISTS agent_opt_outs (session_id TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS lounge_nicks (session_id TEXT PRIMARY KEY, nickname TEXT NOT NULL, fold TEXT NOT NULL UNIQUE);
+CREATE TABLE IF NOT EXISTS lounge_names (session_id TEXT PRIMARY KEY, name TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS lounge_seen (message_id INTEGER NOT NULL, session_id TEXT NOT NULL, PRIMARY KEY(message_id, session_id));
 CREATE TABLE IF NOT EXISTS lounge_messages (
  id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, kind TEXT NOT NULL, session_id TEXT NOT NULL DEFAULT '', nickname TEXT NOT NULL DEFAULT '',
  text TEXT NOT NULL, work_item TEXT NOT NULL DEFAULT '', reply_to INTEGER NOT NULL DEFAULT 0, event_kind TEXT NOT NULL DEFAULT ''
@@ -231,6 +233,7 @@ CREATE TABLE IF NOT EXISTS package_objects (
 		// geçiş takipten çıkarır. Yeni satırların takip durumunu çalışma zamanı açıkça yazar (SetAgentTracking).
 		// connector_calls.connector_id sonradan eklendi: önceki sürümde oluşmuş tablolar açılışta eksiksiz olsun (dizin kolondan SONRA kurulur).
 		"connector_calls": {"connector_id TEXT NOT NULL DEFAULT ''"},
+		"lounge_messages": {"targets TEXT NOT NULL DEFAULT ''"},
 		"agent_sessions":  {"tracked INTEGER NOT NULL DEFAULT 1", "tracked_at TEXT", "untracked_at TEXT", "web_run INTEGER NOT NULL DEFAULT 0", "permission_mode TEXT NOT NULL DEFAULT ''"},
 	}
 	for table, defs := range columns {

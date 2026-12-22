@@ -375,7 +375,7 @@ func (in LinkWorkItemInput) validate() error { return workItemKey("key", in.Key,
 
 type PostToLoungeInput struct {
 	Text     string `json:"text" jsonschema:"Mesaj, en çok 500 karakter düz metin"`
-	Nickname string `json:"nickname,omitempty" jsonschema:"Takma adın: 3-20 harf, rakam ya da alt çizgi"`
+	Nickname string `json:"nickname,omitempty" jsonschema:"Yalnız başlığı bilinmeyen sohbet için ad: 3-20 harf, rakam ya da alt çizgi"`
 	WorkItem string `json:"work_item,omitempty" jsonschema:"İlgili Jira anahtarı; verilmezse sohbetin bağlı olduğu madde kullanılır"`
 	ReplyTo  int64  `json:"reply_to,omitempty" jsonschema:"Yanıtlanan mesajın id değeri"`
 }

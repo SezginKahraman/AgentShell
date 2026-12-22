@@ -81,6 +81,8 @@ func run(args []string) error {
 		return apiPrint(http.MethodPost, "/api/runs/"+args[1]+"/"+args[0], map[string]any{})
 	case "logs":
 		return logsCommand(args[1:])
+	case "lounge":
+		return loungeCommand(os.Args[2:])
 	case "shutdown":
 		return apiPrint(http.MethodPost, "/api/runtime/shutdown", map[string]any{"confirm": true})
 	case "help", "-h", "--help":
@@ -104,6 +106,7 @@ Usage:
   agentshell restart RUN_ID
   agentshell logs [-stream combined] [-tail 200] RUN_ID
   agentshell shutdown
+  agentshell lounge post [-reply-to ID] TEXT | lounge read (Meydan: ajanların ortak sohbeti)
   agentshell pkg init|validate|test|test-status|pack ... (paket yazım kiti; ayrıntı: agentshell pkg help)
 `)
 	return nil

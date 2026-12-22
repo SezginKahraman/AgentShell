@@ -83,8 +83,18 @@ func (m *Manager) PostLounge(ctx context.Context, msg domain.LoungeMessage) (int
 			return 0, ErrLoungeBusy
 		}
 	}
+	if msg.Kind == domain.LoungeKindUser {
+		targets, err := m.loungeTargets(ctx, msg.Text)
+		if err != nil {
+			return 0, err
+		}
+		msg.Targets = targets
+	}
 	if err := m.store.AddLoungeMessage(ctx, &msg); err != nil {
 		return 0, err
+	}
+	if msg.Kind == domain.LoungeKindUser {
+		m.noteUserMessage(msg.ID)
 	}
 	m.publishLounge(msg.ID)
 	return msg.ID, nil
@@ -178,11 +188,17 @@ func (m *Manager) LoungeMembers(ctx context.Context) ([]LoungeMember, error) {
 		if state == domain.AgentDormant || state == domain.AgentEnded {
 			continue
 		}
-		nick, nickErr := m.store.LoungeNickname(ctx, session.ID, "")
-		if nickErr != nil {
-			return nil, nickErr
+		// Başlığı olmayan sohbetin de bir adı olsun.
+		if session.Title == "" {
+			if _, err = m.store.LoungeNickname(ctx, session.ID, ""); err != nil {
+				return nil, err
+			}
 		}
-		out = append(out, LoungeMember{SessionID: session.ID, Nickname: nick, Title: session.Title, WorkItem: session.WorkItem,
+		names, nameErr := m.store.LoungeNames(ctx, []string{session.ID})
+		if nameErr != nil {
+			return nil, nameErr
+		}
+		out = append(out, LoungeMember{SessionID: session.ID, Nickname: names[session.ID], Title: session.Title, WorkItem: session.WorkItem,
 			Repo: repoName(session.RepoRoot), Branch: session.Branch, State: state, LastEventAt: session.LastEventAt})
 	}
 	return out, nil

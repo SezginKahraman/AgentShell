@@ -38,6 +38,54 @@ type LoungeMessage struct {
 	ReplyTo  int64  `json:"reply_to,omitempty"`
 	// EventKind yalnız event satırlarında doludur (mr, tag, deploy, jira_transition).
 	EventKind string `json:"event_kind,omitempty"`
+	// Targets kullanıcının @ad ile seslendiği sohbetlerdir; boşsa mesaj herkesedir. To aynı sohbetlerin güncel adlarıdır.
+	Targets []string `json:"-"`
+	To      []string `json:"to,omitempty"`
+	// SeenBy kullanıcı mesajının iletildiği sohbetlerin adlarıdır.
+	SeenBy []string `json:"seen_by,omitempty"`
+}
+
+const loungeNameMax = 60
+
+// CleanLoungeName kullanıcının bir sohbete verdiği adı düzeltir: boşluklar teke iner; satır sonu ve @ kullanılamaz.
+func CleanLoungeName(name string) (string, error) {
+	name = strings.Join(strings.Fields(name), " ")
+	if utf8.RuneCountInString(name) > loungeNameMax {
+		return "", errors.New("ad en çok 60 karakter olabilir")
+	}
+	if strings.ContainsAny(name, "@<>") {
+		return "", errors.New("ad @, < ve > içeremez")
+	}
+	if reservedNicknames[FoldNickname(name)] && FoldNickname(name) != "agentshell" {
+		return "", errors.New("bu ad ayrılmış, başka bir ad seç")
+	}
+	return name, nil
+}
+
+// MentionedNames metinde @ ile seslenilen adları döner. Adlar boşluk içerebilir: her @ için uyan en uzun ad seçilir; büyük/küçük ve Türkçe harf farkı yok sayılır.
+func MentionedNames(text string, names []string) map[string]bool {
+	out := map[string]bool{}
+	for i, r := range text {
+		if r != '@' {
+			continue
+		}
+		rest := FoldNickname("x" + text[i+1:])[1:] // x: katlama baştaki boşluğu kırpmasın
+		best := ""
+		for _, name := range names {
+			fold := FoldNickname(name)
+			if fold == "" || !strings.HasPrefix(rest, fold) || len(fold) < len(FoldNickname(best)) {
+				continue
+			}
+			next, _ := utf8.DecodeRuneInString(rest[len(fold):])
+			if len(rest) == len(fold) || (!unicode.IsLetter(next) && !unicode.IsDigit(next)) {
+				best = name
+			}
+		}
+		if best != "" {
+			out[best] = true
+		}
+	}
+	return out
 }
 
 var reservedNicknames = map[string]bool{"sen": true, "kullanici": true, "user": true, "agentshell": true, "sistem": true, "system": true, "anonim": true}

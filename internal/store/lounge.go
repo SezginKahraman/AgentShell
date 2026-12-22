@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/agentshell/agentshell/internal/domain"
@@ -12,20 +13,25 @@ import (
 // LoungeRetention Meydan'da saklanan en çok mesaj sayısıdır.
 const LoungeRetention = 5000
 
-const loungeCols = `m.id,m.at,m.kind,m.session_id,COALESCE(n.nickname,m.nickname),m.text,m.work_item,m.reply_to,m.event_kind`
-const loungeFrom = ` FROM lounge_messages m LEFT JOIN lounge_nicks n ON n.session_id=m.session_id AND m.session_id<>''`
+// loungeName bir sohbetin Meydan'daki adıdır: kullanıcının verdiği ad, sohbetin başlığı, yoksa takma adı. Sorguda u, s ve n takma adlı tablolar bağlanır.
+const loungeName = `COALESCE(NULLIF(u.name,''),NULLIF(s.title,''),n.nickname`
+const loungeCols = `m.id,m.at,m.kind,m.session_id,` + loungeName + `,m.nickname),m.text,m.work_item,m.reply_to,m.event_kind,m.targets`
+const loungeFrom = ` FROM lounge_messages m LEFT JOIN lounge_names u ON u.session_id=m.session_id LEFT JOIN agent_sessions s ON s.id=m.session_id LEFT JOIN lounge_nicks n ON n.session_id=m.session_id`
 
 // AddLoungeMessage mesajı yazar, kimliğini doldurur ve eski satırları budar.
 func (s *Store) AddLoungeMessage(ctx context.Context, m *domain.LoungeMessage) error {
-	result, err := s.db.ExecContext(ctx, `INSERT INTO lounge_messages(at,kind,session_id,nickname,text,work_item,reply_to,event_kind) VALUES(?,?,?,?,?,?,?,?)`,
-		agentTS(m.At), m.Kind, m.SessionID, m.Nickname, m.Text, m.WorkItem, m.ReplyTo, m.EventKind)
+	result, err := s.db.ExecContext(ctx, `INSERT INTO lounge_messages(at,kind,session_id,nickname,text,work_item,reply_to,event_kind,targets) VALUES(?,?,?,?,?,?,?,?,?)`,
+		agentTS(m.At), m.Kind, m.SessionID, m.Nickname, m.Text, m.WorkItem, m.ReplyTo, m.EventKind, strings.Join(m.Targets, " "))
 	if err != nil {
 		return err
 	}
 	if m.ID, err = result.LastInsertId(); err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `DELETE FROM lounge_messages WHERE id<=?`, m.ID-LoungeRetention)
+	if _, err = s.db.ExecContext(ctx, `DELETE FROM lounge_messages WHERE id<=?`, m.ID-LoungeRetention); err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `DELETE FROM lounge_seen WHERE message_id<=?`, m.ID-LoungeRetention)
 	return err
 }
 
@@ -44,10 +50,11 @@ func (s *Store) LoungeMessages(ctx context.Context, before int64, limit int) ([]
 	out := []domain.LoungeMessage{}
 	for rows.Next() {
 		var m domain.LoungeMessage
-		var at string
-		if err = rows.Scan(&m.ID, &at, &m.Kind, &m.SessionID, &m.Nickname, &m.Text, &m.WorkItem, &m.ReplyTo, &m.EventKind); err != nil {
+		var at, targets string
+		if err = rows.Scan(&m.ID, &at, &m.Kind, &m.SessionID, &m.Nickname, &m.Text, &m.WorkItem, &m.ReplyTo, &m.EventKind, &targets); err != nil {
 			return nil, err
 		}
+		m.Targets = strings.Fields(targets)
 		m.At, m.Verified = parseTime(at), m.Kind != domain.LoungeKindAgent || m.SessionID != ""
 		out = append(out, m)
 	}
@@ -124,4 +131,79 @@ func (s *Store) LoungeNickname(ctx context.Context, sessionID, wanted string) (s
 		}
 	}
 	return "", errors.New("boş takma ad bulunamadı")
+}
+
+// SetLoungeName kullanıcının sohbete verdiği adı yazar; boş ad siler (sohbetin başlığına dönülür).
+func (s *Store) SetLoungeName(ctx context.Context, sessionID, name string) error {
+	if name == "" {
+		_, err := s.db.ExecContext(ctx, `DELETE FROM lounge_names WHERE session_id=?`, sessionID)
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO lounge_names(session_id,name) VALUES(?,?) ON CONFLICT(session_id) DO UPDATE SET name=excluded.name`, sessionID, name)
+	return err
+}
+
+// LoungeNames verilen sohbetlerin Meydan'daki adlarıdır; adı bulunmayan sohbet sonuçta yer almaz.
+func (s *Store) LoungeNames(ctx context.Context, sessionIDs []string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, id := range sessionIDs {
+		var name string
+		err := s.db.QueryRowContext(ctx, `SELECT `+loungeName+`,'') FROM (SELECT ? AS id) x LEFT JOIN lounge_names u ON u.session_id=x.id LEFT JOIN agent_sessions s ON s.id=x.id LEFT JOIN lounge_nicks n ON n.session_id=x.id`, id).Scan(&name)
+		if err != nil {
+			return nil, err
+		}
+		if name != "" {
+			out[id] = name
+		}
+	}
+	return out, nil
+}
+
+// LoungeUserMessages after'dan büyük kimlikli ve since'ten yeni kullanıcı mesajlarını eskiden yeniye verir.
+func (s *Store) LoungeUserMessages(ctx context.Context, after int64, since time.Time) ([]domain.LoungeMessage, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id,at,text,targets FROM lounge_messages WHERE kind=? AND id>? AND at>=? ORDER BY id`, domain.LoungeKindUser, after, agentTS(since))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.LoungeMessage
+	for rows.Next() {
+		m := domain.LoungeMessage{Kind: domain.LoungeKindUser}
+		var at, targets string
+		if err = rows.Scan(&m.ID, &at, &m.Text, &targets); err != nil {
+			return nil, err
+		}
+		m.At, m.Targets = parseTime(at), strings.Fields(targets)
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// MarkLoungeSeen mesajın sohbete iletildiğini yazar; ilk kez yazıldıysa true döner (mesaj bir sohbete bir kez iletilir).
+func (s *Store) MarkLoungeSeen(ctx context.Context, messageID int64, sessionID string) (bool, error) {
+	result, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO lounge_seen(message_id,session_id) VALUES(?,?)`, messageID, sessionID)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n > 0, err
+}
+
+// LoungeSeen from ile to arasındaki mesajların iletildiği sohbetlerdir.
+func (s *Store) LoungeSeen(ctx context.Context, from, to int64) (map[int64][]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT message_id,session_id FROM lounge_seen WHERE message_id BETWEEN ? AND ? ORDER BY rowid`, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64][]string{}
+	for rows.Next() {
+		var id int64
+		var session string
+		if err = rows.Scan(&id, &session); err != nil {
+			return nil, err
+		}
+		out[id] = append(out[id], session)
+	}
+	return out, rows.Err()
 }

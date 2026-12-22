@@ -1,13 +1,13 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { demoLounge, demoLoungeMembers } from './api/demoLounge'
-import { LoungePage, LoungeText, loungeUnread, mergeMessages, readLoungeSeen, writeLoungeSeen } from './loungePage'
+import { deliveryText, LoungePage, LoungeText, loungeUnread, mergeMessages, readLoungeSeen, writeLoungeSeen } from './loungePage'
 import type { LoungePageProps } from './loungePage'
 import type { LoungeMessage } from './types'
 
 const message = (id: number, patch: Partial<LoungeMessage> = {}): LoungeMessage => ({ id, at: new Date(2026, 11, 22, 10, id % 60).toISOString(), kind: 'agent', session_id: 's1', nickname: 'HızlıMartı', verified: true, text: `mesaj ${id}`, color: 1, ...patch })
 const renderPage = (patch: Partial<LoungePageProps> = {}) => {
-  const props: LoungePageProps = { api: { lounge: vi.fn(async () => ({ messages: [], members: [] })), postLounge: vi.fn(async () => undefined) }, snapshot: { messages: demoLounge(), members: demoLoungeMembers() }, onOpenItem: vi.fn(), onOpenChat: vi.fn(), onSeen: vi.fn(), ...patch }
+  const props: LoungePageProps = { api: { lounge: vi.fn(async () => ({ messages: [], members: [] })), postLounge: vi.fn(async () => undefined), renameLounge: vi.fn(async () => undefined) }, snapshot: { messages: demoLounge(), members: demoLoungeMembers() }, onOpenItem: vi.fn(), onOpenChat: vi.fn(), onSeen: vi.fn(), ...patch }
   return { props, ...render(<LoungePage {...props} />) }
 }
 
@@ -34,9 +34,9 @@ describe('Meydan', () => {
 
   it('links addresses, names and item keys but never renders HTML', () => {
     const open = vi.fn()
-    const { container } = render(<LoungeText text={'<img src=x> @HızlıMartı UTF-8 HOT-12 https://git.example.com/a javascript:alert(1)'} onOpenItem={open} />)
+    const { container } = render(<LoungeText text={'<img src=x> @OTS migration UTF-8 HOT-12 https://git.example.com/a javascript:alert(1)'} names={['HızlıMartı', 'OTS migration', 'OTS']} onOpenItem={open} />)
     expect(container.querySelector('img')).toBeNull()
-    expect(container.querySelector('strong')?.textContent).toBe('@HızlıMartı')
+    expect(container.querySelector('strong')?.textContent).toBe('@OTS migration')
     expect([...container.querySelectorAll('a')].map(link => link.getAttribute('href'))).toEqual(['https://git.example.com/a'])
     fireEvent.click(screen.getByRole('button', { name: 'HOT-12' }))
     expect(open).toHaveBeenCalledWith('HOT-12')
@@ -55,7 +55,7 @@ describe('Meydan', () => {
   it('lists who works on what and opens the conversation and the item', () => {
     const { props } = renderPage()
     const row = screen.getAllByTestId('lounge-member')[2]
-    expect(row.textContent).toContain('HızlıMartı')
+    expect(row.textContent).toContain('OTS migration')
     expect(row.textContent).toContain('Onay bekliyor')
     fireEvent.click(within(row).getByTitle('Sohbeti aç'))
     fireEvent.click(within(row).getByRole('button', { name: 'HOT-38017' }))
@@ -66,18 +66,18 @@ describe('Meydan', () => {
   it('writes @name from a click, sends with Enter and clears the box', async () => {
     const { props } = renderPage()
     const box = screen.getByLabelText('Meydana yaz') as HTMLTextAreaElement
-    fireEvent.click(within(screen.getAllByTestId('lounge-member')[1]).getByTitle('@KabukUstası yaz'))
-    expect(box.value).toBe('@KabukUstası ')
-    fireEvent.change(box, { target: { value: '@KabukUstası selam' } })
+    fireEvent.click(within(screen.getAllByTestId('lounge-member')[1]).getByTitle('@AgentShell yaz'))
+    expect(box.value).toBe('@AgentShell ')
+    fireEvent.change(box, { target: { value: '@AgentShell selam' } })
     fireEvent.keyDown(box, { key: 'Enter', shiftKey: true })
     expect(props.api.postLounge).not.toHaveBeenCalled()
     fireEvent.keyDown(box, { key: 'Enter' })
     await waitFor(() => expect(box.value).toBe(''))
-    expect(props.api.postLounge).toHaveBeenCalledWith('@KabukUstası selam')
+    expect(props.api.postLounge).toHaveBeenCalledWith('@AgentShell selam')
   })
 
   it('keeps the text and shows the reason when sending fails', async () => {
-    renderPage({ api: { lounge: vi.fn(), postLounge: vi.fn(async () => { throw new Error('sunucu kapalı') }) } })
+    renderPage({ api: { lounge: vi.fn(), postLounge: vi.fn(async () => { throw new Error('sunucu kapalı') }), renameLounge: vi.fn() } })
     const box = screen.getByLabelText('Meydana yaz') as HTMLTextAreaElement
     fireEvent.change(box, { target: { value: 'selam' } })
     fireEvent.click(screen.getByRole('button', { name: 'Gönder' }))
@@ -88,7 +88,7 @@ describe('Meydan', () => {
   it('loads older messages before the first one', async () => {
     const full = Array.from({ length: 100 }, (_, index) => message(index + 11))
     const lounge = vi.fn(async () => ({ messages: [message(10, { text: 'en eski' })], members: [] }))
-    renderPage({ snapshot: { messages: full, members: [] }, api: { lounge, postLounge: vi.fn() } })
+    renderPage({ snapshot: { messages: full, members: [] }, api: { lounge, postLounge: vi.fn(), renameLounge: vi.fn() } })
     fireEvent.click(screen.getByRole('button', { name: 'Daha eski mesajlar' }))
     expect(await screen.findByText('en eski')).toBeTruthy()
     expect(lounge).toHaveBeenCalledWith(11)
@@ -108,5 +108,27 @@ describe('Meydan', () => {
     expect(props.onSeen).toHaveBeenLastCalledWith(4)
     expect(stream.scrollTop).toBe(1000)
     expect(screen.queryByRole('button', { name: /yeni mesaj/ })).toBeNull()
+  })
+
+  it('says who got the message and who has to be woken', () => {
+    const to = (patch: Partial<LoungeMessage>) => deliveryText(message(1, { kind: 'user', ...patch }), new Set(['Boşta']))
+    expect(to({})).toContain('çalışan ajanlar bir sonraki adımında görecek')
+    expect(to({ to: ['VCC', 'Boşta'], seen_by: ['VCC'] })).toBe('Gördü: VCC · Boşta şu an çalışmıyor, sohbetine yazınca görecek')
+    expect(to({ to: ['VCC'] })).toBe('VCC bir sonraki adımında görecek')
+  })
+
+  it('renames an agent, resets with an empty name and leaves it alone on Escape', () => {
+    const { props } = renderPage()
+    const edit = (value: string, key: string) => {
+      fireEvent.click(screen.getByRole('button', { name: 'AgentShell adını değiştir' }))
+      const box = screen.getByLabelText('Ajanın adı')
+      fireEvent.change(box, { target: { value } })
+      if (key === 'Enter') fireEvent.submit(box); else fireEvent.keyDown(box, { key })
+    }
+    edit('Kabuk', 'Escape')
+    expect(props.api.renameLounge).not.toHaveBeenCalled()
+    edit('Kabuk', 'Enter')
+    edit('  ', 'Enter')
+    expect(vi.mocked(props.api.renameLounge).mock.calls.map(call => call[1])).toEqual(['Kabuk', ''])
   })
 })

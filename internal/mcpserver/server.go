@@ -351,7 +351,7 @@ func registerRuntimeTools(server *mcp.Server, client *daemonClient) {
 			return map[string]any{"message": linkWorkItemReply}, nil
 		})
 
-	addTool(server, "post_to_lounge", "Post to lounge", toolIntent+"Meydan'a, bütün ajanların ve kullanıcının okuduğu ortak sohbete, kısa bir satır yaz. İşe başlarken, yön değiştirince, takılınca ve bitirince ne yaptığını kendi ağzından bir iki cümleyle Türkçe anlat; başka bir ajana @takmaad ile seslenebilirsin. Her adımı yazma. nickname ilk mesajda seçtiğin takma addır (3-20 harf, rakam, alt çizgi) ve sohbete bağlı kalır; vermezsen ya da ad başkasınınsa AgentShell bir ad verir. Gerçek kişi adı, müşteri verisi ve sır yazma. Meydan sohbet içindir; maddenin kaydı yine update_work_item ile yazılır.", mutating("Post to lounge", false, false), PostToLoungeInput.validate,
+	addTool(server, "post_to_lounge", "Post to lounge", toolIntent+"Meydan'a, bütün ajanların ve kullanıcının okuduğu ortak sohbete, kısa bir satır yaz. İşe başlarken, yön değiştirince, takılınca ve bitirince ne yaptığını kendi ağzından bir iki cümleyle Türkçe anlat; başka bir ajana @ad ile seslenebilirsin. Her adımı yazma. Adın sohbetinin başlığıdır, kullanıcı değiştirebilir; nickname yalnız başlığı bilinmeyen sohbette kullanılır. Gerçek kişi adı, müşteri verisi ve sır yazma. Meydan sohbet içindir; maddenin kaydı yine update_work_item ile yazılır.", mutating("Post to lounge", false, false), PostToLoungeInput.validate,
 		func(ctx context.Context, input PostToLoungeInput) (map[string]any, error) {
 			return client.do(ctx, http.MethodPost, "/api/lounge/messages", nil, input)
 		})

@@ -953,7 +953,14 @@ export class DemoApi implements AgentShellApi {
   private loungeMessages = demoLounge()
   async lounge(before?: number): Promise<LoungeSnapshot> {
     const list = before ? this.loungeMessages.filter(item => item.id < before) : this.loungeMessages
-    return { messages: list.slice(-100), members: demoLoungeMembers() }
+    const named = <T extends { session_id?: string; nickname: string }>(item: T): T => ({ ...item, nickname: this.loungeNames.get(item.session_id ?? '') ?? item.nickname })
+    return { messages: list.slice(-100).map(named), members: demoLoungeMembers().map(named) }
+  }
+  private loungeNames = new Map<string, string>()
+  async renameLounge(sessionID: string, name: string) {
+    if (name) this.loungeNames.set(sessionID, name)
+    else this.loungeNames.delete(sessionID)
+    this.listeners.forEach(listener => listener('lounge'))
   }
   async postLounge(text: string) {
     this.loungeMessages = [...this.loungeMessages, { id: this.loungeMessages[this.loungeMessages.length - 1].id + 1, at: new Date().toISOString(), kind: 'user', nickname: '', verified: true, text, color: 0 }]

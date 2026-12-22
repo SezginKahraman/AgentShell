@@ -33,7 +33,7 @@ func loungeColorKey(m domain.LoungeMessage) string {
 	return m.Nickname
 }
 
-// loungeAPI /api/lounge (GET: mesajlar ve etkin ajanlar) ve /api/lounge/messages (POST) yollarını sunar. Panelden gelen mesaj kullanıcınındır, diğerleri ajanındır.
+// loungeAPI /api/lounge (GET: mesajlar ve etkin ajanlar) ve /api/lounge/messages (POST) ve /api/lounge/names/{sohbet} (PUT, yalnız panel) yollarını sunar. Panelden gelen mesaj kullanıcınındır, diğerleri ajanındır.
 func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string) {
 	switch {
 	case len(rest) == 0:
@@ -46,7 +46,7 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 			limit = loungeDefaultLimit
 		}
 		before, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
-		messages, err := s.store.LoungeMessages(r.Context(), before, min(limit, loungeMaxLimit))
+		messages, err := s.manager.LoungePage(r.Context(), before, min(limit, loungeMaxLimit))
 		if err != nil {
 			fail(w, err)
 			return
@@ -92,6 +92,27 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 			fail(w, err)
 		default:
 			writeJSON(w, http.StatusCreated, map[string]any{"message_id": id})
+		}
+	case len(rest) == 2 && rest[0] == "names":
+		if r.Method != http.MethodPut {
+			method(w)
+			return
+		}
+		if !s.dashboardOnly(w, r) {
+			return
+		}
+		var input struct {
+			Name string `json:"name"`
+		}
+		if !decode(w, r, &input) {
+			return
+		}
+		if err := s.manager.RenameLounge(r.Context(), rest[1], input.Name); errors.Is(err, runtimepkg.ErrLoungeInvalid) {
+			writeError(w, http.StatusBadRequest, err.Error())
+		} else if err != nil {
+			fail(w, err)
+		} else {
+			writeJSON(w, http.StatusOK, map[string]string{"name": input.Name})
 		}
 	default:
 		writeError(w, http.StatusNotFound, "not found")

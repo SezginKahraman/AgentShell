@@ -1,0 +1,120 @@
+package runtime
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/agentshell/agentshell/internal/domain"
+	"github.com/agentshell/agentshell/internal/store"
+)
+
+func loungeSession(t *testing.T, s *store.Store, id, title string, started time.Time) {
+	t.Helper()
+	session := domain.AgentSession{ID: id, Title: title, TitleSource: "custom", State: domain.AgentWorking, StartedAt: started, StateSince: started, LastEventAt: time.Now()}
+	if err := s.UpsertAgentSession(context.Background(), &session); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetAgentTracking(context.Background(), id, true, started); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLoungeDeliversUserMessages(t *testing.T) {
+	m, s, bus := agentTestManager(t, Config{})
+	ctx, hourAgo := context.Background(), time.Now().Add(-time.Hour)
+	loungeSession(t, s, "s1", "AgentShell", hourAgo)
+	loungeSession(t, s, "s2", "AgentShell sohbet takibi", hourAgo)
+	post := func(text string) int64 {
+		t.Helper()
+		id, err := m.PostLounge(ctx, domain.LoungeMessage{Kind: domain.LoungeKindUser, Text: text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	if note := m.LoungeInbox(hook("s1", "PostToolUse")); note != "" {
+		t.Fatalf("mesaj yokken not döndü: %s", note)
+	}
+	// Seslenilen: uzun ad kısa ada takılmaz, yalnız o sohbet alır, bir kez alır.
+	post("selam @agentshell sohbet takibi, ne durumdasın?")
+	if note := m.LoungeInbox(hook("s1", "PostToolUse")); note != "" {
+		t.Fatalf("başkasının mesajı geldi: %s", note)
+	}
+	sub := hook("s2", "PostToolUse")
+	sub.AgentID = "alt"
+	if m.LoungeInbox(sub) != "" || m.LoungeInbox(hook("s2", "Notification")) != "" {
+		t.Fatal("alt ajana ve modele ulaşmayan olaya iletilmemeli")
+	}
+	if note := m.LoungeInbox(hook("s2", "Stop")); !strings.Contains(note, "ne durumdasın") || !strings.Contains(note, "sana") {
+		t.Fatalf("not = %q", note)
+	}
+	if m.LoungeInbox(hook("s2", "PostToolUse")) != "" {
+		t.Fatal("mesaj ikinci kez iletildi")
+	}
+	// Herkese: biten turu uzatmaz, sonraki adımda gelir; mesajdan sonra başlayan sohbete gelmez.
+	id := post("Due date ne alemde")
+	if m.LoungeInbox(hook("s1", "Stop")) != "" {
+		t.Fatal("adressiz mesaj turu uzatmamalı")
+	}
+	if note := m.LoungeInbox(hook("s1", "UserPromptSubmit")); !strings.Contains(note, "Due date") || !strings.Contains(note, "herkese") {
+		t.Fatalf("not = %q", note)
+	}
+	m.agent.markTracked("yeni")
+	loungeSession(t, s, "yeni", "Yeni", time.Now().Add(time.Second))
+	if m.LoungeInbox(hook("yeni", "PostToolUse")) != "" {
+		t.Fatal("sonradan başlayan sohbete eski mesaj gitmemeli")
+	}
+	page, err := m.LoungePage(ctx, 0, 50)
+	if err != nil || len(page) != 2 {
+		t.Fatalf("%+v %v", page, err)
+	}
+	if strings.Join(page[0].To, ",") != "AgentShell sohbet takibi" || strings.Join(page[0].SeenBy, ",") != "AgentShell sohbet takibi" || strings.Join(page[1].SeenBy, ",") != "AgentShell" {
+		t.Fatalf("alıcılar = %+v", page)
+	}
+	// Yeniden başlatmadan sonra: iletilen gelmez, iletilmeyen gelir.
+	second := NewManager(s, bus, Config{DataDir: t.TempDir(), AgentGit: fakeAgentGit})
+	defer second.Close()
+	if second.LoungeInbox(hook("s1", "PostToolUse")) != "" {
+		t.Fatal("yeniden başlatma mesajı tekrar iletti")
+	}
+	if note := second.LoungeInbox(hook("s2", "PostToolUse")); !strings.Contains(note, "Due date") {
+		t.Fatalf("bekleyen mesaj kayboldu: %q (id %d)", note, id)
+	}
+	if _, err = m.PostLounge(ctx, domain.LoungeMessage{Kind: domain.LoungeKindUser, Text: "@Olmayan bak"}); !errors.Is(err, ErrLoungeInvalid) {
+		t.Fatalf("tanınmayan ad: %v", err)
+	}
+	// Ajan mesajları kimseye kendiliğinden iletilmez.
+	say(t, m, "s1", "", "@AgentShell sohbet takibi bana bak")
+	if m.LoungeInbox(hook("s2", "PostToolUse")) != "" {
+		t.Fatal("ajan mesajı iletildi")
+	}
+}
+
+func TestLoungeNamesFollowTitleUntilRenamed(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{})
+	ctx := context.Background()
+	loungeSession(t, s, "s1", "AgentShell", time.Now())
+	say(t, m, "s1", "KabukUstasi", "selam")
+	name := func() string { return lounge(t, s)[0].Nickname }
+	if name() != "AgentShell" {
+		t.Fatalf("ad başlık olmalı: %q", name())
+	}
+	if err := m.RenameLounge(ctx, "s1", "  Kabuk   işleri "); err != nil || name() != "Kabuk işleri" {
+		t.Fatalf("%v %q", err, name())
+	}
+	for _, bad := range []string{"a@b", "Sen", strings.Repeat("x", 61)} {
+		if err := m.RenameLounge(ctx, "s1", bad); !errors.Is(err, ErrLoungeInvalid) {
+			t.Errorf("%q kabul edildi", bad)
+		}
+	}
+	if err := m.RenameLounge(ctx, "s1", ""); err != nil || name() != "AgentShell" {
+		t.Fatalf("başlığa dönmeli: %v %q", err, name())
+	}
+	members, err := m.LoungeMembers(ctx)
+	if err != nil || len(members) != 1 || members[0].Nickname != "AgentShell" {
+		t.Fatalf("%+v %v", members, err)
+	}
+}

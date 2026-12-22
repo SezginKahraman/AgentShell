@@ -370,6 +370,9 @@ export interface LoungeMessage {
   work_item?: string
   reply_to?: number
   event_kind?: string
+  // to kullanıcının seslendiği ajanlar (boşsa herkes), seen_by mesajın iletildiği ajanlardır; yalnız kullanıcı mesajında dolu.
+  to?: string[]
+  seen_by?: string[]
   color: number
 }
 export interface LoungeMember {

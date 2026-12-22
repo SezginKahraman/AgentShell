@@ -637,6 +637,9 @@ func buildPush(c *toolCall) Classification {
 	return Classification{Kind: "push", Summary: summary, Refs: refs, OK: c.commandOK()}
 }
 
+// tagReadFlag etiket oluşturmayan `git tag` seçenekleridir (listeleme, süzme, silme, doğrulama).
+var tagReadFlag = regexp.MustCompile(`^(?:-l|-d|-v|-n\d*|--(?:list|delete|verify|format|sort|contains|no-contains|merged|no-merged|points-at|column|ignore-case)(?:=.*)?)$`)
+
 // tagName `git tag` ile oluşturulan etiketin adını döner; listeleme, silme ve doğrulama boş döner.
 func tagName(command string) string {
 	m := gitTagPattern.FindStringSubmatch(command)
@@ -645,8 +648,7 @@ func tagName(command string) string {
 	}
 	words := strings.Fields(m[1])
 	for _, w := range words {
-		switch w {
-		case "-l", "--list", "-d", "--delete", "-v", "--verify":
+		if tagReadFlag.MatchString(w) {
 			return ""
 		}
 	}
