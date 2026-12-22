@@ -126,7 +126,7 @@ function ChatPill({ conversations, compact = false, className }: { conversations
 function BlockedNote({ item, inline = false }: { item: BoardItem; inline?: boolean }) {
   if (!item.blocked) return null
   if (inline) return <span className="flex items-start gap-1.5 text-[13px] leading-[19px]"><OctagonAlert className="mt-0.5 size-4 shrink-0 text-red-text" aria-hidden="true" />
-    <span className="line-clamp-2 min-w-0 [overflow-wrap:anywhere]" data-testid="work-blocked"><strong className="font-bold text-red-text">{item.blocked_reason || 'Bloklu'}</strong>{item.blocked_by && <span className="text-muted" data-testid="work-blocked-by"> · Kim blokluyor: {item.blocked_by}</span>}</span>
+    <span className="min-w-0 [overflow-wrap:anywhere]" data-testid="work-blocked"><strong className="font-bold text-red-text">{item.blocked_reason || 'Bloklu'}</strong>{item.blocked_by && <span className="text-muted" data-testid="work-blocked-by"> · Kim blokluyor: {item.blocked_by}</span>}</span>
   </span>
   return <span className="mt-0.5 flex items-start gap-2 rounded-lg bg-red-soft px-3 py-2 text-[13px] leading-[19px]"><OctagonAlert className="mt-0.5 size-4 shrink-0 text-red-text" aria-hidden="true" />
     <span className="min-w-0 [overflow-wrap:anywhere]" data-testid="work-blocked"><strong className="line-clamp-2 font-bold text-red-text" title={item.blocked_reason}>{item.blocked_reason || 'Bloklu'}</strong>{item.blocked_by && <span className="line-clamp-2 text-[12px] leading-[18px] text-muted" title={item.blocked_by} data-testid="work-blocked-by">Kim blokluyor: {item.blocked_by}</span>}</span>

@@ -166,6 +166,32 @@ describe('Meydan', () => {
     expect(colorOf(message(5, { session_id: 'm0', color: 1 })).text).toBe(colors[0])
   })
 
+  it('keeps the colour of agents on screen when a new one with the same colour joins', () => {
+    const kept = new Map<string, number>(), old = message(1, { session_id: 'm5', color: 0 }), fresh = message(2, { session_id: 'm1', color: 0 })
+    const before = loungeColors([], [old], kept)(old).text
+    const colorOf = loungeColors([], [fresh, old], kept)
+    expect(colorOf(old).text).toBe(before)
+    expect(colorOf(fresh).text).not.toBe(before)
+  })
+
+  it('names and dates an old question that moved below a later message of the same agent', () => {
+    const at = (date: number, minute: number) => new Date(2026, 11, date, 10, minute).toISOString()
+    renderPage({ snapshot: { messages: [message(1, { at: at(20, 0), text: 'eski soru' }), message(2, { at: at(22, 1), text: 'ayrı not' }), message(3, { at: at(22, 2), reply_to: 1, session_id: 's2', nickname: 'VCC', text: 'yeni cevap' })], members: [] } })
+    const lines = screen.getAllByTestId('lounge-message')
+    expect(lines.map(line => line.textContent?.match(/eski soru|ayrı not|yeni cevap/)?.[0])).toEqual(['ayrı not', 'eski soru', 'yeni cevap'])
+    expect(lines[1].textContent).toContain('HızlıMartı')
+    expect(lines[1].textContent).toContain('20 Ara')
+    expect(lines[2].textContent).not.toContain('22 Ara')
+  })
+
+  it('keeps an opened step line open when older steps join it', () => {
+    const steps = [3, 4].map(id => message(id, { kind: 'event', event_kind: 'tag', text: `adım ${id}` }))
+    const { props, rerender } = renderPage({ snapshot: { messages: steps, members: [] } })
+    fireEvent.click(within(screen.getByTestId('lounge-steps')).getByRole('button'))
+    rerender(<LoungePage {...props} snapshot={{ messages: [message(2, { kind: 'event', event_kind: 'deploy', text: 'adım 2' }), ...steps], members: [] }} />)
+    expect(screen.getAllByTestId('lounge-event')).toHaveLength(3)
+  })
+
   it('folds many steps into one line that opens, and shows the item record on the agent card', () => {
     const steps = [1, 2, 3].map(id => message(id, { kind: 'event', event_kind: id === 3 ? 'tag' : 'deploy', text: `adım ${id}` }))
     renderPage({ snapshot: { messages: steps, members: demoLoungeMembers() } })

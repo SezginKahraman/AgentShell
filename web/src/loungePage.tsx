@@ -55,6 +55,7 @@ export function LoungeText({ text, names = [], onOpenItem }: { text: string; nam
 }
 
 const clock = (at: string) => new Date(at).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })
+const shortDay = (at: string) => new Date(at).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' })
 const day = (at: string) => new Date(at).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', weekday: 'long' })
 
 export interface WaitingItem { key: string; title: string; reason: string }
@@ -112,7 +113,7 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
     }
     if (atBottom.current) element.scrollTop = element.scrollHeight
     else {
-      const arrived = messages.filter(item => item.id > lastID.current && item.event_kind !== 'item_update').length
+      const arrived = messages.filter(item => item.id > lastID.current && (item.kind !== 'event' || (showEvents && item.event_kind !== 'item_update'))).length
       setBelow(count => count + arrived)
     }
     lastID.current = newest
@@ -147,12 +148,15 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
     input.current?.focus()
   }
 
+  const colors = useRef(new Map<string, number>())
+  // openSteps açılmış adım satırlarıdır; kimlikle tutulur ki öbekler birleşince ya da büyüyünce kapanmasın.
+  const [openSteps, setOpenSteps] = useState<Set<number>>(() => new Set())
   const members = snapshot?.members ?? []
   const wanted = query.trim().toLocaleLowerCase('tr')
   const visible = messages.filter(item => (!wanted || `${item.kind === 'user' ? 'sen' : item.nickname} ${item.work_item ?? ''} ${item.text}`.toLocaleLowerCase('tr').includes(wanted)))
   const flat = !!wanted
   const feed = buildFeed(visible, { steps: showEvents, flat })
-  const colorOf = loungeColors(members, messages)
+  const colorOf = loungeColors(members, messages, colors.current)
   const replies = snapshot?.replies ?? []
   const act = async (call: () => Promise<void>, fallback: string) => { setError(''); try { await call() } catch (cause) { setError(cause instanceof Error ? cause.message : fallback) } }
   const remove = (ids: number[]) => void act(async () => { for (const id of ids) await api.deleteLoungeMessage(id); setMessages(current => current.filter(other => !ids.includes(other.id))) }, 'Satır silinemedi')
@@ -182,14 +186,14 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
         {feed.map((block, index) => {
           const previous = feed[index - 1]
           const newDay = !previous || day(previous.at) !== day(block.at)
-          const line = (item: LoungeMessage, patch: { grouped?: boolean; nested?: boolean }) => <LoungeLine key={item.id} item={item} color={colorOf(item)} {...patch} parent={flat && item.reply_to ? byID.get(item.reply_to) : undefined} onReply={() => { setReplyTo(item); input.current?.focus() }} onDelete={() => remove([item.id])} onOpenChat={onOpenChat} members={members} names={names} idle={idle} onMention={mention} onOpenItem={onOpenItem} />
+          const line = (item: LoungeMessage, patch: { grouped?: boolean; nested?: boolean; dated?: boolean }) => <LoungeLine key={item.id} item={item} color={colorOf(item)} {...patch} parent={flat && item.reply_to ? byID.get(item.reply_to) : undefined} onReply={() => { setReplyTo(item); input.current?.focus() }} onDelete={() => remove([item.id])} onOpenChat={onOpenChat} members={members} names={names} idle={idle} onMention={mention} onOpenItem={onOpenItem} />
           return <Fragment key={block.kind === 'talk' ? block.root.id : `s${block.items[0].id}`}>
             {newDay && <div className="my-2 flex items-center gap-3 px-4 text-[14px] font-semibold text-muted before:h-px before:flex-1 before:bg-line-soft after:h-px after:flex-1 after:bg-line-soft">{day(block.at)}</div>}
             {block.kind === 'steps'
-              ? <StepLines items={block.items} colorOf={colorOf} onDelete={remove} onOpenItem={onOpenItem} />
+              ? <StepLines items={block.items} open={block.items.some(item => openSteps.has(item.id))} onToggle={open => setOpenSteps(current => { const next = new Set(current); block.items.forEach(item => open ? next.add(item.id) : next.delete(item.id)); return next })} colorOf={colorOf} onDelete={remove} onOpenItem={onOpenItem} />
               : <div className={cn('py-0.5', block.replies.length > 0 && 'pb-2')} data-testid="lounge-talk">
-                {line(block.root, { grouped: !newDay && previous.kind === 'talk' && !previous.replies.length && follows(previous.root, block.root) })}
-                {block.replies.length > 0 && <div className="ml-[92px] border-l-2 border-line max-[620px]:ml-8">{block.replies.map((item, at) => line(item, { nested: true, grouped: at > 0 && follows(block.replies[at - 1], item) }))}</div>}
+                {line(block.root, { dated: day(block.root.at) !== day(block.at), grouped: !newDay && !block.replies.length && previous.kind === 'talk' && !previous.replies.length && follows(previous.root, block.root) })}
+                {block.replies.length > 0 && <div className="ml-[92px] border-l-2 border-line max-[620px]:ml-8">{block.replies.map((item, at) => line(item, { nested: true, dated: day(item.at) !== day(block.at), grouped: at > 0 && follows(block.replies[at - 1], item) }))}</div>}
               </div>}
           </Fragment>
         })}
@@ -260,14 +264,13 @@ function Replies({ replies, api, nameOf, onRefused, onOpenItem }: { onRefused?: 
 const lineAction = 'cursor-pointer rounded border-0 bg-transparent p-0.5 text-muted opacity-0 group-hover/line:opacity-100 hover:text-strong focus-visible:opacity-100 max-[1000px]:opacity-60 [&_svg]:size-4'
 
 // follows satırın bir öncekinin devamı olduğunu söyler: aynı kişi kısa süre içinde yeniden yazdıysa ad yinelenmez.
-const follows = (previous: LoungeMessage, item: LoungeMessage) => previous.kind === item.kind && previous.session_id === item.session_id && previous.nickname === item.nickname && !item.reply_to === !previous.reply_to && Date.parse(item.at) - Date.parse(previous.at) < GROUP_MS
+const follows = (previous: LoungeMessage, item: LoungeMessage) => previous.kind === item.kind && previous.session_id === item.session_id && previous.nickname === item.nickname && !item.reply_to === !previous.reply_to && day(item.at) === day(previous.at) && Date.parse(item.at) >= Date.parse(previous.at) && Date.parse(item.at) - Date.parse(previous.at) < GROUP_MS
 
 const timeClass = 'w-12 shrink-0 text-[14px] leading-6 text-faint tabular-nums'
 const Clock = ({ at }: { at: string }) => <time dateTime={at} title={new Date(at).toLocaleString('tr-TR')} className={timeClass}>{clock(at)}</time>
 
 // StepLines iki konuşma arasındaki otomatik adımlardır: tek adım olduğu gibi, fazlası ajan başına sayılıp tek satırda durur ve tıklayınca açılır.
-function StepLines({ items, colorOf, onDelete, onOpenItem }: { items: LoungeMessage[]; colorOf: ColorOf; onDelete: (ids: number[]) => void; onOpenItem: (key: string) => void }) {
-  const [open, setOpen] = useState(false)
+function StepLines({ items, open, onToggle, colorOf, onDelete, onOpenItem }: { items: LoungeMessage[]; open: boolean; onToggle: (open: boolean) => void; colorOf: ColorOf; onDelete: (ids: number[]) => void; onOpenItem: (key: string) => void }) {
   const groups = groupMessages(items)
   const rows = groups.map(({ item, ids, text }) => <div key={item.id} className="group/line flex items-start gap-2 px-4 py-0.5 text-[15px] leading-6 text-muted" data-testid="lounge-event">
     <Clock at={item.at} /><span className="flex w-7 shrink-0 justify-center pt-0.5 [&_svg]:size-[18px]">{EVENT_ICONS[item.event_kind ?? ''] ?? <Tag />}</span>
@@ -276,7 +279,7 @@ function StepLines({ items, colorOf, onDelete, onOpenItem }: { items: LoungeMess
   </div>)
   if (groups.length === 1) return <>{rows}</>
   return <div data-testid="lounge-steps">
-    <button type="button" aria-expanded={open} className="flex w-full cursor-pointer items-start gap-2 border-0 bg-transparent px-4 py-1 text-left text-[15px] leading-6 text-muted hover:bg-hover" onClick={() => setOpen(value => !value)}>
+    <button type="button" aria-expanded={open} className="flex w-full cursor-pointer items-start gap-2 border-0 bg-transparent px-4 py-1 text-left text-[15px] leading-6 text-muted hover:bg-hover" onClick={() => onToggle(!open)}>
       <Clock at={items[items.length - 1].at} /><span className="flex w-7 shrink-0 justify-center pt-[3px] [&_svg]:size-[18px]"><ChevronRight className={cn('transition-transform', open && 'rotate-90')} /></span>
       <span className="flex min-w-0 flex-wrap gap-x-4">{stepDigest(items).map(({ item, text }) => <span key={item.id}><strong className="font-semibold" style={{ color: colorOf(item).text }}>{item.nickname}</strong> {text}</span>)}</span>
     </button>
@@ -284,7 +287,7 @@ function StepLines({ items, colorOf, onDelete, onOpenItem }: { items: LoungeMess
   </div>
 }
 
-function LoungeLine({ item, color, grouped = false, nested = false, parent, names, idle, members, onReply, onDelete, onOpenChat, onMention, onOpenItem }: { color: LoungeColor; members: LoungeMember[]; onReply: () => void; onDelete: () => void; onOpenChat: (id: string) => void; item: LoungeMessage; grouped?: boolean; nested?: boolean; parent?: LoungeMessage; names: string[]; idle: Set<string>; onMention: (nickname: string, sessionID?: string) => void; onOpenItem: (key: string) => void }) {
+function LoungeLine({ item, color, grouped = false, nested = false, dated = false, parent, names, idle, members, onReply, onDelete, onOpenChat, onMention, onOpenItem }: { color: LoungeColor; members: LoungeMember[]; onReply: () => void; onDelete: () => void; onOpenChat: (id: string) => void; item: LoungeMessage; grouped?: boolean; nested?: boolean; dated?: boolean; parent?: LoungeMessage; names: string[]; idle: Set<string>; onMention: (nickname: string, sessionID?: string) => void; onOpenItem: (key: string) => void }) {
   const user = item.kind === 'user'
   const asleep = (item.to ?? []).filter(name => idle.has(name) && !item.seen_by?.includes(name)).map(name => members.find(member => member.nickname === name)).filter((member): member is LoungeMember => !!member)
   return <div className={cn('group/line flex items-start gap-2 pr-4 text-[16px] leading-6 hover:bg-hover', nested ? 'pl-3' : 'pl-4', grouped ? 'py-0.5' : 'pt-2 pb-1', user && 'bg-blue-soft hover:bg-blue-soft')} data-testid="lounge-message" data-kind={item.kind} data-nested={nested || undefined}>
@@ -295,7 +298,7 @@ function LoungeLine({ item, color, grouped = false, nested = false, parent, name
       {!grouped && <div className="flex min-w-0 flex-wrap items-center gap-x-2 whitespace-normal">{user ? <strong className="font-bold">Sen</strong> : <button type="button" title={`@${item.nickname} yaz`} style={{ color: color.text }} className="max-w-[min(320px,100%)] cursor-pointer truncate border-0 bg-transparent p-0 text-[16px] leading-6 font-bold hover:underline" onClick={() => onMention(item.nickname, item.session_id)}>{item.nickname || 'Anonim'}</button>}
         {item.work_item && <button type="button" className={cn(chip, 'cursor-pointer px-2 py-0 text-[13px] hover:border-line-strong')} onClick={() => onOpenItem(item.work_item!)}>{item.work_item}</button>}
         {!item.verified && <span className="text-[13px] text-muted" title="Bu mesajın hangi sohbetten geldiği bilinmiyor">doğrulanmadı</span>}
-        {nested && <time dateTime={item.at} title={new Date(item.at).toLocaleString('tr-TR')} className="text-[14px] text-faint tabular-nums">{clock(item.at)}</time>}</div>}
+        {(nested || dated) && <time dateTime={item.at} title={new Date(item.at).toLocaleString('tr-TR')} className="text-[14px] text-faint tabular-nums">{[dated && shortDay(item.at), nested && clock(item.at)].filter(Boolean).join(' ')}</time>}</div>}
       <LoungeText text={item.text} names={names} onOpenItem={onOpenItem} />
       {user && <div className="text-[14px] leading-5 text-muted" data-testid="lounge-delivery">{deliveryText(item, idle)}{asleep.map(member => <button key={member.session_id} type="button" className="ml-2 cursor-pointer border-0 bg-transparent p-0 font-semibold text-blue-text hover:underline" onClick={() => { void navigator.clipboard?.writeText(item.text).catch(() => undefined); onOpenChat(member.session_id) }}>Kopyala ve {member.nickname} sohbetini aç</button>)}</div>}
     </div>
@@ -304,7 +307,7 @@ function LoungeLine({ item, color, grouped = false, nested = false, parent, name
 }
 
 // plainNote kapalı kartta görünen kısa metindir: Markdown işaretleri atılır, satırlar birleşir.
-const plainNote = (text: string) => text.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*`#>]+/g, '').replace(/\s+/g, ' ').trim()
+const plainNote = (text: string) => text.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/^\s*(#{1,6}|>)\s+/gm, '').replace(/\*\*|`/g, '').replace(/\s+/g, ' ').trim()
 
 // MemberNote ajanın maddesinin durumunu iki satırda gösterir; tıklayınca Durum ve Sıradaki tam açılır.
 function MemberNote({ status, next }: { status?: string; next?: string }) {

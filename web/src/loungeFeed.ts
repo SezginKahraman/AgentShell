@@ -84,10 +84,17 @@ const paint = (index: number): LoungeColor => ({ text: `oklch(var(--nick-l) .13 
 export const colorKey = (item: Pick<LoungeMessage | LoungeMember, 'session_id' | 'nickname'>) => item.session_id || item.nickname
 
 // loungeColors her ajana ayrı renk verir: kendi rengi boştaysa o, değilse kullanılmayan bir renk. Etkin ajanlar önce seçer; renkler biterse kendi rengi kalır.
-export function loungeColors(members: LoungeMember[], messages: LoungeMessage[]): (item: Pick<LoungeMessage | LoungeMember, 'session_id' | 'nickname' | 'color'>) => LoungeColor {
+// kept önceki çizimde verilen renklerdir: yeni ajan gelince ya da eski sayfa açılınca ekrandakilerin rengi değişmez.
+export function loungeColors(members: LoungeMember[], messages: LoungeMessage[], kept = new Map<string, number>()): (item: Pick<LoungeMessage | LoungeMember, 'session_id' | 'nickname' | 'color'>) => LoungeColor {
   const own = (color: number) => ((color % 8) + 8) % 8
   const given = new Map<string, number>(), used = new Set<number>()
   const people = [...[...members].sort((a, b) => colorKey(a).localeCompare(colorKey(b))), ...messages.filter(item => item.kind !== 'user')]
+  for (const person of people) {
+    const key = colorKey(person), before = kept.get(key)
+    if (before == null || given.has(key) || used.has(before)) continue
+    given.set(key, before)
+    used.add(before)
+  }
   for (const person of people) {
     const key = colorKey(person)
     if (given.has(key)) continue
@@ -96,5 +103,6 @@ export function loungeColors(members: LoungeMember[], messages: LoungeMessage[])
     given.set(key, index)
     used.add(index)
   }
+  given.forEach((index, key) => kept.set(key, index))
   return item => paint(given.get(colorKey(item)) ?? own(item.color))
 }
