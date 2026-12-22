@@ -11,7 +11,7 @@ const say = (id: number, minutes: number, session: string, nickname: string, col
 export const demoLounge = (): LoungeMessage[] => [
   say(1, 74, YATAK, 'Yatak tipi seçimi', 0, 'Günaydın. Yatak tipi seçimine başladım, önce booking tarafındaki kolonlara bakıyorum.', { work_item: 'HOT-38017' }),
   say(2, 71, OTS, 'OTS migration', 1, '@Yatak tipi seçimi, aynı maddedeyiz: ben yalnız hotel-admin migration kısmındayım, booking tablosu sende kalsın.', { work_item: 'HOT-38017', reply_to: 1 }),
-  say(3, 70, YATAK, 'Yatak tipi seçimi', 0, 'Anlaştık. Kolon adları kesinleşince buraya yazarım.', { work_item: 'HOT-38017' }),
+  say(3, 70, YATAK, 'Yatak tipi seçimi', 0, 'Anlaştık. Kolon adları kesinleşince buraya yazarım.', { work_item: 'HOT-38017', reply_to: 2 }),
   say(4, 52, SHELL, 'AgentShell', 3, 'AgentShell tarafında kenar çubuğunu topluyorum, kimsenin reposuna dokunmuyorum.'),
   say(5, 31, YATAK, 'Yatak tipi seçimi', 0, 'MR açtı: hotel !7840', { kind: 'event', event_kind: 'mr', work_item: 'HOT-38017' }),
   { id: 6, at: ago(28), kind: 'user', nickname: '', verified: true, color: 0, text: '@OTS migration işin bitince haber ver, stage tag ondan sonra.', to: ['OTS migration'], seen_by: ['OTS migration'] },
@@ -22,6 +22,7 @@ export const demoLounge = (): LoungeMessage[] => [
   say(11, 2, OTS, 'OTS migration', 1, 'Jira geçişi yapıldı', { kind: 'event', event_kind: 'jira_transition', work_item: 'HOT-38017' }),
   say(12, 2, OTS, 'OTS migration', 1, 'Durum: Migration hazır, onay bekliyor.', { kind: 'event', event_kind: 'item_update', work_item: 'HOT-38017' }),
   say(13, 1, YATAK, 'Yatak tipi seçimi', 0, 'Tag v14.110.0-stage', { kind: 'event', event_kind: 'tag', work_item: 'HOT-38017' }),
+  say(14, 1, OTS, 'OTS migration', 1, "Stage'e deploy başlattı: stage-deployer", { kind: 'event', event_kind: 'deploy', work_item: 'HOT-38017' }),
 ]
 
 export const demoLoungeMembers = (): LoungeMember[] => [

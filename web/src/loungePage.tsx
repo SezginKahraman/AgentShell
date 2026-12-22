@@ -4,8 +4,8 @@ import { ArrowDown, ChevronRight, ClipboardPen, ExternalLink, GitPullRequest, Pe
 import { AgentBot, botLabel, botStateOf } from './agentBot'
 import type { AgentShellApi } from './api/client'
 import { shortDuration } from './agents'
-import { buildFeed, GROUP_MS, groupMessages, loungeColors, stepDigest } from './loungeFeed'
-import type { LoungeColor } from './loungeFeed'
+import { buildFeed, GROUP_MS, groupMessages, loungeColors, replyTree, stepDigest } from './loungeFeed'
+import type { LoungeColor, ReplyNode } from './loungeFeed'
 import { Markdown } from './markdown'
 import { isOpenReply, needsUser, ReplyCard } from './loungeReplies'
 import type { LoungeMember, LoungeMessage, LoungeReply, LoungeSnapshot } from './types'
@@ -187,13 +187,17 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
           const previous = feed[index - 1]
           const newDay = !previous || day(previous.at) !== day(block.at)
           const line = (item: LoungeMessage, patch: { grouped?: boolean; nested?: boolean; dated?: boolean }) => <LoungeLine key={item.id} item={item} color={colorOf(item)} {...patch} parent={flat && item.reply_to ? byID.get(item.reply_to) : undefined} onReply={() => { setReplyTo(item); input.current?.focus() }} onDelete={() => remove([item.id])} onOpenChat={onOpenChat} members={members} names={names} idle={idle} onMention={mention} onOpenItem={onOpenItem} />
+          const branchOf = (nodes: ReplyNode[], depth: number): ReactNode => <div className={depth === 1 ? branch : depth <= MAX_DEPTH ? innerBranch : undefined} data-testid="lounge-branch">{nodes.map((node, at) => <Fragment key={node.item.id}>
+            {line(node.item, { nested: true, dated: day(node.item.at) !== day(block.at), grouped: at > 0 && !node.children.length && !nodes[at - 1].children.length && follows(nodes[at - 1].item, node.item) })}
+            {node.children.length > 0 && branchOf(node.children, depth + 1)}
+          </Fragment>)}</div>
           return <Fragment key={block.kind === 'talk' ? block.root.id : `s${block.items[0].id}`}>
             {newDay && <div className="my-2 flex items-center gap-3 px-4 text-[14px] font-semibold text-muted before:h-px before:flex-1 before:bg-line-soft after:h-px after:flex-1 after:bg-line-soft">{day(block.at)}</div>}
             {block.kind === 'steps'
               ? <StepLines items={block.items} open={block.items.some(item => openSteps.has(item.id))} onToggle={open => setOpenSteps(current => { const next = new Set(current); block.items.forEach(item => open ? next.add(item.id) : next.delete(item.id)); return next })} colorOf={colorOf} onDelete={remove} onOpenItem={onOpenItem} />
               : <div className={cn('py-0.5', block.replies.length > 0 && 'pb-2')} data-testid="lounge-talk">
                 {line(block.root, { dated: day(block.root.at) !== day(block.at), grouped: !newDay && !block.replies.length && previous.kind === 'talk' && !previous.replies.length && follows(previous.root, block.root) })}
-                {block.replies.length > 0 && <div className="ml-[92px] border-l-2 border-line max-[620px]:ml-8">{block.replies.map((item, at) => line(item, { nested: true, dated: day(item.at) !== day(block.at), grouped: at > 0 && follows(block.replies[at - 1], item) }))}</div>}
+                {block.replies.length > 0 && branchOf(replyTree(block.root, block.replies), 1)}
               </div>}
           </Fragment>
         })}
@@ -266,24 +270,36 @@ const lineAction = 'cursor-pointer rounded border-0 bg-transparent p-0.5 text-mu
 // follows satırın bir öncekinin devamı olduğunu söyler: aynı kişi kısa süre içinde yeniden yazdıysa ad yinelenmez.
 const follows = (previous: LoungeMessage, item: LoungeMessage) => previous.kind === item.kind && previous.session_id === item.session_id && previous.nickname === item.nickname && !item.reply_to === !previous.reply_to && day(item.at) === day(previous.at) && Date.parse(item.at) >= Date.parse(previous.at) && Date.parse(item.at) - Date.parse(previous.at) < GROUP_MS
 
+// branch ilk kademenin, innerBranch sonraki kademelerin dikey çizgisidir: çizgi, cevap verilen kişinin robotunun altından iner.
+const branch = 'ml-[92px] border-l-2 border-line max-[620px]:ml-8'
+const innerBranch = 'ml-[25px] border-l-2 border-line max-[620px]:ml-3'
+// Bu kademeden sonra girinti artmaz: dar ekranda metne yer kalsın.
+const MAX_DEPTH = 4
+
 const timeClass = 'w-12 shrink-0 text-[14px] leading-6 text-faint tabular-nums'
 const Clock = ({ at }: { at: string }) => <time dateTime={at} title={new Date(at).toLocaleString('tr-TR')} className={timeClass}>{clock(at)}</time>
 
 // StepLines iki konuşma arasındaki otomatik adımlardır: tek adım olduğu gibi, fazlası ajan başına sayılıp tek satırda durur ve tıklayınca açılır.
 function StepLines({ items, open, onToggle, colorOf, onDelete, onOpenItem }: { items: LoungeMessage[]; open: boolean; onToggle: (open: boolean) => void; colorOf: ColorOf; onDelete: (ids: number[]) => void; onOpenItem: (key: string) => void }) {
+  const icon = (item: LoungeMessage) => <span className="flex w-7 shrink-0 justify-center pt-0.5 [&_svg]:size-[18px]">{EVENT_ICONS[item.event_kind ?? ''] ?? <Tag />}</span>
+  const bin = (ids: number[]) => <button type="button" aria-label="Satırı sil" title="Satırı sil" className={cn(lineAction, 'ml-auto')} onClick={() => onDelete(ids)}><Trash2 /></button>
+  const name = (item: LoungeMessage) => <strong className="font-semibold" style={{ color: colorOf(item).text }}>{item.nickname}</strong>
   const groups = groupMessages(items)
-  const rows = groups.map(({ item, ids, text }) => <div key={item.id} className="group/line flex items-start gap-2 px-4 py-0.5 text-[15px] leading-6 text-muted" data-testid="lounge-event">
-    <Clock at={item.at} /><span className="flex w-7 shrink-0 justify-center pt-0.5 [&_svg]:size-[18px]">{EVENT_ICONS[item.event_kind ?? ''] ?? <Tag />}</span>
-    <span className="min-w-0 [overflow-wrap:anywhere]"><strong className="font-semibold" style={{ color: colorOf(item).text }}>{item.nickname}</strong> · <LoungeText text={text} onOpenItem={onOpenItem} /></span>
-    <button type="button" aria-label="Satırı sil" title="Satırı sil" className={cn(lineAction, 'ml-auto')} onClick={() => onDelete(ids)}><Trash2 /></button>
-  </div>)
-  if (groups.length === 1) return <>{rows}</>
+  if (groups.length === 1) return <div className="group/line flex items-start gap-2 px-4 py-0.5 text-[15px] leading-6 text-muted" data-testid="lounge-event">
+    <Clock at={groups[0].item.at} />{icon(groups[0].item)}<span className="min-w-0 [overflow-wrap:anywhere]">{name(groups[0].item)} · <LoungeText text={groups[0].text} onOpenItem={onOpenItem} /></span>{bin(groups[0].ids)}
+  </div>
+  const agents = stepDigest(items)
   return <div data-testid="lounge-steps">
     <button type="button" aria-expanded={open} className="flex w-full cursor-pointer items-start gap-2 border-0 bg-transparent px-4 py-1 text-left text-[15px] leading-6 text-muted hover:bg-hover" onClick={() => onToggle(!open)}>
       <Clock at={items[items.length - 1].at} /><span className="flex w-7 shrink-0 justify-center pt-[3px] [&_svg]:size-[18px]"><ChevronRight className={cn('transition-transform', open && 'rotate-90')} /></span>
-      <span className="flex min-w-0 flex-wrap gap-x-4">{stepDigest(items).map(({ item, text }) => <span key={item.id}><strong className="font-semibold" style={{ color: colorOf(item).text }}>{item.nickname}</strong> {text}</span>)}</span>
+      <span className="flex min-w-0 flex-wrap gap-x-4">{agents.map(({ item, text }) => <span key={item.id}>{name(item)} {text}</span>)}</span>
     </button>
-    {open && <div className="mb-1 bg-table">{rows}</div>}
+    {open && <div className={cn(branch, 'mb-2')}>{agents.map(agent => <div key={agent.item.id} className="pt-1.5" data-testid="lounge-step-agent">
+      <div className="flex items-center gap-2 pl-3 text-[15px] leading-6"><span className="flex w-7 shrink-0 justify-center"><AgentBot color={agent.item.color} colors={colorOf(agent.item).bot} state="idle" size={20} animate={false} label="" /></span>{name(agent.item)}</div>
+      <div className={innerBranch}>{groupMessages(agent.items).map(({ item, ids, text }) => <div key={item.id} className="group/line flex items-start gap-2 pr-4 pl-2 text-[15px] leading-6 text-muted hover:bg-hover" data-testid="lounge-event">
+        {icon(item)}<span className="min-w-0 [overflow-wrap:anywhere]"><LoungeText text={text} onOpenItem={onOpenItem} /> <time dateTime={item.at} className="ml-1 text-[14px] text-faint tabular-nums">{clock(item.at)}</time></span>{bin(ids)}
+      </div>)}</div>
+    </div>)}</div>}
   </div>
 }
 

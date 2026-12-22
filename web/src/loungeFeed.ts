@@ -62,18 +62,33 @@ export function buildFeed(messages: LoungeMessage[], { steps = true, flat = fals
   }, [])
 }
 
+// ReplyNode bir cevap ve ona verilen cevaplardır.
+export interface ReplyNode { item: LoungeMessage; children: ReplyNode[] }
+
+// replyTree konuşmanın cevaplarını kime verildiğine göre iç içe dizer. replies eskiden yeniye sıralıdır ve hepsi root'a bağlanır (buildFeed).
+export function replyTree(root: LoungeMessage, replies: LoungeMessage[]): ReplyNode[] {
+  const top: ReplyNode[] = [], nodes = new Map<number, ReplyNode>([[root.id, { item: root, children: top }]])
+  for (const item of replies) {
+    const node: ReplyNode = { item, children: [] }
+    nodes.set(item.id, node);
+    (nodes.get(item.reply_to ?? 0)?.children ?? top).push(node)
+  }
+  return top
+}
+
 const STEP_NAMES: Record<string, string> = { mr: 'MR', tag: 'tag', deploy: 'deploy', jira_transition: 'Jira geçişi' }
 
-// stepDigest adımları ajan başına sayar: "2 deploy, 4 Jira geçişi".
-export function stepDigest(items: LoungeMessage[]): { item: LoungeMessage; text: string }[] {
-  const agents = new Map<string, { item: LoungeMessage; counts: Map<string, number> }>()
+// stepDigest adımları ajan başına toplar ve sayar: "2 deploy, 4 Jira geçişi".
+export function stepDigest(items: LoungeMessage[]): { item: LoungeMessage; items: LoungeMessage[]; text: string }[] {
+  const agents = new Map<string, { item: LoungeMessage; items: LoungeMessage[]; counts: Map<string, number> }>()
   for (const item of items) {
     const key = item.session_id ?? item.nickname, name = STEP_NAMES[item.event_kind ?? ''] ?? 'adım'
-    const agent = agents.get(key) ?? { item, counts: new Map<string, number>() }
+    const agent = agents.get(key) ?? { item, items: [], counts: new Map<string, number>() }
+    agent.items.push(item)
     agent.counts.set(name, (agent.counts.get(name) ?? 0) + 1)
     agents.set(key, agent)
   }
-  return [...agents.values()].map(({ item, counts }) => ({ item, text: [...counts].map(([name, count]) => `${count} ${name}`).join(', ') }))
+  return [...agents.values()].map(({ item, items: own, counts }) => ({ item, items: own, text: [...counts].map(([name, count]) => `${count} ${name}`).join(', ') }))
 }
 
 // Renk çeşnileri: ilk sekizi robotların renkleriyle (BOT_COLORS) aynı sıradadır, sonrakiler yalnız çakışmada kullanılır.
@@ -95,11 +110,12 @@ export function loungeColors(members: LoungeMember[], messages: LoungeMessage[],
     given.set(key, before)
     used.add(before)
   }
+  // 185 (9. sıra) yeşille turkuazın arasındadır, en son verilir.
   for (const person of people) {
     const key = colorKey(person)
     if (given.has(key)) continue
     let index = own(person.color)
-    if (used.has(index)) index = [8, 9, 10, 11, 0, 1, 2, 3, 4, 5, 6, 7].find(free => !used.has(free)) ?? index
+    if (used.has(index)) index = [8, 10, 11, 9, 0, 1, 2, 3, 4, 5, 6, 7].find(free => !used.has(free)) ?? index
     given.set(key, index)
     used.add(index)
   }

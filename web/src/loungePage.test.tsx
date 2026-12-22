@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { demoLounge, demoLoungeMembers, demoLoungeReplies } from './api/demoLounge'
-import { buildFeed, groupMessages, loungeColors, stepDigest } from './loungeFeed'
+import { buildFeed, groupMessages, loungeColors, replyTree, stepDigest } from './loungeFeed'
 import { deliveryText, LoungePage, LoungeText, loungeUnread, mergeMessages, readLoungeSeen, silentText, writeLoungeSeen } from './loungePage'
 import type { LoungePageProps } from './loungePage'
 import { ReplyCard, replyStateText } from './loungeReplies'
@@ -50,7 +50,7 @@ describe('Meydan', () => {
     expect(screen.getAllByTestId('lounge-event')).toHaveLength(2)
     expect(screen.getByText('Sen')).toBeTruthy()
     expect(screen.getAllByText('doğrulanmadı')).toHaveLength(1)
-    expect(props.onSeen).toHaveBeenCalledWith(13)
+    expect(props.onSeen).toHaveBeenCalledWith(14)
     fireEvent.click(screen.getByLabelText('Otomatik satırlar'))
     expect(screen.queryAllByTestId('lounge-event')).toHaveLength(0)
   })
@@ -152,6 +152,15 @@ describe('Meydan', () => {
     expect(shape(buildFeed(list, { steps: false }))).toEqual([[7], [1, 6, 8]])
     expect(shape(buildFeed(list, { flat: true }))).toEqual([[1], ['s2'], ['s3'], ['s4'], ['s5'], [6], [7], [8]])
     expect(stepDigest(list.filter(item => item.kind === 'event' && item.event_kind !== 'item_update')).map(row => row.text)).toEqual(['2 deploy, 1 Jira geçişi'])
+  })
+
+  it('nests an answer to an answer one level deeper', () => {
+    const list = [message(1, { kind: 'user', session_id: undefined, text: 'soru' }), message(2, { reply_to: 1, session_id: 's2', text: 'cevap' }), message(3, { reply_to: 1, session_id: 's3', text: 'öteki' }), message(4, { reply_to: 2, text: 'cevaba cevap' }), message(5, { reply_to: 4, session_id: 's2', text: 'üçüncü' })]
+    const shape = (nodes: ReturnType<typeof replyTree>): unknown[] => nodes.map(node => [node.item.id, ...shape(node.children)])
+    expect(shape(replyTree(list[0], list.slice(1)))).toEqual([[2, [4, [5]]], [3]])
+    renderPage({ snapshot: { messages: list, members: [] } })
+    const depth = (text: string) => { let count = 0; for (let node = screen.getByText(text).parentElement; node; node = node.parentElement) if (node.dataset.testid === 'lounge-branch') count++; return count }
+    expect(['soru', 'cevap', 'öteki', 'cevaba cevap', 'üçüncü'].map(depth)).toEqual([0, 1, 1, 2, 3])
   })
 
   it('keeps an answer whose question is not loaded as its own talk', () => {
