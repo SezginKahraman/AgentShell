@@ -67,6 +67,7 @@ export interface AgentShellApi {
   uninstallClaudeCodePlugin(confirm: boolean): Promise<ClaudeCodeActions>
   enableClaudeCodePlugin(confirm: boolean): Promise<ClaudeCodeActions>
   setClaudeCodeRepair(enabled: boolean): Promise<ClaudeRepairState>
+  setAgentAutoTrack(enabled: boolean): Promise<{ enabled: boolean }>
   removeOldClaudeCodeHooks(dryRun: boolean, expectedSHA256?: string): Promise<ClaudeCodeChange>
   untrackAgent(id: string): Promise<AgentSession>
   // trackAgent bırakılmış bir konuşmayı yeniden takibe alır ("Geri al"); madde bağı ve geçmiş olduğu gibi kalır.
@@ -265,6 +266,7 @@ export class HttpApi implements AgentShellApi {
   installClaudeCodePlugin(confirm: boolean, repair?: boolean) { return request<ClaudeCodeActions>('/api/integrations/claude-code/install', { method: 'POST', body: JSON.stringify({ confirm, ...(repair === undefined ? {} : { repair }) }) }) }
   uninstallClaudeCodePlugin(confirm: boolean) { return request<ClaudeCodeActions>('/api/integrations/claude-code/uninstall', { method: 'POST', body: JSON.stringify({ confirm }) }) }
   enableClaudeCodePlugin(confirm: boolean) { return request<ClaudeCodeActions>('/api/integrations/claude-code/enable', { method: 'POST', body: JSON.stringify({ confirm }) }) }
+  setAgentAutoTrack(enabled: boolean) { return request<{ enabled: boolean }>('/api/integrations/claude-code/auto-track', { method: 'PUT', body: JSON.stringify({ enabled }) }) }
   setClaudeCodeRepair(enabled: boolean) { return request<ClaudeRepairState>('/api/integrations/claude-code/repair', { method: 'PUT', body: JSON.stringify({ enabled }) }) }
   removeOldClaudeCodeHooks(dryRun: boolean, expectedSHA256?: string) { return request<ClaudeCodeChange>('/api/integrations/claude-code/remove-old-hooks', { method: 'POST', body: JSON.stringify({ dry_run: dryRun, ...(expectedSHA256 ? { expected_sha256: expectedSHA256 } : {}) }) }) }
   untrackAgent(id: string) { return request<AgentSession>(`/api/agents/${encodeURIComponent(id)}/untrack`, { method: 'POST' }) }

@@ -351,6 +351,8 @@ Jira often lags the work (an item is coded while Jira still says Backlog). The u
 
 ## Tracking a conversation
 
+**Automatic tracking (user decision, 2026-12-22).** With the setting "Yeni sohbetleri kendiliğinden takibe al" on (off by default), a conversation without a decision is tracked at its first event after Claude Code has written where it was opened (`entrypoint` in the transcript). One-off SDK calls (`sdk-...`, for example `claude -p`) are not tracked. `/agentshell:untrack` is remembered, also across restarts and resumes; `/agentshell:track` takes the conversation back. This replaces the rule below that only a command starts tracking, while the setting is on.
+
 - `/agentshell:track` in a conversation tracks it from that moment; `/agentshell:untrack` stops. Earlier history of the conversation is not backfilled. Untracking keeps the recorded history; tracking again resumes on the same row.
 - Registration does not depend on the model. Typing the command fires `UserPromptSubmit` with `prompt` equal to `/agentshell:track` (or `/agentshell:untrack`) and the conversation's `session_id` (observed 2026-12-09). The ingest compares the trimmed prompt with these two strings, and with them followed by a space and arguments, before the tracking gate; any other prompt is neither read further nor stored.
 - Rejected: a shell step in the command file (`!` followed by a command in backticks). In plugin commands Claude Code turns it into an instruction for the model ("run this first") instead of running it, so registration would depend on the model.

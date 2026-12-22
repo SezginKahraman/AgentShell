@@ -129,6 +129,7 @@ describe('ClaudeCodeSettings', () => {
     installClaudeCodePlugin: vi.fn().mockImplementation((confirm: boolean) => Promise.resolve(confirm ? { ok: true, actions: [] } : { confirm_required: true, actions: ['Eklenti klasörü yazılır: /home/me/.agentshell/claude-plugin', 'claude plugin marketplace add /home/me/.agentshell/claude-plugin', 'claude plugin install agentshell@agentshell-local --scope user'] })),
     enableClaudeCodePlugin: vi.fn().mockImplementation((confirm: boolean) => Promise.resolve(confirm ? { ok: true, actions: [] } : { confirm_required: true, actions: ['claude plugin enable agentshell@agentshell-local --scope user'] })),
     uninstallClaudeCodePlugin: vi.fn().mockImplementation((confirm: boolean) => Promise.resolve(confirm ? { ok: true, actions: [] } : { confirm_required: true, actions: ['claude plugin uninstall agentshell@agentshell-local --scope user', 'claude plugin marketplace remove agentshell-local'] })),
+    setAgentAutoTrack: vi.fn().mockImplementation((enabled: boolean) => Promise.resolve({ enabled })),
     setClaudeCodeRepair: vi.fn().mockImplementation((enabled: boolean) => Promise.resolve({ enabled, recent: [] })),
     removeOldClaudeCodeHooks: vi.fn().mockImplementation((dryRun: boolean) => Promise.resolve(dryRun ? { before: '{\n  "hooks": {"Stop": []}\n}\n', after: '{}\n', after_sha256: 'hash-from-preview' } : { backup: '/home/me/.claude/settings.json.bak' })),
   })
@@ -256,6 +257,16 @@ describe('ClaudeCodeSettings', () => {
     expect(await screen.findByTestId('claude-code-actions')).toHaveTextContent('claude plugin uninstall')
     fireEvent.click(screen.getByTestId('claude-code-actions-confirm'))
     await vi.waitFor(() => expect(api.uninstallClaudeCodePlugin).toHaveBeenLastCalledWith(true))
+  })
+
+  it('turns automatic tracking on and off', async () => {
+    const api = apiWith({ plugin: { installed: true, installed_version: '0.2.0', enabled: 'true' }, repair: { enabled: false, recent: [] } })
+    render(<ClaudeCodeSettings api={api as never} />)
+    const toggle = await screen.findByTestId('claude-code-auto-track')
+    expect(toggle).not.toBeChecked()
+    fireEvent.click(toggle)
+    await vi.waitFor(() => expect(screen.getByTestId('claude-code-auto-track')).toBeChecked())
+    expect(api.setAgentAutoTrack).toHaveBeenCalledWith(true)
   })
 
   it('toggles the repair setting and lists the recent repairs', async () => {

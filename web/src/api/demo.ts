@@ -634,6 +634,7 @@ export class DemoApi implements AgentShellApi {
     return {
       plugin: { cli_found: true, cli_version: '2.1.227 (Claude Code)', installed: this.claudePluginInstalled, installed_version: this.claudePluginInstalled ? '0.2.0' : undefined, enabled: this.claudePluginInstalled ? (this.claudePluginEnabled ? 'true' : 'missing') : 'missing', outdated: false, old_hooks: this.claudeOldHooks },
       repair: { enabled: this.claudeRepair, recent: this.claudeRepair && this.claudePluginInstalled ? [{ at: iso(12), ok: true, message: 'Eklenti yeniden etkinleştirildi' }] : [] },
+      auto_track: this.autoTrack,
       stats: { received: 148, dropped: 0, ignored: 31, tracked: demoAgentSessions.filter(agent => !this.untrackedAgents.has(agent.id)).length, last_event_at: iso(1) },
       settings_path: '~/.claude/settings.json', hook_url: demoHookURL, plugin_dir: '~/.agentshell/claude-plugin',
       cli: this.claudeCLIPath ? { path: this.claudeCLIPath, source: 'setting', version: '2.1.340 (Claude Code)' } : { path: '/Users/dev/.vscode/extensions/anthropic.claude-code-2.1.340-darwin-arm64/resources/native-binary/claude', source: 'vscode', version: '2.1.340 (Claude Code)' },
@@ -658,6 +659,8 @@ export class DemoApi implements AgentShellApi {
     if (confirm) this.claudePluginEnabled = true
     return confirm ? { ok: true, actions } : { confirm_required: true, actions }
   }
+  private autoTrack = false
+  async setAgentAutoTrack(enabled: boolean) { this.autoTrack = enabled; return { enabled } }
   async setClaudeCodeRepair(enabled: boolean): Promise<ClaudeRepairState> {
     this.claudeRepair = enabled
     return (await this.claudeCodeIntegration()).repair

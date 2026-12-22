@@ -256,7 +256,7 @@ export function ActionsDialog({ mode, actions, busy, repair, onRepairChange, onC
   </section></>
 }
 
-type SettingsApi = Pick<AgentShellApi, 'claudeCodeIntegration' | 'installClaudeCodePlugin' | 'uninstallClaudeCodePlugin' | 'enableClaudeCodePlugin' | 'setClaudeCodeRepair' | 'removeOldClaudeCodeHooks'> & Partial<Pick<AgentShellApi, 'getSettings' | 'updateSettings'>>
+type SettingsApi = Pick<AgentShellApi, 'claudeCodeIntegration' | 'installClaudeCodePlugin' | 'uninstallClaudeCodePlugin' | 'enableClaudeCodePlugin' | 'setClaudeCodeRepair' | 'setAgentAutoTrack' | 'removeOldClaudeCodeHooks'> & Partial<Pick<AgentShellApi, 'getSettings' | 'updateSettings'>>
 
 const pluginStatusLabel = (info: ClaudeCodeIntegration) => {
   const plugin = info.plugin
@@ -349,6 +349,14 @@ export function ClaudeCodeSettings({ api }: { api: SettingsApi }) {
       await load()
     } catch (e) { fail(e, 'İşlem tamamlanamadı'); setDialog(null) } finally { setBusy(false) }
   }
+  const toggleAutoTrack = async () => {
+    if (!info) return
+    setBusy(true)
+    try {
+      const { enabled } = await api.setAgentAutoTrack(!info.auto_track)
+      setInfo({ ...info, auto_track: enabled })
+    } catch (e) { fail(e, 'Ayar kaydedilemedi') } finally { setBusy(false) }
+  }
   const toggleRepair = async () => {
     if (!info) return
     setBusy(true)
@@ -383,6 +391,9 @@ export function ClaudeCodeSettings({ api }: { api: SettingsApi }) {
         <div><dt>Kanca adresi</dt><dd>{info.hook_url}</dd></div>
       </dl>
       {!plugin.cli_found && <div className="mt-3 rounded-lg border border-amber-border bg-amber-soft p-2.5 text-[13px] text-amber-text" data-testid="claude-code-no-cli">claude komutu bulunamadı. Claude Code kurulu ve oturum açılan kabukta `claude` çalışıyor olmalı; o zamana kadar bu panel başka bir işlem sunmaz.</div>}
+      <div className="mt-1 mb-4 border-t border-line-soft pt-4">
+        <label className="flex cursor-pointer items-start justify-between gap-4"><span className="flex flex-col gap-1"><strong className="text-[14px] leading-5 font-bold text-strong">Yeni sohbetleri kendiliğinden takibe al</strong><span className="text-[13px] leading-[19px] text-muted">Claude Code'da açtığın sohbet ilk mesajında takibe girer. İstemediğinde sohbette <code className="rounded bg-inset px-1 font-mono text-[12px]">/agentshell:untrack</code>, geri almak için <code className="rounded bg-inset px-1 font-mono text-[12px]">/agentshell:track</code> yaz. Tek seferlik <code className="rounded bg-inset px-1 font-mono text-[12px]">claude -p</code> çağrıları takibe girmez.</span></span><input type="checkbox" data-testid="claude-code-auto-track" className={switchInput} checked={!!info.auto_track} onChange={() => void toggleAutoTrack()} disabled={busy} /></label>
+      </div>
       {plugin.cli_found && <div className="mt-1 border-t border-line-soft pt-4">
         <label className="flex cursor-pointer items-start justify-between gap-4"><span className="flex flex-col gap-1"><strong className="text-[14px] leading-5 font-bold text-strong">Eklenti girdisi silinirse yeniden etkinleştir</strong><span className="text-[13px] leading-[19px] text-muted">Claude Code ayar dosyası başka bir süreç tarafından yeniden yazılıp eklenti girdisi kaybolursa AgentShell eklentiyi <code className="rounded bg-inset px-1 font-mono text-[12px]">claude plugin enable</code> ile açar (dakikada en çok bir kez). Bilerek kapattığın eklentiye dokunulmaz.</span></span><input type="checkbox" data-testid="claude-code-repair" className={switchInput} checked={info.repair.enabled} onChange={() => void toggleRepair()} disabled={busy} /></label>
         <div className="mt-2 text-[12px]" data-testid="claude-code-repair-recent">

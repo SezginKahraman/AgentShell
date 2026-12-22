@@ -76,14 +76,19 @@ func (s *Server) agentEventsAPI(w http.ResponseWriter, r *http.Request, rest []s
 		HookEventName json.RawMessage `json:"hook_event_name"`
 		Prompt        json.RawMessage `json:"prompt"`
 		ToolName      json.RawMessage `json:"tool_name"`
+		Transcript    json.RawMessage `json:"transcript_path"`
 	}
 	if json.NewDecoder(bytes.NewReader(raw)).Decode(&peek) == nil {
 		var sessionID, hookEvent, prompt string
 		_ = json.Unmarshal(peek.SessionID, &sessionID)
 		_ = json.Unmarshal(peek.HookEventName, &hookEvent)
 		_ = json.Unmarshal(peek.Prompt, &prompt)
-		var toolName string
+		var toolName, transcript string
 		_ = json.Unmarshal(peek.ToolName, &toolName)
+		_ = json.Unmarshal(peek.Transcript, &transcript)
+		if _, command := agents.TrackCommand(prompt); sessionID != "" && !command {
+			s.manager.AutoTrackAgent(sessionID, hookEvent, transcript)
+		}
 		// Meydana yazan sohbet takipte olmasa da mesajının sahibi olur; bunun dışında takipsiz sohbetin olayı okunmaz.
 		if sessionID != "" && hookEvent != "" && !agents.IsLoungePost(hookEvent, toolName) && !s.manager.AgentGate(sessionID, hookEvent, prompt) {
 			w.WriteHeader(http.StatusNoContent)
@@ -361,7 +366,7 @@ func (s *Server) integrationsAPI(w http.ResponseWriter, r *http.Request, rest []
 			return
 		}
 		view := map[string]any{
-			"plugin": s.plugin.Status(r.Context()), "repair": s.repairState(r), "stats": s.manager.AgentStats(),
+			"plugin": s.plugin.Status(r.Context()), "repair": s.repairState(r), "stats": s.manager.AgentStats(), "auto_track": s.manager.AutoTrack(),
 			"settings_path": s.claudeSettingsPath, "hook_url": s.plugin.HookURL, "plugin_dir": s.plugin.Dir(),
 		}
 		if s.chats != nil {
@@ -409,6 +414,22 @@ func (s *Server) integrationsAPI(w http.ResponseWriter, r *http.Request, rest []
 			}
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "actions": actions, "repair": s.repairState(r)})
+	case rest[1] == "auto-track":
+		if r.Method != http.MethodPut {
+			method(w)
+			return
+		}
+		var input struct {
+			Enabled bool `json:"enabled"`
+		}
+		if !decode(w, r, &input) {
+			return
+		}
+		if err := s.manager.SetAutoTrack(r.Context(), input.Enabled); err != nil {
+			fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"enabled": input.Enabled})
 	case rest[1] == "repair":
 		if r.Method != http.MethodPut {
 			method(w)

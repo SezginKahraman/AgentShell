@@ -98,6 +98,9 @@ type agentIngest struct {
 	// tracked takipteki oturum kimlikleridir (açılışta veritabanından yüklenir); kapı kuyruğa girmeden önce buna bakar.
 	trackedMu sync.RWMutex
 	tracked   map[string]bool
+	// optedOut otomatik takibin dokunmayacağı sohbetlerdir (trackedMu ile korunur).
+	optedOut  map[string]bool
+	autoTrack atomic.Bool
 
 	received atomic.Int64
 	dropped  atomic.Int64
@@ -139,7 +142,7 @@ func newAgentIngest(m *Manager) *agentIngest {
 	}
 	a := &agentIngest{
 		m: m, queue: make(chan agentItem, agentQueueSize), git: agents.NewGitResolver(run, agentGitTTL),
-		done: make(chan struct{}), ready: make(chan struct{}), touched: map[string]bool{}, titleReadAt: map[string]time.Time{}, tracked: map[string]bool{},
+		done: make(chan struct{}), ready: make(chan struct{}), touched: map[string]bool{}, titleReadAt: map[string]time.Time{}, tracked: map[string]bool{}, optedOut: map[string]bool{},
 		fileSigs: map[string]fileSig{}, readFacts: m.cfg.agentReadFacts,
 		dedupe: map[string]struct{}{}, dedupeRing: make([]string, agentDedupeKeys),
 		transitionMaps: map[string]map[string]rememberedTransitions{}, commitMsg: map[string]string{}, evidenceLoaded: map[string]bool{}, jiraReads: map[string]map[string][]time.Time{},
@@ -152,6 +155,12 @@ func newAgentIngest(m *Manager) *agentIngest {
 			a.tracked[id] = true
 		}
 	}
+	if ids, err := m.store.OptedOutAgentSessionIDs(context.Background()); err == nil {
+		for _, id := range ids {
+			a.optedOut[id] = true
+		}
+	}
+	a.autoTrack.Store(m.store.AgentAutoTrack(context.Background()))
 	if m.cfg.agentPaused {
 		a.resume = make(chan struct{})
 	}
@@ -169,8 +178,10 @@ func (a *agentIngest) setTracked(id string, tracked bool) {
 	defer a.trackedMu.Unlock()
 	if tracked {
 		a.tracked[id] = true
+		delete(a.optedOut, id)
 	} else {
 		delete(a.tracked, id)
+		a.optedOut[id] = true
 	}
 }
 
@@ -215,7 +226,10 @@ func (m *Manager) IngestAgentEvent(client string, h agents.HookInput) (string, e
 		reply = trackReply(action, h.SessionID)
 		// Bayrak, satır varsa bu istekte eşzamanlı yazılır: takipten çıkarma kuyruğa, işçiye ya da yeniden başlatmaya bağlı
 		// kalmaz (kullanıcı çıkmayı seçtiyse yeniden başlatma onu sessizce geri almamalı). Satır yoksa ilk takipte işçi oluşturur.
-		if err := m.store.SetAgentTracking(context.Background(), h.SessionID, tracked, time.Now()); err == nil && m.bus != nil {
+		err := m.store.SetAgentTracking(context.Background(), h.SessionID, tracked, time.Now())
+		// Kaydı olmayan sohbetin takip istemediği de hatırlanır; yoksa otomatik takip onu yeniden başlatmadan sonra geri alırdı.
+		_ = m.store.SetAgentOptOut(context.Background(), h.SessionID, !tracked && errors.Is(err, store.ErrNotFound))
+		if err == nil && m.bus != nil {
 			m.bus.Publish(events.Event{Type: "agent", Data: map[string]any{"session_ids": []string{h.SessionID}}})
 		}
 	} else if !a.isTracked(h.SessionID) {

@@ -416,6 +416,8 @@ export interface ClaudeRepairState { enabled: boolean; recent: ClaudeRepairResul
 export interface ClaudeCodeIntegration {
   plugin: ClaudePluginStatus
   repair: ClaudeRepairState
+  // auto_track yeni sohbetlerin kendiliğinden takibe alınıp alınmadığıdır.
+  auto_track?: boolean
   stats: { received: number; dropped: number; ignored?: number; tracked?: number; last_event_at?: string }
   settings_path?: string
   hook_url: string
