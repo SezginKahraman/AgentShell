@@ -69,7 +69,28 @@ export interface Run {
 	check_owner_id?: string
 	containers?: ContainerState[]
 	docker_note?: string
+  worktree?: WorktreeRun
 }
+
+// Worktree bloğu launcher'ın başka bir git worktree'sinden ikinci kopya olarak başlatılma ayarıdır.
+export interface WorktreeSpec {
+  ports: { port: number; env: string }[]
+  held_ports?: number[]
+  separate?: { env: string; values: string[] }[]
+  precheck?: string
+  upstreams?: { command_id: string; port: number; env: string; format: string }[]
+}
+export interface WorktreeRunUpstream { command_id: string; shared: boolean; run_id?: string; port: number }
+// Run.worktree yalnız worktree çalışmalarında doludur; ana çalışmalarda yoktur.
+export interface WorktreeRun {
+  path: string
+  branch: string
+  ports: { base: number; port: number }[]
+  separate?: Record<string, string>
+  upstreams?: WorktreeRunUpstream[]
+}
+export interface WorktreeInfo { path: string; branch: string; main: boolean; run?: Run }
+export interface WorktreeStartInput { worktree: string; upstreams?: Record<string, string>; parameters?: Record<string, string> }
 
 export interface Summary { running: number; ports: number; failed: number; commands: number }
 
@@ -113,6 +134,7 @@ export interface SavedCommand {
 	containers?: ContainerState[]
 	docker_note?: string
 	docker_reachable?: boolean
+  worktree?: WorktreeSpec
 }
 
 export interface CommandSource { available: boolean; path?: string; content?: string; truncated?: boolean; reason?: string }

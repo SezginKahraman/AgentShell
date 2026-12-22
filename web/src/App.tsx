@@ -5,8 +5,7 @@ import {
   Minus, Network, Play, Plus, RefreshCw, RotateCcw, Search, Server, Settings, Sparkles, Square,
   Power, Star, Terminal, Unplug, X, Zap, FolderOpen, BookmarkPlus, ScrollText,
   Layers3, Check, Tag, Save, ArrowLeft, ArrowRight, Globe2, Trash2, ChevronDown, ChevronUp, Sun, TestTube2,
-  PanelLeftClose, PanelLeftOpen, RefreshCcwDot, Bot, ClipboardList, Compass, PackageCheck, Library,
-} from 'lucide-react'
+  PanelLeftClose, PanelLeftOpen, RefreshCcwDot, Bot, ClipboardList, Compass, PackageCheck, Library, GitBranch } from 'lucide-react'
 import { CircleAlert } from 'lucide-react'
 import { ChatPage, NewChatDialog } from './chat'
 import { activeAgentCount, AgentDetail, AgentHeading, agentTitle, ClaudeCodeSettings, demoScreenshotHref } from './agents'
@@ -44,6 +43,8 @@ import { StackGraphPage } from './stackGraphPage'
 import { buildStackGraph } from './stackGraph'
 import { InfoTip, Panel, PageActions, PageHeader, PAGE_ACTIONS_ID, shortLine, StatCard } from './pageKit'
 import { field, iconButtonDangerSubtle, segmentItem, segmentItemActive, segmented, tableWrap } from './ui'
+import { ParameterField } from './parameterField'
+import { BranchBadge, mainRuns, runTitle, usesLauncherForm, WorktreeRunRows, WorktreeStartDialog, type WorktreeActions } from './worktreeRuns'
 
 const railHidden = 'min-[881px]:group-data-[collapsed=true]/side:hidden'
 const inlineAdd = 'inline-flex cursor-pointer items-center gap-1 border-0 bg-transparent px-0 py-0.5 text-[12px] text-blue-text [&_svg]:size-[11px]'
@@ -256,7 +257,7 @@ function MemberLogCard({ api, commandID, runID, live, onOpen, onClose, testId }:
 			try {
 				let id = runID
 				if (!id) {
-					const runs = await api.getCommandRuns(commandID)
+					const runs = mainRuns(await api.getCommandRuns(commandID))
 					id = runs[0]?.id
 				}
 				if (!id) {
@@ -461,7 +462,7 @@ export function RunCard({ run, select, act, busy, accepting = true }: { run: Run
       <div className="flex min-w-0 items-center gap-3.5">
         <i className={cn('size-2.5 shrink-0 rounded-full', runDotRing(run.status))} />
         <div className="flex min-w-0 flex-col justify-center gap-0.5">
-          <span className="flex min-w-0 items-center gap-2"><strong className="truncate text-[15px] leading-[22px] font-bold text-strong">{run.label}</strong>{docker && <span className="shrink-0 rounded bg-blue-soft px-1.5 text-[11px] leading-5 font-semibold text-blue-text">docker</span>}{actor && <span className="shrink-0 rounded bg-green-soft px-1.5 text-[11px] leading-5 font-semibold whitespace-nowrap text-green-strong">{actor}</span>}</span>
+          <span className="flex min-w-0 items-center gap-2"><strong className="truncate text-[15px] leading-[22px] font-bold text-strong">{runTitle(run)}</strong><BranchBadge run={run} />{docker && <span className="shrink-0 rounded bg-blue-soft px-1.5 text-[11px] leading-5 font-semibold text-blue-text">docker</span>}{actor && <span className="shrink-0 rounded bg-green-soft px-1.5 text-[11px] leading-5 font-semibold whitespace-nowrap text-green-strong">{actor}</span>}</span>
           <span className="flex min-w-0 items-baseline gap-2 text-[12px] leading-[18px]" title={`${run.command}\n${run.cwd}`}><code className="min-w-0 truncate font-mono text-faint">{run.command}</code><span className="min-w-0 shrink-[3] truncate text-faint">{run.cwd}</span></span>
         </div>
       </div>
@@ -511,6 +512,7 @@ export function HistoryTable({ runs, onSelect, onRunAgain, onPromote, full = fal
           <button type="button" className="command-link min-w-0 max-w-full cursor-pointer border-0 bg-transparent p-0 text-left text-inherit" data-testid={`history-command-${run.id}`} title={run.command} onClick={() => onSelect(run)}><strong className="block max-w-full truncate font-mono text-[13px] leading-5 font-normal text-strong">{run.command}</strong></button>
           {preview ? <button type="button" className="flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-left font-mono text-[12px] leading-[18px] text-faint hover:text-secondary" data-testid={`history-output-${run.id}`} title="Open complete logs" onClick={() => onSelect(run, 'Logs')}><span aria-hidden="true">→</span><span className="truncate">{preview}</span></button> : <span className="text-[12px] leading-[18px] text-faint">No output captured</span>}
         </div>
+        <BranchBadge run={run} />
         <span className={sourceBadge(run.source)}>{run.source ?? 'User'}</span>
         <span className="min-w-10 shrink-0 text-right text-[12px] leading-[18px] font-semibold text-secondary tabular-nums">{duration(run.started_at, run.ended_at)}</span>
         {showActions && <div className="flex shrink-0 items-center gap-0.5">
@@ -536,6 +538,7 @@ export function RecentRunsList({ runs, onSelect, onPromote, onRunAgain, acceptin
     <i className={cn('block size-2 shrink-0 rounded-full', runDot(run.status))} title={run.status} />
     <button type="button" className="command-link min-w-0 flex-1 cursor-pointer border-0 bg-transparent p-0 text-left text-inherit" data-testid={`history-command-${run.id}`} title={run.command} onClick={() => onSelect(run, 'Logs')}><strong className="block truncate font-mono text-[13px] leading-5 font-normal text-strong">{run.command}</strong></button>
     <span className="min-w-9 shrink-0 text-right text-[12px] text-faint tabular-nums max-[620px]:hidden">{duration(run.started_at, run.ended_at)}</span>
+    <BranchBadge run={run} />
     <span className={sourceBadge(run.source, 'max-[620px]:hidden')}>{run.source ?? 'User'}</span>
     <div className="flex shrink-0 items-center">
       {isConnectorRun(run) ? <ConnectorManaged testId={`recent-connector-managed-${run.id}`} className="px-1" /> : onRunAgain && !running(run.status) ? <button type="button" className={iconButtonGhost} data-testid={`recent-rerun-${run.id}`} aria-label={`Run ${run.command} again`} title="Run again" onClick={() => onRunAgain(run)} disabled={!accepting}><Play /></button> : <span className="size-8" />}
@@ -818,7 +821,7 @@ function ExpectedPortChip({ port, verification, external }: { port: ExpectedPort
   return <span className={cn('inline-flex items-center gap-[5px] rounded-full border border-line bg-chip px-2.5 py-1 text-[12px] leading-[1.35] text-muted [&_small]:border-l [&_small]:border-line-strong [&_small]:pl-[5px] [&_small]:text-[11px]', portTone(status))} title={title}>:{port.port} {port.name}{label && <small>{label}</small>}</span>
 }
 
-function TaggedCommandGrid({ commands, collections, busy, accepting, action, recreate, favorite, open, onAddCollection, onAddFromCompose, noun }: { commands: SavedCommand[]; collections?: Collection[]; busy: string; accepting: boolean; action: (command: SavedCommand, a: 'start' | 'stop' | 'restart') => void; recreate: (command: SavedCommand) => void; favorite: (command: SavedCommand) => void; open: (command: SavedCommand) => void; onAddCollection?: () => void; onAddFromCompose?: () => void; noun: 'services' | 'tasks' }) {
+function TaggedCommandGrid({ commands, collections, busy, accepting, action, recreate, favorite, open, onAddCollection, onAddFromCompose, noun, worktrees }: { worktrees: WorktreeActions; commands: SavedCommand[]; collections?: Collection[]; busy: string; accepting: boolean; action: (command: SavedCommand, a: 'start' | 'stop' | 'restart') => void; recreate: (command: SavedCommand) => void; favorite: (command: SavedCommand) => void; open: (command: SavedCommand) => void; onAddCollection?: () => void; onAddFromCompose?: () => void; noun: 'services' | 'tasks' }) {
   const [selectedTags, setSelectedTags] = useState<string[]>([])
   const [selectedCollection, setSelectedCollection] = useState('all')
   const tags = collectTags(commands)
@@ -844,7 +847,7 @@ function TaggedCommandGrid({ commands, collections, busy, accepting, action, rec
     {!visible.length ? <div className={card}><Empty title="No matching launchers" detail="Clear the tag or collection filter to see every launcher on this page." /></div> : <div className="flex flex-col gap-5">
       {groups.filter(([, items]) => items.length > 0).map(([title, items]) => <section className="flex flex-col gap-2" key={title}>
         <h2 className="m-0 flex items-center gap-2 px-1 text-[13px] leading-[18px] font-bold tracking-[.04em] text-secondary uppercase">{title} <span className="rounded-full bg-chip px-2 text-[12px] tracking-normal text-secondary">{items.length}</span></h2>
-        <div className={cn(card, 'overflow-hidden')}>{items.map(command => <CommandCard key={command.id} command={command} busy={busy === command.id} accepting={accepting} action={a => action(command, a)} recreate={() => recreate(command)} favorite={() => favorite(command)} open={() => open(command)} onTag={tag => setSelectedTags(current => toggleTag(current, tag))} />)}</div>
+        <div className={cn(card, 'overflow-hidden')}>{items.map(command => <CommandCard key={command.id} command={command} busy={busy === command.id} accepting={accepting} action={a => action(command, a)} recreate={() => recreate(command)} favorite={() => favorite(command)} open={() => open(command)} onTag={tag => setSelectedTags(current => toggleTag(current, tag))} worktrees={worktrees} />)}</div>
       </section>)}
     </div>}
   </>
@@ -866,7 +869,7 @@ function VisibilityShortcuts({ ownerID, ownerName, visibleIn, workspaceID, proje
 }
 
 // Kayıtlı komut satırı: yıldız, simge, ad + komut, port ve etiketler, durum, eylemler. Satıra tıklamak ayrıntı çekmecesini açar.
-function CommandCard({ command, action, recreate, favorite, open, busy, accepting, onTag }: { command: SavedCommand; action: (a: 'start' | 'stop' | 'restart') => void; recreate?: () => void; favorite: () => void; open: () => void; busy: boolean; accepting: boolean; onTag?: (tag: string) => void }) {
+export function CommandCard({ command, action, recreate, favorite, open, busy, accepting, onTag, worktrees }: { command: SavedCommand; action: (a: 'start' | 'stop' | 'restart') => void; recreate?: () => void; favorite: () => void; open: () => void; busy: boolean; accepting: boolean; onTag?: (tag: string) => void; worktrees?: WorktreeActions }) {
 	const isRunning = running(command.status)
 	const canStop = command.can_stop ?? isRunning
 	const activate = (event: React.KeyboardEvent) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); open() } }
@@ -891,13 +894,14 @@ function CommandCard({ command, action, recreate, favorite, open, busy, acceptin
 				<div className="flex w-[220px] max-w-full flex-wrap gap-1 max-[880px]:w-auto">{command.driver === 'docker' ? <span className={chip} data-testid={`docker-chip-${command.id}`}>docker</span> : command.lifecycle_mode === 'external' && <span className={chip}>external lifecycle</span>}{command.expected_ports?.map(port => <ExpectedPortChip key={port.port} port={port} verification={command.port_verifications?.find(item => item.port === port.port)} external={command.lifecycle_mode === 'external'} />)}</div>
 				<div className="flex w-[140px] max-w-full flex-wrap gap-1 max-[880px]:w-auto">{command.tags?.map(t => onTag ? <button className={cn(tagClass, 'cursor-pointer font-[inherit] hover:border-green-border hover:bg-green-soft hover:text-green-strong')} type="button" key={t} data-testid={`command-tag-${t}`} onClick={event => { event.stopPropagation(); onTag(t) }}>{t}</button> : <span className={tagClass} key={t}>{t}</span>)}</div>
 				<span className="flex w-[108px] items-center gap-0.5"><Status value={commandDisplayState(command)} />{(descLine.truncated || command.state_detail) && <InfoTip align="right" label={`${command.name} ayrıntısı`} testId={`command-info-${command.id}`} text={<>{descLine.truncated && command.description}{command.state_detail && <span className={cn('block', descLine.truncated && 'mt-1.5')}>{command.state_detail}</span>}</>} />}</span>
-				<div className="flex min-w-[156px] justify-end gap-1.5" onClick={event => event.stopPropagation()}>{command.status === 'stopping' ? <button className={cn(button, buttonSmall, buttonDanger)} disabled><RefreshCw /> Stopping…</button> : canStop ? <>
+				<div className="flex min-w-[156px] flex-wrap justify-end gap-1.5" onClick={event => event.stopPropagation()}>{command.worktree && worktrees && <button data-testid={`worktree-start-${command.id}`} className={cn(button, buttonSmall)} onClick={() => worktrees.start(command)} disabled={!accepting}><GitBranch /> Worktree'den başlat</button>}{command.status === 'stopping' ? <button className={cn(button, buttonSmall, buttonDanger)} disabled><RefreshCw /> Stopping…</button> : canStop ? <>
 					<button data-testid={`stop-command-${command.id}`} className={cn(button, buttonSmall, buttonDanger)} onClick={() => action('stop')} disabled={busy}><Square /> Stop</button>
 					<button data-testid={`restart-command-${command.id}`} className={cn(button, buttonSmall)} onClick={() => action('restart')} disabled={busy || !accepting}><RotateCcw /> Restart</button>
 					{recreate && !!command.docker?.compose_services?.length && <IconButton ghost testId={`recreate-command-${command.id}`} label="Recreate (apply compose changes)" onClick={recreate} disabled={busy || !accepting}><RefreshCcwDot /></IconButton>}
 				</> : <button data-testid={`start-command-${command.id}`} className={cn(button, buttonSmall, 'border-green-border bg-green-soft text-green-strong hover:border-accent hover:bg-green-soft')} onClick={() => action('start')} disabled={busy || !accepting}><Play /> {command.kind === 'task' ? 'Run' : 'Start'}</button>}</div>
 			</div>
 		</div>
+		{worktrees && <WorktreeRunRows command={command} runs={worktrees.runs} commands={worktrees.commands} busy={worktrees.busy} accepting={accepting} onStop={worktrees.stop} onRestart={worktrees.restart} />}
 	</article>
 }
 
@@ -1047,14 +1051,7 @@ function ParameterDialog({ request, close }: { request: ParameterRequest; close:
     close()
     request.submit(payload)
   }
-  const control = (command: SavedCommand, parameter: CommandParameter) => {
-    const key = fieldKey(command, parameter)
-    const value = values[key] ?? ''
-    if (parameter.type === 'choice') return <select className={modalControl} id={key} value={value} onChange={event => setValue(key, event.target.value)} required={parameter.required}><option value="">Select…</option>{parameter.options?.map(option => <option key={option} value={option}>{option}</option>)}</select>
-    if (parameter.type === 'boolean') return <input id={key} type="checkbox" checked={value === 'true'} onChange={event => setValue(key, event.target.checked ? 'true' : 'false')} />
-    return <input className={modalControl} id={key} type={parameter.type === 'secret' ? 'password' : parameter.type === 'number' ? 'number' : 'text'} value={value} onChange={event => setValue(key, event.target.value)} placeholder={parameter.placeholder} required={parameter.required} autoComplete={parameter.type === 'secret' ? 'off' : undefined} spellCheck={parameter.type === 'secret' ? false : undefined} />
-  }
-  return <><button className={modalScrim} aria-label="Cancel runtime input" onClick={close} /><form className={cn(modalShell, 'w-[min(560px,calc(100vw-28px))]')} role="dialog" aria-modal="true" aria-labelledby="parameter-title" data-testid="parameter-dialog" onSubmit={submit}><ModalClose /><span className={cn(modalIcon, modalIconSafe)}><Terminal /></span><h2 className={modalTitle} id="parameter-title">{request.title}</h2><p className={modalCopy}>Enter values for this execution. Secret fields are sent directly to the child process and are not saved in the launcher, Run, History, database, or logs.</p><div className="mt-4 grid gap-3">{request.commands.map(command => <fieldset className="m-0 grid gap-3 rounded-lg border border-line p-3.5" key={command.id}><legend className="px-1.5 text-[11px] font-bold text-strong">{command.name}</legend>{command.parameters?.map(parameter => <div className={cn('grid gap-1.5', parameter.type === 'boolean' && 'grid-cols-[auto_1fr] [&_label]:col-start-2 [&_label]:row-start-1 [&_input]:col-start-1 [&_input]:row-start-1 [&_small]:col-span-full [&_em]:col-span-full')} key={parameter.key}><label className="flex items-center gap-2 text-[12px] font-semibold text-secondary" htmlFor={fieldKey(command, parameter)}>{parameter.label}{parameter.required && <span className="rounded-full border border-amber-border bg-amber-soft px-[5px] py-0.5 text-[11px] text-amber-text uppercase">Required</span>}</label>{control(command, parameter)}{parameter.description && <small className="text-[12px] leading-[1.45] text-faint">{parameter.description}</small>}<em className="font-mono text-[11px] text-green-strong not-italic">{parameter.binding === 'stdin' ? 'stdin' + (parameter.append_newline ? ' + newline' : '') : 'temporary env · ' + parameter.env_var}</em></div>)}</fieldset>)}</div>{validation && <p className={inlineError} role="alert">{validation}</p>}<div className="mt-3.5 flex items-center gap-[7px] rounded-[7px] border border-green-border bg-green-soft px-[11px] py-[9px] text-[12px] text-green-strong [&_svg]:size-[13px]"><Check /> Values exist only for this start attempt. AgentShell never reuses them on restart.</div><footer className={modalFoot}><button type="button" className={button} onClick={close}>Cancel</button><button className={cn(button, buttonPrimary)} data-testid="submit-parameters"><Play /> Continue</button></footer></form></>
+  return <><button className={modalScrim} aria-label="Cancel runtime input" onClick={close} /><form className={cn(modalShell, 'w-[min(560px,calc(100vw-28px))]')} role="dialog" aria-modal="true" aria-labelledby="parameter-title" data-testid="parameter-dialog" onSubmit={submit}><ModalClose /><span className={cn(modalIcon, modalIconSafe)}><Terminal /></span><h2 className={modalTitle} id="parameter-title">{request.title}</h2><p className={modalCopy}>Enter values for this execution. Secret fields are sent directly to the child process and are not saved in the launcher, Run, History, database, or logs.</p><div className="mt-4 grid gap-3">{request.commands.map(command => <fieldset className="m-0 grid gap-3 rounded-lg border border-line p-3.5" key={command.id}><legend className="px-1.5 text-[11px] font-bold text-strong">{command.name}</legend>{command.parameters?.map(parameter => <ParameterField key={parameter.key} id={fieldKey(command, parameter)} parameter={parameter} value={values[fieldKey(command, parameter)] ?? ''} onChange={value => setValue(fieldKey(command, parameter), value)} />)}</fieldset>)}</div>{validation && <p className={inlineError} role="alert">{validation}</p>}<div className="mt-3.5 flex items-center gap-[7px] rounded-[7px] border border-green-border bg-green-soft px-[11px] py-[9px] text-[12px] text-green-strong [&_svg]:size-[13px]"><Check /> Values exist only for this start attempt. AgentShell never reuses them on restart.</div><footer className={modalFoot}><button type="button" className={button} onClick={close}>Cancel</button><button className={cn(button, buttonPrimary)} data-testid="submit-parameters"><Play /> Continue</button></footer></form></>
 }
 
 function StackDialog({ commands, projects, collections, selectedProject, close, submit, busy }: { commands: SavedCommand[]; projects: Project[]; collections: Collection[]; selectedProject?: string; close: () => void; submit: (input: StackInput) => void; busy: boolean }) {
@@ -1129,7 +1126,7 @@ function RunLogPanel({ api, runs, runID, setRunID, testId, hideRunSelect = false
   const errorCount = classifiedLogLines(content, stderr).filter(line => line.error).length
   return <div className="min-w-0">
     <div className="mb-2.5 flex items-end justify-between gap-2.5 max-[620px]:flex-col max-[620px]:items-stretch">
-      {!hideRunSelect && <label className="m-0 flex min-w-0 flex-1 flex-col gap-1.5 text-[12px] text-muted">Run<select className="h-9 rounded-md border border-line-strong bg-surface px-[9px] text-[13px] text-strong" value={runID} onChange={event => setRunID(event.target.value)}><option value="">Select a Run</option>{runs.map(run => <option key={run.id} value={run.id}>{new Date(run.created_at ?? run.started_at ?? Date.now()).toLocaleString()} · {run.lifecycle_action ?? 'run'} · {run.status}</option>)}</select></label>}
+      {!hideRunSelect && <label className="m-0 flex min-w-0 flex-1 flex-col gap-1.5 text-[12px] text-muted">Run<select className="h-9 rounded-md border border-line-strong bg-surface px-[9px] text-[13px] text-strong" value={runID} onChange={event => setRunID(event.target.value)}><option value="">Select a Run</option>{runs.map(run => <option key={run.id} value={run.id}>{new Date(run.created_at ?? run.started_at ?? Date.now()).toLocaleString()} · {run.lifecycle_action ?? 'run'} · {run.status}{run.worktree ? ` · ${run.worktree.branch}` : ''}</option>)}</select></label>}
       <div className="ml-auto flex items-center gap-1.5 max-[620px]:ml-0 max-[620px]:justify-end"><span className={cn('flex items-center gap-[5px] text-[11px] whitespace-nowrap text-faint [&_i]:size-1.5 [&_i]:rounded-full [&_i]:bg-current', live && 'font-semibold text-green')}><i />{live ? 'Live' : 'Saved output'}</span><button className={cn(button, buttonSmall, 'min-h-7 px-2 text-[12px] [&_svg]:size-3 [&_svg]:rotate-90')} aria-pressed={follow} onClick={() => setFollow(value => !value)}><ArrowRight /> Follow</button><IconButton className="!size-7" label="Refresh logs" onClick={() => setRefreshToken(value => value + 1)}><RefreshCw /></IconButton><CopyButton named small text={content && content !== 'Select a Run to inspect its combined output.' && !content.startsWith('Unable to load logs:') ? displayedLogText(content, stderr, logFilter) : ''} label="Copy logs" testId={`copy-logs-${testId}`} /></div>
     </div>
     <LogFilterControls className="mb-2.5" value={logFilter} setValue={setLogFilter} errors={errorCount} />
@@ -1347,7 +1344,8 @@ function CommandDrawer({ command, project, projects, workspaceID, collection, ch
       if (cancelled) return
       setRuns(history)
       setSource(script)
-      const latestRunID = history[0]?.id ?? ''
+      const latest = mainRuns(history)[0]
+      const latestRunID = latest?.id ?? ''
       setRunID(current => current || latestRunID)
       if (!latestRunID) {
         setOutputPreview({ runID: '', content: '', state: 'empty' })
@@ -1360,7 +1358,7 @@ function CommandDrawer({ command, project, projects, workspaceID, collection, ch
           setOutputPreview({ runID: latestRunID, content, state: content ? 'ready' : 'empty' })
         }).catch(() => { if (!cancelled) setOutputPreview({ runID: latestRunID, content: '', state: 'error' }) })
       loadPreview()
-      if (running(history[0]?.status)) previewTimer = window.setInterval(loadPreview, 1200)
+      if (running(latest?.status)) previewTimer = window.setInterval(loadPreview, 1200)
     }).catch(error => { if (!cancelled) setDetailError(`Unable to load launcher details: ${error.message}`) }).finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true; if (previewTimer) window.clearInterval(previewTimer) }
   }, [api, command.id])
@@ -1373,7 +1371,7 @@ function CommandDrawer({ command, project, projects, workspaceID, collection, ch
 	overviewRows.push(['Directory', command.cwd], ['Project', project?.name ?? 'Unassigned'], ['Collection', collection?.name ?? 'Project root'], ['Kind', command.kind], ['Lifecycle', command.lifecycle_mode ?? 'managed'], ['Shell', command.shell || '/bin/sh'], ['Concurrency', command.concurrency_policy ?? 'forbid'], ['Previous Runs', String(command.run_count ?? runs.length)])
 	return <><button className={drawerScrim} aria-label="Close launcher details" onClick={close} /><aside className={cn(drawerShell, 'w-[min(580px,96vw)]')} data-testid="command-detail-drawer" aria-label={`${command.name} launcher details`}><header className={drawerHead}><div className="min-w-0 [&_h2]:m-0 [&_h2]:mb-2 [&_h2]:text-[16px] [&_h2]:leading-[22px] [&_h2]:font-bold">{back && <button className="mb-[9px] flex max-w-[330px] cursor-pointer items-center gap-[5px] overflow-hidden border-0 bg-transparent p-0 text-[12px] text-ellipsis whitespace-nowrap text-blue-text hover:text-strong [&_svg]:size-[13px] [&_svg]:shrink-0" data-testid="drawer-back" onClick={back.action}><ArrowLeft /> Back to {back.label}</button>}<h2>{command.name}</h2><span className="flex items-center gap-[7px]"><Status value={commandDisplayState(command)} className="font-semibold [&_i]:size-[7px]" />{command.lifecycle_mode === 'external' && <em className={externalBadge}>External</em>}{command.driver === 'docker' && <em className={externalBadge} data-testid="command-docker-badge">Docker</em>}</span></div><IconButton ghost className="!size-9" label="Close launcher details" onClick={close}><X /></IconButton></header><div className={tabBar} role="tablist">{tabs.map(name => <button data-testid={`command-tab-${name.toLowerCase()}`} role="tab" aria-selected={tab === name} className={cn(tabButton, tab === name && tabButtonActive)} onClick={() => setTab(name)} key={name}>{name}</button>)}</div><div className={drawerBody}>
 	{tab === 'Overview' && <><VisibilityShortcuts ownerID={command.project_id} ownerName={project?.name} visibleIn={command.visible_in} workspaceID={workspaceID} projects={projects} testIdPrefix="command" onChange={visible_in => save({ visible_in })} busy={busy} /><Definition rows={overviewRows.slice(0, 1)} /><dl className="m-0 -mt-1.5"><div className="mb-5 grid grid-cols-[105px_1fr]"><dt className="text-[12px] text-muted">Output</dt><dd className="m-0 font-mono text-[12px] [overflow-wrap:anywhere]">{outputPreview.runID ? <OutputPreviewBlock content={outputPreview.content} state={outputPreview.state} testId="command-output-preview" onOpen={() => { setRunID(outputPreview.runID); setTab('Logs') }} /> : <span className="font-sans text-[12px] leading-[1.5] text-faint">{outputPreview.state === 'loading' ? 'Loading Run history…' : 'No previous Run output.'}</span>}</dd></div></dl><Definition rows={overviewRows.slice(1)} />{!!command.parameters?.length && <><h3>Runtime inputs</h3><div className={parameterSchema}>{command.parameters.map(parameter => <div key={parameter.key}><span className={parameter.type === 'secret' ? 'text-green-strong' : ''}>{parameter.type === 'secret' ? '•••' : parameter.type}</span><strong>{parameter.label}</strong><small>{parameter.required ? 'Required' : 'Optional'} · {parameter.binding === 'stdin' ? 'stdin' : 'temporary ' + parameter.env_var}</small>{parameter.description && <p>{parameter.description}</p>}</div>)}</div><p className={portNote}>Only field definitions are saved. Values are requested again for every start or restart.</p></>}{detailError && <div className={detailNote}><strong>Details unavailable</strong><span>{detailError}</span></div>}{command.driver === 'docker' && <DockerContainersSection command={command} />}{command.state_detail && <div className={detailNote}><strong>Lifecycle state</strong><span>{command.state_detail}</span></div>}{command.lifecycle_mode === 'external' && command.driver !== 'docker' && <ConvertDockerButton command={command} api={api} onApplied={refresh} />}{!!command.expected_ports?.length && <><h3>Expected ports</h3><div className={chipsRow}>{command.expected_ports.map(port => <ExpectedPortChip key={port.port} port={port} verification={command.port_verifications?.find(item => item.port === port.port)} external={command.lifecycle_mode === 'external'} />)}</div>{command.lifecycle_mode === 'external' && <p className={portNote}>External checks prove a port transition, not process ownership. Pre-existing ports are never attributed to this launcher.</p>}</>}{!!command.tags?.length && <><h3>Tags</h3><div className={chipsRow}>{command.tags.map(tag => <span className={chip} key={tag}>{tag}</span>)}</div></>}</>}
-    {tab === 'Runs' && (loading ? <Empty title="Loading Runs" detail="Reading launcher history." /> : runs.length ? <div className="overflow-hidden rounded-lg border border-line [&_button]:grid [&_button]:min-h-[62px] [&_button]:w-full [&_button]:cursor-pointer [&_button]:grid-cols-[minmax(0,1fr)_auto_18px] [&_button]:items-center [&_button]:gap-2.5 [&_button]:border-0 [&_button]:border-b [&_button]:border-line [&_button]:bg-raised [&_button]:px-3 [&_button]:py-2.5 [&_button]:text-left [&_button]:text-inherit [&_button:last-child]:border-b-0 [&_button:hover]:bg-hover [&_strong]:truncate [&_strong]:font-mono [&_strong]:text-[12px] [&_small]:text-[11px] [&_small]:text-faint [&_svg]:size-3.5 [&_svg]:text-muted">{runs.map(run => <button key={run.id} onClick={() => { setRunID(run.id); setTab('Logs') }}><div className="flex min-w-0 flex-col gap-[3px]"><strong>{run.lifecycle_action ? `${run.lifecycle_action} · ` : ''}{run.command}</strong><small>{run.started_at ? new Date(run.started_at).toLocaleString() : 'Not started'} · {duration(run.started_at, run.ended_at)}</small></div><Status value={run.status} className="font-semibold [&_i]:size-[7px]" /><ScrollText /></button>)}</div> : <Empty title="No previous Runs" detail="This launcher has not been started through AgentShell yet." />)}
+    {tab === 'Runs' && (loading ? <Empty title="Loading Runs" detail="Reading launcher history." /> : runs.length ? <div className="overflow-hidden rounded-lg border border-line [&_button]:grid [&_button]:min-h-[62px] [&_button]:w-full [&_button]:cursor-pointer [&_button]:grid-cols-[minmax(0,1fr)_auto_18px] [&_button]:items-center [&_button]:gap-2.5 [&_button]:border-0 [&_button]:border-b [&_button]:border-line [&_button]:bg-raised [&_button]:px-3 [&_button]:py-2.5 [&_button]:text-left [&_button]:text-inherit [&_button:last-child]:border-b-0 [&_button:hover]:bg-hover [&_strong]:truncate [&_strong]:font-mono [&_strong]:text-[12px] [&_small]:text-[11px] [&_small]:text-faint [&_svg]:size-3.5 [&_svg]:text-muted">{runs.map(run => <button key={run.id} onClick={() => { setRunID(run.id); setTab('Logs') }}><div className="flex min-w-0 flex-col gap-[3px]"><strong>{run.lifecycle_action ? `${run.lifecycle_action} · ` : ''}{run.command}</strong>{run.worktree && <span className="flex"><BranchBadge run={run} /></span>}<small>{run.started_at ? new Date(run.started_at).toLocaleString() : 'Not started'} · {duration(run.started_at, run.ended_at)}</small></div><Status value={run.status} className="font-semibold [&_i]:size-[7px]" /><ScrollText /></button>)}</div> : <Empty title="No previous Runs" detail="This launcher has not been started through AgentShell yet." />)}
     {tab === 'Logs' && <RunLogPanel api={api} runs={runs} runID={runID} setRunID={setRunID} testId="command-log-panel" />}
     {tab === 'Script' && <><div className="flex items-center justify-between rounded-t-md border border-b-0 border-line bg-raised px-3 py-2.5 [&_strong]:font-mono [&_strong]:text-[12px] [&_small]:text-[11px] [&_small]:text-faint"><div className="flex min-w-0 flex-col gap-0.5"><strong className="truncate">{source.path}</strong><small>Read-only · loaded from the launcher working directory</small></div><div className="flex items-center gap-2 [&_span]:text-[11px] [&_span]:text-faint">{source.truncated && <span>First 512 KiB</span>}<CopyButton text={source.content || ''} label="Copy script" testId="copy-script" compact /></div></div><pre className="m-0 min-h-[480px] overflow-auto rounded-b-md border border-line bg-terminal p-3.5 font-mono text-[12px] leading-5 whitespace-pre text-terminal-text [tab-size:2]" data-testid="command-script-panel">{source.content || '# Empty script'}</pre></>}
 	{tab === 'Checks & Tests' && <ChecksPanel checks={checks} commands={commands} api={api} run={runCheck} busy={globalBusy} accepting={accepting} refresh={refresh} onEmpty={() => setTab('Overview')} />}
@@ -1410,7 +1408,7 @@ function StackDrawer({ stack, stacks, commands, project, projects, workspaceID, 
 		let cancelled = false
 		setLogsLoading(true)
 		setLogsError('')
-		Promise.all(members.map(async member => [member.command_id, await api.getCommandRuns(member.command_id)] as const))
+		Promise.all(members.map(async member => [member.command_id, mainRuns(await api.getCommandRuns(member.command_id))] as const))
 			.then(rows => {
 				if (cancelled) return
 				const next = Object.fromEntries(rows) as Record<string, Run[]>
@@ -1592,7 +1590,7 @@ export function DetailDrawer({ run, tab, setTab, close, back, checks, commands, 
 		return () => { cancelled = true; if (timer) window.clearInterval(timer) }
 	}, [api, run.id, run.output_preview, run.status])
   return <><button className={drawerScrim} aria-label="Close run details" onClick={close} /><aside className={drawerShell} data-testid="run-detail-drawer" aria-label={`${run.label} details`}><header className={drawerHead}><div className="min-w-0 [&_h2]:m-0 [&_h2]:mb-2 [&_h2]:text-[16px] [&_h2]:leading-[22px] [&_h2]:font-bold">{back && <button className="mb-[9px] flex max-w-[330px] cursor-pointer items-center gap-[5px] overflow-hidden border-0 bg-transparent p-0 text-[12px] text-ellipsis whitespace-nowrap text-blue-text hover:text-strong [&_svg]:size-[13px] [&_svg]:shrink-0" data-testid="drawer-back" onClick={back.action}><ArrowLeft /> Back to {back.label}</button>}<h2>{run.label}</h2><Status value={run.status} className="font-semibold [&_i]:size-[7px]" /></div><IconButton ghost className="!size-9" label="Close run details" onClick={close}><X /></IconButton></header><div className={tabBar} role="tablist">{tabs.map(name => <button data-testid={`detail-tab-${name.toLowerCase()}`} role="tab" aria-selected={tab === name} className={cn(tabButton, tab === name && tabButtonActive)} onClick={() => setTab(name)} key={name}>{name}</button>)}</div><div className={drawerBody}>
-    {tab === 'Overview' && <><Definition rows={[['Command', run.command, { copy: true, testId: 'copy-run-command' }]]} /><dl className="m-0 -mt-1.5"><div className="mb-5 grid grid-cols-[105px_1fr]"><dt className="text-[12px] text-muted">Output</dt><dd className="m-0 font-mono text-[12px] [overflow-wrap:anywhere]"><OutputPreviewBlock content={outputPreview.content} state={outputPreview.state} testId="run-output-preview" onOpen={() => setTab('Logs')} /></dd></div></dl><Definition rows={[['Directory', run.cwd], ['Started', run.started_at ? new Date(run.started_at).toLocaleString() : '—'], ['Source', run.source ?? 'User'], ['Shell', run.shell ?? 'default'], ['Exit Code', run.exit_code?.toString() ?? '—']]} /><h3>Ports ({listeners.length})</h3><div className="overflow-hidden rounded-lg border border-line [&>div]:grid [&>div]:min-h-[42px] [&>div]:grid-cols-[52px_1fr_80px_auto] [&>div]:items-center [&>div]:gap-2.5 [&>div]:border-b [&>div]:border-line-soft [&>div]:px-[9px] [&>div]:py-1 [&>div]:text-[12px] [&>div:last-child]:border-0 max-[620px]:[&>div]:grid-cols-[42px_1fr_auto] max-[620px]:[&_.inline-flex]:hidden">{listeners.map(p => <div key={p.port}><strong className="text-[13px]">{p.port}</strong><span className="text-secondary">{p.name ?? p.protocol}</span><Status value={p.status ?? 'listening'} className="font-semibold [&_i]:size-[7px]" /><PortAction port={p} className="min-h-7" /></div>)}</div><h3>Resource usage</h3><Metric label="CPU" value={`${run.cpu_percent?.toFixed(1) ?? 0}%`} percent={run.cpu_percent ?? 0} /><Metric label="Memory" value={humanBytes(run.memory_bytes)} percent={Math.min(100, (run.memory_bytes ?? 0) / 5_000_000)} /></>}
+    {tab === 'Overview' && <><Definition rows={[['Command', run.command, { copy: true, testId: 'copy-run-command' }]]} /><dl className="m-0 -mt-1.5"><div className="mb-5 grid grid-cols-[105px_1fr]"><dt className="text-[12px] text-muted">Output</dt><dd className="m-0 font-mono text-[12px] [overflow-wrap:anywhere]"><OutputPreviewBlock content={outputPreview.content} state={outputPreview.state} testId="run-output-preview" onOpen={() => setTab('Logs')} /></dd></div></dl><Definition rows={[...(run.worktree ? [['Worktree', `${run.worktree.branch} · ${run.worktree.path}`] as DefinitionRow] : []), ['Directory', run.cwd], ['Started', run.started_at ? new Date(run.started_at).toLocaleString() : '—'], ['Source', run.source ?? 'User'], ['Shell', run.shell ?? 'default'], ['Exit Code', run.exit_code?.toString() ?? '—']]} /><h3>Ports ({listeners.length})</h3><div className="overflow-hidden rounded-lg border border-line [&>div]:grid [&>div]:min-h-[42px] [&>div]:grid-cols-[52px_1fr_80px_auto] [&>div]:items-center [&>div]:gap-2.5 [&>div]:border-b [&>div]:border-line-soft [&>div]:px-[9px] [&>div]:py-1 [&>div]:text-[12px] [&>div:last-child]:border-0 max-[620px]:[&>div]:grid-cols-[42px_1fr_auto] max-[620px]:[&_.inline-flex]:hidden">{listeners.map(p => <div key={p.port}><strong className="text-[13px]">{p.port}</strong><span className="text-secondary">{p.name ?? p.protocol}</span><Status value={p.status ?? 'listening'} className="font-semibold [&_i]:size-[7px]" /><PortAction port={p} className="min-h-7" /></div>)}</div><h3>Resource usage</h3><Metric label="CPU" value={`${run.cpu_percent?.toFixed(1) ?? 0}%`} percent={run.cpu_percent ?? 0} /><Metric label="Memory" value={humanBytes(run.memory_bytes)} percent={Math.min(100, (run.memory_bytes ?? 0) / 5_000_000)} /></>}
     {tab === 'Logs' && <RunLogPanel api={api} runs={[run]} runID={run.id} setRunID={() => undefined} testId="log-panel" hideRunSelect />}
     {tab === 'Processes' && <div className="[&>div]:grid [&>div]:grid-cols-[65px_1fr_auto_auto] [&>div]:items-center [&>div]:gap-2 [&>div]:border-b [&>div]:border-line-soft [&>div]:px-1 [&>div]:py-[13px] [&>div]:text-[12px] [&_code]:truncate [&_code]:font-mono [&_code]:text-strong">{run.processes?.map(p => <div key={p.pid}><strong>PID {p.pid}</strong><code>{p.command ?? run.command}</code><span>{p.cpu_percent?.toFixed(1) ?? 0}% CPU</span><span>{humanBytes(p.memory_bytes)}</span></div>) ?? <Empty title="No process data" detail="Process discovery is still running." />}</div>}
     {tab === 'Ports' && <div className="-mx-5"><PortsTable ports={listeners} full /></div>}
@@ -1799,6 +1797,7 @@ export default function App() {
 	const [stackOpen, setStackOpen] = useState(false)
 	const [editStackID, setEditStackID] = useState('')
   const [parameterRequest, setParameterRequest] = useState<ParameterRequest | null>(null)
+  const [worktreeCommandID, setWorktreeCommandID] = useState('')
   const [prereqRequest, setPrereqRequest] = useState<PrerequisiteRequest | null>(null)
   const shutdownPollFailures = useRef(0)
   const quietCatalogUntil = useRef(0)
@@ -2137,7 +2136,7 @@ export default function App() {
 	}
     if (action === 'restart' && run.command_definition_id) {
       const command = data.commands.find(candidate => candidate.id === run.command_definition_id)
-      if (command?.parameters?.length) {
+      if (command && usesLauncherForm(run, command)) {
         commandAction(command, 'restart')
         return
       }
@@ -2152,7 +2151,7 @@ export default function App() {
 		return
 	}
     const command = data.commands.find(candidate => candidate.id === run.command_definition_id)
-    if (command?.parameters?.length) {
+    if (command && usesLauncherForm(run, command)) {
       commandAction(command, 'restart')
       return
     }
@@ -2268,7 +2267,7 @@ export default function App() {
     openCommand(object.id)
   }
   const openMarketplaceLogs = (object: MarketplaceObject) => {
-    const run = data.runs.find(item => item.command_definition_id === object.id) ?? data.history.find(item => item.command_definition_id === object.id)
+    const run = mainRuns(data.runs).find(item => item.command_definition_id === object.id) ?? mainRuns(data.history).find(item => item.command_definition_id === object.id)
     if (run) select(run, 'Logs'); else openCommand(object.id)
   }
   const titles: Record<Page, [string, string]> = {
@@ -2290,6 +2289,8 @@ export default function App() {
   const filter = <T extends { name?: string; label?: string; command?: string; tags?: string[] }>(items: T[]) => items.filter(i => `${i.name} ${i.label} ${i.command} ${(i.tags ?? []).join(' ')}`.toLowerCase().includes(query.toLowerCase()))
   const commands = filter(view.commands)
 	const selectedCommand = data.commands.find(command => command.id === selectedCommandID)
+	const worktreeCommand = data.commands.find(command => command.id === worktreeCommandID)
+	const worktrees: WorktreeActions = { runs: data.runs, commands: data.commands, busy, stop: run => runAction(run, 'stop'), restart: run => runAction(run, 'restart'), start: command => setWorktreeCommandID(command.id) }
 	const selectedStack = data.stacks.find(stack => stack.id === selectedStackID)
 	const graphStack = graphStackID ? data.stacks.find(stack => stack.id === graphStackID) : undefined
 	const graphNameOf = (stack: Stack, id: string) => (stack.members ?? stack.commands ?? []).find(member => member.command_id === id)?.name ?? data.commands.find(command => command.id === id)?.name ?? id
@@ -2349,8 +2350,8 @@ export default function App() {
         {page === 'ports' && <Panel title={`${view.ports.length} listening ports`}><PortsTable ports={view.ports} full /></Panel>}
         {page === 'logs' && api && <LogsPage data={view} api={api} workspaceLocked={!!workspaceID} />}
         {page === 'history' && <><p className="mt-0 mb-4 text-[14px] leading-5 text-muted"><strong className="text-strong">{view.history.length} commands</strong></p><HistoryTable runs={filter(view.history)} onSelect={select} onRunAgain={runAgain} onPromote={setPromoteRun} accepting={accepting} full /></>}
-		{page === 'services' && <TaggedCommandGrid noun="services" commands={commands.filter(c => c.kind === 'service')} recreate={recreateCommand} onAddFromCompose={() => setComposeOpen(true)}collections={workspaceID ? view.collections : undefined} busy={busy} accepting={accepting} action={commandAction} favorite={favoriteCommand} open={command => openCommand(command.id)} onAddCollection={workspace && workspaceKind(workspace) === 'product' ? () => setCollectionOpen(true) : undefined} />}
-		{page === 'tasks' && <TaggedCommandGrid noun="tasks" commands={commands.filter(c => c.kind === 'task')} recreate={recreateCommand}collections={workspaceID ? view.collections : undefined} busy={busy} accepting={accepting} action={commandAction} favorite={favoriteCommand} open={command => openCommand(command.id)} onAddCollection={workspace && workspaceKind(workspace) === 'product' ? () => setCollectionOpen(true) : undefined} />}
+		{page === 'services' && <TaggedCommandGrid noun="services" worktrees={worktrees} commands={commands.filter(c => c.kind === 'service')} recreate={recreateCommand} onAddFromCompose={() => setComposeOpen(true)}collections={workspaceID ? view.collections : undefined} busy={busy} accepting={accepting} action={commandAction} favorite={favoriteCommand} open={command => openCommand(command.id)} onAddCollection={workspace && workspaceKind(workspace) === 'product' ? () => setCollectionOpen(true) : undefined} />}
+		{page === 'tasks' && <TaggedCommandGrid noun="tasks" worktrees={worktrees} commands={commands.filter(c => c.kind === 'task')} recreate={recreateCommand}collections={workspaceID ? view.collections : undefined} busy={busy} accepting={accepting} action={commandAction} favorite={favoriteCommand} open={command => openCommand(command.id)} onAddCollection={workspace && workspaceKind(workspace) === 'product' ? () => setCollectionOpen(true) : undefined} />}
 		{page === 'tests' && <TestsPage data={view} query={query} busy={busy} accepting={accepting} run={checkAction} open={openCheck} openOwner={openCheckOwner} />}
 		{page === 'http' && api && <HTTPCollectionsPage data={view} api={api} busy={busy} accepting={accepting} refresh={reload} openStack={stack => { setEditStackID(''); setSelectedStackID(stack.id) }} openTests={() => setPage('tests')} projects={data.projects} workspaceID={workspaceID ?? undefined} />}
 		{page === 'stacks' && graphStack && <StackGraphPage stack={graphStack} stacks={data.stacks} members={graphMembers(graphStack)} busy={busy === graphStack.id} accepting={accepting} nameOf={id => graphNameOf(graphStack, id)} onBack={() => setPage('stacks')} onOpenGraph={openStackGraph} onOpenLauncher={id => openCommand(id)} onStackAction={action => stackAction(graphStack, action)} onMemberAction={commandAction} onOrchestration={() => { setEditStackID(graphStack.id); setSelectedStackID(graphStack.id) }} />}
@@ -2381,6 +2382,7 @@ export default function App() {
 	{keepStopTarget && <KeepStopDialog command={keepStopTarget} close={() => setKeepStopTarget(null)} confirm={confirmKeepStop} />}
 	{composeOpen && api && <ComposeImportDialog api={api} projects={data.projects} collections={data.collections} selectedProject={workspaceID ?? undefined} close={() => setComposeOpen(false)} created={() => { setComposeOpen(false); void reload() }} />}
     {parameterRequest && <ParameterDialog request={parameterRequest} close={() => setParameterRequest(null)} />}
+    {worktreeCommand && api && <WorktreeStartDialog command={worktreeCommand} commands={data.commands} runs={data.runs} api={api} close={() => setWorktreeCommandID('')} started={() => void reload()} />}
 	{prereqRequest && <StackPrerequisitesDialog request={prereqRequest} close={() => setPrereqRequest(null)} />}
   </div></ConnectorPageContext.Provider>
 }

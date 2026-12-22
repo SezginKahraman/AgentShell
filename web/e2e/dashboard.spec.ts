@@ -112,7 +112,8 @@ test('dashboard navigation, details and launcher controls work', async ({ page }
   await expect(page.getByTestId('copy-command-output-preview')).toBeVisible()
   await page.getByTestId('command-tab-runs').click()
   await expect(page.getByTestId('command-detail-drawer')).toContainText('make go')
-  await page.getByTestId('command-detail-drawer').getByRole('button', { name: 'make go' }).click()
+  // Listede en üstte süren ana Run durur; altında eski ana çalışma ve worktree kopyası vardır.
+  await page.getByTestId('command-detail-drawer').getByRole('button', { name: 'make go' }).first().click()
   await expect(page.getByTestId('command-log-panel')).toContainText('server listening')
   await page.getByTestId('command-detail-drawer').getByRole('button', { name: 'Close launcher details' }).click()
   await page.getByTestId('start-command-cmd-worker').click()
@@ -200,7 +201,7 @@ test('dashboard navigation, details and launcher controls work', async ({ page }
   await expect(page.getByText('No MCP clients connected', { exact: true })).toBeVisible()
   await page.getByTestId('open-shutdown').click()
   await expect(page.getByRole('dialog', { name: 'Stop AgentShell?' })).toContainText('active runs')
-  await expect(page.locator('.shutdown-impact > div').filter({ hasText: 'active runs' }).locator('strong')).toHaveText('4')
+  await expect(page.locator('.shutdown-impact > div').filter({ hasText: 'active runs' }).locator('strong')).toHaveText('5')
   await page.getByTestId('confirm-shutdown').click()
   await expect(page.getByRole('heading', { name: 'Demo runtime stopped' })).toBeVisible()
 })

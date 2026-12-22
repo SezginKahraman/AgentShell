@@ -1,5 +1,5 @@
 import type { AgentShellApi } from './client'
-import type { AuthoringApproval, ChatCapabilities, ChatMode, ChatDecision, ChatEvent, ChatStartInput, AgentEvent, AgentEventKind, AgentSession, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, ComposeInspectInput, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, MarketplaceApproveInput, MarketplaceUpdateInput, MarketplaceRegistryInput, MarketplaceRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, SprintOverride, WorkItemPatch, WorkPhase, WorkSprint, WorkStep, WorkspaceSettings } from '../types'
+import type { AuthoringApproval, ChatCapabilities, ChatMode, ChatDecision, ChatEvent, ChatStartInput, AgentEvent, AgentEventKind, AgentSession, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, ComposeInspectInput, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, MarketplaceApproveInput, MarketplaceUpdateInput, MarketplaceRegistryInput, MarketplaceRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, SprintOverride, WorkItemPatch, WorktreeInfo, WorktreeStartInput, WorkPhase, WorkSprint, WorkStep, WorkspaceSettings } from '../types'
 import { httpCollectionVars, interpolateTemplate } from '../httpInterpolate'
 import { exportPostmanCollectionDocument, parseHTTPCollectionDocument } from '../httpCollectionTransfer'
 import { importPostmanEnvironmentDocument, postmanEnvironmentDocument } from '../environmentTransfer'
@@ -25,13 +25,19 @@ const runs: Run[] = [
   // Docker sürücüsünün Run'ı: process ve PID yok, durum container listesinden okunur.
   { id: 'run-docker-redis', label: 'Redis', command: 'docker: redis-master, redis-replica-1, redis-replica-2, redis-sentinel', cwd: '~/projects/shared', shell: 'native/docker', kind: 'service', source: 'User', status: 'running', readiness: 'ready', command_definition_id: 'cmd-docker-redis', started_at: iso(41), docker_note: 'degraded: shared-redis-sentinel-1 exited (code 1)', containers: [{ id: 'demo-shared-redis-master-1', name: 'shared-redis-master-1', service: 'redis-master', state: 'running', health: 'none', ports: [6379] }, { id: 'demo-shared-redis-replica-1-1', name: 'shared-redis-replica-1-1', service: 'redis-replica-1', state: 'running', health: 'none', ports: [6380] }, { id: 'demo-shared-redis-replica-2-1', name: 'shared-redis-replica-2-1', service: 'redis-replica-2', state: 'running', health: 'none', ports: [6381] }, { id: 'demo-shared-redis-sentinel-1', name: 'shared-redis-sentinel-1', service: 'redis-sentinel', state: 'exited', health: 'none', exit_code: 1, ports: [26379] }] },
   { id: 'run-db', label: 'PostgreSQL', command: 'docker compose up postgres', cwd: '~/projects/butcembu-api', kind: 'service', source: 'User', status: 'running', readiness: 'ready', root_pid: 18111, started_at: iso(24), cpu_percent: 0.6, memory_bytes: 156_000_000, listeners: [{ port: 5432, name: 'PostgreSQL', protocol: 'tcp', pid: 18111, status: 'listening' }], processes: [{ pid: 18111, command: 'postgres', cpu_percent: 0.6, memory_bytes: 156_000_000 }] },
+  // Backend API'nin bir worktree'den başlatılmış ikinci kopyası: ana çalışma 8080'de, bu 8180'de.
+  { id: 'run-api-worktree', label: 'Backend API · feature/payment-retry', command: 'make go', cwd: '~/projects/butcembu-api-worktrees/payment-retry', project_id: 'project-api', command_definition_id: 'cmd-api', kind: 'service', source: 'Claude Code', status: 'running', readiness: 'ready', root_pid: 18702, started_at: iso(6), cpu_percent: 1.2, memory_bytes: 98_000_000, expected_ports: [{ port: 8180, name: 'HTTP API', protocol: 'http' }], listeners: [{ port: 8180, name: 'HTTP API', protocol: 'http', pid: 18702, status: 'listening' }], worktree: { path: '~/projects/butcembu-api-worktrees/payment-retry', branch: 'feature/payment-retry', ports: [{ base: 8080, port: 8180 }] } },
 ]
 
+// Demo'ya sonradan eklenen worktree kopyası ve eski ana çalışma sona yazılır: Dashboard'un kısa geçmiş listesi değişmez.
 const history: Run[] = [
-  ...runs,
+  ...runs.filter(run => !run.worktree),
 	{ id: 'run-external-infra', label: 'Detached infrastructure', command: 'docker compose up -d mysql redis', cwd: '~/projects/shared', kind: 'service', source: 'catalog', status: 'completed', exit_code: 0, command_definition_id: 'cmd-external-infra', lifecycle_action: 'start', started_at: iso(20), ended_at: iso(19.9), expected_ports: [{ port: 3306, name: 'MySQL' }], port_verifications: [{ port: 3306, name: 'MySQL', before: 'closed', after: 'listening', current: 'listening', status: 'verified', confidence: 'high', checked_at: iso(19.9) }] },
   { id: 'hist-test', label: 'Go tests', command: 'go test ./...', cwd: '~/projects/butcembu-api', kind: 'task', source: 'Cursor', output_preview: 'ok github.com/agentshell/runtime\nok github.com/agentshell/store', status: 'completed', exit_code: 0, started_at: iso(29), ended_at: iso(28.95) },
   { id: 'hist-build', label: 'Web build', command: 'npm run build', cwd: '~/projects/butcembu-web', kind: 'task', source: 'Claude Code', output_preview: 'building application\nERROR build failed: module not found', status: 'failed', exit_code: 1, command_definition_id: 'cmd-build', started_at: iso(36), ended_at: iso(35.75) },
+  // Backend API'nin biten eski ana çalışması: çalışan ana Run durdurulunca launcher'ın "son çalışması" budur.
+  { id: 'hist-api', label: 'Backend API', command: 'make go', cwd: '~/projects/butcembu-api', project_id: 'project-api', kind: 'service', source: 'User', output_preview: '[18:02:40] server listening and ready\n[18:31:05] shutting down', status: 'stopped', command_definition_id: 'cmd-api', started_at: iso(52), ended_at: iso(44) },
+  ...runs.filter(run => run.worktree),
 ]
 // Komutların son çalışması kimlikle bulunur; dizi sırası yeni demo çalışması eklenince kayar.
 const historyRun = (id: string) => history.find(run => run.id === id)
@@ -62,8 +68,8 @@ const applyDockerState = (command: SavedCommand, active: boolean) => {
 }
 
 const commands: SavedCommand[] = [
-  { id: 'cmd-api', name: 'Backend API', command: 'make go', cwd: '~/projects/butcembu-api', project_id: 'project-api', collection_id: 'collection-core', kind: 'service', description: 'Primary internal HTTP API', expected_ports: [{ port: 8080, name: 'HTTP API', protocol: 'http' }], tags: ['internal', 'backend'], favorite: true, status: 'running', active_run_id: 'run-api', created_by: 'Claude Code', discovery_source: 'Makefile', fingerprint: 'demo-api' },
-  { id: 'cmd-web', name: 'Frontend', command: 'npm run dev', cwd: '~/projects/butcembu-web', project_id: 'project-web', collection_id: 'collection-web-dev', kind: 'service', expected_ports: [{ port: 3000, name: 'Web', protocol: 'http' }], tags: ['web'], favorite: true, status: 'running', active_run_id: 'run-web', created_by: 'User' },
+  { id: 'cmd-api', name: 'Backend API', command: 'make go', cwd: '~/projects/butcembu-api', project_id: 'project-api', collection_id: 'collection-core', kind: 'service', description: 'Primary internal HTTP API', expected_ports: [{ port: 8080, name: 'HTTP API', protocol: 'http' }], tags: ['internal', 'backend'], favorite: true, status: 'running', active_run_id: 'run-api', created_by: 'Claude Code', discovery_source: 'Makefile', fingerprint: 'demo-api', worktree: { ports: [{ port: 8080, env: 'PORT' }] } },
+  { id: 'cmd-web', name: 'Frontend', command: 'npm run dev', cwd: '~/projects/butcembu-web', project_id: 'project-web', collection_id: 'collection-web-dev', kind: 'service', expected_ports: [{ port: 3000, name: 'Web', protocol: 'http' }], tags: ['web'], favorite: true, status: 'running', active_run_id: 'run-web', created_by: 'User', worktree: { ports: [{ port: 3000, env: 'PORT' }], upstreams: [{ command_id: 'cmd-api', port: 8080, env: 'API_URL', format: 'http://localhost:{port}' }] } },
   { id: 'cmd-worker', name: 'Notification Worker', command: './scripts/worker.sh', cwd: '~/projects/notification', project_id: 'project-api', collection_id: 'collection-workers', kind: 'service', tags: ['internal', 'worker'], status: 'stopped', created_by: 'AI', discovery_source: 'scripts/worker.sh' },
   { id: 'cmd-test', name: 'Backend Tests', command: 'go test ./...', cwd: '~/projects/butcembu-api', project_id: 'project-api', collection_id: 'collection-quality', kind: 'task', tags: ['test'], status: 'completed', last_run: historyRun('hist-test'), created_from_run_id: 'hist-test', created_by: 'User' },
   { id: 'cmd-build', name: 'Frontend Build', command: 'npm run build', cwd: '~/projects/butcembu-web', project_id: 'project-web', collection_id: 'collection-web-dev', kind: 'task', tags: ['build'], status: 'failed', last_run: historyRun('hist-build'), created_by: 'Cursor', discovery_source: 'package.json' },
@@ -74,6 +80,14 @@ const commands: SavedCommand[] = [
 	{ id: 'cmd-docker-redis', name: 'Redis', command: 'docker: redis-master, redis-replica-1, redis-replica-2, redis-sentinel', cwd: '~/projects/shared', kind: 'service', driver: 'docker', lifecycle_mode: 'managed', docker: { compose_files: ['compose.yaml'], compose_project: 'shared', compose_services: ['redis-master', 'redis-replica-1', 'redis-replica-2', 'redis-sentinel'], stop_policy: 'stop' }, description: 'Redis with two replicas and a sentinel.', tags: ['cache'], status: 'running', can_stop: true, observed_state: 'running', state_confidence: 'high', docker_reachable: true, active_run_id: 'run-docker-redis', docker_note: 'degraded: shared-redis-sentinel-1 exited (code 1)', containers: [dockerContainer('shared-redis-master-1', 'running', 'none', [6379], { service: 'redis-master' }), dockerContainer('shared-redis-replica-1-1', 'running', 'none', [6380], { service: 'redis-replica-1' }), dockerContainer('shared-redis-replica-2-1', 'running', 'none', [6381], { service: 'redis-replica-2' }), dockerContainer('shared-redis-sentinel-1', 'exited', 'none', [26379], { service: 'redis-sentinel', exit_code: 1 })], created_by: 'User' },
 	{ id: 'cmd-docker-rabbitmq', name: 'RabbitMQ', command: 'docker: rabbitmq', cwd: '~/projects/shared', kind: 'service', driver: 'docker', lifecycle_mode: 'managed', docker: { compose_files: ['compose.yaml'], compose_project: 'shared', compose_services: ['rabbitmq'], stop_policy: 'stop' }, tags: ['queue'], status: 'running', can_stop: true, observed_state: 'running', state_confidence: 'high', docker_reachable: true, active_run_id: 'run-docker-rabbitmq', containers: [dockerContainer('shared-rabbitmq-1', 'running', 'starting', [5672, 15672], { service: 'rabbitmq' })], created_by: 'User' },
 ]
+
+// Demo depoları: ana checkout ve iki worktree.
+const demoWorktrees = (command: SavedCommand): WorktreeInfo[] => [
+  { path: command.cwd, branch: 'main', main: true },
+  { path: `${command.cwd}-worktrees/payment-retry`, branch: 'feature/payment-retry', main: false },
+  { path: `${command.cwd}-worktrees/cart-total`, branch: 'fix/cart-total', main: false },
+]
+const activeWorktreeRun = (commandID: string, path: string) => runs.find(run => run.command_definition_id === commandID && run.worktree?.path === path && runningStatus(run.status))
 
 const projects: Project[] = [
   { id: 'project-api', name: 'Butcembu API', root_path: '~/projects/butcembu-api', description: 'Internal Go services' },
@@ -259,6 +273,31 @@ export class DemoApi implements AgentShellApi {
 		if (index < 0) throw new Error('Check not found')
 		checks.splice(index, 1); this.emit()
 	}
+  async listWorktrees(commandID: string) {
+    const command = commands.find(item => item.id === commandID)
+    if (!command) throw new Error('Command not found')
+    return structuredClone(demoWorktrees(command).map(tree => ({ ...tree, run: activeWorktreeRun(commandID, tree.path) })))
+  }
+  async startCommandFromWorktree(commandID: string, input: WorktreeStartInput) {
+    const command = commands.find(item => item.id === commandID)
+    const spec = command?.worktree
+    const tree = command && demoWorktrees(command).find(item => item.path === input.worktree)
+    if (!command || !spec || !tree) throw new Error('worktree başlatılamadı: launcher ya da worktree bulunamadı')
+    if (activeWorktreeRun(commandID, tree.path)) throw new Error('command is already running')
+    let step = 100
+    while (runs.some(run => runningStatus(run.status) && run.worktree?.ports.some(moved => spec.ports.some(port => port.port + step === moved.port)))) step += 100
+    const ports = spec.ports.map(port => ({ base: port.port, port: port.port + step }))
+    const upstreams = spec.upstreams?.map(upstream => {
+      const runID = input.upstreams?.[upstream.command_id]
+      const served = runs.find(run => run.id === runID)?.worktree?.ports.find(port => port.base === upstream.port)
+      return served ? { command_id: upstream.command_id, shared: false, run_id: runID, port: served.port } : { command_id: upstream.command_id, shared: true, port: upstream.port }
+    })
+    const run: Run = { id: demoID('run-worktree'), label: `${command.name} · ${tree.branch}`, command: command.command, cwd: tree.path, project_id: command.project_id, command_definition_id: command.id, kind: command.kind, source: 'User', status: 'running', readiness: 'ready', started_at: new Date().toISOString(), expected_ports: ports.map(port => ({ port: port.port })), worktree: { path: tree.path, branch: tree.branch, ports, upstreams } }
+    runs.push(run)
+    history.unshift(run)
+    this.emit()
+    return structuredClone(run)
+  }
   async stopRun(id: string) { const run = runs.find(r => r.id === id); if (run) run.status = 'stopped'; commands.filter(c => c.active_run_id === id).forEach(c => { c.status = 'stopped'; c.active_run_id = undefined }); this.emit() }
   async restartRun(id: string) { const run = runs.find(r => r.id === id); if (run) { run.status = 'running'; run.started_at = new Date().toISOString() } this.emit() }
   async commandAction(id: string, action: 'start' | 'stop' | 'restart', _parameters?: Record<string, string>) {
