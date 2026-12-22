@@ -1384,12 +1384,16 @@ func TestSecondUninstallIsIdempotentAndLockEntriesAreDropped(t *testing.T) {
 	h := newHarness(t)
 	instance := h.approve(h.request("agentshell/redis", nil).ID, ApproveInput{})
 	errs := make(chan error, 2)
+	// Kilit test elindeyken iki istek de ilk okumayı geçip kilitte bekler; bırakılınca biri kaldırır, öteki boş sonuç alır.
+	unlock := h.svc.lock("instance:" + instance.ID)
 	for i := 0; i < 2; i++ {
 		go func() {
 			_, err := h.svc.Uninstall(h.ctx, instance.ID, true)
 			errs <- err
 		}()
 	}
+	time.Sleep(100 * time.Millisecond)
+	unlock()
 	for i := 0; i < 2; i++ {
 		if err := <-errs; err != nil {
 			t.Errorf("ikinci kaldırma hata vermemeli: %v", err)
