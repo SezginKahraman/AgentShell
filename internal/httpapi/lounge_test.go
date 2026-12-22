@@ -82,6 +82,20 @@ func TestLoungeCommandLinePostIsBoundToItsConversation(t *testing.T) {
 	}
 }
 
+func TestMCPRequestCannotNameAnotherConversation(t *testing.T) {
+	srv, _, _ := chatServer(t)
+	trackOverHTTP(t, srv.URL, "baskasi")
+	code, body := panelDo(t, srv, http.MethodPost, "/api/lounge/messages", map[string]any{"text": "ben oyum", "session_id": "baskasi"}, map[string]string{"X-AgentShell-MCP-Client": "http-request"})
+	if code != http.StatusCreated {
+		t.Fatalf("%d %s", code, body)
+	}
+	_, body = panelDo(t, srv, http.MethodGet, "/api/lounge", nil, nil)
+	var got loungeResponse
+	if err := json.Unmarshal(body, &got); err != nil || len(got.Messages) != 1 || got.Messages[0].Verified {
+		t.Fatalf("%+v %v", got.Messages, err)
+	}
+}
+
 func TestSlackMessagesAreShownOnlyToTheDashboard(t *testing.T) {
 	srv, _, _ := chatServer(t)
 	if code := postRaw(t, srv.URL+"/api/lounge/replies", `{"channel_id":"C1","message_ts":"1.1","message":"gizli mesaj","draft":"taslak"}`); code != http.StatusOK {

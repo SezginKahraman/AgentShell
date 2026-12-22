@@ -236,6 +236,16 @@ describe('ReplyCard', () => {
     await waitFor(() => expect(api.decideLoungeReply).toHaveBeenCalledWith(1, 'reject', { seen: old }))
   })
 
+  it('reads the card again when the decision was refused, and opens the buttons', async () => {
+    const onRefused = vi.fn()
+    const reply = demoLoungeReplies()[0]
+    render(<ReplyCard reply={reply} api={{ decideLoungeReply: vi.fn(async () => { throw new Error('kart bu arada değişti') }) }} onRefused={onRefused} onOpenItem={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Onayla ve gönder' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('değişti')
+    expect(onRefused).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('button', { name: 'Onayla ve gönder' })).toHaveProperty('disabled', false)
+  })
+
   it('has no buttons while sending, and warns when the result never came', () => {
     const { reply } = show({ status: 'sending', updated_at: new Date().toISOString() })
     expect(screen.queryByRole('button', { name: /gönder/ })).toBeNull()

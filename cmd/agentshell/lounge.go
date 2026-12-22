@@ -74,7 +74,7 @@ func loungeWait(replies bool) error {
 		}
 		if err := api(http.MethodGet, "/api/lounge/wait?"+query.Encode(), nil, &result); err != nil {
 			// AgentShell yeniden başlıyor olabilir: bir süre denenir. Geçersiz istek denenmez.
-			if failures++; failures > 60 || strings.Contains(err.Error(), "400") {
+			if failures++; failures > 60 || strings.HasPrefix(err.Error(), "Runtime returned 400") {
 				return err
 			}
 			time.Sleep(5 * time.Second)

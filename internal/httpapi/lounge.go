@@ -108,7 +108,7 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 		case err != nil:
 			fail(w, err)
 		default:
-			if msg.Kind == domain.LoungeKindAgent && input.SessionID != "" {
+			if msg.Kind == domain.LoungeKindAgent && input.SessionID != "" && r.Header.Get(mcpClientHeader) == "" { // MCP ve kayıtlı HTTP isteği başka sohbetin adını veremez
 				s.manager.ClaimLoungePost(r.Context(), id, input.SessionID)
 			}
 			writeJSON(w, http.StatusCreated, map[string]any{"message_id": id})

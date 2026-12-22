@@ -30,7 +30,7 @@ export const isOpenReply = (reply: LoungeReply) => reply.status !== 'sent' && re
 export const needsUser = (reply: LoungeReply, now = Date.now()) => reply.status === 'ready' || reply.status === 'failed' || (reply.status === 'sending' && age(reply, now) > STUCK_MS) || (reply.status === 'approved' && age(reply, now) > UNCOLLECTED_MS)
 
 // ReplyCard Slack mesajını ve cevap taslağını gösterir. Metin burada düzeltilir; Slack'e yalnız "Onayla ve gönder" sonrası, kutudaki hâliyle gider.
-export function ReplyCard({ reply, author, api, onOpenItem }: { reply: LoungeReply; author?: string; api: Pick<AgentShellApi, 'decideLoungeReply'>; onOpenItem: (key: string) => void }) {
+export function ReplyCard({ reply, author, api, onOpenItem, onRefused }: { reply: LoungeReply; author?: string; onRefused?: () => void; api: Pick<AgentShellApi, 'decideLoungeReply'>; onOpenItem: (key: string) => void }) {
   const [text, setText] = useState(reply.draft ?? '')
   const [edited, setEdited] = useState(false)
   const [note, setNote] = useState<string | null>(null)
@@ -45,8 +45,9 @@ export function ReplyCard({ reply, author, api, onOpenItem }: { reply: LoungeRep
   useEffect(() => {
     if (edited || shown.current === (reply.draft ?? '')) return
     shown.current = reply.draft ?? ''
-    setText(shown.current); setFresh(true)
-  }, [reply.draft, edited])
+    setText(shown.current)
+    if (shown.current !== text) setFresh(true) // kullanıcının kendi metni geri geldiyse okunacak yeni bir şey yok
+  }, [reply.draft, edited, text])
   useEffect(() => {
     if (!fresh) return
     const timer = window.setTimeout(() => setFresh(false), READ_MS)
@@ -56,7 +57,7 @@ export function ReplyCard({ reply, author, api, onOpenItem }: { reply: LoungeRep
   const act = async (action: 'approve' | 'revise' | 'reject', input: { text?: string; note?: string } = {}) => {
     if (busy) return
     setDecided(reply.updated_at); setError('')
-    try { await api.decideLoungeReply(reply.id, action, { seen: reply.updated_at, ...input }); setNote(null); if (action === 'revise') setEdited(false) } catch (cause) { setDecided(''); setError(cause instanceof Error ? cause.message : 'İşlem tamamlanamadı') }
+    try { await api.decideLoungeReply(reply.id, action, { seen: reply.updated_at, ...input }); setNote(null); if (action === 'revise') setEdited(false) } catch (cause) { setDecided(''); onRefused?.(); setError(cause instanceof Error ? cause.message : 'İşlem tamamlanamadı') }
   }
   const editable = reply.status === 'drafting' || reply.status === 'ready' || reply.status === 'revise' || reply.status === 'failed' || (reply.status === 'sending' && needsUser(reply))
   if (reply.status === 'drafting' && !own) return <article className={cn(card, 'flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-[15px] leading-6')} data-testid={`reply-card-${reply.id}`} data-status={reply.status}>
