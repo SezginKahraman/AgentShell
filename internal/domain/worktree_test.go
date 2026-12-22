@@ -39,6 +39,16 @@ func TestValidateWorktreeSpec(t *testing.T) {
 		{"upstream command_id boş", func(c *CommandDefinition) { c.Worktree.Upstreams[0].CommandID = "" }, true},
 		{"upstream port geçersiz", func(c *CommandDefinition) { c.Worktree.Upstreams[0].Port = 70000 }, true},
 		{"upstream launcher'ın kendisi", func(c *CommandDefinition) { c.Worktree.Upstreams[0].CommandID = c.ID }, true},
+		{"ports içinde yinelenen port", func(c *CommandDefinition) {
+			c.Worktree.Ports = append(c.Worktree.Ports, WorktreePort{Port: 8081, Env: "OTHER_PORT"})
+		}, true},
+		{"env iki port için", func(c *CommandDefinition) {
+			c.ExpectedPorts = append(c.ExpectedPorts, ExpectedPort{Port: 8082})
+			c.Worktree.Ports = append(c.Worktree.Ports, WorktreePort{Port: 8082, Env: "HTTP_PORT"})
+		}, true},
+		{"env hem ports hem separate içinde", func(c *CommandDefinition) { c.Worktree.Separate[0].Env = "HTTP_PORT" }, true},
+		{"env hem ports hem upstreams içinde", func(c *CommandDefinition) { c.Worktree.Upstreams[0].Env = "HTTP_PORT" }, true},
+		{"env hem separate hem upstreams içinde", func(c *CommandDefinition) { c.Worktree.Upstreams[0].Env = "REDIS_CACHE_DB" }, true},
 		{"driver=docker", func(c *CommandDefinition) { c.Driver = DriverDocker }, true},
 		{"lifecycle_mode=external", func(c *CommandDefinition) { c.LifecycleMode = "external" }, true},
 	}

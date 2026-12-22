@@ -124,6 +124,9 @@ func (m *Manager) memberUpEnough(ctx context.Context, commandID string) (bool, e
 		return false, err
 	}
 	for _, run := range runs {
+		if run.Worktree != nil {
+			continue
+		}
 		observed := domain.ObserveExternalRun(run)
 		canStop := observed.State != "stopped"
 		return domain.PrerequisiteMemberReady("external", observed.State, canStop), nil

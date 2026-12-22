@@ -71,15 +71,29 @@ func ValidateWorktreeSpec(c CommandDefinition) error {
 	if len(spec.Ports) == 0 {
 		return errors.New("worktree.ports en az bir port içermeli")
 	}
+	envs := map[string]bool{}
+	claimEnv := func(field, env string) error {
+		if !envVarPattern.MatchString(env) {
+			return fmt.Errorf("%s geçerli bir ortam değişkeni adı olmalı", field)
+		}
+		if envs[env] {
+			return fmt.Errorf("%s: %s env'i worktree bloğunda birden fazla kez kullanılıyor", field, env)
+		}
+		envs[env] = true
+		return nil
+	}
 	for i, p := range spec.Ports {
 		if !slices.ContainsFunc(c.ExpectedPorts, func(e ExpectedPort) bool { return e.Port == p.Port }) {
 			return fmt.Errorf("worktree.ports[%d]: %d portu expected_ports içinde yok", i, p.Port)
 		}
+		if slices.ContainsFunc(spec.Ports[:i], func(other WorktreePort) bool { return other.Port == p.Port }) {
+			return fmt.Errorf("worktree.ports[%d]: %d portu yineleniyor", i, p.Port)
+		}
 		if slices.Contains(spec.HeldPorts, p.Port) {
 			return fmt.Errorf("worktree.ports[%d]: %d portu hem ports hem held_ports içinde olamaz", i, p.Port)
 		}
-		if !envVarPattern.MatchString(p.Env) {
-			return fmt.Errorf("worktree.ports[%d].env geçerli bir ortam değişkeni adı olmalı", i)
+		if err := claimEnv(fmt.Sprintf("worktree.ports[%d].env", i), p.Env); err != nil {
+			return err
 		}
 	}
 	for i, port := range spec.HeldPorts {
@@ -88,8 +102,8 @@ func ValidateWorktreeSpec(c CommandDefinition) error {
 		}
 	}
 	for i, separate := range spec.Separate {
-		if !envVarPattern.MatchString(separate.Env) {
-			return fmt.Errorf("worktree.separate[%d].env geçerli bir ortam değişkeni adı olmalı", i)
+		if err := claimEnv(fmt.Sprintf("worktree.separate[%d].env", i), separate.Env); err != nil {
+			return err
 		}
 		if len(separate.Values) == 0 {
 			return fmt.Errorf("worktree.separate[%d].values boş olamaz", i)
@@ -107,8 +121,8 @@ func ValidateWorktreeSpec(c CommandDefinition) error {
 		if upstream.Port < 1 || upstream.Port > 65535 {
 			return fmt.Errorf("worktree.upstreams[%d].port geçersiz port", i)
 		}
-		if !envVarPattern.MatchString(upstream.Env) {
-			return fmt.Errorf("worktree.upstreams[%d].env geçerli bir ortam değişkeni adı olmalı", i)
+		if err := claimEnv(fmt.Sprintf("worktree.upstreams[%d].env", i), upstream.Env); err != nil {
+			return err
 		}
 		if !strings.Contains(upstream.Format, "{port}") {
 			return fmt.Errorf("worktree.upstreams[%d].format {port} içermeli", i)

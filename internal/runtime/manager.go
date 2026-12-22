@@ -634,6 +634,10 @@ func (m *Manager) Restart(ctx context.Context, id string) (*domain.Run, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Worktree çalışmaları ayrı yoldan yeniden başlar: bütün denetimler eski Run durdurulmadan önce yapılır.
+	if old.Worktree != nil {
+		return m.restartWorktreeRun(ctx, old)
+	}
 	// Docker Run'ının komutu bir özettir, çalıştırılamaz: yeniden başlatmak launcher'ı yeniden başlatır.
 	if old.Shell == dockerShell && old.CommandDefinitionID != "" {
 		return m.RestartCommand(ctx, old.CommandDefinitionID)
@@ -681,7 +685,7 @@ func (m *Manager) Restart(ctx context.Context, id string) (*domain.Run, error) {
 			}
 		}
 	}
-	r, err := m.Start(ctx, domain.StartSpec{Command: old.Command, Cwd: old.Cwd, Label: old.Label, Shell: old.Shell, Env: old.Env, ExpectedPorts: old.ExpectedPorts, Kind: old.Kind, Source: RunSource(ctx, old.Source), CommandDefinitionID: old.CommandDefinitionID, StackRunID: old.StackRunID, ProjectID: old.ProjectID, LifecycleAction: old.LifecycleAction, Argv: old.Argv, Worktree: old.Worktree})
+	r, err := m.Start(ctx, domain.StartSpec{Command: old.Command, Cwd: old.Cwd, Label: old.Label, Shell: old.Shell, Env: old.Env, ExpectedPorts: old.ExpectedPorts, Kind: old.Kind, Source: RunSource(ctx, old.Source), CommandDefinitionID: old.CommandDefinitionID, StackRunID: old.StackRunID, ProjectID: old.ProjectID, LifecycleAction: old.LifecycleAction, Argv: old.Argv})
 	if r != nil {
 		r.RestartOfRunID = id
 		_ = m.store.SaveRun(ctx, r)

@@ -2,17 +2,23 @@ package runtime
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/agentshell/agentshell/internal/agents"
 	"github.com/agentshell/agentshell/internal/domain"
+	"github.com/agentshell/agentshell/internal/platform"
 	"github.com/agentshell/agentshell/internal/store"
 )
 
@@ -37,17 +43,8 @@ func TestWorktreeRunStaysOutOfMainLifecycle(t *testing.T) {
 		t.Fatalf("stopped=%+v err=%v", stopped, err)
 	}
 	_ = waitInactive(t, s, main.ID)
-
-	restarted, err := m.Restart(ctx, tree.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	saved, err := s.Run(ctx, restarted.ID)
-	if err != nil || saved.Worktree == nil || saved.Worktree.Path != "/tmp/worktree" || saved.Worktree.Branch != "feature/x" {
-		t.Fatalf("restarted=%+v err=%v", saved, err)
-	}
-	_, _ = m.Stop(ctx, restarted.ID)
-	_ = waitInactive(t, s, restarted.ID)
+	_, _ = m.Stop(ctx, tree.ID)
+	_ = waitInactive(t, s, tree.ID)
 }
 
 func TestExternalStartedIgnoresWorktreeRuns(t *testing.T) {
@@ -160,7 +157,7 @@ func TestResolveWorktree(t *testing.T) {
 	for name, tc := range map[string]struct{ cwd, path, want string }{
 		"başka repo":                {main, other, other},
 		"olmayan yol":               {main, missing, missing},
-		"düz dizin":                 {main, t.TempDir(), "git"},
+		"düz dizin":                 {main, t.TempDir(), "git worktree değil"},
 		"göreli yol":                {main, "linked", "mutlak"},
 		"alt dizin worktree'de yok": {filepath.Join(main, "only-main"), linked, filepath.Join(linked, "only-main")},
 	} {
@@ -337,6 +334,13 @@ func TestLinkEnvFile(t *testing.T) {
 			t.Fatalf("target=%s err=%v", target, err)
 		}
 	})
+	t.Run("ana checkout bilinmiyor", func(t *testing.T) {
+		_, linked := setup(t, true, false)
+		if err := linkEnvFile(runner, "", linked); err != nil {
+			t.Fatal(err)
+		}
+		absent(t, filepath.Join(linked, ".env"))
+	})
 	t.Run("aynı kök", func(t *testing.T) {
 		main, _ := setup(t, false, false)
 		// Aynı kökte hiç denetim yapılmaz: bozuk bağlantı bile hata vermez.
@@ -351,4 +355,695 @@ func TestLinkEnvFile(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+}
+
+// startFixture gerçek bir depo, iki worktree'ye uygun bir launcher ve ana servisi taklit eden sabit port dinleyicisi kurar.
+type startFixture struct {
+	t            *testing.T
+	m            *Manager
+	s            *store.Store
+	main, linked string
+	git          func(string, ...string) string
+	base, held   int
+	listener     net.Listener
+	c            domain.CommandDefinition
+}
+
+func newStartFixture(t *testing.T) *startFixture {
+	t.Helper()
+	main, linked, git := worktreeFixture(t)
+	writeFile(t, filepath.Join(main, ".env"), "KEY=main\n")
+	writeFile(t, filepath.Join(linked, ".gitignore"), ".env\n")
+	m, s := testManager(t, 200*time.Millisecond)
+	f := &startFixture{t: t, m: m, s: s, main: main, linked: linked, git: git, base: freeBase(t)}
+	probe, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.held = probe.Addr().(*net.TCPAddr).Port
+	_ = probe.Close()
+	t.Cleanup(f.release)
+	now := time.Now().UTC()
+	f.c = domain.CommandDefinition{ID: "cmd", Name: "svc", Cwd: main, Kind: "service", ConcurrencyPolicy: "forbid", CreatedAt: now, UpdatedAt: now,
+		Command:       `echo "port=$HTTP_PORT db=$REDIS_DB gw=$GATEWAY_ADDRESS bin=$AGENTSHELL_BIN_DIR."; sleep 30`,
+		Env:           map[string]string{"FOO": "bar"},
+		ExpectedPorts: []domain.ExpectedPort{{Port: f.base, Name: "http"}, {Port: f.held, Name: "pprof"}},
+		Worktree: &domain.WorktreeSpec{
+			Ports:     []domain.WorktreePort{{Port: f.base, Env: "HTTP_PORT"}},
+			HeldPorts: []int{f.held},
+			Separate:  []domain.WorktreeSeparate{{Env: "REDIS_DB", Values: []string{"11", "12"}}},
+			Upstreams: []domain.WorktreeUpstream{{CommandID: "gw", Port: 2222, Env: "GATEWAY_ADDRESS", Format: "localhost:{port}"}},
+		},
+	}
+	f.save(f.c)
+	return f
+}
+
+// freeBase kendisi ve +100..+900 adımları boş olan bir taban port döner.
+func freeBase(t *testing.T) int {
+	t.Helper()
+	for range 50 {
+		probe, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		base := probe.Addr().(*net.TCPAddr).Port - 1000
+		_ = probe.Close()
+		free := true
+		for step := 0; step <= 900; step += 100 {
+			free = free && !platform.PortOpen(base+step, "tcp") && platform.PortAvailable(base+step)
+		}
+		if free {
+			return base
+		}
+	}
+	t.Fatal("boş port aralığı bulunamadı")
+	return 0
+}
+
+func (f *startFixture) save(c domain.CommandDefinition) {
+	f.t.Helper()
+	c.Fingerprint = "fp-" + c.ID
+	if err := f.s.SaveCommand(context.Background(), &c); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// change kayıtlı launcher'ın bir kopyasını değiştirip kaydeder.
+func (f *startFixture) change(edit func(*domain.CommandDefinition)) {
+	f.t.Helper()
+	c := f.c
+	spec := *f.c.Worktree
+	c.Worktree = &spec
+	edit(&c)
+	f.save(c)
+}
+
+func (f *startFixture) hold() {
+	f.t.Helper()
+	listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(f.held)))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.listener = listener
+}
+
+func (f *startFixture) release() {
+	if f.listener != nil {
+		_ = f.listener.Close()
+		f.listener = nil
+	}
+}
+
+func (f *startFixture) addWorktree(branch string) string {
+	f.t.Helper()
+	path := filepath.Join(filepath.Dir(f.main), branch)
+	f.git(f.main, "worktree", "add", "-q", "-b", branch, path)
+	writeFile(f.t, filepath.Join(path, ".gitignore"), ".env\n")
+	return path
+}
+
+func (f *startFixture) start(path string) *domain.Run {
+	f.t.Helper()
+	run, err := f.m.StartWorktree(context.Background(), f.c.ID, WorktreeStart{Path: path})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return run
+}
+
+// seed süreci olmayan, yalnız sorguların gördüğü bir Run kaydı yazar.
+func (f *startFixture) seed(r domain.Run) {
+	f.t.Helper()
+	if r.CreatedAt.IsZero() {
+		r.CreatedAt = time.Now().UTC()
+	}
+	if err := f.s.SaveRun(context.Background(), &r); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *startFixture) activeWorktreeRuns() []domain.Run {
+	f.t.Helper()
+	runs, err := f.s.ActiveWorktreeRuns(context.Background(), "")
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return runs
+}
+
+func (f *startFixture) requireActive(id string) domain.Run {
+	f.t.Helper()
+	r, err := f.s.Run(context.Background(), id)
+	if err != nil || r.Status != domain.RunRunning {
+		f.t.Fatalf("run %s is not running: %+v err=%v", id, r, err)
+	}
+	return *r
+}
+
+func (f *startFixture) stop(id string) {
+	f.t.Helper()
+	if _, err := f.m.Stop(context.Background(), id); err != nil {
+		f.t.Fatal(err)
+	}
+	waitInactive(f.t, f.s, id)
+}
+
+func waitOutput(t *testing.T, m *Manager, id, want string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	var output string
+	for time.Now().Before(deadline) {
+		output, _ = m.Log(context.Background(), id, "combined", 50)
+		if strings.Contains(output, want) {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("output %q does not contain %q", output, want)
+}
+
+func TestStartWorktreeRunsBesideMain(t *testing.T) {
+	f := newStartFixture(t)
+	ctx := context.Background()
+	f.c.Worktree.Precheck = `test "$FOO" = bar && test -f svc/main.go`
+	f.save(f.c)
+	main, err := f.m.StartCommand(ctx, f.c.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.hold()
+	tree := f.start(f.linked)
+
+	active, err := f.s.ActiveRunsForCommand(ctx, f.c.ID)
+	if err != nil || len(active) != 1 || active[0].ID != main.ID || active[0].RootPID != main.RootPID {
+		t.Fatalf("main changed: %+v err=%v", active, err)
+	}
+	saved := f.requireActive(tree.ID)
+	if saved.Cwd != f.linked || saved.Label != "svc · feature/x" || saved.LifecycleAction != "start" || saved.CommandDefinitionID != f.c.ID {
+		t.Fatalf("run=%+v", saved)
+	}
+	if want := []domain.ExpectedPort{{Port: f.base + 100, Name: "http"}}; !reflect.DeepEqual(saved.ExpectedPorts, want) {
+		t.Fatalf("expected ports=%+v", saved.ExpectedPorts)
+	}
+	record := &domain.WorktreeRun{Path: f.linked, Branch: "feature/x", Ports: []domain.WorktreeMovedPort{{Base: f.base, Port: f.base + 100}},
+		Separate: map[string]string{"REDIS_DB": "11"}, Upstreams: []domain.WorktreeRunUpstream{{CommandID: "gw", Shared: true, Port: 2222}}}
+	if !reflect.DeepEqual(saved.Worktree, record) {
+		t.Fatalf("worktree=%+v", saved.Worktree)
+	}
+	sum := sha256.Sum256([]byte(f.linked))
+	bin := filepath.Join(f.m.cfg.DataDir, "worktree-bin", f.c.ID, hex.EncodeToString(sum[:])[:12])
+	if saved.Env["AGENTSHELL_BIN_DIR"] != bin || saved.Env["FOO"] != "bar" {
+		t.Fatalf("env=%v want bin %s", saved.Env, bin)
+	}
+	if info, statErr := os.Stat(bin); statErr != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("bin dir: %v %v", info, statErr)
+	}
+	waitOutput(t, f.m, tree.ID, "port="+strconv.Itoa(f.base+100)+" db=11 ")
+	waitOutput(t, f.m, tree.ID, "bin="+bin+".")
+	if target, linkErr := os.Readlink(filepath.Join(f.linked, ".env")); linkErr != nil || target != filepath.Join(f.main, ".env") {
+		t.Fatalf("env link=%s err=%v", target, linkErr)
+	}
+	// Launcher'ın saklanan env'i worktree değerleriyle kirlenmez.
+	if c, _ := f.s.Command(ctx, f.c.ID); !reflect.DeepEqual(c.Env, map[string]string{"FOO": "bar"}) {
+		t.Fatalf("launcher env=%v", c.Env)
+	}
+}
+
+func TestStartWorktreeTwiceReturnsExistingRun(t *testing.T) {
+	for _, policy := range []string{"forbid", "replace", "allow"} {
+		t.Run(policy, func(t *testing.T) {
+			f := newStartFixture(t)
+			f.c.ConcurrencyPolicy = policy
+			f.save(f.c)
+			f.hold()
+			first := f.start(f.linked)
+			second, err := f.m.StartWorktree(context.Background(), f.c.ID, WorktreeStart{Path: filepath.Join(f.linked, "svc")})
+			if !errors.Is(err, ErrAlreadyRunning) || second == nil || second.ID != first.ID {
+				t.Fatalf("second=%+v err=%v", second, err)
+			}
+			f.requireActive(first.ID)
+			other := f.start(f.addWorktree("other"))
+			if other.ID == first.ID || len(f.activeWorktreeRuns()) != 2 {
+				t.Fatalf("other=%+v", other)
+			}
+		})
+	}
+}
+
+func TestStartWorktreeConcurrentStartsGetDistinctPorts(t *testing.T) {
+	f := newStartFixture(t)
+	f.hold()
+	paths := []string{f.linked, f.addWorktree("other")}
+	both := func(a, b string) ([2]*domain.Run, [2]error) {
+		var runs [2]*domain.Run
+		var errs [2]error
+		var group sync.WaitGroup
+		for i, path := range []string{a, b} {
+			group.Add(1)
+			go func() {
+				defer group.Done()
+				runs[i], errs[i] = f.m.StartWorktree(context.Background(), f.c.ID, WorktreeStart{Path: path})
+			}()
+		}
+		group.Wait()
+		return runs, errs
+	}
+	runs, errs := both(paths[0], paths[1])
+	if errs[0] != nil || errs[1] != nil {
+		t.Fatalf("errs=%v", errs)
+	}
+	ports := map[int]bool{runs[0].Worktree.Ports[0].Port: true, runs[1].Worktree.Ports[0].Port: true}
+	values := map[string]bool{runs[0].Worktree.Separate["REDIS_DB"]: true, runs[1].Worktree.Separate["REDIS_DB"]: true}
+	if !ports[f.base+100] || !ports[f.base+200] || !values["11"] || !values["12"] {
+		t.Fatalf("ports=%v values=%v", ports, values)
+	}
+	// İki değer de tutulurken üçüncü worktree reddedilir.
+	third := f.addWorktree("third")
+	if _, err := f.m.StartWorktree(context.Background(), f.c.ID, WorktreeStart{Path: third}); !errors.Is(err, ErrWorktree) || !strings.Contains(err.Error(), "en fazla 2 ") {
+		t.Fatalf("third err=%v", err)
+	}
+	f.stop(runs[0].ID)
+	f.stop(runs[1].ID)
+	// Aynı worktree'ye eşzamanlı iki istek tek çalışma açar.
+	runs, errs = both(third, third)
+	refused := 0
+	for _, err := range errs {
+		if errors.Is(err, ErrAlreadyRunning) {
+			refused++
+		} else if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if refused != 1 || runs[0].ID != runs[1].ID || len(f.activeWorktreeRuns()) != 1 {
+		t.Fatalf("refused=%d runs=%s %s", refused, runs[0].ID, runs[1].ID)
+	}
+}
+
+func TestStartWorktreeRefusals(t *testing.T) {
+	f := newStartFixture(t)
+	ctx := context.Background()
+	f.hold()
+	upstream := func(id, commandID string, status domain.RunStatus, record *domain.WorktreeRun) {
+		f.seed(domain.Run{ID: id, CommandDefinitionID: commandID, Status: status, Worktree: record})
+	}
+	moved := func(base int) *domain.WorktreeRun {
+		return &domain.WorktreeRun{Path: "/tmp/gw", Ports: []domain.WorktreeMovedPort{{Base: base, Port: base + 100}}}
+	}
+	upstream("up_stopped", "gw", domain.RunStopped, moved(2222))
+	upstream("up_foreign", "other", domain.RunRunning, moved(2222))
+	upstream("up_main", "gw", domain.RunRunning, nil)
+	upstream("up_unmoved", "gw", domain.RunRunning, moved(9999))
+	foreign := realTempDir(t)
+	f.git(foreign, "init", "-q")
+	f.git(foreign, "commit", "-q", "--allow-empty", "-m", "init")
+
+	cases := []struct {
+		name      string
+		change    func(*domain.CommandDefinition)
+		path      string
+		upstreams map[string]string
+		is        error
+		want      string
+	}{
+		{name: "blok yok", change: func(c *domain.CommandDefinition) { c.Worktree = nil }, want: "worktree ayarı yok"},
+		{name: "launcher docker'a dönmüş", change: func(c *domain.CommandDefinition) { c.Driver = domain.DriverDocker }, want: "driver"},
+		{name: "launcher external'a dönmüş", change: func(c *domain.CommandDefinition) { c.LifecycleMode, c.StopCommand = "external", "true" }, want: "lifecycle_mode"},
+		{name: "precheck", change: func(c *domain.CommandDefinition) { c.Worktree.Precheck = "echo mock-eksik; exit 1" }, want: "mock-eksik"},
+		{name: "başka repo", path: foreign, want: "başka bir git deposuna"},
+		{name: "blokta olmayan upstream", upstreams: map[string]string{"other": "up_foreign"}, want: "upstream"},
+		{name: "durmuş upstream", upstreams: map[string]string{"gw": "up_stopped"}, want: "etkin"},
+		{name: "başka launcher'ın upstream'i", upstreams: map[string]string{"gw": "up_foreign"}, want: "etkin"},
+		{name: "ana çalışma upstream", upstreams: map[string]string{"gw": "up_main"}, want: "etkin"},
+		{name: "olmayan upstream", upstreams: map[string]string{"gw": "up_yok"}, want: "up_yok"},
+		{name: "upstream portu taşımamış", upstreams: map[string]string{"gw": "up_unmoved"}, want: "2222"},
+		{name: "parametre eksik", change: func(c *domain.CommandDefinition) {
+			c.Parameters = []domain.CommandParameter{{Key: "token", Label: "Token", Type: "text", Required: true, Binding: "env", EnvVar: "TOKEN"}}
+		}, is: domain.ErrInvalidCommandParameters, want: "token"},
+	}
+	refused := func(t *testing.T, path string, upstreams map[string]string, is error, want string) {
+		t.Helper()
+		run, err := f.m.StartWorktree(ctx, f.c.ID, WorktreeStart{Path: path, Upstreams: upstreams})
+		if run != nil || !errors.Is(err, is) || !strings.Contains(err.Error(), want) {
+			t.Fatalf("run=%+v err=%v", run, err)
+		}
+		if runs, listErr := f.s.RunsForCommand(ctx, f.c.ID, 10); listErr != nil || len(runs) != 0 {
+			t.Fatalf("runs=%+v err=%v", runs, listErr)
+		}
+		if _, linkErr := os.Lstat(filepath.Join(f.linked, ".env")); !os.IsNotExist(linkErr) {
+			t.Fatalf(".env link left behind: %v", linkErr)
+		}
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.change != nil {
+				f.change(tc.change)
+				defer f.save(f.c)
+			}
+			path, is := tc.path, tc.is
+			if path == "" {
+				path = f.linked
+			}
+			if is == nil {
+				is = ErrWorktree
+			}
+			refused(t, path, tc.upstreams, is, tc.want)
+		})
+	}
+	t.Run("sabit port dinlenmiyor", func(t *testing.T) {
+		f.release()
+		defer f.hold()
+		refused(t, f.linked, nil, ErrWorktree, "önce ana servisi başlat")
+	})
+	if _, err := f.m.StartWorktree(ctx, "yok", WorktreeStart{Path: f.linked}); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("unknown launcher err=%v", err)
+	}
+	// Aynı istek engeller kalkınca başlar ve bağlantıyı kurar: yukarıdaki "bağlantı yok" denetimi anlamlıdır.
+	f.start(f.linked)
+	if _, err := os.Readlink(filepath.Join(f.linked, ".env")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStartWorktreeUpstream(t *testing.T) {
+	f := newStartFixture(t)
+	f.hold()
+	f.seed(domain.Run{ID: "gw_run", CommandDefinitionID: "gw", Status: domain.RunRunning,
+		Worktree: &domain.WorktreeRun{Path: "/tmp/gw", Ports: []domain.WorktreeMovedPort{{Base: 2222, Port: 2322}}}})
+	chosen, err := f.m.StartWorktree(context.Background(), f.c.ID, WorktreeStart{Path: f.linked, Upstreams: map[string]string{"gw": "gw_run"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []domain.WorktreeRunUpstream{{CommandID: "gw", RunID: "gw_run", Port: 2322}}; chosen.Env["GATEWAY_ADDRESS"] != "localhost:2322" || !reflect.DeepEqual(chosen.Worktree.Upstreams, want) {
+		t.Fatalf("env=%v upstreams=%+v", chosen.Env, chosen.Worktree.Upstreams)
+	}
+	waitOutput(t, f.m, chosen.ID, "gw=localhost:2322 ")
+
+	shared := f.start(f.addWorktree("other"))
+	_, set := shared.Env["GATEWAY_ADDRESS"]
+	if want := []domain.WorktreeRunUpstream{{CommandID: "gw", Shared: true, Port: 2222}}; set || !reflect.DeepEqual(shared.Worktree.Upstreams, want) {
+		t.Fatalf("env=%v upstreams=%+v", shared.Env, shared.Worktree.Upstreams)
+	}
+}
+
+func TestMainActionsLeaveWorktreeRunAlone(t *testing.T) {
+	f := newStartFixture(t)
+	ctx := context.Background()
+	f.hold()
+	tree := f.requireActive(f.start(f.linked).ID)
+	// Sabit portu tutan "ana servis" çekilir: ana launcher kendi portlarıyla başlayabilsin.
+	f.release()
+	now := time.Now().UTC()
+	stack := domain.Stack{ID: "stack", Name: "Arama", StartStrategy: "parallel", FailurePolicy: "stop", Members: []domain.StackMember{{CommandID: f.c.ID, WaitFor: "spawn"}}, CreatedAt: now, UpdatedAt: now}
+	if err := f.s.SaveStack(ctx, &stack); err != nil {
+		t.Fatal(err)
+	}
+	untouched := func(action string, wantMain int) {
+		t.Helper()
+		got := f.requireActive(tree.ID)
+		if got.RootPID != tree.RootPID || got.StopReason != "" || !reflect.DeepEqual(got.Env, tree.Env) {
+			t.Fatalf("%s changed the worktree run: %+v", action, got)
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			main, err := f.s.ActiveRunsForCommand(ctx, f.c.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(main) == wantMain {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: active main runs=%d want=%d", action, len(main), wantMain)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	if _, err := f.m.StartCommand(ctx, f.c.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	untouched("StartCommand", 1)
+	if _, err := f.m.RestartCommand(ctx, f.c.ID); err != nil {
+		t.Fatal(err)
+	}
+	untouched("RestartCommand", 1)
+	if _, err := f.m.StopCommand(ctx, f.c.ID); err != nil {
+		t.Fatal(err)
+	}
+	untouched("StopCommand", 0)
+	if _, err := f.m.StartStack(ctx, stack.ID); err != nil {
+		t.Fatal(err)
+	}
+	untouched("StartStack", 1)
+	if _, err := f.m.StopStack(ctx, stack.ID); err != nil {
+		t.Fatal(err)
+	}
+	untouched("StopStack", 0)
+}
+
+func TestRestartWorktreeRun(t *testing.T) {
+	f := newStartFixture(t)
+	ctx := context.Background()
+	f.hold()
+	first := f.start(f.linked)
+
+	second, err := f.m.Restart(ctx, first.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := waitInactive(t, f.s, first.ID)
+	saved := f.requireActive(second.ID)
+	if old.Status != domain.RunStopped || second.ID == first.ID || saved.RestartOfRunID != first.ID || saved.Cwd != old.Cwd || saved.Label != old.Label ||
+		!reflect.DeepEqual(saved.Env, old.Env) || !reflect.DeepEqual(saved.Worktree, old.Worktree) || !reflect.DeepEqual(saved.ExpectedPorts, old.ExpectedPorts) {
+		t.Fatalf("old=%+v new=%+v", old, saved)
+	}
+	waitOutput(t, f.m, second.ID, "port="+strconv.Itoa(f.base+100)+" db=11 ")
+
+	refused := func(t *testing.T, want string) {
+		t.Helper()
+		run, err := f.m.Restart(ctx, second.ID)
+		if run != nil || !errors.Is(err, ErrWorktree) || !strings.Contains(err.Error(), want) {
+			t.Fatalf("run=%+v err=%v", run, err)
+		}
+		if got := f.requireActive(second.ID); got.RootPID != saved.RootPID {
+			t.Fatalf("old run changed: %+v", got)
+		}
+		if active := f.activeWorktreeRuns(); len(active) != 1 {
+			t.Fatalf("active=%+v", active)
+		}
+	}
+	t.Run("sabit port dinlenmiyor", func(t *testing.T) {
+		f.release()
+		defer f.hold()
+		refused(t, "önce ana servisi başlat")
+	})
+	for _, tc := range []struct {
+		name, want string
+		change     func(*domain.CommandDefinition)
+	}{
+		{"precheck", "mock-eksik", func(c *domain.CommandDefinition) { c.Worktree.Precheck = "echo mock-eksik; exit 1" }},
+		{"blok kaldırılmış", "worktree ayarı yok", func(c *domain.CommandDefinition) { c.Worktree = nil }},
+		{"launcher docker'a dönmüş", "driver", func(c *domain.CommandDefinition) { c.Driver = domain.DriverDocker }},
+		{"parametreli launcher", "durdurup worktree'den yeniden başlatın", func(c *domain.CommandDefinition) {
+			c.Parameters = []domain.CommandParameter{{Key: "token", Label: "Token", Type: "text", Binding: "env", EnvVar: "TOKEN"}}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f.change(tc.change)
+			defer f.save(f.c)
+			refused(t, tc.want)
+		})
+	}
+	t.Run("worktree dizini silinmiş", func(t *testing.T) {
+		if err := os.RemoveAll(f.linked); err != nil {
+			t.Fatal(err)
+		}
+		refused(t, f.linked)
+	})
+	t.Run("worktree yolu artık dosya", func(t *testing.T) {
+		writeFile(t, f.linked, "x")
+		refused(t, "dizini açılamadı")
+	})
+}
+
+func TestRestartEndedWorktreeRun(t *testing.T) {
+	f := newStartFixture(t)
+	ctx := context.Background()
+	f.hold()
+	ended := f.start(f.linked)
+	f.stop(ended.ID)
+	port := ended.Worktree.Ports[0].Port
+
+	refused := func(t *testing.T, is error, want string) *domain.Run {
+		t.Helper()
+		before, err := f.s.RunsForCommand(ctx, f.c.ID, 20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		run, err := f.m.Restart(ctx, ended.ID)
+		if !errors.Is(err, is) || !strings.Contains(err.Error(), want) {
+			t.Fatalf("run=%+v err=%v", run, err)
+		}
+		after, err := f.s.RunsForCommand(ctx, f.c.ID, 20)
+		if err != nil || len(after) != len(before) {
+			t.Fatalf("a run was started: %+v err=%v", after, err)
+		}
+		return run
+	}
+	// other etkin bir worktree çalışması tohumlar ve alt testin sonunda bitirir.
+	other := func(t *testing.T, id string, r domain.Run) {
+		t.Helper()
+		r.ID, r.Status = id, domain.RunRunning
+		f.seed(r)
+		t.Cleanup(func() {
+			r.Status = domain.RunCompleted
+			f.seed(r)
+		})
+	}
+	t.Run("port açık", func(t *testing.T) {
+		listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer listener.Close()
+		refused(t, ErrWorktree, strconv.Itoa(port))
+	})
+	t.Run("port başka çalışmada", func(t *testing.T) {
+		other(t, "other_port", domain.Run{CommandDefinitionID: "else", ExpectedPorts: []domain.ExpectedPort{{Port: port}}, Worktree: &domain.WorktreeRun{Path: "/tmp/else"}})
+		refused(t, ErrWorktree, strconv.Itoa(port))
+	})
+	t.Run("ayrı değer başka çalışmada", func(t *testing.T) {
+		other(t, "other_value", domain.Run{CommandDefinitionID: f.c.ID, Worktree: &domain.WorktreeRun{Path: "/tmp/else", Separate: map[string]string{"REDIS_DB": "11"}}})
+		refused(t, ErrWorktree, "REDIS_DB=11")
+	})
+	t.Run("aynı worktree zaten çalışıyor", func(t *testing.T) {
+		other(t, "other_same", domain.Run{CommandDefinitionID: f.c.ID, Worktree: &domain.WorktreeRun{Path: f.linked}})
+		if run := refused(t, ErrAlreadyRunning, "already running"); run == nil || run.ID != "other_same" {
+			t.Fatalf("run=%+v", run)
+		}
+	})
+
+	restarted, err := f.m.Restart(ctx, ended.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved := f.requireActive(restarted.ID); saved.RestartOfRunID != ended.ID || !reflect.DeepEqual(saved.Worktree, ended.Worktree) {
+		t.Fatalf("restarted=%+v", saved)
+	}
+}
+
+func TestConcurrentWorktreeRestartsOpenOneRun(t *testing.T) {
+	f := newStartFixture(t)
+	f.hold()
+	first := f.start(f.linked)
+	race := func(id string) string {
+		t.Helper()
+		var runs [2]*domain.Run
+		var errs [2]error
+		var group sync.WaitGroup
+		for i := range runs {
+			group.Add(1)
+			go func() {
+				defer group.Done()
+				runs[i], errs[i] = f.m.Restart(context.Background(), id)
+			}()
+		}
+		group.Wait()
+		refused := 0
+		for _, err := range errs {
+			if errors.Is(err, ErrAlreadyRunning) {
+				refused++
+			} else if err != nil {
+				t.Fatal(err)
+			}
+		}
+		active := f.activeWorktreeRuns()
+		if refused != 1 || len(active) != 1 || runs[0].ID != active[0].ID || runs[1].ID != active[0].ID {
+			t.Fatalf("refused=%d active=%+v", refused, active)
+		}
+		return active[0].ID
+	}
+	current := race(first.ID) // çalışan Run
+	f.stop(current)
+	race(current) // bitmiş Run
+}
+
+func TestWorktreePrecheck(t *testing.T) {
+	m, _ := testManager(t, 200*time.Millisecond)
+	ctx := context.Background()
+	dir := t.TempDir()
+	if err := m.runPrecheck(ctx, "  ", dir, nil); err != nil {
+		t.Fatal(err)
+	}
+	// Arka planda süreç bırakan başarılı precheck beklemede kalmaz.
+	if err := m.runPrecheck(ctx, "sleep 30 & true", dir, nil); err != nil {
+		t.Fatal(err)
+	}
+	err := m.runPrecheck(ctx, `printf BASLANGIC; for i in $(seq 1 300); do printf xxxxxxxxxx; done; printf SON; exit 3`, dir, nil)
+	if !errors.Is(err, ErrWorktree) || !strings.HasSuffix(err.Error(), "xSON") || strings.Contains(err.Error(), "BASLANGIC") || len(err.Error()) > 2200 {
+		t.Fatalf("err=%v", err)
+	}
+	m.SetSecretValuesProvider(func() []string { return []string{"cok-gizli-deger"} })
+	if err = m.runPrecheck(ctx, "echo cok-gizli-deger; exit 1", dir, nil); err == nil || strings.Contains(err.Error(), "cok-gizli-deger") {
+		t.Fatalf("secret not masked: %v", err)
+	}
+	short, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	started := time.Now()
+	err = m.runPrecheck(short, "sleep 30; true", dir, nil)
+	if !errors.Is(err, ErrWorktree) || !errors.Is(err, context.DeadlineExceeded) || time.Since(started) > 10*time.Second {
+		t.Fatalf("err=%v after %s", err, time.Since(started))
+	}
+}
+
+func TestMemberUpEnoughIgnoresWorktreeRuns(t *testing.T) {
+	m, s := testManager(t, 200*time.Millisecond)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	c := domain.CommandDefinition{ID: "ext", Name: "ext", Command: "true", StopCommand: "true", LifecycleMode: "external", Cwd: t.TempDir(), Kind: "service", ConcurrencyPolicy: "forbid", CreatedAt: now, UpdatedAt: now}
+	if err := s.SaveCommand(ctx, &c); err != nil {
+		t.Fatal(err)
+	}
+	r := domain.Run{ID: "tree", CommandDefinitionID: c.ID, Status: domain.RunCompleted, LifecycleAction: "start", CreatedAt: now, Worktree: &domain.WorktreeRun{Path: "/tmp/worktree"}}
+	if err := s.SaveRun(ctx, &r); err != nil {
+		t.Fatal(err)
+	}
+	up, err := m.memberUpEnough(ctx, c.ID)
+	if err != nil || up {
+		t.Fatalf("up=%v err=%v", up, err)
+	}
+}
+
+// Precheck sürerken biten Run, kilit altında "bitmiş" sayılmalı: boşalan kaynaklar arada başkasına geçmiş olabilir.
+func TestRestartSeesRunEndedDuringPrecheck(t *testing.T) {
+	f := newStartFixture(t)
+	f.hold()
+	run := f.start(f.linked)
+	marks := t.TempDir()
+	started, release := filepath.Join(marks, "started"), filepath.Join(marks, "release")
+	t.Cleanup(func() { _ = os.WriteFile(release, nil, 0o600) })
+	f.change(func(c *domain.CommandDefinition) {
+		c.Worktree.Precheck = `touch "` + started + `"; while [ ! -f "` + release + `" ]; do sleep 0.05; done`
+	})
+	result := make(chan error, 1)
+	go func() {
+		_, err := f.m.Restart(context.Background(), run.ID)
+		result <- err
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for _, err := os.Stat(started); err != nil; _, err = os.Stat(started) {
+		if time.Now().After(deadline) {
+			t.Fatal("precheck did not start")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	f.stop(run.ID)
+	f.seed(domain.Run{ID: "taker", CommandDefinitionID: f.c.ID, Status: domain.RunRunning, Worktree: &domain.WorktreeRun{Path: "/tmp/else", Separate: map[string]string{"REDIS_DB": "11"}}})
+	writeFile(t, release, "")
+	if err := <-result; !errors.Is(err, ErrWorktree) || !strings.Contains(err.Error(), "REDIS_DB=11") {
+		t.Fatalf("err=%v", err)
+	}
+	if active := f.activeWorktreeRuns(); len(active) != 1 || active[0].ID != "taker" {
+		t.Fatalf("active=%+v", active)
+	}
 }
