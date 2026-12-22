@@ -73,7 +73,7 @@ describe('Meydan', () => {
     expect(props.api.postLounge).not.toHaveBeenCalled()
     fireEvent.keyDown(box, { key: 'Enter' })
     await waitFor(() => expect(box.value).toBe(''))
-    expect(props.api.postLounge).toHaveBeenCalledWith('@AgentShell selam')
+    expect(props.api.postLounge).toHaveBeenCalledWith('@AgentShell selam', [demoLoungeMembers()[1].session_id])
   })
 
   it('keeps the text and shows the reason when sending fails', async () => {
@@ -111,9 +111,10 @@ describe('Meydan', () => {
   })
 
   it('says who got the message and who has to be woken', () => {
-    const to = (patch: Partial<LoungeMessage>) => deliveryText(message(1, { kind: 'user', ...patch }), new Set(['Boşta']))
+    const to = (patch: Partial<LoungeMessage>) => deliveryText(message(1, { kind: 'user', at: new Date().toISOString(), ...patch }), new Set(['Boşta']))
     expect(to({})).toContain('çalışan ajanlar bir sonraki adımında görecek')
-    expect(to({ to: ['VCC', 'Boşta'], seen_by: ['VCC'] })).toBe('Gördü: VCC · Boşta şu an çalışmıyor, sohbetine yazınca görecek')
+    expect(to({ to: ['VCC', 'Boşta'], seen_by: ['VCC'] })).toBe('İletildi: VCC · Boşta şu an çalışmıyor, sohbetine yazınca görecek')
+    expect(to({ to: ['VCC'], at: new Date(Date.now() - 25 * 3600_000).toISOString() })).toBe('Süresi doldu, iletilmeyecek')
     expect(to({ to: ['VCC'] })).toBe('VCC bir sonraki adımında görecek')
   })
 

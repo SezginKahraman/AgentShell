@@ -93,7 +93,7 @@ export interface AgentShellApi {
   setAgentWorkItem(id: string, key: string): Promise<WorkAgent>
   createWorkItem(key: string, title: string): Promise<WorkItemDetail>
   lounge(before?: number): Promise<LoungeSnapshot>
-  postLounge(text: string): Promise<void>
+  postLounge(text: string, picked?: string[]): Promise<void>
   renameLounge(sessionID: string, name: string): Promise<void>
   subscribe(onChange: (event?: string) => void): () => void
   // Pazar yeri: yalnız panel uçları (onay, ret, kaldırma, gösterme, parametre) gizli değer alabilir ya da döndürebilir.
@@ -392,7 +392,7 @@ export class HttpApi implements AgentShellApi {
     return { messages: page?.messages ?? [], members: page?.members ?? [] }
   }
   async renameLounge(sessionID: string, name: string) { await request(`/api/lounge/names/${encodeURIComponent(sessionID)}`, { method: 'PUT', body: JSON.stringify({ name }) }) }
-  async postLounge(text: string) { await request('/api/lounge/messages', { method: 'POST', body: JSON.stringify({ text }) }) }
+  async postLounge(text: string, picked: string[] = []) { await request('/api/lounge/messages', { method: 'POST', body: JSON.stringify({ text, picked }) }) }
   subscribe(onChange: (event?: string) => void) {
     const source = new EventSource('/api/events')
     const handler = (event: Event) => onChange(event.type)

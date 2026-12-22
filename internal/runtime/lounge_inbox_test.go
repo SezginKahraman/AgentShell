@@ -86,6 +86,11 @@ func TestLoungeDeliversUserMessages(t *testing.T) {
 	if _, err = m.PostLounge(ctx, domain.LoungeMessage{Kind: domain.LoungeKindUser, Text: "@Olmayan bak"}); !errors.Is(err, ErrLoungeInvalid) {
 		t.Fatalf("tanınmayan ad: %v", err)
 	}
+	if _, err = m.PostLounge(ctx, domain.LoungeMessage{Kind: domain.LoungeKindUser, Text: "lütfen @AgentShel bak"}); !errors.Is(err, ErrLoungeInvalid) {
+		t.Fatalf("metin içindeki yanlış ad herkese gitmemeli: %v", err)
+	}
+	post("a@b.co ve @playwright/test herkese")
+	_ = m.LoungeInbox(hook("s2", "PostToolUse"))
 	// Ajan mesajları kimseye kendiliğinden iletilmez.
 	say(t, m, "s1", "", "@AgentShell sohbet takibi bana bak")
 	if m.LoungeInbox(hook("s2", "PostToolUse")) != "" {
@@ -113,8 +118,28 @@ func TestLoungeNamesFollowTitleUntilRenamed(t *testing.T) {
 	if err := m.RenameLounge(ctx, "s1", ""); err != nil || name() != "AgentShell" {
 		t.Fatalf("başlığa dönmeli: %v %q", err, name())
 	}
+	// Aynı başlıklı iki sohbet: tıklanan alır, tıklanmadan yazılan ad reddedilir; başkasının adı verilemez.
+	loungeSession(t, s, "s2", "agentshell", time.Now())
+	post := func(picked ...string) (int64, error) {
+		return m.PostLounge(ctx, domain.LoungeMessage{Kind: domain.LoungeKindUser, Text: "@AgentShell bak", Targets: picked})
+	}
+	if _, err := post(); !errors.Is(err, ErrLoungeInvalid) {
+		t.Fatalf("belirsiz ad: %v", err)
+	}
+	if _, err := post("s2"); err != nil {
+		t.Fatal(err)
+	}
+	if m.LoungeInbox(hook("s1", "PostToolUse")) != "" || m.LoungeInbox(hook("s2", "PostToolUse")) == "" {
+		t.Fatal("mesaj yalnız tıklanan sohbete gitmeli")
+	}
+	if err := m.RenameLounge(ctx, "s2", "AGENTSHELL"); !errors.Is(err, ErrLoungeInvalid) {
+		t.Fatalf("başkasının adı verildi: %v", err)
+	}
+	if err := m.RenameLounge(ctx, "s2", "Diğeri"); err != nil {
+		t.Fatal(err)
+	}
 	members, err := m.LoungeMembers(ctx)
-	if err != nil || len(members) != 1 || members[0].Nickname != "AgentShell" {
+	if err != nil || len(members) != 2 {
 		t.Fatalf("%+v %v", members, err)
 	}
 }

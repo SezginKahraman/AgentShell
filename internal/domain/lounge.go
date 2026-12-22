@@ -3,6 +3,7 @@ package domain
 import (
 	"errors"
 	"hash/fnv"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -61,6 +62,11 @@ func CleanLoungeName(name string) (string, error) {
 	}
 	return name, nil
 }
+
+var mentionStart = regexp.MustCompile(`(?:^|\s)@[\p{L}\p{N}][^\s/]*(?:\s|$|[.,:;!?])`)
+
+// HasMention metnin bir ada seslenmeye benzeyen bir @ taşıdığını söyler; e-posta ve @kapsam/paket sayılmaz.
+func HasMention(text string) bool { return mentionStart.MatchString(text) }
 
 // MentionedNames metinde @ ile seslenilen adları döner. Adlar boşluk içerebilir: her @ için uyan en uzun ad seçilir; büyük/küçük ve Türkçe harf farkı yok sayılır.
 func MentionedNames(text string, names []string) map[string]bool {

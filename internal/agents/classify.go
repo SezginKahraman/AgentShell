@@ -645,7 +645,7 @@ var tagReadFlag = regexp.MustCompile(`^(?:-l|-d|-v|-n\d*|--(?:list|delete|verify
 func tagName(command string) string {
 	for _, segment := range commandSegments(command) {
 		if m := gitTagPattern.FindStringSubmatch(segment); m != nil {
-			if name := createdTag(strings.Fields(m[1])); name != "" {
+			if name := createdTag(m[1]); name != "" {
 				return name
 			}
 		}
@@ -653,13 +653,16 @@ func tagName(command string) string {
 	return ""
 }
 
-func createdTag(words []string) string {
-	for _, w := range words {
+// quotedText tırnak içindeki metindir: tag mesajındaki "-n" gibi sözcükler seçenek sayılmaz.
+var quotedText = regexp.MustCompile(`"(?:[^"\\]|\\.)*"|'[^']*'`)
+
+func createdTag(rest string) string {
+	for _, w := range strings.Fields(quotedText.ReplaceAllString(rest, "x")) {
 		if tagReadFlag.MatchString(w) {
 			return ""
 		}
 	}
-	args := gitArgs(words, "-m", "-F", "-u", "--message", "--file", "--local-user", "--cleanup")
+	args := gitArgs(strings.Fields(rest), "-m", "-F", "-u", "--message", "--file", "--local-user", "--cleanup")
 	if len(args) == 0 {
 		return ""
 	}

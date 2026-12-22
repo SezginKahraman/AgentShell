@@ -13,6 +13,7 @@ func TestTagNameIgnoresListing(t *testing.T) {
 		`git tag -n5 v1.2.3`:                                                  "",
 		`git tag -a v1.2.3-stage -m "HOT-1"`:                                  "v1.2.3-stage",
 		"cat > a.go <<'E'\n// `git tag -a v9.9.9` örneği\nE":                  "",
+		`git tag -a v1.2.6 -m "fix -n handling"`:                              "v1.2.6",
 		`echo "git tag v9.9.9"`:                                               "",
 		`git tag --contains cce45c63c8`:                                       "",
 		`cd /x && git -C /y tag -a v1.2.5 -m "a b" && git push origin v1.2.5`: "v1.2.5",

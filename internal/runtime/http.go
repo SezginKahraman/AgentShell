@@ -193,7 +193,7 @@ func (m *Manager) doHTTPRequest(ctx context.Context, method string, target *url.
 	transport.Proxy = nil
 	client := &http.Client{
 		Timeout:   timeout,
-		Transport: transport,
+		Transport: m.agentTransport(transport),
 		CheckRedirect: func(next *http.Request, via []*http.Request) error {
 			if _, redirectErr := validateHTTPClientURL(next.URL.String()); redirectErr != nil {
 				return redirectErr

@@ -74,13 +74,15 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 			Nickname string `json:"nickname"`
 			WorkItem string `json:"work_item"`
 			ReplyTo  int64  `json:"reply_to"`
+			// Picked panelde adına tıklanan sohbetlerdir.
+			Picked []string `json:"picked"`
 		}
 		if !decode(w, r, &input) {
 			return
 		}
 		msg := domain.LoungeMessage{Kind: domain.LoungeKindAgent, Text: input.Text, Nickname: input.Nickname, WorkItem: input.WorkItem, ReplyTo: input.ReplyTo}
 		if s.dashboardRequest(r) {
-			msg.Kind, msg.Nickname = domain.LoungeKindUser, ""
+			msg.Kind, msg.Nickname, msg.Targets = domain.LoungeKindUser, "", input.Picked
 		}
 		id, err := s.manager.PostLounge(r.Context(), msg)
 		switch {

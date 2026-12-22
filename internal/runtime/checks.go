@@ -297,7 +297,7 @@ func (m *Manager) executeHTTPCheck(run domain.Run, check domain.CheckDefinition,
 		transport.DialContext = scopedHTTPDialer(httpCheckScope(check))
 		client := &http.Client{
 			Timeout:   timeout,
-			Transport: transport,
+			Transport: m.agentTransport(transport),
 			CheckRedirect: func(next *http.Request, via []*http.Request) error {
 				_, redirectErr := validateHTTPCheckURL(next.URL.String(), httpCheckScope(check))
 				if redirectErr != nil {

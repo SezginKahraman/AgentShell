@@ -49,6 +49,7 @@ func (m *Manager) publishLounge(id int64) {
 }
 
 // PostLounge mesajı denetleyip yazar. Ajan mesajının sahibi burada bilinmez; aynı çağrının PostToolUse olayı bağlar (bindLoungePost).
+// Kullanıcı mesajında msg.Targets panelde tıklanan sohbetlerdir; yalnız aynı adlıları ayırmak için kullanılır.
 func (m *Manager) PostLounge(ctx context.Context, msg domain.LoungeMessage) (int64, error) {
 	msg.Text = strings.TrimSpace(msg.Text)
 	if n := utf8.RuneCountInString(msg.Text); n == 0 || n > domain.LoungeMaxText {
@@ -84,7 +85,7 @@ func (m *Manager) PostLounge(ctx context.Context, msg domain.LoungeMessage) (int
 		}
 	}
 	if msg.Kind == domain.LoungeKindUser {
-		targets, err := m.loungeTargets(ctx, msg.Text)
+		targets, err := m.loungeTargets(ctx, msg.Text, msg.Targets)
 		if err != nil {
 			return 0, err
 		}
