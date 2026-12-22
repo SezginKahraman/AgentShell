@@ -45,14 +45,14 @@ func sameWorktreeSpec(a, b *domain.WorktreeSpec) bool {
 	return leftErr == nil && rightErr == nil && string(left) == string(right)
 }
 
-// namesWorktree durdurma gövdesinde dolu bir worktree alanı olup olmadığını söyler. Bu uç gövde okumaz; okunamayan ya da
-// alanı taşımayan gövde eskisi gibi yok sayılır.
+// namesWorktree durdurma gövdesinde worktree alanı (boş ya da null olsa da) olup olmadığını söyler. Bu uç gövde okumaz;
+// okunamayan ya da alanı taşımayan gövde eskisi gibi yok sayılır.
 func namesWorktree(w http.ResponseWriter, r *http.Request) bool {
 	var body struct {
-		Worktree any `json:"worktree"`
+		Worktree json.RawMessage `json:"worktree"`
 	}
 	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body)
-	return body.Worktree != nil && body.Worktree != ""
+	return body.Worktree != nil
 }
 
 // worktreeStartProblem worktree başlatmada eksik ya da uygulanamayan seçeneği açıklar; sorun yoksa boştur. Hiçbir

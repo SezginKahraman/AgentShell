@@ -463,7 +463,7 @@ func (s *Server) runs(w http.ResponseWriter, r *http.Request, parts []string) {
 				}
 				spec.TransientEnv = merged
 			}
-			v, e := s.manager.Start(ctx, spec)
+			v, e := s.manager.StartLinked(ctx, spec)
 			if e == nil && v != nil && spec.WaitFor != "" && spec.WaitFor != "spawn" {
 				wait := durationMS(spec.WaitTimeoutMS)
 				v, e = s.manager.Wait(ctx, v.ID, spec.WaitFor, wait)
@@ -843,6 +843,11 @@ func (s *Server) promoteRun(w http.ResponseWriter, r *http.Request, id string) {
 	}
 	if run.Shell == dockerRunShell {
 		writeError(w, http.StatusBadRequest, "docker Runs already belong to a launcher")
+		return
+	}
+	// Worktree çalışması kaydedilirse launcher'ın cwd'si ve portları o worktree'nin kopyası olurdu.
+	if run.Worktree != nil {
+		writeError(w, http.StatusConflict, "worktree çalışması launcher olarak kaydedilemez; worktree'den başlatma ayarı zaten kayıtlı launcher'dadır")
 		return
 	}
 	// Bağlayıcı süreçleri kayıtlı komuta çevrilemez (Command yalnız gösterim dizgesidir); yalnız bağlayıcı yöneticisince yönetilir.
@@ -2040,7 +2045,7 @@ func method(w http.ResponseWriter) { writeError(w, http.StatusMethodNotAllowed, 
 func fail(w http.ResponseWriter, e error) {
 	status := 500
 	// Worktree reddi alt sebep olarak ErrNotFound taşıyabilir (ör. upstream Run'ı yok): önce o denetlenir.
-	if errors.Is(e, runtimepkg.ErrWorktree) {
+	if errors.Is(e, runtimepkg.ErrWorktree) || errors.Is(e, runtimepkg.ErrMainBlocked) {
 		status = http.StatusConflict
 	} else if errors.Is(e, store.ErrNotFound) {
 		status = 404

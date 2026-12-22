@@ -91,6 +91,9 @@ type Manager struct {
 	cfg       Config
 	mu        sync.Mutex
 	commandMu sync.Mutex
+	// closing ve restartingPorts commandMu ile korunur: kapanış başladı mı ve yığın yeniden başlatmasının ayırdığı portlar.
+	closing         bool
+	restartingPorts map[int]int
 	// stateMu oturum durumunun tek yazım kapısıdır: hook işçisi (applyState) ve sohbet çalıştırıcısı (SetChatState) bu kilitle sıralanır; chatApproval çalıştırıcının
 	// onay beklediği oturumlardır (hook olayları bu durumu ezmez).
 	stateMu      sync.Mutex
@@ -136,7 +139,7 @@ func NewManager(s *store.Store, b *events.Bus, cfg Config) *Manager {
 		cfg.persistEvery = observationPersistEvery
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	m := &Manager{store: s, bus: b, cfg: cfg, cmds: map[string]*exec.Cmd{}, stopping: map[string]bool{}, forceKilled: map[string]bool{}, observed: map[string]persistedObservation{}, ctx: ctx, cancel: cancel}
+	m := &Manager{store: s, bus: b, cfg: cfg, cmds: map[string]*exec.Cmd{}, stopping: map[string]bool{}, forceKilled: map[string]bool{}, observed: map[string]persistedObservation{}, restartingPorts: map[int]int{}, ctx: ctx, cancel: cancel}
 	m.agent = newAgentIngest(m)
 	m.checkDisk()
 	m.reconcile()
@@ -157,6 +160,10 @@ func (m *Manager) Close() {
 			hook()
 		}
 		ctx := context.Background()
+		// Süren başlatma bitsin ve Run'ı aşağıdaki listeye girsin; sonrakiler closing'i görüp süreç doğurmaz.
+		m.commandMu.Lock()
+		m.closing = true
+		m.commandMu.Unlock()
 		runs, _ := m.store.Runs(ctx, 1000)
 		for i := range runs {
 			// Docker Run'ları kapanışta durdurulmaz: container'lar çalışmaya devam eder ve
@@ -673,6 +680,14 @@ func (m *Manager) Restart(ctx context.Context, id string) (*domain.Run, error) {
 		if command, commandErr := m.store.Command(ctx, old.CommandDefinitionID); commandErr == nil && len(command.Parameters) > 0 {
 			return nil, errors.New("saved launcher requires runtime parameters; restart it through the command action")
 		}
+		// Sabit port denetimi, durdurma ve başlatma aynı kilit altındadır.
+		m.commandMu.Lock()
+		defer m.commandMu.Unlock()
+		if command, commandErr := m.store.Command(ctx, old.CommandDefinitionID); commandErr == nil {
+			if err = m.guardHeldPorts(ctx, command); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if old.Active() {
 		_, _ = m.Stop(ctx, id)
@@ -731,6 +746,10 @@ func (m *Manager) startCommandLocked(ctx context.Context, id string, stackRunID 
 		case "forbid":
 			return &active[0], ErrAlreadyRunning
 		case "replace":
+			// Durdurmadan önce: reddedilen başlatma çalışan süreci kapatmasın.
+			if err := m.guardHeldPorts(ctx, c); err != nil {
+				return nil, err
+			}
 			for i := range active {
 				_, _ = m.Stop(ctx, active[i].ID)
 			}
@@ -756,9 +775,15 @@ func (m *Manager) startCommandLocked(ctx context.Context, id string, stackRunID 
 			case "forbid":
 				return last, ErrAlreadyRunning
 			case "replace":
+				if err := m.guardHeldPorts(ctx, c); err != nil {
+					return nil, err
+				}
 				return m.startLifecycleAction(ctx, c, restartCommand(c), "restart", stackRunID, transientEnv, stdin, overlay)
 			}
 		}
+	}
+	if err := m.guardHeldPorts(ctx, c); err != nil {
+		return nil, err
 	}
 	return m.startLifecycleAction(ctx, c, c.Command, "start", stackRunID, transientEnv, stdin, overlay)
 }
@@ -813,6 +838,9 @@ func (m *Manager) RestartCommandWithParameters(ctx context.Context, id string, v
 	}
 	transientEnv, stdin, err := m.resolveCommandEnv(ctx, c, values)
 	if err != nil {
+		return nil, err
+	}
+	if err = m.guardHeldPorts(ctx, c); err != nil {
 		return nil, err
 	}
 	runs, err := m.store.ActiveRunsForCommand(ctx, id)
@@ -1078,6 +1106,11 @@ func (m *Manager) RestartStackWithPrerequisites(ctx context.Context, id string, 
 			return nil, fmt.Errorf("%w: stack member %s: %v", domain.ErrInvalidCommandParameters, member.CommandID, commandErr)
 		}
 	}
+	release, err := m.claimRestartPorts(ctx, stack, startPrerequisites)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	if _, err := m.StopStack(ctx, id); err != nil {
 		return nil, err
 	}
@@ -1147,6 +1180,10 @@ func (m *Manager) startStackMembersOnly(ctx context.Context, id string, commandI
 		}
 		if _, _, commandErr = domain.ResolveCommandParameters(command.Parameters, values[member.CommandID]); commandErr != nil {
 			return nil, fmt.Errorf("%w: stack member %s: %v", domain.ErrInvalidCommandParameters, member.CommandID, commandErr)
+		}
+		// Yığın yarım başlamasın; kesin denetim her üyenin kilit altındaki başlatmasında yinelenir.
+		if guardErr := m.guardHeldPorts(ctx, command); guardErr != nil {
+			return nil, guardErr
 		}
 	}
 	lib, libErr := m.store.EnvironmentLibrary(ctx)
@@ -1691,6 +1728,9 @@ func (m *Manager) observe() {
 					}
 				}
 			}
+		}
+		if r.Worktree != nil && m.stopIfHoldingPort(r, listeners) {
+			continue
 		}
 		r.Processes = procs
 		r.Listeners = listeners

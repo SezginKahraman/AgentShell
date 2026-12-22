@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -266,15 +267,15 @@ func TestStopCommandRefusesWorktreeInBody(t *testing.T) {
 		return running
 	}
 	startMain()
-	for _, value := range []any{"/tmp/tree", true} {
+	for _, value := range []any{"/tmp/tree", true, "", nil} {
 		var out map[string]any
 		status := request(t, client, http.MethodPost, stop, map[string]any{"worktree": value}, &out)
 		if message, _ := out["error"].(string); status != http.StatusBadRequest || !strings.Contains(message, "Run kimliğiyle") || mainRuns() != 1 {
 			t.Fatalf("worktree=%v status=%d body=%v running=%d", value, status, out, mainRuns())
 		}
 	}
-	// Gövdesiz istek ve worktree alanı boş ya da hiç olmayan gövde bugünkü gibi durdurur.
-	for name, body := range map[string]any{"gövdesiz": nil, "boş nesne": map[string]any{}, "boş worktree": map[string]any{"worktree": ""}, "null": map[string]any{"worktree": nil}, "başka alan": map[string]any{"other": 1}} {
+	// Gövdesiz istek ve worktree alanı hiç olmayan gövde bugünkü gibi durdurur.
+	for name, body := range map[string]any{"gövdesiz": nil, "boş nesne": map[string]any{}, "başka alan": map[string]any{"other": 1}} {
 		if mainRuns() == 0 {
 			startMain()
 		}
@@ -301,6 +302,70 @@ func TestStopCommandRefusesWorktreeInBody(t *testing.T) {
 				t.Fatalf("%s: run did not stop", name)
 			}
 			time.Sleep(10 * time.Millisecond)
+		}
+	}
+}
+
+func TestWorktreeRunCannotBePromoted(t *testing.T) {
+	srv, m := testServer(t)
+	client := srv.Client()
+	run, err := m.Start(context.Background(), domain.StartSpec{Command: "sleep 30", Cwd: t.TempDir(), Worktree: &domain.WorktreeRun{Path: "/tmp/worktree", Branch: "feature/x"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out map[string]any
+	status := request(t, client, http.MethodPost, srv.URL+"/api/runs/"+run.ID+"/promote", map[string]any{}, &out)
+	if message, _ := out["error"].(string); status != http.StatusConflict || !strings.Contains(message, "worktree çalışması") {
+		t.Fatalf("status=%d body=%v", status, out)
+	}
+	if commands, err := m.Store().Commands(context.Background()); err != nil || len(commands) != 0 {
+		t.Fatalf("commands=%+v err=%v", commands, err)
+	}
+}
+
+// Derlemesi süren worktree çalışması varken ana başlatma uçları sebebiyle birlikte 409 döner.
+func TestMainStartEndpointsAnswer409WhileWorktreeBuilds(t *testing.T) {
+	main, linked := worktreeRepo(t)
+	srv, _ := testServer(t)
+	client := srv.Client()
+	probe, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := probe.Addr().(*net.TCPAddr).Port
+	base := held - 1000
+	_ = probe.Close()
+	var created map[string]any
+	body := map[string]any{"name": "svc", "command": "sleep 30", "cwd": main, "kind": "service", "expected_ports": []any{map[string]any{"port": base}, map[string]any{"port": held}},
+		"worktree": map[string]any{"ports": []any{map[string]any{"port": base, "env": "HTTP_PORT"}}, "held_ports": []any{held}}}
+	if status := request(t, client, http.MethodPost, srv.URL+"/api/commands", body, &created); status != http.StatusCreated {
+		t.Fatalf("create status=%d body=%v", status, created)
+	}
+	id := created["id"].(string)
+	listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(held)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tree map[string]any
+	if status := request(t, client, http.MethodPost, srv.URL+"/api/commands/"+id+"/start", map[string]any{"worktree": linked}, &tree); status != http.StatusCreated {
+		t.Fatalf("worktree status=%d body=%v", status, tree)
+	}
+	_ = listener.Close()
+	var stack map[string]any
+	if status := request(t, client, http.MethodPost, srv.URL+"/api/stacks", map[string]any{"name": "s", "command_ids": []any{id}}, &stack); status != http.StatusCreated {
+		t.Fatalf("stack status=%d body=%v", status, stack)
+	}
+	for url, payload := range map[string]any{
+		"/api/commands/" + id + "/start":                   map[string]any{},
+		"/api/commands/" + id + "/restart":                 map[string]any{},
+		"/api/stacks/" + stack["id"].(string) + "/start":   map[string]any{},
+		"/api/stacks/" + stack["id"].(string) + "/restart": map[string]any{},
+		"/api/runs": map[string]any{"command": "sleep 31", "cwd": main, "command_definition_id": id},
+	} {
+		var out map[string]any
+		status := request(t, client, http.MethodPost, srv.URL+url, payload, &out)
+		if message, _ := out["error"].(string); status != http.StatusConflict || !strings.Contains(message, "henüz hazır değil") {
+			t.Fatalf("%s: status=%d body=%v", url, status, out)
 		}
 	}
 }

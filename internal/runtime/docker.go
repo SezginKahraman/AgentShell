@@ -298,6 +298,9 @@ func (m *Manager) startDockerCommand(ctx context.Context, c domain.CommandDefini
 	if len(active) > 0 && !recreate {
 		return &active[0], ErrAlreadyRunning
 	}
+	if err = m.guardHeldPorts(ctx, c); err != nil {
+		return nil, err
+	}
 	client, err := m.dockerClient(ctx)
 	if err != nil {
 		return nil, err
@@ -621,6 +624,9 @@ func (m *Manager) restartDockerCommand(ctx context.Context, c domain.CommandDefi
 	}
 	client, err := m.dockerClient(ctx)
 	if err != nil {
+		return nil, err
+	}
+	if err = m.guardHeldPorts(ctx, c); err != nil {
 		return nil, err
 	}
 	// Restart sırasındaki die/start olayları dış değişiklik değildir.

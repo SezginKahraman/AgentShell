@@ -79,6 +79,9 @@ func (m *Manager) runCommandCheck(ctx context.Context, check domain.CheckDefinit
 		case "forbid":
 			return &active[0], ErrAlreadyRunning
 		case "replace":
+			if err = m.guardHeldPorts(ctx, command); err != nil {
+				return nil, err
+			}
 			for i := range active {
 				_, _ = m.Stop(ctx, active[i].ID)
 			}
@@ -89,6 +92,9 @@ func (m *Manager) runCommandCheck(ctx context.Context, check domain.CheckDefinit
 		default:
 			return nil, fmt.Errorf("invalid concurrency policy %q", policy)
 		}
+	}
+	if err = m.guardHeldPorts(ctx, command); err != nil {
+		return nil, err
 	}
 	transientEnv, stdin, err := m.resolveCommandEnv(ctx, command, values)
 	if err != nil {

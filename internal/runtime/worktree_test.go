@@ -18,6 +18,7 @@ import (
 
 	"github.com/agentshell/agentshell/internal/agents"
 	"github.com/agentshell/agentshell/internal/domain"
+	"github.com/agentshell/agentshell/internal/events"
 	"github.com/agentshell/agentshell/internal/platform"
 	"github.com/agentshell/agentshell/internal/store"
 )
@@ -369,12 +370,25 @@ type startFixture struct {
 	c            domain.CommandDefinition
 }
 
-func newStartFixture(t *testing.T) *startFixture {
+// poll verilirse gözlem o aralıkla koşar: ps ve lsof'un sonuç vermesi 50 ms'yi aşar.
+func newStartFixture(t *testing.T, poll ...time.Duration) *startFixture {
 	t.Helper()
 	main, linked, git := worktreeFixture(t)
 	writeFile(t, filepath.Join(main, ".env"), "KEY=main\n")
 	writeFile(t, filepath.Join(linked, ".gitignore"), ".env\n")
-	m, s := testManager(t, 200*time.Millisecond)
+	var m *Manager
+	var s *store.Store
+	if len(poll) == 0 {
+		m, s = testManager(t, 200*time.Millisecond)
+	} else {
+		dir := t.TempDir()
+		var openErr error
+		if s, openErr = store.Open(filepath.Join(dir, "test.db")); openErr != nil {
+			t.Fatal(openErr)
+		}
+		m = NewManager(s, events.New(), Config{DataDir: dir, StopGrace: 200 * time.Millisecond, PollInterval: poll[0]})
+		t.Cleanup(func() { m.Close(); s.Close() })
+	}
 	f := &startFixture{t: t, m: m, s: s, main: main, linked: linked, git: git, base: freeBase(t)}
 	probe, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -751,6 +765,12 @@ func TestMainActionsLeaveWorktreeRunAlone(t *testing.T) {
 	ctx := context.Background()
 	f.hold()
 	tree := f.requireActive(f.start(f.linked).ID)
+	// Worktree hazır (taşınan portu dinliyor): ana servis onu beklemeden yeniden başlayabilir.
+	listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(tree.Worktree.Ports[0].Port)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
 	// Sabit portu tutan "ana servis" çekilir: ana launcher kendi portlarıyla başlayabilsin.
 	f.release()
 	now := time.Now().UTC()
@@ -1024,8 +1044,8 @@ func TestMemberUpEnoughIgnoresWorktreeRuns(t *testing.T) {
 	}
 }
 
-// Precheck sürerken biten Run, kilit altında "bitmiş" sayılmalı: boşalan kaynaklar arada başkasına geçmiş olabilir.
-func TestRestartSeesRunEndedDuringPrecheck(t *testing.T) {
+// Precheck sürerken durdurulan Run geri açılmaz: yeniden başlatmayı bekleyen istek kullanıcının durdurmasını ezmemeli.
+func TestRestartRefusesRunStoppedDuringPrecheck(t *testing.T) {
 	f := newStartFixture(t)
 	f.hold()
 	run := f.start(f.linked)
@@ -1037,14 +1057,20 @@ func TestRestartSeesRunEndedDuringPrecheck(t *testing.T) {
 	}()
 	waiting()
 	f.stop(run.ID)
-	f.seed(domain.Run{ID: "taker", CommandDefinitionID: f.c.ID, Status: domain.RunRunning, Worktree: &domain.WorktreeRun{Path: "/tmp/else", Separate: map[string]string{"REDIS_DB": "11"}}})
 	release()
-	if err := <-result; !errors.Is(err, ErrWorktree) || !strings.Contains(err.Error(), "REDIS_DB=11") {
+	if err := <-result; !errors.Is(err, ErrWorktree) || !strings.Contains(err.Error(), "durdu") {
 		t.Fatalf("err=%v", err)
 	}
-	if active := f.activeWorktreeRuns(); len(active) != 1 || active[0].ID != "taker" {
-		t.Fatalf("active=%+v", active)
+	if active := f.activeWorktreeRuns(); len(active) != 0 {
+		t.Fatalf("stopped run came back: %+v", active)
 	}
+	// Bitmiş Run bilerek yeniden başlatılabilir.
+	f.save(f.c)
+	restarted, err := f.m.Restart(context.Background(), run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.requireActive(restarted.ID)
 }
 
 // blockPrecheck launcher'ın precheck'ini release çağrılana dek bekletir; waiting precheck başlayınca döner.
@@ -1337,6 +1363,257 @@ func TestRestartWorktreeRunRefusesPathResolvingElsewhere(t *testing.T) {
 		t.Fatalf("restarted=%+v err=%v", restarted, err)
 	}
 	if got := f.requireActive(run.ID); got.RootPID != run.RootPID || len(f.activeWorktreeRuns()) != 1 {
+		t.Fatalf("old run changed: %+v", got)
+	}
+}
+
+// Derlemesi süren worktree çalışması sabit portu henüz denememiştir: ana servis portu bırakırsa o alır ve ana servis bir
+// daha hazır olamaz. Ana başlatma, hiçbir şey durdurulmadan reddedilir.
+func TestMainStartRefusedWhileWorktreeIsStillBuilding(t *testing.T) {
+	f := newStartFixture(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	launcher := func(id, command string, ports ...int) domain.CommandDefinition {
+		c := domain.CommandDefinition{ID: id, Name: id, Command: command, Cwd: f.main, Kind: "service", ConcurrencyPolicy: "forbid", CreatedAt: now, UpdatedAt: now}
+		for _, port := range ports {
+			c.ExpectedPorts = append(c.ExpectedPorts, domain.ExpectedPort{Port: port})
+		}
+		return c
+	}
+	replacer := launcher("replacer", "sleep 31", f.held)
+	replacer.ConcurrencyPolicy = "replace"
+	jwt := launcher("jwt", "sleep 32", f.held)              // aynı portları kullanan ikinci launcher
+	gateway := launcher("gateway", "sleep 33", freeBase(t)) // sabit portu yalnız bloğunda
+	gateway.Worktree = &domain.WorktreeSpec{HeldPorts: []int{f.held}}
+	side := launcher("side", "sleep 34")
+	other := launcher("other", "sleep 35")
+	task := launcher("task", "sleep 36", f.held)
+	task.Kind = "task"
+	for _, c := range []domain.CommandDefinition{replacer, jwt, gateway, side, other, task} {
+		f.save(c)
+	}
+	stack := func(id string, members ...string) string {
+		s := domain.Stack{ID: id, Name: id, StartStrategy: "sequential", FailurePolicy: "continue", CreatedAt: now, UpdatedAt: now}
+		for i, member := range members {
+			s.Members = append(s.Members, domain.StackMember{CommandID: member, Position: i, WaitFor: "spawn"})
+		}
+		if err := f.s.SaveStack(ctx, &s); err != nil {
+			t.Fatal(err)
+		}
+		return s.ID
+	}
+	running := stack("running", "side", f.c.ID)
+	fresh := stack("fresh", "other", "jwt")
+
+	must := func(run *domain.Run, err error) *domain.Run {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return run
+	}
+	main := f.requireActive(must(f.m.StartCommand(ctx, f.c.ID, "")).ID)
+	old := f.requireActive(must(f.m.StartCommand(ctx, "replacer", "")).ID)
+	sideRun := f.requireActive(must(f.m.StartCommand(ctx, "side", "")).ID)
+	f.hold()
+	tree := f.start(f.linked) // moved portu hiç dinlemiyor: hâlâ derleniyor
+
+	blocked := func(action string, err error) {
+		t.Helper()
+		if !errors.Is(err, ErrMainBlocked) || !strings.Contains(err.Error(), tree.Label) || !strings.Contains(err.Error(), strconv.Itoa(f.held)) {
+			t.Fatalf("%s: err=%v", action, err)
+		}
+	}
+	untouched := func(action string, before domain.Run) {
+		t.Helper()
+		if got := f.requireActive(before.ID); got.RootPID != before.RootPID || got.StopReason != "" {
+			t.Fatalf("%s stopped %s: %+v", action, before.Label, got)
+		}
+	}
+	_, err := f.m.RestartCommand(ctx, f.c.ID)
+	blocked("RestartCommand", err)
+	untouched("RestartCommand", main)
+	_, err = f.m.Restart(ctx, main.ID)
+	blocked("Restart run", err)
+	untouched("Restart run", main)
+	_, err = f.m.StartCommand(ctx, "replacer", "")
+	blocked("replace start", err)
+	untouched("replace start", old)
+	if _, err = f.m.StartCommand(ctx, f.c.ID, ""); !errors.Is(err, ErrAlreadyRunning) {
+		t.Fatalf("running launcher: err=%v", err)
+	}
+	_, err = f.m.RestartStack(ctx, running)
+	blocked("RestartStack", err)
+	untouched("RestartStack", main)
+	untouched("RestartStack", sideRun)
+
+	f.release() // ana servis portu bıraktı
+	f.stop(main.ID)
+	for _, id := range []string{f.c.ID, "jwt", "gateway"} {
+		_, err = f.m.StartCommand(ctx, id, "")
+		blocked("StartCommand "+id, err)
+	}
+	_, err = f.m.StartStack(ctx, fresh)
+	blocked("StartStack", err)
+	if active, _ := f.s.ActiveRunsForCommand(ctx, "other"); len(active) != 0 {
+		t.Fatalf("stack partially started: %+v", active)
+	}
+	_, err = f.m.RunCheck(ctx, domain.CheckDefinition{ID: "check", Name: "check", OwnerType: "command", OwnerID: "task", Kind: "command", CommandID: "task"}, nil)
+	blocked("command check", err)
+	_, err = f.m.StartLinked(ctx, domain.StartSpec{Command: "sleep 37", Cwd: f.main, CommandDefinitionID: "jwt"})
+	blocked("linked run", err)
+	// Sabit portu kullanmayan başlatma etkilenmez.
+	must(f.m.StartCommand(ctx, "other", ""))
+	must(f.m.StartLinked(ctx, domain.StartSpec{Command: "sleep 38", Cwd: f.main}))
+
+	// Taşınan port dinlenince worktree hazırdır ve ana servis başlayabilir.
+	listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(tree.Worktree.Ports[0].Port)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.stop(must(f.m.StartCommand(ctx, f.c.ID, "")).ID)
+	_ = listener.Close()
+	_, err = f.m.StartCommand(ctx, f.c.ID, "")
+	blocked("not listening again", err)
+	f.stop(tree.ID)
+	f.requireActive(must(f.m.StartCommand(ctx, f.c.ID, "")).ID)
+}
+
+// Yığın yeniden başlatılırken denetim ile başlatma arasına worktree başlatması giremez.
+func TestWorktreeStartRefusedDuringMainStackRestart(t *testing.T) {
+	f := newStartFixture(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	// Sabit portu bloğunda tutan ve hiç hazır olmayan üye: yığın yeniden başlatması onu beklerken sürer.
+	gateway := domain.CommandDefinition{ID: "gateway", Name: "gateway", Command: "sleep 33", Cwd: f.main, Kind: "service", ConcurrencyPolicy: "forbid", ExpectedPorts: []domain.ExpectedPort{{Port: freeBase(t)}}, Worktree: &domain.WorktreeSpec{HeldPorts: []int{f.held}}, CreatedAt: now, UpdatedAt: now}
+	f.save(gateway)
+	stack := domain.Stack{ID: "stack", Name: "stack", StartStrategy: "parallel", FailurePolicy: "stop", Members: []domain.StackMember{{CommandID: "gateway", WaitFor: "ready", WaitTimeoutMS: 3000}}, CreatedAt: now, UpdatedAt: now}
+	if err := f.s.SaveStack(ctx, &stack); err != nil {
+		t.Fatal(err)
+	}
+	f.hold()
+	result := make(chan error, 1)
+	go func() {
+		_, err := f.m.RestartStack(ctx, stack.ID)
+		result <- err
+	}()
+	waitUntil(t, "stack member did not start", func() bool {
+		active, err := f.s.ActiveRunsForCommand(ctx, "gateway")
+		return err == nil && len(active) == 1
+	})
+	if _, err := f.m.StartWorktree(ctx, f.c.ID, WorktreeStart{Path: f.linked}); !errors.Is(err, ErrWorktree) || !strings.Contains(err.Error(), "yeniden başlatılıyor") {
+		t.Fatalf("err=%v", err)
+	}
+	<-result
+	f.start(f.linked)
+}
+
+// TestHelperTakePort derlemesi bittikten sonra sabit portu alan bir servisi taklit eder; yalnız alt süreç olarak koşar.
+func TestHelperTakePort(t *testing.T) {
+	port := os.Getenv("AGENTSHELL_TEST_TAKE")
+	if port == "" {
+		t.Skip("yalnız alt süreç olarak koşar")
+	}
+	for _, err := os.Stat(os.Getenv("AGENTSHELL_TEST_GATE")); err != nil; _, err = os.Stat(os.Getenv("AGENTSHELL_TEST_GATE")) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:"+port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	time.Sleep(time.Minute)
+}
+
+func TestWorktreeRunTakingAHeldPortIsStopped(t *testing.T) {
+	f := newStartFixture(t, 500*time.Millisecond)
+	gate := filepath.Join(t.TempDir(), "built")
+	f.c.Env["AGENTSHELL_TEST_TAKE"] = strconv.Itoa(f.held)
+	f.c.Env["AGENTSHELL_TEST_GATE"] = gate
+	f.c.Command = `exec "` + os.Args[0] + `" -test.run='^TestHelperTakePort$'`
+	f.save(f.c)
+	f.hold()
+	run := f.start(f.linked)
+	f.release() // ana servis durdu
+	writeFile(t, gate, "")
+	stopped := waitInactive(t, f.s, run.ID)
+	if stopped.Status != domain.RunStopped && stopped.Status != domain.RunKilled {
+		t.Fatalf("status=%s", stopped.Status)
+	}
+	want := "sabit " + strconv.Itoa(f.held) + " portunu aldı"
+	if !strings.Contains(stopped.StopReason, want) {
+		t.Fatalf("reason=%q", stopped.StopReason)
+	}
+	waitOutput(t, f.m, run.ID, want)
+}
+
+func TestNoWorktreeProcessStartsAfterClose(t *testing.T) {
+	for _, action := range []string{"start", "restart"} {
+		t.Run(action, func(t *testing.T) {
+			f := newStartFixture(t)
+			ctx := context.Background()
+			f.hold()
+			var run *domain.Run
+			if action == "restart" {
+				run = f.start(f.linked)
+				f.stop(run.ID) // bitmiş Run: "durdu" reddi devreye girmez
+			}
+			before, err := f.s.RunsForCommand(ctx, f.c.ID, 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			waiting, release := f.blockPrecheck()
+			result := make(chan error, 1)
+			go func() {
+				var err error
+				if action == "start" {
+					_, err = f.m.StartWorktree(ctx, f.c.ID, WorktreeStart{Path: f.linked})
+				} else {
+					_, err = f.m.Restart(ctx, run.ID)
+				}
+				result <- err
+			}()
+			waiting()
+			f.m.Close()
+			release()
+			if err = <-result; !errors.Is(err, ErrWorktree) || !strings.Contains(err.Error(), "kapanıyor") {
+				t.Fatalf("err=%v", err)
+			}
+			if after, listErr := f.s.RunsForCommand(ctx, f.c.ID, 10); listErr != nil || len(after) != len(before) {
+				t.Fatalf("a process was started: %+v err=%v", after, listErr)
+			}
+		})
+	}
+}
+
+func TestRestartWorktreeRunRecreatesEnvLink(t *testing.T) {
+	f := newStartFixture(t)
+	ctx := context.Background()
+	f.hold()
+	link := filepath.Join(f.linked, ".env")
+	run := f.start(f.linked)
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := f.m.Restart(ctx, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if target, linkErr := os.Readlink(link); linkErr != nil || target != filepath.Join(f.main, ".env") {
+		t.Fatalf("target=%s err=%v", target, linkErr)
+	}
+	// Bağlantı kurulamıyorsa eski Run çalışmaya devam eder.
+	if err = os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Remove(filepath.Join(f.linked, ".gitignore")); err != nil {
+		t.Fatal(err)
+	}
+	current := f.requireActive(restarted.ID)
+	if _, err = f.m.Restart(ctx, restarted.ID); !errors.Is(err, ErrWorktree) || !strings.Contains(err.Error(), "ignore etmiyor") {
+		t.Fatalf("err=%v", err)
+	}
+	if got := f.requireActive(restarted.ID); got.RootPID != current.RootPID || len(f.activeWorktreeRuns()) != 1 {
 		t.Fatalf("old run changed: %+v", got)
 	}
 }

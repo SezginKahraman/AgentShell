@@ -92,6 +92,9 @@ func (m *Manager) StartWorktree(ctx context.Context, commandID string, in Worktr
 	// Port ve ayrı değer seçimi ile Start aynı kilit altındadır: iki başlatma aynı adımı alamaz.
 	m.commandMu.Lock()
 	defer m.commandMu.Unlock()
+	if err = m.requireWorktreeStartAllowed(c.Worktree.HeldPorts); err != nil {
+		return nil, err
+	}
 	if err = m.requireUnchangedLauncher(ctx, c); err != nil {
 		return nil, err
 	}
@@ -138,31 +141,20 @@ func (m *Manager) StartWorktree(ctx context.Context, commandID string, in Worktr
 		return nil, err
 	}
 	env["AGENTSHELL_BIN_DIR"] = binDir
-	list, err := listWorktrees(git, info.Path)
-	if err != nil {
-		return nil, err
-	}
-	mainRoot := ""
-	if i := slices.IndexFunc(list, func(w WorktreeInfo) bool { return w.Main }); i >= 0 {
-		mainRoot = list[i].Path
-	}
 	record := domain.WorktreeRun{Path: info.Path, Branch: info.Branch, Ports: moved, Separate: separate, Upstreams: upstreams}
 	dropWorktreeEnv(transientEnv, c, record, in.Parameters)
 	// Disk dolu diye reddedilecek bir başlatma worktree'de iz bırakmasın.
 	if err = m.guardDisk(); err != nil {
 		return nil, err
 	}
-	link := filepath.Join(info.Path, ".env")
-	_, before := os.Lstat(link)
-	if err = linkEnvFile(git, mainRoot, info.Path); err != nil {
+	unlink, err := linkWorktreeEnv(git, info.Path)
+	if err != nil {
 		return nil, err
 	}
-	after, afterErr := os.Lstat(link)
-	linked := errors.Is(before, fs.ErrNotExist) && afterErr == nil && after.Mode()&fs.ModeSymlink != 0
 	r, err := m.Start(ctx, domain.StartSpec{Command: c.Command, Cwd: dir, Label: worktreeLabel(c, info.Branch), Shell: c.Shell, Env: env, ExpectedPorts: expected, Kind: c.Kind, Source: RunSource(ctx, "catalog"), CommandDefinitionID: c.ID, ProjectID: c.ProjectID, LifecycleAction: "start", TransientEnv: transientEnv, Stdin: stdin, Worktree: &record})
 	// Başlamayan çalışma için bu çağrının kurduğu bağlantı geride kalmaz.
-	if err != nil && linked {
-		_ = os.Remove(link)
+	if err != nil {
+		unlink()
 	}
 	return r, err
 }
@@ -204,6 +196,9 @@ func (m *Manager) restartWorktreeRun(ctx context.Context, old *domain.Run) (*dom
 
 	m.commandMu.Lock()
 	defer m.commandMu.Unlock()
+	if err = m.requireWorktreeStartAllowed(c.Worktree.HeldPorts); err != nil {
+		return nil, err
+	}
 	if err = m.requireUnchangedLauncher(ctx, c); err != nil {
 		return nil, err
 	}
@@ -221,6 +216,10 @@ func (m *Manager) restartWorktreeRun(ctx context.Context, old *domain.Run) (*dom
 		if others[i].CommandDefinitionID == current.CommandDefinitionID && others[i].Worktree.Path == current.Worktree.Path {
 			return &others[i], ErrAlreadyRunning
 		}
+	}
+	// Yeniden başlatma istenirken çalışan Run kilit beklenirken durduysa biri onu durdurmuştur: geri açılmaz.
+	if old.Active() && !current.Active() {
+		return nil, fmt.Errorf("%w: bu çalışma yeniden başlatma beklerken durdu; isterseniz yeniden başlatın", ErrWorktree)
 	}
 	if err = requireHeldPorts(c.Worktree.HeldPorts); err != nil {
 		return nil, err
@@ -241,6 +240,11 @@ func (m *Manager) restartWorktreeRun(ctx context.Context, old *domain.Run) (*dom
 	record := *current.Worktree
 	record.Branch = info.Branch
 	dropWorktreeEnv(transientEnv, c, record, nil)
+	// Silinen .env bağlantısı eski Run durmadan yeniden kurulur: kurulamıyorsa servis çalışmaya devam eder.
+	unlink, err := linkWorktreeEnv(m.git(), info.Path)
+	if err != nil {
+		return nil, err
+	}
 	// Bundan sonra isteğin iptali servisi kapalı bırakmamalı: eski Run durdurulursa yenisi de başlatılır.
 	ctx = context.WithoutCancel(ctx)
 	if current.Active() {
@@ -267,7 +271,33 @@ func (m *Manager) restartWorktreeRun(ctx context.Context, old *domain.Run) (*dom
 		}
 		m.mu.Unlock()
 	}
+	if err != nil {
+		unlink()
+	}
 	return r, err
+}
+
+// linkWorktreeEnv worktree'nin .env bağlantısını ana checkout'tan kurar. Dönen işlev yalnız bu çağrının kurduğu
+// bağlantıyı kaldırır.
+func linkWorktreeEnv(git gitRunner, root string) (func(), error) {
+	list, err := listWorktrees(git, root)
+	if err != nil {
+		return nil, err
+	}
+	mainRoot := ""
+	if i := slices.IndexFunc(list, func(w WorktreeInfo) bool { return w.Main }); i >= 0 {
+		mainRoot = list[i].Path
+	}
+	link := filepath.Join(root, ".env")
+	_, before := os.Lstat(link)
+	if err = linkEnvFile(git, mainRoot, root); err != nil {
+		return nil, err
+	}
+	after, afterErr := os.Lstat(link)
+	if errors.Is(before, fs.ErrNotExist) && afterErr == nil && after.Mode()&fs.ModeSymlink != 0 {
+		return func() { _ = os.Remove(link) }, nil
+	}
+	return func() {}, nil
 }
 
 // requireWorktreeSpec launcher'da geçerli bir worktree bloğu ister. Katalog yeniden uygulaması launcher'ı docker ya da
