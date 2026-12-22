@@ -106,6 +106,9 @@ func TestRefusedRestartWithPrerequisitesKeepsTheStackRunning(t *testing.T) {
 	if _, err := m.StopStack(ctx, infra.ID); err != nil {
 		t.Fatal(err)
 	}
+	if err := m.waitCommandStopped(ctx, infraCmd.ID); err != nil { // durdurma sinyalden sonra döner; süreç hâlâ açık olabilir
+		t.Fatal(err)
+	}
 	now := time.Now().UTC()
 	check := domain.CheckDefinition{ID: "r-gate", OwnerType: "stack", OwnerID: app.ID, Name: "Vault", Kind: "http", HTTPMethod: "GET", HTTPURL: "http://127.0.0.1:1", Trigger: domain.CheckBeforeStart, TimeoutMS: 2000, CreatedAt: now, UpdatedAt: now}
 	if err := s.SaveCheck(ctx, &check); err != nil {
