@@ -30,6 +30,7 @@ Use the row's own buttons, or `stop_run` and `restart_run` with the run id. `sto
 |---|---|
 | "worktree ayarı yok" | Add a `worktree` block to the launcher. |
 | "önce ana servisi başlat" | The main service holds a fixed port that must be taken first. Start it. |
+| "boş değer kalmadı" | Every value in `separate` is in use. Stop a copy first. |
 | "precheck başarısız" | Read the output in the message. For gateway and funnel it means the branch has no provider mock. |
 | "henüz hazır değil" on a main start | A worktree copy is still building and could take the main service's fixed port. Wait for it or stop it. |
 
@@ -49,6 +50,8 @@ Only managed launchers without a driver can have the block. Set it with `update_
 
 The command must build into `${AGENTSHELL_BIN_DIR:-<usual path>}`, otherwise the copy overwrites the main binary. An empty `ports` list removes the block.
 
-gateway and funnel are configured. search-core is not yet: its result cache needs a Redis database per copy.
+gateway, funnel and search-core are configured. search-core gives each copy its own result cache database (`REDIS_CACHE_DB` 12, 13 or 14), so at most three copies run at once. Do not use these three numbers for anything else on the local Redis.
+
+The session pin cache is off locally (`REDIS_PIN_DB` is not set). If it is turned on, copies share it with the main run; add it to `separate` then.
 
 Related: [design](../superpowers/specs/2026-12-22-worktree-runs-design.md), [environments](../environments.md).

@@ -8,7 +8,9 @@ tags: [worktree, launcher, ports, environment]
 
 # Worktree runs
 
-Status: built on 2026-12-22. gateway and funnel are configured and checked live. search-core is not configured yet, because its `separate` Redis databases are not chosen; acceptance checks 1, 2 and 5 wait for that.
+Status: built on 2026-12-22. gateway, funnel and search-core are configured, and all eight acceptance checks passed live.
+
+search-core uses Redis databases 12, 13 and 14 for `REDIS_CACHE_DB`. They were chosen because no doc, code or launcher in the workspace mentions them; the Redis keyspace itself was not listed. The local result cache is switched off by configuration, so check 5 ran on a temporary build with the switch forced on: an entry written with the main settings was visible to main and not to the copies, and an entry written by a copy was not visible to main.
 
 Added while building: a main start is refused, with the reason, while a worktree run that could take its fixed port is still starting. A worktree run found listening on a held port is stopped.
 
