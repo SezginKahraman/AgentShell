@@ -151,7 +151,13 @@ func (m *Manager) StartWorktree(ctx context.Context, commandID string, in Worktr
 	if err != nil {
 		return nil, err
 	}
+	release, err := m.holdSpawn()
+	if err != nil {
+		unlink()
+		return nil, err
+	}
 	r, err := m.Start(ctx, domain.StartSpec{Command: c.Command, Cwd: dir, Label: worktreeLabel(c, info.Branch), Shell: c.Shell, Env: env, ExpectedPorts: expected, Kind: c.Kind, Source: RunSource(ctx, "catalog"), CommandDefinitionID: c.ID, ProjectID: c.ProjectID, LifecycleAction: "start", TransientEnv: transientEnv, Stdin: stdin, Worktree: &record})
+	release()
 	// Başlamayan çalışma için bu çağrının kurduğu bağlantı geride kalmaz.
 	if err != nil {
 		unlink()
@@ -259,7 +265,14 @@ func (m *Manager) restartWorktreeRun(ctx context.Context, old *domain.Run) (*dom
 			return nil, fmt.Errorf("%w: eski çalışma durmadı", ErrWorktree)
 		}
 	}
+	// Durdurma beklenirken kilit tutulmaz (Close StopGrace beklemesin). Arada kapanış başladıysa başlatmamak doğrudur.
+	release, err := m.holdSpawn()
+	if err != nil {
+		unlink()
+		return nil, err
+	}
 	r, err := m.Start(ctx, domain.StartSpec{Command: current.Command, Cwd: current.Cwd, Label: worktreeLabel(c, record.Branch), Shell: current.Shell, Env: current.Env, ExpectedPorts: current.ExpectedPorts, Kind: current.Kind, Source: RunSource(ctx, current.Source), CommandDefinitionID: current.CommandDefinitionID, StackRunID: current.StackRunID, ProjectID: current.ProjectID, LifecycleAction: current.LifecycleAction, TransientEnv: transientEnv, Worktree: &record})
+	release()
 	if r != nil {
 		// wait ile aynı kilit: hemen biten bir sürecin son durumu eski kopyayla ezilmez.
 		m.mu.Lock()

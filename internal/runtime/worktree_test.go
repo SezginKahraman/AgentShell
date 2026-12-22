@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -1615,5 +1616,130 @@ func TestRestartWorktreeRunRecreatesEnvLink(t *testing.T) {
 	}
 	if got := f.requireActive(restarted.ID); got.RootPID != current.RootPID || len(f.activeWorktreeRuns()) != 1 {
 		t.Fatalf("old run changed: %+v", got)
+	}
+}
+
+// commandMu'yu 10 dakikaya dek compose up bekleyen docker başlatması tutabilir ve o görevi Close durdurur.
+func TestCloseDoesNotWaitForCommandLock(t *testing.T) {
+	m, _ := testManager(t, 200*time.Millisecond)
+	m.commandMu.Lock()
+	defer m.commandMu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		m.Close()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close waited for commandMu")
+	}
+}
+
+// Denetimi geçip Start içinde olan worktree başlatmasını Close bekler: doğan süreç kapanışın listesine girer ve durdurulur.
+func TestCloseStopsAWorktreeStartInFlight(t *testing.T) {
+	m, s := testManager(t, 200*time.Millisecond)
+	release, err := m.holdSpawn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reached := make(chan struct{})
+	m.OnClose(func() { close(reached) })
+	done := make(chan struct{})
+	go func() {
+		m.Close()
+		close(done)
+	}()
+	<-reached
+	run, err := m.Start(context.Background(), domain.StartSpec{Command: "sleep 30", Cwd: t.TempDir()})
+	release()
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	if saved := waitInactive(t, s, run.ID); saved.StopReason != "AgentShell Runtime shutting down" {
+		t.Fatalf("run=%+v", saved)
+	}
+	if _, err = m.holdSpawn(); !errors.Is(err, ErrWorktree) || !strings.Contains(err.Error(), "kapanıyor") {
+		t.Fatalf("spawn after close: %v", err)
+	}
+}
+
+// Kilit beklerken vazgeçilen yeniden başlatma, durdurma beklemesi boyunca kilidi tutmaz ve Run'a dokunmaz.
+func TestRestartAbandonedWhileWaitingForTheCommandLock(t *testing.T) {
+	m, s := testManager(t, 3*time.Second)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	c := domain.CommandDefinition{ID: "cmd", Name: "svc", Command: "sleep 30", Cwd: t.TempDir(), Kind: "service", ConcurrencyPolicy: "forbid", CreatedAt: now, UpdatedAt: now}
+	if err := s.SaveCommand(ctx, &c); err != nil {
+		t.Fatal(err)
+	}
+	run, err := m.StartCommand(ctx, c.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.commandMu.Lock()
+	locked := true
+	defer func() {
+		if locked {
+			m.commandMu.Unlock()
+		}
+	}()
+	abandoned, cancel := context.WithCancel(ctx)
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		_, err := m.Restart(abandoned, run.ID)
+		result <- err
+	}()
+	// İsteğin gerçekten kilitte beklediği yığın izinden anlaşılır.
+	waitUntil(t, "restart did not reach the command lock", func() bool {
+		stacks := make([]byte, 1<<20)
+		for _, goroutine := range strings.Split(string(stacks[:runtime.Stack(stacks, true)]), "\n\n") {
+			if strings.Contains(goroutine, "sync.(*Mutex).Lock") && strings.Contains(goroutine, "(*Manager).Restart(") {
+				return true
+			}
+		}
+		return false
+	})
+	cancel()
+	m.commandMu.Unlock()
+	locked = false
+	unlocked := time.Now()
+	if err = <-result; !errors.Is(err, context.Canceled) {
+		t.Fatalf("err=%v", err)
+	}
+	if held := time.Since(unlocked); held > 2*time.Second {
+		t.Fatalf("lock held for %s after the request was abandoned", held)
+	}
+	saved, err := s.Run(ctx, run.ID)
+	if err != nil || saved.Status != domain.RunRunning || saved.RootPID != run.RootPID {
+		t.Fatalf("run changed: %+v err=%v", saved, err)
+	}
+}
+
+// Kapanış yeniden başlatmanın durdurması ile başlatması arasında başlarsa yeni süreç doğmaz.
+func TestRestartDoesNotStartWhenShutdownBeginsWhileStopping(t *testing.T) {
+	f := newStartFixture(t)
+	f.c.Command = `trap '' TERM; echo ready; sleep 30`
+	f.save(f.c)
+	f.hold()
+	run := f.start(f.linked)
+	waitOutput(t, f.m, run.ID, "ready")
+	result := make(chan error, 1)
+	go func() {
+		_, err := f.m.Restart(context.Background(), run.ID)
+		result <- err
+	}()
+	waitUntil(t, "old run was not asked to stop", func() bool {
+		r, err := f.s.Run(context.Background(), run.ID)
+		return err == nil && r.Status != domain.RunRunning
+	})
+	f.m.Close()
+	if err := <-result; !errors.Is(err, ErrWorktree) || !strings.Contains(err.Error(), "kapanıyor") {
+		t.Fatalf("err=%v", err)
+	}
+	if active := f.activeWorktreeRuns(); len(active) != 0 {
+		t.Fatalf("a process was started: %+v", active)
 	}
 }

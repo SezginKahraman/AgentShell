@@ -131,12 +131,26 @@ func (m *Manager) claimRestartPorts(ctx context.Context, stack domain.Stack, sta
 	}, nil
 }
 
-// requireWorktreeStartAllowed worktree süreci doğurmadan hemen önce, commandMu altında koşar: kapanışın listelediği
-// Run'lardan sonra yeni süreç doğmaz ve yeniden başlatılmakta olan ana servisin sabit portu beklenir.
-func (m *Manager) requireWorktreeStartAllowed(heldPorts []int) error {
+// holdSpawn kapanış başlamadıysa closingMu'yu tutarak döner; dönen işlev bırakır. Süreç doğuran Start boyunca tutulur:
+// Close bayrağı koymak için bu kilidi bekler, böylece doğan Run kapanışın listesine girer.
+func (m *Manager) holdSpawn() (func(), error) {
+	m.closingMu.Lock()
 	if m.closing || m.ctx.Err() != nil {
-		return fmt.Errorf("%w: AgentShell kapanıyor", ErrWorktree)
+		m.closingMu.Unlock()
+		return nil, fmt.Errorf("%w: AgentShell kapanıyor", ErrWorktree)
 	}
+	return m.closingMu.Unlock, nil
+}
+
+// requireWorktreeStartAllowed commandMu altında, hiçbir şeye dokunulmadan önce koşar: kapanış başladıysa ya da yeniden
+// başlatılmakta olan ana servis sabit portu kullanıyorsa reddeder. Kapanış Start'tan hemen önce holdSpawn ile yeniden
+// denetlenir.
+func (m *Manager) requireWorktreeStartAllowed(heldPorts []int) error {
+	release, err := m.holdSpawn()
+	if err != nil {
+		return err
+	}
+	release()
 	for _, port := range heldPorts {
 		if m.restartingPorts[port] > 0 {
 			return fmt.Errorf("%w: %d portunu kullanan ana servis yeniden başlatılıyor; bitince tekrar deneyin", ErrWorktree, port)

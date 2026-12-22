@@ -91,9 +91,12 @@ type Manager struct {
 	cfg       Config
 	mu        sync.Mutex
 	commandMu sync.Mutex
-	// closing ve restartingPorts commandMu ile korunur: kapanış başladı mı ve yığın yeniden başlatmasının ayırdığı portlar.
-	closing         bool
+	// restartingPorts yığın yeniden başlatmasının ayırdığı portlardır; commandMu korur.
 	restartingPorts map[int]int
+	// closing kapanışın başladığını söyler; closingMu korur. Ayrı kilittir: commandMu'yu compose up'ı 10 dakikaya dek
+	// bekleyen docker başlatması tutabilir ve o görevi Close durdurur. Kilit sırası commandMu, closingMu, mu.
+	closingMu sync.Mutex
+	closing   bool
 	// stateMu oturum durumunun tek yazım kapısıdır: hook işçisi (applyState) ve sohbet çalıştırıcısı (SetChatState) bu kilitle sıralanır; chatApproval çalıştırıcının
 	// onay beklediği oturumlardır (hook olayları bu durumu ezmez).
 	stateMu      sync.Mutex
@@ -160,10 +163,10 @@ func (m *Manager) Close() {
 			hook()
 		}
 		ctx := context.Background()
-		// Süren başlatma bitsin ve Run'ı aşağıdaki listeye girsin; sonrakiler closing'i görüp süreç doğurmaz.
-		m.commandMu.Lock()
+		// Süren worktree başlatması bitsin ve Run'ı aşağıdaki listeye girsin; sonrakiler closing'i görüp süreç doğurmaz.
+		m.closingMu.Lock()
 		m.closing = true
-		m.commandMu.Unlock()
+		m.closingMu.Unlock()
 		runs, _ := m.store.Runs(ctx, 1000)
 		for i := range runs {
 			// Docker Run'ları kapanışta durdurulmaz: container'lar çalışmaya devam eder ve
@@ -683,6 +686,10 @@ func (m *Manager) Restart(ctx context.Context, id string) (*domain.Run, error) {
 		// Sabit port denetimi, durdurma ve başlatma aynı kilit altındadır.
 		m.commandMu.Lock()
 		defer m.commandMu.Unlock()
+		// Kilit beklenirken vazgeçilen istek, durdurma beklemesi boyunca kilidi tutmasın.
+		if err = ctx.Err(); err != nil {
+			return nil, err
+		}
 		if command, commandErr := m.store.Command(ctx, old.CommandDefinitionID); commandErr == nil {
 			if err = m.guardHeldPorts(ctx, command); err != nil {
 				return nil, err
