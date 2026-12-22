@@ -18,3 +18,4 @@ timestamp: 2026-08-17T14:15:00Z
 - [HTTP response history](2026-12-08-http-history-design.md): last N responses per request, any two compared in the compare view.
 - [Docker driver](2026-12-08-docker-driver-design.md): compose creates containers, AgentShell reads state, health and events from the Docker Engine API.
 - [Agents, work items and timeline](2026-12-09-work-tracking-design.md): Claude Code hooks tell which conversation does what; work items get a timeline.
+- [Worktree runs](2026-12-22-worktree-runs-design.md): start a saved launcher from another git worktree on its own ports, with shared infrastructure.
