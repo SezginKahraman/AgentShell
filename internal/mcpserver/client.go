@@ -342,7 +342,9 @@ func decodeObject(raw []byte) (map[string]any, error) {
 }
 
 func compactBody(raw []byte) string {
-	const maxErrorBytes = 4096
+	// Worktree reddi precheck çıktısının son 2000 karakterini taşır ve asıl hata sondadır; JSON kaçışı her karakteri 6 bayta
+	// çıkarabilir.
+	const maxErrorBytes = 16 << 10
 	raw = bytes.TrimSpace(raw)
 	if len(raw) > maxErrorBytes {
 		raw = append(raw[:maxErrorBytes], []byte("...")...)

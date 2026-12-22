@@ -205,9 +205,28 @@ func TestWorktreeBlockAndListTools(t *testing.T) {
 			if marshalErr != nil || !strings.Contains(string(schema), "boş ports listesi") {
 				t.Errorf("%s worktree description does not say how to clear the block: %s", tool.Name, schema)
 			}
+			if tool.Name == "save_command" && !strings.Contains(string(schema), "farklı bir blokla") {
+				t.Errorf("save_command worktree description does not say that a different block is refused: %s", schema)
+			}
 		}
 	}
 	if seen != 4 {
 		t.Fatalf("seen %d tools", seen)
+	}
+}
+
+// Precheck mesajının sonu asıl hatadır: en kötü kaçışla 2000 karakterlik çıktı kesilmemeli.
+func TestWorktreeRefusalKeepsTheEndOfTheOutput(t *testing.T) {
+	body, err := json.Marshal(map[string]string{"error": "worktree başlatılamadı: precheck başarısız (exit status 1): " + strings.Repeat("<", 1990) + "SON-SATIR"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, _ := worktreeSession(t, Config{}, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write(body)
+	})
+	result := callTool(t, session, "start_command", map[string]any{"id": "cmd-1", "worktree": "/tmp/tree"})
+	if !result.IsError || !strings.Contains(toolText(result), "SON-SATIR") {
+		t.Fatalf("result = %#v tail=%q", result.StructuredContent, toolText(result)[max(0, len(toolText(result))-80):])
 	}
 }

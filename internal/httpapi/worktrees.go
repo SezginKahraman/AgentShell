@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
 	"path/filepath"
 	"slices"
 
@@ -34,6 +36,23 @@ func (s *Server) commandWorktrees(ctx context.Context, commandID string) ([]work
 		}
 	}
 	return out, nil
+}
+
+// sameWorktreeSpec iki bloğun saklanan biçimlerini karşılaştırır: boş liste ile verilmemiş liste aynıdır.
+func sameWorktreeSpec(a, b *domain.WorktreeSpec) bool {
+	left, leftErr := json.Marshal(a)
+	right, rightErr := json.Marshal(b)
+	return leftErr == nil && rightErr == nil && string(left) == string(right)
+}
+
+// namesWorktree durdurma gövdesinde dolu bir worktree alanı olup olmadığını söyler. Bu uç gövde okumaz; okunamayan ya da
+// alanı taşımayan gövde eskisi gibi yok sayılır.
+func namesWorktree(w http.ResponseWriter, r *http.Request) bool {
+	var body struct {
+		Worktree any `json:"worktree"`
+	}
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body)
+	return body.Worktree != nil && body.Worktree != ""
 }
 
 // worktreeStartProblem worktree başlatmada eksik ya da uygulanamayan seçeneği açıklar; sorun yoksa boştur. Hiçbir

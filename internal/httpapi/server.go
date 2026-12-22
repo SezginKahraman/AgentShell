@@ -971,6 +971,10 @@ func (s *Server) commands(w http.ResponseWriter, r *http.Request, parts []string
 			}
 			if e == nil {
 				if existing, findErr := s.store.FindEquivalentCommand(ctx, v); findErr == nil {
+					if v.Worktree != nil && !sameWorktreeSpec(v.Worktree, existing.Worktree) {
+						writeError(w, http.StatusConflict, fmt.Sprintf("aynı launcher zaten kayıtlı (%s) ve worktree ayarı farklı; ayarı update_command ile değiştirin", existing.ID))
+						return
+					}
 					writeJSON(w, http.StatusOK, existing)
 					return
 				} else if !errors.Is(findErr, store.ErrNotFound) {
@@ -1045,6 +1049,10 @@ func (s *Server) commands(w http.ResponseWriter, r *http.Request, parts []string
 			}
 			respondAction(w, v, e)
 		case "stop":
+			if namesWorktree(w, r) {
+				writeError(w, http.StatusBadRequest, "worktree çalışmaları Run kimliğiyle durdurulur (POST /api/runs/{id}/stop); bu eylem yalnız ana çalışmayı durdurur")
+				return
+			}
 			v, e := s.manager.StopCommand(ctx, id)
 			respondAction(w, v, e)
 		case "recreate":

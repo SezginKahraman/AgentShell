@@ -190,3 +190,117 @@ func TestListWorktrees(t *testing.T) {
 		t.Fatalf("outside status=%d body=%v", status, refused)
 	}
 }
+
+// Parmak izi eşleşen kayıtta farklı bir worktree bloğu sessizce düşmez.
+func TestSaveCommandRefusesDifferentWorktreeBlockOnExistingLauncher(t *testing.T) {
+	srv, _ := testServer(t)
+	client := srv.Client()
+	body := func(block map[string]any) map[string]any {
+		out := map[string]any{"name": "svc", "command": "sleep 30", "cwd": "/tmp", "kind": "service", "expected_ports": []any{map[string]any{"port": 8081}}}
+		if block != nil {
+			out["worktree"] = block
+		}
+		return out
+	}
+	block := map[string]any{"ports": []any{map[string]any{"port": 8081, "env": "HTTP_PORT"}}}
+	save := func(payload map[string]any) (int, map[string]any) {
+		t.Helper()
+		var out map[string]any
+		status := request(t, client, http.MethodPost, srv.URL+"/api/commands", payload, &out)
+		return status, out
+	}
+	status, plain := save(body(nil))
+	if status != http.StatusCreated {
+		t.Fatalf("create status=%d body=%v", status, plain)
+	}
+	status, out := save(body(block))
+	if message, _ := out["error"].(string); status != http.StatusConflict || !strings.Contains(message, "update_command") {
+		t.Fatalf("block on plain launcher: status=%d body=%v", status, out)
+	}
+	var updated map[string]any
+	if status = request(t, client, http.MethodPut, srv.URL+"/api/commands/"+plain["id"].(string), map[string]any{"worktree": block}, &updated); status != http.StatusOK {
+		t.Fatalf("update status=%d body=%v", status, updated)
+	}
+	// Aynı blok (boş listeler yok sayılır) ya da blok verilmemesi bugünkü gibi var olan kaydı döner.
+	same := map[string]any{"ports": block["ports"], "held_ports": []any{}, "separate": []any{}}
+	for name, payload := range map[string]map[string]any{"aynı": body(same), "bloksuz": body(nil)} {
+		if status, out = save(payload); status != http.StatusOK || out["id"] != plain["id"] || out["worktree"] == nil {
+			t.Fatalf("%s: status=%d body=%v", name, status, out)
+		}
+	}
+	different := map[string]any{"ports": []any{map[string]any{"port": 8081, "env": "OTHER_PORT"}}}
+	if status, out = save(body(different)); status != http.StatusConflict {
+		t.Fatalf("different block: status=%d body=%v", status, out)
+	}
+}
+
+// Ana çalışmayı durduran uca worktree yazmak ana çalışmayı durdurmaz.
+func TestStopCommandRefusesWorktreeInBody(t *testing.T) {
+	srv, m := testServer(t)
+	client := srv.Client()
+	var created map[string]any
+	if status := request(t, client, http.MethodPost, srv.URL+"/api/commands", map[string]any{"name": "svc", "command": "sleep 30", "cwd": t.TempDir(), "kind": "service"}, &created); status != http.StatusCreated {
+		t.Fatalf("create status=%d body=%v", status, created)
+	}
+	id := created["id"].(string)
+	stop := srv.URL + "/api/commands/" + id + "/stop"
+	startMain := func() {
+		t.Helper()
+		var run map[string]any
+		if status := request(t, client, http.MethodPost, srv.URL+"/api/commands/"+id+"/start", map[string]any{}, &run); status != http.StatusCreated {
+			t.Fatalf("start status=%d body=%v", status, run)
+		}
+	}
+	mainRuns := func() int {
+		t.Helper()
+		runs, err := m.Store().ActiveRunsForCommand(context.Background(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		running := 0
+		for _, r := range runs {
+			if r.Status == domain.RunRunning {
+				running++
+			}
+		}
+		return running
+	}
+	startMain()
+	for _, value := range []any{"/tmp/tree", true} {
+		var out map[string]any
+		status := request(t, client, http.MethodPost, stop, map[string]any{"worktree": value}, &out)
+		if message, _ := out["error"].(string); status != http.StatusBadRequest || !strings.Contains(message, "Run kimliğiyle") || mainRuns() != 1 {
+			t.Fatalf("worktree=%v status=%d body=%v running=%d", value, status, out, mainRuns())
+		}
+	}
+	// Gövdesiz istek ve worktree alanı boş ya da hiç olmayan gövde bugünkü gibi durdurur.
+	for name, body := range map[string]any{"gövdesiz": nil, "boş nesne": map[string]any{}, "boş worktree": map[string]any{"worktree": ""}, "null": map[string]any{"worktree": nil}, "başka alan": map[string]any{"other": 1}} {
+		if mainRuns() == 0 {
+			startMain()
+		}
+		var out []map[string]any
+		var status int
+		if body == nil {
+			status = request(t, client, http.MethodPost, stop, nil, &out)
+		} else {
+			status = request(t, client, http.MethodPost, stop, body, &out)
+		}
+		if status != http.StatusCreated || mainRuns() != 0 {
+			t.Fatalf("%s: status=%d running=%d out=%v", name, status, mainRuns(), out)
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			active, err := m.Store().ActiveRunsForCommand(context.Background(), id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(active) == 0 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: run did not stop", name)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+}
