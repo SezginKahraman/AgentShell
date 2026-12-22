@@ -1,5 +1,5 @@
 import type { AgentShellApi } from './client'
-import type { AuthoringApproval, ChatCapabilities, ChatMode, ChatDecision, ChatEvent, ChatStartInput, AgentEvent, AgentEventKind, AgentSession, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, ComposeInspectInput, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, MarketplaceApproveInput, MarketplaceUpdateInput, MarketplaceRegistryInput, MarketplaceRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, SprintOverride, WorkItemPatch, WorktreeInfo, WorktreeStartInput, WorkPhase, WorkSprint, WorkStep, WorkspaceSettings } from '../types'
+import type { LoungeSnapshot, AuthoringApproval, ChatCapabilities, ChatMode, ChatDecision, ChatEvent, ChatStartInput, AgentEvent, AgentEventKind, AgentSession, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, ComposeInspectInput, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, MarketplaceApproveInput, MarketplaceUpdateInput, MarketplaceRegistryInput, MarketplaceRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, SprintOverride, WorkItemPatch, WorktreeInfo, WorktreeStartInput, WorkPhase, WorkSprint, WorkStep, WorkspaceSettings } from '../types'
 import { httpCollectionVars, interpolateTemplate } from '../httpInterpolate'
 import { exportPostmanCollectionDocument, parseHTTPCollectionDocument } from '../httpCollectionTransfer'
 import { importPostmanEnvironmentDocument, postmanEnvironmentDocument } from '../environmentTransfer'
@@ -7,6 +7,7 @@ import { parseCurl, rewriteURLWithVars } from '../parseCurl'
 import { assertionLine, evaluateAssertions } from '../checkAssertions'
 import { diffJSONBodies } from '../compareDiff'
 import { effectiveAgentState } from '../agents'
+import { demoLounge, demoLoungeMembers } from './demoLounge'
 import { DemoChats } from './demoChat'
 import { DemoMarketplace } from './demoMarketplace'
 import { sprintsAround } from '../sprints'
@@ -946,6 +947,15 @@ export class DemoApi implements AgentShellApi {
   connectorApproval(id: string) { return this.market.connectors.approval(id) }
   connectorApprove(id: string, argsDigest: string) { return this.market.connectors.resolve(id, true, argsDigest) }
   connectorDeny(id: string) { return this.market.connectors.resolve(id, false) }
+  private loungeMessages = demoLounge()
+  async lounge(before?: number): Promise<LoungeSnapshot> {
+    const list = before ? this.loungeMessages.filter(item => item.id < before) : this.loungeMessages
+    return { messages: list.slice(-100), members: demoLoungeMembers() }
+  }
+  async postLounge(text: string) {
+    this.loungeMessages = [...this.loungeMessages, { id: this.loungeMessages[this.loungeMessages.length - 1].id + 1, at: new Date().toISOString(), kind: 'user', nickname: '', verified: true, text, color: 0 }]
+    this.listeners.forEach(listener => listener('lounge'))
+  }
   subscribe(onChange: (event?: string) => void) { this.listeners.add(onChange); return () => this.listeners.delete(onChange) }
 }
 

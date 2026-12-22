@@ -23,14 +23,14 @@ var (
 	longBase64Pattern = regexp.MustCompile(`[A-Za-z0-9+/_-]{40,}={0,2}`)
 )
 
-// RedactSummary özet satırından gizli değerleri temizler: kütüphanedeki secret değerleri, Authorization
+// RedactText metinden gizli değerleri temizler, uzunluğa dokunmaz: kütüphanedeki secret değerleri, Authorization
 // başlığı, Bearer belirteci, -p<parola>, --password, adında TOKEN/KEY/SECRET/PASSWORD geçen
 // değişken atamaları, URL içindeki kullanıcı:parola bilgisi, JSON'daki gizli alanlar ve 40+ karakterlik
-// base64 benzeri diziler "***" olur. Sonuç 300 karakterle sınırlanır.
+// base64 benzeri diziler "***" olur.
 // "-u kullanıcı:parola" (curl) ve sshpass/mongo/mongosh için "-p <parola>" da maskelenir.
 // "-p<parola>" yalnız komutta bir mysql istemcisi (mysql, mysqldump, mariadb, mysqladmin) geçiyorsa
 // ve onun ardındaki kısımda maskelenir; "go test -parallel" ya da "docker run -p8080:80" bozulmaz.
-func RedactSummary(text string, secretValues []string) string {
+func RedactText(text string, secretValues []string) string {
 	for _, secret := range secretValues {
 		if secret != "" {
 			text = strings.ReplaceAll(text, secret, "***")
@@ -61,6 +61,12 @@ func RedactSummary(text string, secretValues []string) string {
 		}
 		return run
 	})
+	return text
+}
+
+// RedactSummary özet satırını RedactText ile temizler ve 300 karakterle sınırlar.
+func RedactSummary(text string, secretValues []string) string {
+	text = RedactText(text, secretValues)
 	if runes := []rune(text); len(runes) > maxSummaryRunes {
 		text = string(runes[:maxSummaryRunes-1]) + "…"
 	}

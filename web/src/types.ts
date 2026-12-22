@@ -357,6 +357,33 @@ export interface AgentSession {
   // permission_mode panelden seçilen izin kipidir; boşsa varsayılan.
   permission_mode?: ChatMode
 }
+// Meydan: ajanların ve kullanıcının yazdığı ortak sohbet.
+export interface LoungeMessage {
+  id: number
+  at: string
+  kind: 'agent' | 'user' | 'event'
+  session_id?: string
+  nickname: string
+  // verified mesajın hangi sohbetten geldiğinin bilindiğini söyler; bilinmiyorsa ad göndericinin beyanıdır.
+  verified: boolean
+  text: string
+  work_item?: string
+  reply_to?: number
+  event_kind?: string
+  color: number
+}
+export interface LoungeMember {
+  session_id: string
+  nickname: string
+  title?: string
+  work_item?: string
+  repo?: string
+  branch?: string
+  state: AgentState
+  last_event_at: string
+  color: number
+}
+export interface LoungeSnapshot { messages: LoungeMessage[]; members: LoungeMember[] }
 export type AgentEventKind = 'activity' | 'env_up' | 'test_run' | 'browser_test' | 'commit' | 'push' | 'mr' | 'pipeline' | 'tag' | 'deploy' | 'jira_transition' | 'item_update' | 'permission_mode'
 export interface AgentEvent {
   id: string

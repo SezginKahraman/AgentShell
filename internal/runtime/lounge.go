@@ -1,0 +1,156 @@
+package runtime
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/agentshell/agentshell/internal/agents"
+	"github.com/agentshell/agentshell/internal/domain"
+	"github.com/agentshell/agentshell/internal/events"
+	"github.com/agentshell/agentshell/internal/store"
+)
+
+const (
+	loungePostsPerMinute = 30
+	loungeMemberLimit    = 100
+)
+
+var (
+	// ErrLoungeInvalid mesajın biçimi geçersizdir.
+	ErrLoungeInvalid = errors.New("geçersiz mesaj")
+	// ErrLoungeBusy bir dakikadaki ajan mesajı sınırı dolmuştur.
+	ErrLoungeBusy = errors.New("Meydan'a son bir dakikada çok fazla mesaj yazıldı, biraz bekle")
+)
+
+// loungeEventKinds Meydan'a kendiliğinden düşen önemli adımlardır.
+var loungeEventKinds = map[string]bool{"mr": true, "tag": true, "deploy": true, "jira_transition": true}
+
+// LoungeMember etkin bir ajanı ve ne üzerinde çalıştığını gösterir.
+type LoungeMember struct {
+	SessionID   string    `json:"session_id"`
+	Nickname    string    `json:"nickname"`
+	Title       string    `json:"title,omitempty"`
+	WorkItem    string    `json:"work_item,omitempty"`
+	Repo        string    `json:"repo,omitempty"`
+	Branch      string    `json:"branch,omitempty"`
+	State       string    `json:"state"`
+	LastEventAt time.Time `json:"last_event_at"`
+}
+
+func (m *Manager) publishLounge(id int64) {
+	if m.bus != nil {
+		m.bus.Publish(events.Event{Type: "lounge", Data: map[string]any{"id": id}})
+	}
+}
+
+// PostLounge mesajı denetleyip yazar. Ajan mesajının sahibi burada bilinmez; aynı çağrının PostToolUse olayı bağlar (bindLoungePost).
+func (m *Manager) PostLounge(ctx context.Context, msg domain.LoungeMessage) (int64, error) {
+	msg.Text = strings.TrimSpace(msg.Text)
+	if n := utf8.RuneCountInString(msg.Text); n == 0 || n > domain.LoungeMaxText {
+		return 0, errors.Join(ErrLoungeInvalid, errors.New("text 1-500 karakter olmalı"))
+	}
+	msg.WorkItem = domain.NormalizeWorkItemKey(msg.WorkItem)
+	if msg.WorkItem != "" && !domain.ValidWorkItemKey(msg.WorkItem) {
+		return 0, errors.Join(ErrLoungeInvalid, ErrInvalidWorkItemKey)
+	}
+	if msg.Nickname != "" {
+		if err := domain.ValidateNickname(msg.Nickname); err != nil {
+			return 0, errors.Join(ErrLoungeInvalid, err)
+		}
+	}
+	var secrets []string
+	if lib, err := m.store.EnvironmentLibrary(ctx); err == nil {
+		for _, key := range lib.SecretKeys {
+			for _, v := range lib.Values[key] {
+				if len(v) >= minAgentSecretSize {
+					secrets = append(secrets, v)
+				}
+			}
+		}
+	}
+	msg.Text = agents.RedactText(msg.Text, secrets)
+	msg.At = time.Now()
+	if msg.Kind == domain.LoungeKindAgent {
+		minuteAgo := msg.At.Add(-time.Minute)
+		if id, err := m.store.RecentLoungePost(ctx, msg.Nickname, msg.Text, minuteAgo); err != nil || id > 0 {
+			return id, err
+		}
+		if n, err := m.store.LoungePostCount(ctx, minuteAgo); err != nil {
+			return 0, err
+		} else if n >= loungePostsPerMinute {
+			return 0, ErrLoungeBusy
+		}
+	}
+	if err := m.store.AddLoungeMessage(ctx, &msg); err != nil {
+		return 0, err
+	}
+	m.publishLounge(msg.ID)
+	return msg.ID, nil
+}
+
+// bindLoungePost post_to_lounge çağrısının yazdığı mesajı çağıran sohbete bağlar ve takma adını kesinleştirir. Takipte olmayan sohbette de çalışır:
+// mesajı sohbetin kendisi yazdı; saklanan tek şey oturum kimliği ve takma addır.
+func (m *Manager) bindLoungePost(h agents.HookInput) {
+	id, wanted, ok := agents.LoungePost(h)
+	if !ok {
+		return
+	}
+	ctx := context.Background()
+	workItem := ""
+	if session, err := m.store.AgentSession(ctx, h.SessionID); err == nil {
+		workItem = session.WorkItem
+	}
+	if m.store.BindLoungeMessage(ctx, id, h.SessionID, workItem) != nil {
+		return
+	}
+	_, _ = m.store.LoungeNickname(ctx, h.SessionID, wanted)
+	m.publishLounge(id)
+}
+
+// announceEvent takipteki bir sohbetin başarılı önemli adımını (MR, tag, deploy, Jira geçişi) Meydan'a yazar.
+func (m *Manager) announceEvent(session domain.AgentSession, cls agents.Classification, summary string, at time.Time) {
+	if !cls.OK || !loungeEventKinds[cls.Kind] || summary == "" {
+		return
+	}
+	ctx := context.Background()
+	if _, err := m.store.LoungeNickname(ctx, session.ID, ""); err != nil {
+		return
+	}
+	msg := domain.LoungeMessage{At: at, Kind: domain.LoungeKindEvent, SessionID: session.ID, Text: summary, WorkItem: session.WorkItem, EventKind: cls.Kind}
+	if m.store.AddLoungeMessage(ctx, &msg) == nil {
+		m.publishLounge(msg.ID)
+	}
+}
+
+// LoungeMembers takipteki, bitmemiş ve uykuda olmayan sohbetleri takma adlarıyla döner; en son hareket eden önce.
+func (m *Manager) LoungeMembers(ctx context.Context) ([]LoungeMember, error) {
+	sessions, err := m.store.AgentSessions(ctx, store.AgentSessionFilter{Limit: loungeMemberLimit})
+	if err != nil {
+		return nil, err
+	}
+	now, out := time.Now(), []LoungeMember{}
+	for _, session := range sessions {
+		state := domain.EffectiveAgentState(session, now)
+		if state == domain.AgentDormant || state == domain.AgentEnded {
+			continue
+		}
+		nick, nickErr := m.store.LoungeNickname(ctx, session.ID, "")
+		if nickErr != nil {
+			return nil, nickErr
+		}
+		out = append(out, LoungeMember{SessionID: session.ID, Nickname: nick, Title: session.Title, WorkItem: session.WorkItem,
+			Repo: repoName(session.RepoRoot), Branch: session.Branch, State: state, LastEventAt: session.LastEventAt})
+	}
+	return out, nil
+}
+
+func repoName(root string) string {
+	if root == "" {
+		return ""
+	}
+	return filepath.Base(root)
+}

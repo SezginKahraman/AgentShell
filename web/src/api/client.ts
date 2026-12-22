@@ -1,4 +1,4 @@
-import type { AuthoringApproval, MarketplaceExternalSource, MarketplaceLocalRoots, MarketplaceManifest, MarketplaceRecipeResult, MarketplaceUpdateInput, MarketplaceUpdatePlan, MarketplaceRegistry, MarketplaceRegistryInput, MarketplaceSources, Connector, ConnectorApproval, ConnectorApprovalView, ConnectorCall, ConnectorCallPage, ConnectorTool, MarketplaceApproveInput, MarketplaceDetail, MarketplaceErrorBody, MarketplaceInstall, MarketplaceInstance, MarketplaceObject, MarketplaceRequestInput, MarketplaceSearch, MarketplaceSheet, MarketplaceSource, ChatCapabilities, ChatMode, ChatDecision, ChatEvent, ChatFolders, ChatMessagePage, ChatStartInput, ChatState, AgentEventPage, AgentSession, CheckDefinition, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckInput, Collection, CollectionInput, CommandInput, CommandSource, ComposeInspectInput, ComposeProject, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPFolder, HTTPCompareResult, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, LogResponse, NeededStack, Project, ProjectInput, PromoteRunInput, PromoteRunResult, Run, RuntimeInfo, SavedCommand, ShutdownResult, Snapshot, Stack, StackInput, Summary, Listener, TimelinePage, WorktreeInfo, WorktreeStartInput, WorkAgent, WorkBoard, WorkItemDetail, WorkItemPatch, WorkSprint, WorkspaceSettings } from '../types'
+import type { LoungeSnapshot, AuthoringApproval, MarketplaceExternalSource, MarketplaceLocalRoots, MarketplaceManifest, MarketplaceRecipeResult, MarketplaceUpdateInput, MarketplaceUpdatePlan, MarketplaceRegistry, MarketplaceRegistryInput, MarketplaceSources, Connector, ConnectorApproval, ConnectorApprovalView, ConnectorCall, ConnectorCallPage, ConnectorTool, MarketplaceApproveInput, MarketplaceDetail, MarketplaceErrorBody, MarketplaceInstall, MarketplaceInstance, MarketplaceObject, MarketplaceRequestInput, MarketplaceSearch, MarketplaceSheet, MarketplaceSource, ChatCapabilities, ChatMode, ChatDecision, ChatEvent, ChatFolders, ChatMessagePage, ChatStartInput, ChatState, AgentEventPage, AgentSession, CheckDefinition, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckInput, Collection, CollectionInput, CommandInput, CommandSource, ComposeInspectInput, ComposeProject, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPFolder, HTTPCompareResult, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, LogResponse, NeededStack, Project, ProjectInput, PromoteRunInput, PromoteRunResult, Run, RuntimeInfo, SavedCommand, ShutdownResult, Snapshot, Stack, StackInput, Summary, Listener, TimelinePage, WorktreeInfo, WorktreeStartInput, WorkAgent, WorkBoard, WorkItemDetail, WorkItemPatch, WorkSprint, WorkspaceSettings } from '../types'
 import type { PostmanCollectionDocument } from '../httpCollectionTransfer'
 import type { PostmanEnvironmentDocument } from '../environmentTransfer'
 
@@ -91,6 +91,8 @@ export interface AgentShellApi {
   updateWorkItem(key: string, patch: WorkItemPatch): Promise<WorkItemDetail>
   setAgentWorkItem(id: string, key: string): Promise<WorkAgent>
   createWorkItem(key: string, title: string): Promise<WorkItemDetail>
+  lounge(before?: number): Promise<LoungeSnapshot>
+  postLounge(text: string): Promise<void>
   subscribe(onChange: (event?: string) => void): () => void
   // Pazar yeri: yalnız panel uçları (onay, ret, kaldırma, gösterme, parametre) gizli değer alabilir ya da döndürebilir.
   marketplaceSearch(query?: string, type?: string, source?: string): Promise<MarketplaceSearch>
@@ -382,6 +384,11 @@ export class HttpApi implements AgentShellApi {
   // Onay, panelin sunucudan aldığı args_digest'i AYNEN geri yollar; tarayıcı özet hesaplamaz.
   connectorApprove(id: string, argsDigest: string) { return request<ConnectorApproval>(`/api/connector-approvals/${encodeURIComponent(id)}/approve`, { method: 'POST', body: JSON.stringify({ args_digest: argsDigest }) }) }
   connectorDeny(id: string) { return request<ConnectorApproval>(`/api/connector-approvals/${encodeURIComponent(id)}/deny`, { method: 'POST' }) }
+  async lounge(before?: number) {
+    const page = await request<Partial<LoungeSnapshot> | null>(`/api/lounge?limit=100${before ? `&before=${before}` : ''}`)
+    return { messages: page?.messages ?? [], members: page?.members ?? [] }
+  }
+  async postLounge(text: string) { await request('/api/lounge/messages', { method: 'POST', body: JSON.stringify({ text }) }) }
   subscribe(onChange: (event?: string) => void) {
     const source = new EventSource('/api/events')
     const handler = (event: Event) => onChange(event.type)
@@ -389,6 +396,7 @@ export class HttpApi implements AgentShellApi {
     source.addEventListener('catalog', handler)
     source.addEventListener('runtime', handler)
     source.addEventListener('agent', handler)
+    source.addEventListener('lounge', handler)
     source.addEventListener('marketplace', handler)
     source.addEventListener('connectors_changed', handler)
     source.addEventListener('connector_call', handler)

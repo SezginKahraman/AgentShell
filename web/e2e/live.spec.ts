@@ -95,7 +95,8 @@ test('live daemon renders managed services, stacks, ports, logs and controls', a
     await expect(page.getByTestId('log-panel')).toContainText('Serving HTTP')
 
     await page.getByTestId('run-detail-drawer').getByRole('button', { name: 'Close run details' }).click()
-    await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Logs', exact: true }).click()
+    await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Runs', exact: true }).click()
+    await page.getByTestId('runs-tab-logs').click()
     await expect(page.getByTestId('logs-page').getByRole('tab', { name: `Live E2E ${suffix}`, exact: true })).toBeVisible()
     // Sayfa ilk portu seçer; daemon'da başka servisler de dinliyorsa testin portu ilk olmayabilir.
     await page.getByTestId('logs-page').getByRole('tab', { name: new RegExp(`:${firstPort}`) }).click()

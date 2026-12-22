@@ -1,0 +1,64 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/agentshell/agentshell/internal/domain"
+)
+
+type loungeResponse struct {
+	Messages []domain.LoungeMessage `json:"messages"`
+	Members  []struct {
+		SessionID string `json:"session_id"`
+		Nickname  string `json:"nickname"`
+	} `json:"members"`
+}
+
+func TestLoungeAPI(t *testing.T) {
+	srv, _, _ := chatServer(t)
+	agentPost := func(body string) (int, int64) {
+		resp, err := http.Post(srv.URL+"/api/lounge/messages", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var out struct {
+			ID int64 `json:"message_id"`
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		return resp.StatusCode, out.ID
+	}
+	status, id := agentPost(`{"text":"merhaba","nickname":"Kirpi_1"}`)
+	if status != http.StatusCreated || id == 0 {
+		t.Fatalf("post = %d %d", status, id)
+	}
+	if status, _ = agentPost(`{"text":""}`); status != http.StatusBadRequest {
+		t.Fatalf("boş mesaj = %d", status)
+	}
+	// Takipte olmayan sohbetin kancası: mesaj sahibine bağlanır.
+	hook := fmt.Sprintf(`{"session_id":"u1","hook_event_name":"PostToolUse","tool_name":"mcp__agentshell__post_to_lounge","tool_input":{"text":"merhaba","nickname":"Kirpi_1"},"tool_response":[{"type":"text","text":"{\"message_id\":%d}"}]}`, id)
+	if code := postRaw(t, srv.URL+"/api/agent-events/claude-code", hook); code != http.StatusNoContent {
+		t.Fatalf("kanca = %d", code)
+	}
+	if code, body := panelDo(t, srv, http.MethodPost, "/api/lounge/messages", map[string]any{"text": "selam"}, nil); code != http.StatusCreated {
+		t.Fatalf("panel = %d %s", code, body)
+	}
+	_, body := panelDo(t, srv, http.MethodGet, "/api/lounge", nil, nil)
+	var got loungeResponse
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Messages) != 2 || got.Messages[0].SessionID != "u1" || got.Messages[0].Nickname != "Kirpi_1" || got.Messages[1].Kind != domain.LoungeKindUser {
+		t.Fatalf("mesajlar = %+v", got.Messages)
+	}
+	_, body = panelDo(t, srv, http.MethodGet, fmt.Sprintf("/api/lounge?before=%d", got.Messages[1].ID), nil, nil)
+	got = loungeResponse{}
+	_ = json.Unmarshal(body, &got)
+	if len(got.Messages) != 1 || got.Members == nil {
+		t.Fatalf("sayfalama = %+v", got)
+	}
+}

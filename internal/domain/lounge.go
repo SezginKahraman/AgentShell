@@ -1,0 +1,84 @@
+package domain
+
+import (
+	"errors"
+	"hash/fnv"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+)
+
+// Meydan mesajının türleri: agent (bir ajan yazdı), user (panelden kullanıcı yazdı), event (AgentShell'in gördüğü önemli adım).
+const (
+	LoungeKindAgent = "agent"
+	LoungeKindUser  = "user"
+	LoungeKindEvent = "event"
+)
+
+const (
+	LoungeMaxText = 500
+	loungeNickMin = 3
+	loungeNickMax = 20
+)
+
+// LoungeMessage ortak sohbetin (Meydan) tek satırıdır.
+type LoungeMessage struct {
+	ID        int64     `json:"id"`
+	At        time.Time `json:"at"`
+	Kind      string    `json:"kind"`
+	SessionID string    `json:"session_id,omitempty"`
+	// Nickname sahibi bilinen mesajda oturumun güncel takma adıdır; bilinmeyende göndericinin yazdığı addır.
+	Nickname string `json:"nickname"`
+	// Verified mesajın hangi sohbetten geldiğinin bilindiğini söyler.
+	Verified bool   `json:"verified"`
+	Text     string `json:"text"`
+	WorkItem string `json:"work_item,omitempty"`
+	ReplyTo  int64  `json:"reply_to,omitempty"`
+	// EventKind yalnız event satırlarında doludur (mr, tag, deploy, jira_transition).
+	EventKind string `json:"event_kind,omitempty"`
+}
+
+var reservedNicknames = map[string]bool{"sen": true, "kullanici": true, "user": true, "agentshell": true, "sistem": true, "system": true, "anonim": true}
+
+// FoldNickname takma adları karşılaştırmak için tek biçime indirir: büyük/küçük harf ve Türkçe harf farkı yok sayılır.
+func FoldNickname(nick string) string {
+	replacer := strings.NewReplacer("İ", "i", "I", "i", "ı", "i", "Ş", "s", "ş", "s", "Ğ", "g", "ğ", "g", "Ü", "u", "ü", "u", "Ö", "o", "ö", "o", "Ç", "c", "ç", "c")
+	return strings.ToLower(replacer.Replace(strings.TrimSpace(nick)))
+}
+
+// ValidateNickname takma adın biçimini denetler: 3-20 harf, rakam ya da alt çizgi; ayrılmış adlar kullanılamaz.
+func ValidateNickname(nick string) error {
+	if n := utf8.RuneCountInString(nick); n < loungeNickMin || n > loungeNickMax {
+		return errors.New("nickname 3-20 karakter olmalı")
+	}
+	for _, r := range nick {
+		if r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+			return errors.New("nickname yalnız harf, rakam ve alt çizgi içerebilir")
+		}
+	}
+	if reservedNicknames[FoldNickname(nick)] {
+		return errors.New("bu nickname ayrılmış, başka bir ad seç")
+	}
+	return nil
+}
+
+// Kelimeler kişi adı ya da soyadı olarak kullanılmayanlardan seçilir (kayıtlarda gerçek kişi adı görünmemeli).
+var (
+	nickAdjectives = []string{"Hızlı", "Sakin", "Neşeli", "Gözüpek", "Uykusuz", "Meraklı", "Çevik", "Dalgın", "Şanslı", "Sessiz", "Parlak", "İnatçı", "Kurnaz", "Gezgin", "Titiz", "Turbo"}
+	nickAnimals    = []string{"Martı", "Tilki", "Vaşak", "Kirpi", "Penguen", "Baykuş", "Zebra", "Sincap", "Panda", "Flamingo", "Kunduz", "Ahtapot", "Leylek", "Rakun", "Porsuk", "Kedi"}
+)
+
+// GeneratedNickname oturum kimliğinden kararlı bir takma ad üretir; attempt çakışmada sıradaki adı verir, bütün adlar doluysa sona sayı ekler.
+func GeneratedNickname(sessionID string, attempt int) string {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(sessionID))
+	total := len(nickAdjectives) * len(nickAnimals)
+	i := (int(h.Sum32()%uint32(total)) + attempt*37) % total // 37 toplamla (256) aralarında asal: her deneme farklı bir ad verir
+	nick := nickAdjectives[i/len(nickAnimals)] + nickAnimals[i%len(nickAnimals)]
+	if round := attempt / total; round > 0 {
+		nick += strconv.Itoa(round + 1)
+	}
+	return nick
+}

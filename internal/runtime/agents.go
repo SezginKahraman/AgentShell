@@ -202,6 +202,7 @@ func (m *Manager) IngestAgentEvent(client string, h agents.HookInput) (string, e
 		return "", errors.New("runtime is shutting down")
 	}
 	a := m.agent
+	m.bindLoungePost(h)
 	action := ""
 	if h.HookEventName == "UserPromptSubmit" {
 		action, _ = agents.TrackCommand(h.Prompt)
@@ -769,9 +770,11 @@ func (a *agentIngest) recordEvent(session domain.AgentSession, h agents.HookInpu
 			server = rest[:strings.LastIndex(rest, "__")]
 		}
 	}
+	summary := agents.RedactSummary(cls.Summary, a.secretValues())
+	a.m.announceEvent(session, cls, summary, at)
 	a.pending = append(a.pending, domain.AgentEvent{
 		ID: fmt.Sprintf("ev_%016x_%06x", at.UnixNano(), a.seq.Add(1)&0xffffff), SessionID: session.ID, AgentID: h.AgentID, At: at,
 		HookEvent: h.HookEventName, ToolName: h.ToolName, MCPServer: server, OK: cls.OK, DurationMS: h.DurationMS,
-		Kind: cls.Kind, Summary: agents.RedactSummary(cls.Summary, a.secretValues()), Refs: cls.Refs, WorkItem: session.WorkItem,
+		Kind: cls.Kind, Summary: summary, Refs: cls.Refs, WorkItem: session.WorkItem,
 	})
 }

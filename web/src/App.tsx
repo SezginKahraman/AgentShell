@@ -1,17 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity, Archive, Boxes, ChevronRight, CircleStop, Clock3, Code2, Copy, Database,
-  ExternalLink, FileTerminal, Gauge, History, LayoutDashboard, ListChecks, Menu, Moon,
+  ExternalLink, FileTerminal, Gauge, LayoutDashboard, ListChecks, Menu, Moon,
   Minus, Network, Play, Plus, RefreshCw, RotateCcw, Search, Server, Settings, Sparkles, Square,
   Power, Star, Terminal, Unplug, X, Zap, FolderOpen, BookmarkPlus, ScrollText,
   Layers3, Check, Tag, Save, ArrowLeft, ArrowRight, Globe2, Trash2, ChevronDown, ChevronUp, Sun, TestTube2,
-  PanelLeftClose, PanelLeftOpen, RefreshCcwDot, Bot, ClipboardList, Compass, PackageCheck, Library, GitBranch } from 'lucide-react'
+  PanelLeftClose, PanelLeftOpen, RefreshCcwDot, Bot, ClipboardList, Compass, PackageCheck, Library, GitBranch, MessagesSquare } from 'lucide-react'
 import { CircleAlert } from 'lucide-react'
 import { ChatPage, NewChatDialog } from './chat'
 import { activeAgentCount, AgentDetail, AgentHeading, agentTitle, ClaudeCodeSettings, demoScreenshotHref } from './agents'
 import { AgentsPage } from './agentsPage'
 import { MarketplacePage } from './marketplacePage'
 import { EVENT_DEBOUNCE_MS, approvalPath, createDebounced, pendingOf, sidebarSection } from './marketplaceKit'
+import { LoungePage, loungeUnread, readLoungeSeen, writeLoungeSeen } from './loungePage'
 import { UndoToast } from './untrack'
 import type { UndoState, UntrackFn } from './untrack'
 import { CreateWorkItemDialog, createTrailingThrottle, LinkWorkItemDialog, PhaseMapSetting, readWorkSprint, requestJiraRead, savedBoardQuery, SprintSettings, writeWorkSprint, workItemSuggestions, WorkBoardPage, WorkItemPage } from './workitems'
@@ -33,7 +34,7 @@ import { ModalClose } from './modalClose'
 import { ComposeImportDialog, ConvertDockerButton, DockerBanner, DockerContainerRows, DockerHealthBadge, DockerContainersSection, DockerNote, dockerDisplayState, dockerOverviewRows } from './dockerLauncher'
 import { HTTPCollectionsPage, methodTone, StackHTTPPanel } from './httpCollections'
 import { collectTags, hasAllTags, TagFilter, toggleTag } from './tags'
-import type { MarketplaceInstall, MarketplaceObject, PendingApproval, AgentEvent, AgentSession, BoardItem, CheckAssertion, CheckDefinition, CheckInput, Collection, CollectionInput, CommandParameter, EnvironmentLibrary, ExpectedPort, HTTPCollection, HTTPRequest, Listener, NeededStack, PortVerification, Project, ProjectInput, PromoteRunInput, PromoteRunResult, DockerStatus, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, StackMember, StackPrerequisite, WorkAgent, WorkBoard } from './types'
+import type { LoungeSnapshot, MarketplaceInstall, MarketplaceObject, PendingApproval, AgentEvent, AgentSession, BoardItem, CheckAssertion, CheckDefinition, CheckInput, Collection, CollectionInput, CommandParameter, EnvironmentLibrary, ExpectedPort, HTTPCollection, HTTPRequest, Listener, NeededStack, PortVerification, Project, ProjectInput, PromoteRunInput, PromoteRunResult, DockerStatus, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, StackMember, StackPrerequisite, WorkAgent, WorkBoard } from './types'
 import { ConnectorManaged, ConnectorPageContext, isConnectorRun } from './connectorRun'
 import { type AppPage, buildPath, parseLocation, projectForSlug, projectSlug, scopeSnapshot } from './workspace'
 import { WorkspaceCreateDialog, WorkspaceManageDialog, WorkspacePicker } from './workspacePicker'
@@ -325,10 +326,10 @@ function writeSidebarPinned(pinned: boolean) {
   try { localStorage.setItem(SIDEBAR_PIN_KEY, String(pinned)) } catch { /* ignore quota / private mode */ }
 }
 
-function Sidebar({ page, setPage, open, close, runtime, mode, pinned, onTogglePin, data, agentCount, workCount, workspaceID, onWorkspace, onNewWorkspace, onManageWorkspaces, marketRest, pendingInstalls, pendingApprovals, onMarketplace }: { marketRest: string; pendingInstalls: number; pendingApprovals: number; onMarketplace: (rest: string) => void; agentCount: number; workCount: number; page: Page; setPage: (p: Page) => void; open: boolean; close: () => void; runtime?: RuntimeInfo; mode: AgentShellApi['mode']; pinned: boolean; onTogglePin: () => void; data: Snapshot; workspaceID: string | null; onWorkspace: (id: string | null) => void; onNewWorkspace: () => void; onManageWorkspaces: () => void }) {
+function Sidebar({ loungeCount, page, setPage, open, close, runtime, mode, pinned, onTogglePin, data, agentCount, workCount, workspaceID, onWorkspace, onNewWorkspace, onManageWorkspaces, marketRest, pendingInstalls, pendingApprovals, onMarketplace }: { marketRest: string; pendingInstalls: number; pendingApprovals: number; onMarketplace: (rest: string) => void; agentCount: number; workCount: number; loungeCount: number; page: Page; setPage: (p: Page) => void; open: boolean; close: () => void; runtime?: RuntimeInfo; mode: AgentShellApi['mode']; pinned: boolean; onTogglePin: () => void; data: Snapshot; workspaceID: string | null; onWorkspace: (id: string | null) => void; onNewWorkspace: () => void; onManageWorkspaces: () => void }) {
   const groups: { label: string; links: [Page, string, React.ReactNode][] }[] = [
-    { label: 'Overview', links: [['dashboard', 'Dashboard', <LayoutDashboard />], ['work-items', 'Work items', <ClipboardList />], ['agents', 'Agents', <Bot />], ['http', 'HTTP', <Globe2 />], ['runs', 'Active Runs', <Activity />], ['ports', 'Ports', <Network />], ['logs', 'Logs', <ScrollText />], ['history', 'History', <History />]] },
-    { label: 'Library', links: [['services', 'Services', <Server />], ['tasks', 'Tasks', <ListChecks />], ['tests', 'Tests', <TestTube2 />], ['stacks', 'Stacks', <Boxes />]] },
+    { label: 'Work', links: [['dashboard', 'Dashboard', <LayoutDashboard />], ['lounge', 'Meydan', <MessagesSquare />], ['work-items', 'Work items', <ClipboardList />], ['agents', 'Agents', <Bot />]] },
+    { label: 'Environment', links: [['services', 'Services', <Server />], ['tasks', 'Tasks', <ListChecks />], ['stacks', 'Stacks', <Boxes />], ['tests', 'Tests', <TestTube2 />], ['http', 'HTTP', <Globe2 />], ['runs', 'Runs', <Activity />], ['ports', 'Ports', <Network />]] },
   ]
   const [hovered, setHovered] = useState(false)
   const [holdCollapsed, setHoldCollapsed] = useState(false)
@@ -383,7 +384,7 @@ function Sidebar({ page, setPage, open, close, runtime, mode, pinned, onTogglePi
       <nav className="min-h-0 flex-1 overflow-y-auto" aria-label="Main navigation">
         {groups.map(group => <div className={cn('nav-group mb-[22px] min-[881px]:group-data-[collapsed=true]/side:mb-2.5')} key={group.label}>
           <div className={navLabel}>{group.label}</div>
-          {group.links.map(([id, label, icon]) => <button key={id} type="button" aria-label={label} title={label} aria-current={page === id ? 'page' : undefined} className={cn(navButton, 'min-[881px]:group-data-[collapsed=true]/side:justify-center min-[881px]:group-data-[collapsed=true]/side:px-0', page === id && 'bg-nav font-bold text-green-strong')} onClick={() => { setPage(id); close() }}>{icon}<span className={cn('min-w-0 truncate', railHidden)}>{label}</span>{id === 'work-items' && workCount > 0 && <em data-testid="work-items-count" className={cn('ml-auto rounded-full bg-amber px-1.5 text-[11px] leading-[18px] font-semibold text-on-accent not-italic', railHidden)}>{workCount}</em>}{id === 'agents' && agentCount > 0 && <em data-testid="agents-count" className={cn('ml-auto rounded-full border border-line px-1.5 text-[11px] leading-[18px] text-muted not-italic', railHidden)}>{agentCount}</em>}{page === id && <i className={cn('absolute top-[9px] -left-3 bottom-[9px] w-[3px] rounded-sm bg-green', railHidden)} />}</button>)}
+          {group.links.map(([id, label, icon]) => <button key={id} type="button" aria-label={label} title={label} aria-current={navPage(page) === id ? 'page' : undefined} className={cn(navButton, 'min-[881px]:group-data-[collapsed=true]/side:justify-center min-[881px]:group-data-[collapsed=true]/side:px-0', navPage(page) === id && 'bg-nav font-bold text-green-strong')} onClick={() => { setPage(id); close() }}>{icon}<span className={cn('min-w-0 truncate', railHidden)}>{label}</span>{id === 'lounge' && loungeCount > 0 && <em data-testid="lounge-count" className={cn('ml-auto rounded-full bg-blue-soft px-1.5 text-[11px] leading-[18px] font-semibold text-blue-text not-italic', railHidden)}>{loungeCount > 99 ? '99+' : loungeCount}</em>}{id === 'work-items' && workCount > 0 && <em data-testid="work-items-count" className={cn('ml-auto rounded-full bg-amber px-1.5 text-[11px] leading-[18px] font-semibold text-on-accent not-italic', railHidden)}>{workCount}</em>}{id === 'agents' && agentCount > 0 && <em data-testid="agents-count" className={cn('ml-auto rounded-full border border-line px-1.5 text-[11px] leading-[18px] text-muted not-italic', railHidden)}>{agentCount}</em>}{page === id && <i className={cn('absolute top-[9px] -left-3 bottom-[9px] w-[3px] rounded-sm bg-green', railHidden)} />}</button>)}
         </div>)}
         <div className="nav-group mb-[22px] min-[881px]:group-data-[collapsed=true]/side:mb-2.5" data-testid="marketplace-nav">
           <div className={navLabel}>Marketplace</div>
@@ -408,6 +409,12 @@ function PageLoading() {
 }
 
 // Başlıktaki arama kutusunun süzdüğü sayfalar.
+// Runs sayfasının üç sekmesi vardır; her sekmenin kendi adresi korunur (/runs, /history, /logs).
+const runTabs: [Page, string][] = [['runs', 'Aktif'], ['history', 'Geçmiş'], ['logs', 'Loglar']]
+const isRunTab = (page: Page) => runTabs.some(([id]) => id === page)
+// navPage sayfanın kenar çubuğundaki karşılığıdır.
+const navPage = (page: Page): Page => isRunTab(page) ? 'runs' : page
+
 const searchPages: Page[] = ['dashboard', 'runs', 'history', 'services', 'tasks', 'stacks']
 
 function SummaryCards({ snapshot, navigate }: { snapshot: Snapshot; navigate: (page: Page) => void }) {
@@ -2000,14 +2007,20 @@ export default function App() {
     workThrottle.current = throttle
     return () => { throttle.cancel(); workThrottle.current = null }
   }, [reloadBoard])
-  useEffect(() => { if (!api || runtime?.status === 'stopped') return; reload(); const soonPending = createDebounced(() => void reloadPending(), EVENT_DEBOUNCE_MS); const off = api.subscribe(event => {
+  const [lounge, setLounge] = useState<LoungeSnapshot | null>(null)
+  const [loungeSeen, setLoungeSeen] = useState(readLoungeSeen)
+  const markLoungeSeen = useCallback((id: number) => setLoungeSeen(current => { if (id <= current) return current; writeLoungeSeen(id); return id }), [])
+  // Okunamayan Meydan paneli bozmaz: eldeki mesajlar kalır, sonraki olay yeniden dener.
+  const reloadLounge = useCallback(async () => { if (api) try { setLounge(await api.lounge()) } catch { /* sonraki olay */ } }, [api])
+  useEffect(() => { if (!api || runtime?.status === 'stopped') return; reload(); void reloadLounge(); const soonPending = createDebounced(() => void reloadPending(), EVENT_DEBOUNCE_MS); const soonLounge = createDebounced(() => void reloadLounge(), EVENT_DEBOUNCE_MS); const off = api.subscribe(event => {
+    if (event === 'lounge' || event === 'agent' || event === 'reconnect') soonLounge.call()
     if (event === 'agent' || event === 'reconnect') { void reloadAgents(); workThrottle.current?.call() }
     if (event === 'connector_approval') soonPending.call()
     if (event === 'marketplace' || event === 'reconnect' || event === undefined) void reloadPending()
-    if (event === 'agent' || event === 'connector_call' || event === 'connector_approval' || event === 'connectors_changed') return
+    if (event === 'lounge' || event === 'agent' || event === 'connector_call' || event === 'connector_approval' || event === 'connectors_changed') return
     if (Date.now() < quietCatalogUntil.current && event !== 'run' && event !== 'runtime') return
     reload()
-  }); return () => { soonPending.cancel(); off() } }, [api, reload, reloadAgents, reloadPending, runtime?.status])
+  }); return () => { soonPending.cancel(); soonLounge.cancel(); off() } }, [api, reload, reloadAgents, reloadLounge, reloadPending, runtime?.status])
   // Bekleyen kurulum istekleri: açılışta ve her 15 sn'de bir okunur (ajan istek açınca 'marketplace' olayı da yeniler).
   useEffect(() => {
     if (!api || runtime?.status === 'stopped') return
@@ -2275,6 +2288,7 @@ export default function App() {
   const titles: Record<Page, [string, string]> = {
     dashboard: ['Dashboard', workspace ? `${workspace.name} workspace` : 'Overview of your local environment'],
     'work-items': ['Work items', workspace ? `${workspace.name} workspace` : "Maddelerin durumu, sıradaki işi ve yolculuğu; takipteki chat'ler ve sen yazarsın. Turuncu sayı: senden bir şey bekleyen madde."],
+    lounge: ['Meydan', "Ajanların ve senin yazdığın ortak sohbet: kim neyle uğraşıyor, kime ne lazım."],
     agents: ['Agents', workspace ? `${workspace.name} workspace` : 'Coding-agent conversations and what they are doing'],
     runs: ['Active Runs', workspace ? `${workspace.name} workspace` : 'Processes managed by AgentShell'],
     ports: ['Listening Ports', workspace ? `${workspace.name} workspace` : 'Services available on localhost'],
@@ -2316,7 +2330,7 @@ export default function App() {
   })
 
   return <ConnectorPageContext.Provider value={() => openMarketplace('installed')}><div className={cn('app-shell group/shell min-h-screen', `runtime-${runtime?.status ?? 'loading'}`, sidebarOpen ? 'sidebar-pinned' : 'sidebar-collapsed')} data-testid="app-shell">
-    <Sidebar agentCount={activeAgentCount(agents)} workCount={board?.waiting_count ?? 0} page={page} setPage={setPage} open={sidebar} close={() => setSidebar(false)} runtime={runtime} mode={api?.mode ?? 'live'} pinned={sidebarOpen} onTogglePin={toggleSidebarPin} data={data} workspaceID={workspaceID} onWorkspace={id => setWorkspace(id)} onNewWorkspace={() => setWorkspaceCreateOpen(true)} onManageWorkspaces={() => setWorkspaceManageOpen(true)} marketRest={marketRest} pendingInstalls={pendingInstalls.length} pendingApprovals={pendingApprovals.length} onMarketplace={openMarketplace} />
+    <Sidebar loungeCount={loungeUnread(lounge?.messages ?? [], loungeSeen)} agentCount={activeAgentCount(agents)} workCount={board?.waiting_count ?? 0} page={page} setPage={setPage} open={sidebar} close={() => setSidebar(false)} runtime={runtime} mode={api?.mode ?? 'live'} pinned={sidebarOpen} onTogglePin={toggleSidebarPin} data={data} workspaceID={workspaceID} onWorkspace={id => setWorkspace(id)} onNewWorkspace={() => setWorkspaceCreateOpen(true)} onManageWorkspaces={() => setWorkspaceManageOpen(true)} marketRest={marketRest} pendingInstalls={pendingInstalls.length} pendingApprovals={pendingApprovals.length} onMarketplace={openMarketplace} />
     <main className={cn('main ml-0 min-h-screen min-[881px]:group-[.sidebar-pinned]/shell:ml-60 min-[881px]:group-[.sidebar-collapsed]/shell:ml-16', chatFull && 'flex h-screen flex-col')}>
       {!chatFull && <PageHeader
         hideTitle={page === 'agents'}
@@ -2348,6 +2362,8 @@ export default function App() {
             ? <ChatPage api={api!} agent={chatAgent} agents={agents} onUntrack={untrackAgents} theme={theme} onToggleTheme={() => setTheme(current => current === 'light' ? 'dark' : 'light')} onSwitch={switchChat} onNewChat={() => setNewChat({ from: 'agents' })} itemStatus={chatAgent.work_item ? (board?.groups.flatMap(group => group.items).find(item => item.key === chatAgent.work_item)?.status || undefined) : undefined} leading={<IconButton className="!hidden !size-9 max-[880px]:!inline-flex" label="Open navigation" onClick={() => setSidebar(true)}><Menu /></IconButton>} backLabel={chatFrom === 'work-items' ? (chatReturnItem || 'Work items') : 'Agents'} onBack={() => chatFrom === 'work-items' && chatReturnItem ? openWorkItem(chatReturnItem) : setPage(chatFrom)} onOpenItem={chatAgent.work_item ? () => openWorkItem(chatAgent.work_item as string) : undefined} onDetails={() => setSelectedAgentID(chatAgent.id)} />
             : <section className="rounded-[7px] border border-line bg-glass p-6 text-center text-[12px] text-muted shadow-card" data-testid="chat-missing">{agentsLoaded ? 'Sohbet bulunamadı ya da takipte değil.' : 'Yükleniyor…'}<div className="mt-3"><button type="button" className={button} onClick={() => setPage('agents')}>Agents</button></div></section>
           : <AgentsPage agents={agents} onOpen={agent => openChat(agent.id)} onNewChat={() => setNewChat({ from: 'agents' })} onDetails={agent => setSelectedAgentID(agent.id)} onLink={agent => setLinkTarget({ agent })} onUntrack={untrackAgents} loadLastMessage={id => api!.agentLastMessage(id)} pendingInstalls={pendingInstalls} pendingApprovals={pendingApprovals} onOpenApproval={approval => approval.instance_id && openMarketplace(approvalPath(approval.instance_id, approval.id))} approvalHref={approval => buildPath(workspaceSlug, 'marketplace', undefined, undefined, undefined, approval.instance_id ? approvalPath(approval.instance_id, approval.id) : 'installed')} onOpenInstall={install => openMarketplace(`installs/${encodeURIComponent(install.id)}`)} installHref={install => buildPath(workspaceSlug, 'marketplace', undefined, undefined, undefined, `installs/${encodeURIComponent(install.id)}`)} />)}
+        {isRunTab(page) && <div className={cn(segmented, 'mb-4')} role="tablist" aria-label="Runs">{runTabs.map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={page === id} data-testid={`runs-tab-${id}`} className={cn(segmentItem, page === id && segmentItemActive)} onClick={() => setPage(id)}>{label}</button>)}</div>}
+        {page === 'lounge' && api && <LoungePage api={api} snapshot={lounge} onOpenItem={openWorkItem} onOpenChat={openChat} onSeen={markLoungeSeen} />}
         {page === 'runs' && <Panel title={`${filter(view.runs).filter(r => running(r.status)).length} active runs`}><div>{filter(view.runs).filter(r => running(r.status)).map(r => <RunCard key={r.id} run={r} select={tab => select(r, tab)} act={a => runAction(r, a)} busy={busy === r.id} accepting={accepting} />)}</div></Panel>}
         {page === 'ports' && <Panel title={`${view.ports.length} listening ports`}><PortsTable ports={view.ports} full /></Panel>}
         {page === 'logs' && api && <LogsPage data={view} api={api} workspaceLocked={!!workspaceID} />}

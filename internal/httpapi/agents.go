@@ -75,13 +75,17 @@ func (s *Server) agentEventsAPI(w http.ResponseWriter, r *http.Request, rest []s
 		SessionID     json.RawMessage `json:"session_id"`
 		HookEventName json.RawMessage `json:"hook_event_name"`
 		Prompt        json.RawMessage `json:"prompt"`
+		ToolName      json.RawMessage `json:"tool_name"`
 	}
 	if json.NewDecoder(bytes.NewReader(raw)).Decode(&peek) == nil {
 		var sessionID, hookEvent, prompt string
 		_ = json.Unmarshal(peek.SessionID, &sessionID)
 		_ = json.Unmarshal(peek.HookEventName, &hookEvent)
 		_ = json.Unmarshal(peek.Prompt, &prompt)
-		if sessionID != "" && hookEvent != "" && !s.manager.AgentGate(sessionID, hookEvent, prompt) {
+		var toolName string
+		_ = json.Unmarshal(peek.ToolName, &toolName)
+		// Meydana yazan sohbet takipte olmasa da mesajının sahibi olur; bunun dışında takipsiz sohbetin olayı okunmaz.
+		if sessionID != "" && hookEvent != "" && !agents.IsLoungePost(hookEvent, toolName) && !s.manager.AgentGate(sessionID, hookEvent, prompt) {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}

@@ -1,12 +1,13 @@
 import type { Listener, Project, Snapshot } from './types'
 import { isVisibleIn } from './visibility'
 
-export type AppPage = 'dashboard' | 'work-items' | 'agents' | 'runs' | 'ports' | 'logs' | 'history' | 'services' | 'tasks' | 'tests' | 'http' | 'stacks' | 'marketplace' | 'settings'
+export type AppPage = 'dashboard' | 'lounge' | 'work-items' | 'agents' | 'runs' | 'ports' | 'logs' | 'history' | 'services' | 'tasks' | 'tests' | 'http' | 'stacks' | 'marketplace' | 'settings'
 
 export type Route = { page: AppPage; workspaceSlug: string | null; agentID?: string; stackGraphID?: string; workItemKey?: string; marketplaceRest?: string }
 
 const pageSegment: Record<AppPage, string> = {
   dashboard: '',
+  lounge: 'lounge',
   'work-items': 'work-items',
   agents: 'agents',
   runs: 'runs',

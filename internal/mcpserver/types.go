@@ -1,11 +1,13 @@
 package mcpserver
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/agentshell/agentshell/internal/domain"
 )
@@ -370,6 +372,34 @@ type LinkWorkItemInput struct {
 }
 
 func (in LinkWorkItemInput) validate() error { return workItemKey("key", in.Key, true) }
+
+type PostToLoungeInput struct {
+	Text     string `json:"text" jsonschema:"Mesaj, en çok 500 karakter düz metin"`
+	Nickname string `json:"nickname,omitempty" jsonschema:"Takma adın: 3-20 harf, rakam ya da alt çizgi"`
+	WorkItem string `json:"work_item,omitempty" jsonschema:"İlgili Jira anahtarı; verilmezse sohbetin bağlı olduğu madde kullanılır"`
+	ReplyTo  int64  `json:"reply_to,omitempty" jsonschema:"Yanıtlanan mesajın id değeri"`
+}
+
+func (in PostToLoungeInput) validate() error {
+	if n := utf8.RuneCountInString(strings.TrimSpace(in.Text)); n == 0 || n > domain.LoungeMaxText {
+		return fmt.Errorf("text 1-%d karakter olmalı", domain.LoungeMaxText)
+	}
+	if in.Nickname != "" {
+		if err := domain.ValidateNickname(in.Nickname); err != nil {
+			return err
+		}
+	}
+	if in.ReplyTo < 0 {
+		return errors.New("reply_to geçersiz")
+	}
+	return workItemKey("work_item", domain.NormalizeWorkItemKey(in.WorkItem), true)
+}
+
+type ReadLoungeInput struct {
+	Limit *int `json:"limit,omitempty" jsonschema:"Mesaj sayısı, 1-200; varsayılan 50"`
+}
+
+func (in ReadLoungeInput) validate() error { return bounded("limit", in.Limit, 1, 200) }
 
 type RunIDInput struct {
 	RunID string `json:"run_id" jsonschema:"AgentShell run identifier"`
