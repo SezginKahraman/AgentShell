@@ -227,8 +227,8 @@ func (m *Manager) IngestAgentEvent(client string, h agents.HookInput) (string, e
 		// Bayrak, satır varsa bu istekte eşzamanlı yazılır: takipten çıkarma kuyruğa, işçiye ya da yeniden başlatmaya bağlı
 		// kalmaz (kullanıcı çıkmayı seçtiyse yeniden başlatma onu sessizce geri almamalı). Satır yoksa ilk takipte işçi oluşturur.
 		err := m.store.SetAgentTracking(context.Background(), h.SessionID, tracked, time.Now())
-		// Kaydı olmayan sohbetin takip istemediği de hatırlanır; yoksa otomatik takip onu yeniden başlatmadan sonra geri alırdı.
-		_ = m.store.SetAgentOptOut(context.Background(), h.SessionID, !tracked && errors.Is(err, store.ErrNotFound))
+		// Karar hatırlanır; yoksa otomatik takip sohbeti yeniden başlatmadan sonra geri alırdı.
+		_ = m.store.SetAgentOptOut(context.Background(), h.SessionID, !tracked)
 		if err == nil && m.bus != nil {
 			m.bus.Publish(events.Event{Type: "agent", Data: map[string]any{"session_ids": []string{h.SessionID}}})
 		}
@@ -290,6 +290,7 @@ func (m *Manager) SetAgentTracked(ctx context.Context, sessionID string, tracked
 	if err := m.store.SetAgentTracking(ctx, sessionID, tracked, time.Now()); err != nil {
 		return err
 	}
+	_ = m.store.SetAgentOptOut(ctx, sessionID, !tracked)
 	m.agent.setTracked(sessionID, tracked)
 	if m.bus != nil {
 		m.bus.Publish(events.Event{Type: "agent", Data: map[string]any{"session_ids": []string{sessionID}}})

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/agentshell/agentshell/internal/agents"
 	"github.com/agentshell/agentshell/internal/domain"
@@ -56,6 +57,15 @@ func TestAutoTrack(t *testing.T) {
 	}
 	command("yeni", "/agentshell:untrack")
 	command("satirsiz", "/agentshell:untrack")
+	// Hiç takibe alınmamış eski kayıt kullanıcı kararı değildir: otomatik takip onu alır.
+	now := time.Now()
+	old := domain.AgentSession{ID: "eski", State: domain.AgentWorking, StartedAt: now, StateSince: now, LastEventAt: now}
+	if err := s.UpsertAgentSession(ctx, &old); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetAgentTracking(ctx, "eski", false, now); err != nil {
+		t.Fatal(err)
+	}
 	second := NewManager(s, bus, Config{DataDir: t.TempDir(), AgentGit: fakeAgentGit})
 	defer second.Close()
 	for _, manager := range []*Manager{m, second} {
@@ -68,6 +78,13 @@ func TestAutoTrack(t *testing.T) {
 				t.Fatalf("%s takipten çıkarılmış kalmalı", id)
 			}
 		}
+	}
+	second.AutoTrackAgent("eski", "PostToolUse", vscode)
+	if !second.agent.isTracked("eski") {
+		t.Fatal("eski kayıt takibe girmeli")
+	}
+	if v, err := s.AgentSession(ctx, "eski"); err != nil || !v.Tracked {
+		t.Fatalf("eski kaydın bayrağı yazılmalı: %+v %v", v, err)
 	}
 	command("satirsiz", "/agentshell:track")
 	eventually(t, "geri alınan sohbet", func() bool { v, err := s.AgentSession(ctx, "satirsiz"); return err == nil && v.Tracked })

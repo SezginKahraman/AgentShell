@@ -19,7 +19,7 @@ func (s *Store) SetAgentAutoTrack(ctx context.Context, on bool) error {
 	return err
 }
 
-// SetAgentOptOut kaydı henüz oluşmamış bir sohbetin takip istemediğini saklar (ya da siler). Kaydı olan sohbette tracked sütunu yeterlidir.
+// SetAgentOptOut kullanıcının bir sohbeti takipten çıkardığını saklar (ya da siler); sohbetin kaydı olmasa da çalışır.
 func (s *Store) SetAgentOptOut(ctx context.Context, sessionID string, out bool) error {
 	query := `DELETE FROM agent_opt_outs WHERE session_id=?`
 	if out {
@@ -29,9 +29,10 @@ func (s *Store) SetAgentOptOut(ctx context.Context, sessionID string, out bool) 
 	return err
 }
 
-// OptedOutAgentSessionIDs takipten çıkarılmış sohbetlerdir: otomatik takip bunlara dokunmaz.
+// OptedOutAgentSessionIDs kullanıcının takipten çıkardığı sohbetlerdir: otomatik takip bunlara dokunmaz. tracked_at'i boş satır hiç takibe alınmamıştır
+// (takip komutundan önceki kayıtlar toplu olarak takipsiz yapıldı); o bir kullanıcı kararı değildir.
 func (s *Store) OptedOutAgentSessionIDs(ctx context.Context) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id FROM agent_sessions WHERE tracked=0 UNION SELECT session_id FROM agent_opt_outs`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM agent_sessions WHERE tracked=0 AND COALESCE(tracked_at,'')<>'' UNION SELECT session_id FROM agent_opt_outs`)
 	if err != nil {
 		return nil, err
 	}

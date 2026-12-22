@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/agentshell/agentshell/internal/agents"
 )
@@ -40,6 +41,8 @@ func (m *Manager) AutoTrackAgent(sessionID, hookEvent, transcriptPath string) {
 		return
 	}
 	a.tracked[sessionID] = true
+	// Eski bir kaydı varsa bayrağı burada yazılır; kaydı yoksa satırı işçi takipli oluşturur.
+	_ = m.store.SetAgentTracking(context.Background(), sessionID, true, time.Now())
 }
 
 func (a *agentIngest) isOptedOut(id string) bool {
