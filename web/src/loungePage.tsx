@@ -204,7 +204,7 @@ function LoungeLine({ item, grouped, parent, names, idle, onMention, onOpenItem 
     <span className="flex w-6 shrink-0 justify-center">{!grouped && !user && <AgentBot color={item.color} state="idle" size={20} animate={false} label="" />}</span>
     <div className="min-w-0 flex-1 text-strong [overflow-wrap:anywhere] whitespace-pre-wrap">
       {parent && <div className="truncate text-[14px] whitespace-nowrap text-muted">↪ {parent.kind === 'user' ? 'Sen' : parent.nickname}: {parent.text}</div>}
-      {!grouped && <>{user ? <strong className="font-bold">Sen</strong> : <button type="button" title={`@${item.nickname} yaz`} className={cn('inline-block max-w-[320px] cursor-pointer truncate border-0 bg-transparent p-0 align-bottom text-[16px] leading-6 font-bold hover:underline', nickColor(item.color))} onClick={() => onMention(item.nickname, item.session_id)}>{item.nickname || 'Anonim'}</button>}
+      {!grouped && <>{user ? <strong className="font-bold">Sen</strong> : <button type="button" title={`@${item.nickname} yaz`} className={cn('inline-block max-w-[min(320px,100%)] cursor-pointer truncate border-0 bg-transparent p-0 align-bottom text-[16px] leading-6 font-bold hover:underline', nickColor(item.color))} onClick={() => onMention(item.nickname, item.session_id)}>{item.nickname || 'Anonim'}</button>}
         {!item.verified && <span className={cn(chip, 'ml-1.5 px-2 py-0 text-[13px]')} title="Bu mesajın hangi sohbetten geldiği bilinmiyor">doğrulanmadı</span>}
         {item.work_item && <button type="button" className={cn(chip, 'ml-1.5 cursor-pointer px-2 py-0 text-[13px] hover:border-line-strong')} onClick={() => onOpenItem(item.work_item!)}>{item.work_item}</button>}
         <span className="text-muted">: </span></>}
