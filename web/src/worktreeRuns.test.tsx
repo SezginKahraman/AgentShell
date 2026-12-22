@@ -1,7 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AgentShellApi } from './api/client'
-import { CommandCard, HistoryTable, RecentRunsList, RunCard } from './App'
+import { DemoApi } from './api/demo'
+import { CommandCard, DetailDrawer, HistoryTable, RecentRunsList, RunCard } from './App'
 import type { Run, SavedCommand, WorktreeInfo } from './types'
 import { mainRuns, usesLauncherForm, WorktreeRunRows, WorktreeStartDialog } from './worktreeRuns'
 
@@ -95,8 +96,10 @@ function dialog(options: { command?: SavedCommand; runs?: Run[]; start?: AgentSh
   const api = { listWorktrees: vi.fn().mockResolvedValue(worktreeList), startCommandFromWorktree: options.start ?? vi.fn().mockResolvedValue(started) }
   const close = vi.fn()
   const onStarted = vi.fn()
-  render(<WorktreeStartDialog command={options.command ?? searchCore} commands={commands} runs={options.runs ?? [treeRun, gatewayRun]} api={api} close={close} started={onStarted} />)
-  return { api, close, onStarted }
+  const failed = vi.fn()
+  const element = (runs: Run[]) => <WorktreeStartDialog command={options.command ?? searchCore} commands={commands} runs={runs} api={api} close={close} started={onStarted} failed={failed} />
+  const view = render(element(options.runs ?? [treeRun, gatewayRun]))
+  return { api, close, onStarted, failed, update: (runs: Run[]) => view.rerender(element(runs)), unmount: view.unmount }
 }
 const submit = () => screen.getByRole('button', { name: 'Başlat' })
 const choose = async (branch: string) => fireEvent.click(await screen.findByRole('radio', { name: new RegExp(branch) }))
@@ -187,6 +190,85 @@ describe('start dialog', () => {
     render(<WorktreeStartDialog command={searchCore} commands={commands} runs={[]} api={api} close={() => {}} started={() => {}} />)
     expect(await screen.findByRole('alert')).toHaveTextContent('git deposu değil')
     expect(submit()).toBeDisabled()
+  })
+})
+
+describe('start dialog choices that change underneath', () => {
+  const upstream = () => screen.getByRole('combobox', { name: 'gateway' })
+  const pick = async () => {
+    const view = dialog()
+    await choose('feature/compass')
+    fireEvent.change(upstream(), { target: { value: 'run-gw' } })
+    return view
+  }
+
+  it('does not fall back to the shared service when the chosen upstream stops', async () => {
+    const { api, update } = await pick()
+    update([treeRun, { ...gatewayRun, status: 'stopped' }])
+    expect(screen.getByRole('alert')).toHaveTextContent('Seçilen gateway çalışması durdu; yeniden seçin.')
+    expect(submit()).toBeDisabled()
+    await act(async () => { fireEvent.submit(screen.getByRole('dialog')) })
+    expect(api.startCommandFromWorktree).not.toHaveBeenCalled()
+    fireEvent.change(upstream(), { target: { value: '' } })
+    expect(screen.queryByRole('alert')).toBeNull()
+    await act(async () => { fireEvent.click(submit()) })
+    expect(api.startCommandFromWorktree).toHaveBeenCalledWith('cmd-search', { worktree: '/wt/compass' })
+  })
+
+  it('keeps the choice when the upstream worktree is restarted under a new run id', async () => {
+    const { api, update } = await pick()
+    update([treeRun, { ...gatewayRun, status: 'stopped' }, { ...gatewayRun, id: 'run-gw-2' }])
+    expect(upstream()).toHaveValue('run-gw-2')
+    await act(async () => { fireEvent.click(submit()) })
+    expect(api.startCommandFromWorktree).toHaveBeenCalledWith('cmd-search', { worktree: '/wt/compass', upstreams: { 'cmd-gw': 'run-gw-2' } })
+  })
+
+  it('sends a required boolean that has no default, like the parameter dialog', async () => {
+    const command: SavedCommand = {
+      ...searchCore, parameters: [
+        { key: 'strict', label: 'Strict', type: 'boolean', required: true, binding: 'env', env_var: 'STRICT' },
+        { key: 'cached', label: 'Cached', type: 'boolean', required: true, default: 'true', binding: 'env', env_var: 'CACHED' },
+        { key: 'trace', label: 'Trace', type: 'boolean', binding: 'env', env_var: 'TRACE' },
+      ],
+    }
+    const { api } = dialog({ command })
+    await choose('feature/compass')
+    expect(screen.getByLabelText(/Strict/)).not.toBeChecked()
+    await act(async () => { fireEvent.click(submit()) })
+    expect(api.startCommandFromWorktree).toHaveBeenCalledWith('cmd-search', { worktree: '/wt/compass', parameters: { strict: 'false' } })
+  })
+
+  it('hands a refusal that arrives after closing to the app', async () => {
+    let refuse: (cause: Error) => void = () => {}
+    const start = vi.fn(() => new Promise<Run>((_, reject) => { refuse = reject }))
+    const { failed, unmount } = dialog({ start })
+    await choose('feature/compass')
+    act(() => { fireEvent.click(submit()) })
+    unmount()
+    await act(async () => { refuse(new Error('worktree başlatılamadı: precheck başarısız')) })
+    expect(failed).toHaveBeenCalledWith('search-core: worktree başlatılamadı: precheck başarısız')
+  })
+
+  it('keeps a refusal in the dialog while it is open', async () => {
+    const start = vi.fn().mockRejectedValue(new Error('worktree başlatılamadı'))
+    const { failed } = dialog({ start })
+    await choose('feature/compass')
+    await act(async () => { fireEvent.click(submit()) })
+    expect(screen.getByRole('alert')).toHaveTextContent('worktree başlatılamadı')
+    expect(failed).not.toHaveBeenCalled()
+  })
+})
+
+describe('a worktree run that AgentShell stopped', () => {
+  const props = { tab: 'Overview' as const, setTab: () => {}, close: () => {}, checks: [], commands: [], api: new DemoApi(), action: () => {}, runCheck: () => {}, busy: false, globalBusy: '', accepting: true, refresh: async () => {} }
+
+  it('says why in the run detail', () => {
+    const stopped: Run = { ...treeRun, status: 'stopped', stop_reason: 'worktree süreci sabit 6161 portunu aldı' }
+    const { rerender } = render(<DetailDrawer run={stopped} {...props} />)
+    expect(screen.getByTestId('run-detail-drawer')).toHaveTextContent('worktree süreci sabit 6161 portunu aldı')
+    // Kullanıcının kendi durdurması sebep olarak gösterilmez.
+    rerender(<DetailDrawer run={{ ...stopped, stop_reason: 'requested' }} {...props} />)
+    expect(screen.queryByText('Durma sebebi')).toBeNull()
   })
 })
 

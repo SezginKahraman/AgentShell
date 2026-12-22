@@ -3,7 +3,7 @@ import { GitBranch, RotateCcw, Square } from 'lucide-react'
 import type { AgentShellApi } from './api/client'
 import { ModalClose } from './modalClose'
 import { ParameterField } from './parameterField'
-import type { Run, SavedCommand, WorktreeInfo, WorktreeRunUpstream } from './types'
+import type { CommandParameter, Run, SavedCommand, WorktreeInfo, WorktreeRunUpstream } from './types'
 import { button, buttonDanger, buttonPrimary, buttonSmall, cn, field, fieldSmall, modalCopy, modalFoot, modalIcon, modalIconSafe, modalScrim, modalShell, modalTitle } from './ui'
 
 // Kartın worktree satırlarına ve başlatma düğmesine gereken her şey. busy meşgul Run'ın kimliğidir.
@@ -63,18 +63,29 @@ export function WorktreeRunRows({ command, runs, commands, onStop, onRestart, bu
 }
 
 type StartApi = Pick<AgentShellApi, 'listWorktrees' | 'startCommandFromWorktree'>
+// Upstream seçimi Run kimliği ve worktree yoluyla tutulur: aynı worktree yeniden başlatılınca seçim korunur.
+type Choice = { runID: string; path: string }
+const STALE = 'stale'
+// Varsayılanı olmayan zorunlu boolean, parametre penceresindeki gibi "false" başlar ve dokunulmasa da gönderilir.
+const startsFalse = (parameter: CommandParameter) => parameter.type === 'boolean' && !!parameter.required && parameter.default === undefined
 
-export function WorktreeStartDialog({ command, commands, runs, api, close, started }: { command: SavedCommand; commands: SavedCommand[]; runs: Run[]; api: StartApi; close: () => void; started: (run: Run) => void }) {
+export function WorktreeStartDialog({ command, commands, runs, api, close, started, failed }: { command: SavedCommand; commands: SavedCommand[]; runs: Run[]; api: StartApi; close: () => void; started: (run: Run) => void; failed?: (message: string) => void }) {
   const [list, setList] = useState<WorktreeInfo[]>()
   const [path, setPath] = useState('')
-  const [chosen, setChosen] = useState<Record<string, string>>({})
-  const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries((command.parameters ?? []).map(parameter => [parameter.key, parameter.default ?? ''])))
+  const [chosen, setChosen] = useState<Record<string, Choice | undefined>>({})
+  const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries((command.parameters ?? []).map(parameter => [parameter.key, parameter.default ?? (startsFalse(parameter) ? 'false' : '')])))
   const [touched, setTouched] = useState<ReadonlySet<string>>(new Set())
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
   const [result, setResult] = useState<Run>()
   // Durum güncellenmeden gelen ikinci gönderim de engellenir.
   const sending = useRef(false)
+  // Pencere kapandıktan sonra gelen ret uygulamanın hata bandına gider.
+  const shown = useRef(true)
+  useEffect(() => {
+    shown.current = true
+    return () => { shown.current = false }
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -94,19 +105,23 @@ export function WorktreeStartDialog({ command, commands, runs, api, close, start
   const upstreams = [...new Set(specs.map(spec => spec.command_id))].map(id => {
     const bases = specs.filter(spec => spec.command_id === id).map(spec => spec.port)
     const options = runs.filter(run => run.command_definition_id === id && active(run) && bases.every(base => run.worktree?.ports.some(port => port.base === base)))
-    const value = options.some(run => run.id === chosen[id]) ? chosen[id] : ''
-    return { id, base: bases[0], name: commands.find(item => item.id === id)?.name ?? id, options, value }
-  }).filter(upstream => upstream.options.length > 0)
+    const choice = chosen[id]
+    const picked = choice && (options.find(run => run.id === choice.runID) ?? options.find(run => run.worktree!.path === choice.path))
+    // Seçilen çalışma durduysa sessizce ortak servise dönülmez: kullanıcı yeniden seçene dek başlatılamaz.
+    const stale = !!choice && !picked
+    return { id, base: bases[0], name: commands.find(item => item.id === id)?.name ?? id, options, stale, value: stale ? STALE : picked?.id ?? '' }
+  }).filter(upstream => upstream.options.length > 0 || upstream.stale)
+  const stale = upstreams.some(upstream => upstream.stale)
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault()
-    if (sending.current || !selectable) return
+    if (sending.current || !selectable || stale) return
     const parameters: Record<string, string> = {}
     for (const parameter of command.parameters ?? []) {
       const value = values[parameter.key] ?? ''
       if (parameter.required && value === '') { setError(`${parameter.label} gerekli.`); return }
       // Yalnız dokunulan ve dolu alanlar gider: gönderilen değer (boş dize de) worktree env'ini ezer.
-      if (touched.has(parameter.key) && value !== '') parameters[parameter.key] = value
+      if ((touched.has(parameter.key) || startsFalse(parameter)) && value !== '') parameters[parameter.key] = value
     }
     const picked = Object.fromEntries(upstreams.filter(upstream => upstream.value).map(upstream => [upstream.id, upstream.value]))
     sending.current = true
@@ -117,7 +132,9 @@ export function WorktreeStartDialog({ command, commands, runs, api, close, start
       setResult(run)
       started(run)
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Başlatılamadı')
+      const message = cause instanceof Error ? cause.message : 'Başlatılamadı'
+      if (shown.current) setError(message)
+      else failed?.(`${command.name}: ${message}`)
     } finally {
       sending.current = false
       setSubmitting(false)
@@ -154,12 +171,18 @@ export function WorktreeStartDialog({ command, commands, runs, api, close, start
               </label>
             })}
           </div>}
-          {upstreams.map(upstream => <label className="mt-3 flex flex-col gap-1.5 text-[13px] font-semibold text-secondary" key={upstream.id}>{upstream.name}
-            <select className={cn(field, fieldSmall, 'w-full font-normal')} value={upstream.value} onChange={event => setChosen(current => ({ ...current, [upstream.id]: event.target.value }))}>
+          {upstreams.map(upstream => <div className="mt-3 flex flex-col gap-1.5" key={upstream.id}>
+            <label className="text-[13px] font-semibold text-secondary" htmlFor={`worktree-upstream-${upstream.id}`}>{upstream.name}</label>
+            <select id={`worktree-upstream-${upstream.id}`} className={cn(field, fieldSmall, 'w-full', upstream.stale && 'border-red-border')} value={upstream.value} onChange={event => {
+              const run = upstream.options.find(item => item.id === event.target.value)
+              setChosen(current => ({ ...current, [upstream.id]: run && { runID: run.id, path: run.worktree!.path } }))
+            }}>
+              {upstream.stale && <option value={STALE} disabled>Seçilen çalışma durdu</option>}
               <option value="">Ortak servis (:{upstream.base})</option>
               {upstream.options.map(run => <option key={run.id} value={run.id}>{run.worktree!.branch} (:{run.worktree!.ports.find(port => port.base === upstream.base)!.port})</option>)}
             </select>
-          </label>)}
+            {upstream.stale && <p className="m-0 text-[12px] text-red-text" role="alert">Seçilen {upstream.name} çalışması durdu; yeniden seçin.</p>}
+          </div>)}
           {!!command.parameters?.length && <div className="mt-3 grid gap-3 rounded-lg border border-line p-3.5">
             {command.parameters.map(parameter => <ParameterField key={parameter.key} id={`worktree-${parameter.key}`} parameter={parameter} value={values[parameter.key] ?? ''} turkish onChange={value => { setValues(current => ({ ...current, [parameter.key]: value })); setTouched(current => new Set(current).add(parameter.key)) }} />)}
           </div>}
@@ -168,7 +191,7 @@ export function WorktreeStartDialog({ command, commands, runs, api, close, start
         {submitting && <p className="mt-3 mb-0 text-[12px] text-muted" role="status">Başlatılıyor; ön denetim bir dakika sürebilir. Pencereyi kapatmak isteği iptal etmez.</p>}
         <footer className={modalFoot}>
           <button type="button" className={button} onClick={close}>İptal</button>
-          <button type="submit" className={cn(button, buttonPrimary)} disabled={!selectable || submitting}>{submitting ? 'Başlatılıyor…' : 'Başlat'}</button>
+          <button type="submit" className={cn(button, buttonPrimary)} disabled={!selectable || stale || submitting}>{submitting ? 'Başlatılıyor…' : 'Başlat'}</button>
         </footer>
       </>}
     </form>

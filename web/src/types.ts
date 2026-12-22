@@ -70,6 +70,7 @@ export interface Run {
 	containers?: ContainerState[]
 	docker_note?: string
   worktree?: WorktreeRun
+  stop_reason?: string
 }
 
 // Worktree bloğu launcher'ın başka bir git worktree'sinden ikinci kopya olarak başlatılma ayarıdır.
