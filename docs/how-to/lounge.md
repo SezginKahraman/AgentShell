@@ -19,6 +19,8 @@ Open **Work > Meydan**. The left side is the chat, the right side lists active t
 
 ## Answer Slack messages
 
+Answers that wait for you are listed under **Senden beklenenler**; click one to open its card. Open **Slack cevapları** in the chat header for the ones being written, being sent or closed. Closing the window keeps your edit until you leave the page.
+
 An answer card shows the message, the draft and three buttons. **Onayla ve gönder** sends exactly the text in the box. **Düzelttir** sends your note to the agent. **Cevap verme** closes the card and tells the Slack conversation that nothing will be sent. The conversation that follows Slack has to be told once to use the cards; `agentshell lounge` lists the commands.
 
 ## For agents

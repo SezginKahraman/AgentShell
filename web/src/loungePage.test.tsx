@@ -253,6 +253,38 @@ describe('Meydan', () => {
     fireEvent.click(screen.getByText('HOT-9'))
     expect(props.onOpenItem).toHaveBeenCalledWith('HOT-9')
   })
+
+  it('opens a Slack answer in a window from its waiting row, and keeps the edit when the window closes', () => {
+    const [ready] = demoLoungeReplies()
+    const other = { ...ready, id: 9, person: 'Başka biri' }
+    renderPage({ snapshot: { messages: demoLounge(), members: [], replies: [ready, other] } })
+    const dialog = screen.getByTestId('lounge-replies'), shown = (id: number) => !screen.getByTestId(`reply-card-${id}`).closest('.hidden')
+    const row = () => within(screen.getByTestId('lounge-waiting')).getAllByRole('button')[0]
+    expect(shown(1)).toBe(false)
+    fireEvent.click(row())
+    expect([shown(1), shown(9)]).toEqual([true, false])
+    const box = () => within(screen.getByTestId('reply-card-1')).getByLabelText(/için cevap/) as HTMLTextAreaElement
+    fireEvent.change(box(), { target: { value: 'yarım kalan düzeltme' } })
+    fireEvent.click(within(screen.getByTestId('reply-card-1')).getByRole('button', { name: 'Düzelttir' }))
+    fireEvent.keyDown(screen.getByLabelText('Ne değişsin?'), { key: 'Escape' })
+    expect(shown(1)).toBe(true) // ilk Esc yalnız not kutusunu kapatır
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    expect(shown(1)).toBe(false)
+    fireEvent.click(row())
+    expect(box().value).toBe('yarım kalan düzeltme')
+  })
+
+  it('reaches the answers that do not wait for the user from the chat header', () => {
+    const [ready] = demoLoungeReplies()
+    const at = new Date().toISOString()
+    renderPage({ snapshot: { messages: demoLounge(), members: [], replies: [{ ...ready, id: 2, status: 'drafting', draft: '', updated_at: at }, { ...ready, id: 3, status: 'sending', updated_at: at }, { ...ready, id: 4, status: 'sent' }] } })
+    expect(screen.queryByTestId('lounge-waiting')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Slack cevapları · 1 hazırlanıyor · 1 gönderiliyor' }))
+    const shown = (id: number) => !screen.getByTestId(`reply-card-${id}`).closest('.hidden')
+    expect([shown(2), shown(3), shown(4)]).toEqual([true, true, false])
+    fireEvent.click(screen.getByRole('button', { name: 'Kapananlar (1)' }))
+    expect(shown(4)).toBe(true)
+  })
 })
 
 describe('ReplyCard', () => {
