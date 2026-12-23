@@ -50,7 +50,7 @@ The user runs several Claude conversations at once and wants one place to see wh
 - **Record updates:** a changed blocker, status or next step of a work item becomes a line. Updates of one conversation to one item within 15 minutes stay one line; a blocker line stays.
 - **Silence:** a working agent without a step for 10 minutes shows for how long. Two agents that wrote to one folder within two hours are marked.
 - **Notifications:** with the switch on, macOS shows an answer to the user, an answer card to approve, and a permission request older than two minutes.
-- **Waking an idle agent:** `agentshell lounge wait` in the background ends when the user writes; Claude Code then resumes the conversation. Agents that do not run it stay unreachable while idle.
+- **Waking an idle agent:** `agentshell lounge wait` in the background ends when the user writes; Claude Code then resumes the conversation. Agents that do not run it stay unreachable while idle. (Since 2026-12-23 a named agent is woken: [design](2026-12-23-wake-and-follow-ups-design.md).)
 - **Short names** come from the title without addresses and item keys. Repeated steps fold into one line. Search, reply, delete a line. An outdated tab offers a reload.
 
 ## Third round (same day): only talk in the chat

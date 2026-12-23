@@ -967,6 +967,9 @@ export class DemoApi implements AgentShellApi {
     return { messages: list.slice(-100).map(named), members: demoLoungeMembers().map(named), replies: this.loungeReplies, mac_notifications: this.loungeNotify }
   }
   private loungeNames = new Map<string, string>()
+  async addFollowUp() { /* deneme verisi değişmez */ }
+  async actFollowUp() { /* deneme verisi değişmez */ }
+  async pauseFollowUps() { /* deneme verisi değişmez */ }
   async renameLounge(sessionID: string, name: string) {
     if (name) this.loungeNames.set(sessionID, name)
     else this.loungeNames.delete(sessionID)

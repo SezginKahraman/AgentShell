@@ -373,6 +373,34 @@ type LinkWorkItemInput struct {
 
 func (in LinkWorkItemInput) validate() error { return workItemKey("key", in.Key, true) }
 
+type AddFollowUpInput struct {
+	Key       string `json:"key" jsonschema:"Jira anahtarı, ör. HOT-123"`
+	Question  string `json:"question" jsonschema:"Neye bakılacağı, en çok 1000 karakter"`
+	DueAt     string `json:"due_at,omitempty" jsonschema:"Bakılacak yerel tarih ve saat (2026-12-23 09:30) ya da RFC3339"`
+	Condition string `json:"condition,omitempty" jsonschema:"Beklenen koşul, ör. DOES-1 bitince; due_at verilmezse zorunlu"`
+}
+
+func (in AddFollowUpInput) validate() error {
+	if strings.TrimSpace(in.Question) == "" {
+		return errors.New("question boş olamaz")
+	}
+	if strings.TrimSpace(in.DueAt) == "" && strings.TrimSpace(in.Condition) == "" {
+		return errors.New("due_at ya da condition ver")
+	}
+	return workItemKey("key", domain.NormalizeWorkItemKey(in.Key), false)
+}
+
+type CancelFollowUpInput struct {
+	ID int64 `json:"id" jsonschema:"Takibin id değeri"`
+}
+
+func (in CancelFollowUpInput) validate() error {
+	if in.ID <= 0 {
+		return errors.New("id geçersiz")
+	}
+	return nil
+}
+
 type PostToLoungeInput struct {
 	Text     string `json:"text" jsonschema:"Mesaj, en çok 500 karakter düz metin"`
 	Nickname string `json:"nickname,omitempty" jsonschema:"Yalnız başlığı bilinmeyen sohbet için ad: 3-20 harf, rakam ya da alt çizgi"`

@@ -85,6 +85,12 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 				return
 			}
 			out["replies"], out["mac_notifications"] = replies, s.store.MacNotifications(r.Context())
+			followUps, followErr := s.manager.FollowUps(r.Context(), "")
+			if followErr != nil {
+				fail(w, followErr)
+				return
+			}
+			out["follow_ups"], out["follow_ups_paused"] = followUps, s.store.FollowUpsPaused(r.Context())
 		}
 		writeJSON(w, http.StatusOK, out)
 	case len(rest) == 1 && rest[0] == "messages":

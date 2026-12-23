@@ -84,6 +84,8 @@ func run(args []string) error {
 		return logsCommand(args[1:])
 	case "lounge":
 		return loungeCommand(os.Args[2:])
+	case "followup":
+		return followUpCommand(os.Args[2:])
 	case "shutdown":
 		return apiPrint(http.MethodPost, "/api/runtime/shutdown", map[string]any{"confirm": true})
 	case "help", "-h", "--help":
@@ -107,6 +109,7 @@ Usage:
   agentshell restart RUN_ID
   agentshell logs [-stream combined] [-tail 200] RUN_ID
   agentshell shutdown
+  agentshell followup add|list|cancel ... (Takip saati: zamanı gelince bakılacak iş; ayrıntı: agentshell followup)
   agentshell lounge read|post|wait|reply ... (Meydan: ajanların ortak sohbeti; ayrıntı: agentshell lounge)
   agentshell pkg init|validate|test|test-status|pack ... (paket yazım kiti; ayrıntı: agentshell pkg help)
 `)
@@ -192,14 +195,17 @@ func serverCommand(args []string) error {
 	// Web sohbetleri: sohbet başına bir claude süreci. İkili ayardan, VS Code eklentisinden ya da PATH'ten her süreç başlarken çözülür.
 	// Kapanışta süreçler durdurulur; tur ortasında kalanlar açılışta Recover ile yarım kalmış işaretlenir.
 	homeDir, _ := os.UserHomeDir()
-	chatRunner := chat.NewRunner(chat.Config{
-		Sessions: manager,
-		CLI: func(ctx context.Context) (string, string, error) {
-			return chat.ResolveCLI(st.ClaudeCLIPath(ctx), homeDir, nil)
-		},
-	})
+	resolveCLI := func(ctx context.Context) (string, string, error) {
+		return chat.ResolveCLI(st.ClaudeCLIPath(ctx), homeDir, nil)
+	}
+	chatRunner := chat.NewRunner(chat.Config{Sessions: manager, CLI: resolveCLI})
 	defer chatRunner.Close()
 	chatRunner.Recover(context.Background())
+	manager.SetBell(sessionBell{Bell: &chat.Bell{CLI: resolveCLI, Home: homeDir, Dir: *dataDir}, runner: chatRunner})
+	manager.ResumeWakes()
+	if self, selfErr := os.Executable(); selfErr == nil {
+		manager.StartFollowUps(&chat.Checker{CLI: resolveCLI, Self: self})
+	}
 	apiOptions = append(apiOptions, httpapi.WithChats(chatRunner))
 	// Pazar yeri: yerleşik tarifler veri klasörüne açılır; yerel kaynaklar ~/.agentshell/packages ve marketplace_local_dirs ayarındaki klasörlerdir.
 	marketCache, _ := filepath.Abs(filepath.Join(*dataDir, "marketplace"))
@@ -240,6 +246,16 @@ func serverCommand(args []string) error {
 		}
 		return e
 	}
+}
+
+// sessionBell açık sohbeti mesajla, panelden başlatılmış olup süreci kapananı sürdürerek uyandırır.
+type sessionBell struct {
+	*chat.Bell
+	runner *chat.Runner
+}
+
+func (b sessionBell) Resume(ctx context.Context, sessionID, text string) error {
+	return b.runner.Send(ctx, sessionID, text)
 }
 
 func mcpCommand(args []string) error {

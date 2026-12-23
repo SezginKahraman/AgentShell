@@ -112,6 +112,7 @@ func (m *Manager) PostLounge(ctx context.Context, msg domain.LoungeMessage) (int
 	}
 	if msg.Kind == domain.LoungeKindUser {
 		m.noteUserMessage(msg.ID)
+		m.wakeTargets(msg)
 	}
 	m.publishLounge(msg.ID)
 	return msg.ID, nil

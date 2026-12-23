@@ -43,8 +43,12 @@ func (s *Store) AddLoungeMessage(ctx context.Context, m *domain.LoungeMessage) e
 	if _, err = s.db.ExecContext(ctx, `DELETE FROM lounge_messages WHERE id<=?`, m.ID-LoungeRetention); err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `DELETE FROM lounge_seen WHERE message_id<=?`, m.ID-LoungeRetention)
-	return err
+	for _, table := range []string{"lounge_seen", "lounge_wakes"} {
+		if _, err = s.db.ExecContext(ctx, `DELETE FROM `+table+` WHERE message_id<=?`, m.ID-LoungeRetention); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // LoungeMessages mesajları eskiden yeniye verir; before doluysa yalnız ondan eskiler.
@@ -70,7 +74,7 @@ func (s *Store) LoungeMessages(ctx context.Context, before int64, limit int) ([]
 			m.Nickname = name
 		}
 		m.Targets = strings.Fields(targets)
-		m.At, m.Verified = parseTime(at), m.Kind != domain.LoungeKindAgent || m.SessionID != ""
+		m.At, m.Verified = parseTime(at), m.Kind != domain.LoungeKindAgent || m.SessionID != "" || m.Nickname == domain.LoungeSystemName
 		out = append(out, m)
 	}
 	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
@@ -219,6 +223,35 @@ func (s *Store) LoungeSeen(ctx context.Context, from, to int64) (map[int64][]str
 			return nil, err
 		}
 		out[id] = append(out[id], session)
+	}
+	return out, rows.Err()
+}
+
+// SetLoungeWake seslenilen sohbetin uyandırılma durumunu yazar.
+func (s *Store) SetLoungeWake(ctx context.Context, messageID int64, sessionID, state string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO lounge_wakes(message_id,session_id,state) VALUES(?,?,?) ON CONFLICT(message_id,session_id) DO UPDATE SET state=excluded.state`, messageID, sessionID, state)
+	return err
+}
+
+// LoungeWakes from ile to arasındaki mesajlarda, mesajı henüz almamış sohbetlerin uyandırılma durumudur (mesaj -> sohbet -> durum).
+func (s *Store) LoungeWakes(ctx context.Context, from, to int64) (map[int64]map[string]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT message_id,session_id,state FROM lounge_wakes w WHERE message_id BETWEEN ? AND ?
+AND NOT EXISTS(SELECT 1 FROM lounge_seen s WHERE s.message_id=w.message_id AND s.session_id=w.session_id)`, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]map[string]string{}
+	for rows.Next() {
+		var id int64
+		var session, state string
+		if err = rows.Scan(&id, &session, &state); err != nil {
+			return nil, err
+		}
+		if out[id] == nil {
+			out[id] = map[string]string{}
+		}
+		out[id][session] = state
 	}
 	return out, rows.Err()
 }

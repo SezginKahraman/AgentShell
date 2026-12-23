@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -349,6 +350,17 @@ func registerRuntimeTools(server *mcp.Server, client *daemonClient) {
 	addTool(server, "link_work_item", "Link conversation to work item", toolIntent+"Link this conversation to a Jira work item (explicit link, stays until changed); an empty key clears the explicit link. The bridge does not know which conversation is calling, so this call only acknowledges the request: AgentShell links the conversation from the same call's PostToolUse hook event, and only when the conversation is tracked (/agentshell:track).", mutating("Link conversation to work item", false, true), LinkWorkItemInput.validate,
 		func(_ context.Context, _ LinkWorkItemInput) (map[string]any, error) {
 			return map[string]any{"message": linkWorkItemReply}, nil
+		})
+
+	addTool(server, "add_follow_up", "Add follow-up", toolIntent+"Maddeye takip saati kurar: zamanı ya da koşulu gelince AgentShell yalnız okuyabilen bir ajan başlatır, ajan question'a bakar, sonucu maddeye ve Meydan'a yazar. 'Yarın logda kontrol et', 'birkaç gün izle', 'DOES-1 bitince devam' gibi sonraya kalan her sözü bununla kur; yoksa sohbet kapanınca unutulur. question kendi başına anlaşılır olsun: nerede, neye, hangi saat aralığında bakılacak ve hangi sonuç iyi, hangisi kötü. Yazma gerektiren bir işi buraya koyma, kontrol ajanı hiçbir şeyi değiştiremez. Koşullar günde üç kez yoklanır. Sır ve kişi adı yazma.", mutating("Add follow-up", false, false), AddFollowUpInput.validate,
+		func(ctx context.Context, input AddFollowUpInput) (map[string]any, error) {
+			dir, _ := os.Getwd() // köprü sohbetin klasöründe çalışır: kontrol de orada yapılsın
+			return client.do(ctx, http.MethodPost, "/api/follow-ups", nil, map[string]string{"key": input.Key, "question": input.Question, "due_at": input.DueAt, "condition": input.Condition, "dir": dir})
+		})
+
+	addTool(server, "cancel_follow_up", "Cancel follow-up", toolIntent+"Artık gerekmeyen bir takibi iptal eder. id get_work_item yanıtındaki follow_ups listesindedir. Yalnız senin kurduğun ya da kullanıcının vazgeçtiği takibi iptal et.", mutating("Cancel follow-up", true, true), CancelFollowUpInput.validate,
+		func(ctx context.Context, input CancelFollowUpInput) (map[string]any, error) {
+			return client.do(ctx, http.MethodPost, "/api/follow-ups/"+strconv.FormatInt(input.ID, 10)+"/cancel", nil, nil)
 		})
 
 	addTool(server, "post_to_lounge", "Post to lounge", toolIntent+"Meydan'a, bütün ajanların ve kullanıcının okuduğu ortak sohbete, kısa bir satır yaz. İşe başlarken, yön değiştirince, takılınca ve bitirince ne yaptığını kendi ağzından bir iki cümleyle Türkçe anlat; başka bir ajana @ad ile seslenebilirsin. Her adımı yazma. Adın sohbetinin başlığıdır, kullanıcı değiştirebilir; nickname yalnız başlığı bilinmeyen sohbette kullanılır. Gerçek kişi adı, müşteri verisi ve sır yazma. Meydan sohbet içindir; maddenin kaydı yine update_work_item ile yazılır.", mutating("Post to lounge", false, false), PostToLoungeInput.validate,

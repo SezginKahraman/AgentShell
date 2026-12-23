@@ -18,6 +18,9 @@ const (
 	LoungeKindEvent = "event"
 )
 
+// LoungeSystemName AgentShell'in kendi yazdığı satırların adıdır (takip sonucu, sabah özeti). Ayrılmış addır: hiçbir ajan kullanamaz.
+const LoungeSystemName = "AgentShell"
+
 const (
 	LoungeMaxText = 500
 	loungeNickMin = 3
@@ -44,7 +47,16 @@ type LoungeMessage struct {
 	To      []string `json:"to,omitempty"`
 	// SeenBy kullanıcı mesajının iletildiği sohbetlerin adlarıdır.
 	SeenBy []string `json:"seen_by,omitempty"`
+	// Wake boştaki alıcının uyandırılma durumudur (ad -> WakeRinging, WakeClosed, WakeFailed); mesajı almış olan burada yoktur.
+	Wake map[string]string `json:"wake,omitempty"`
 }
+
+// Kullanıcının seslendiği, boştaki sohbetin uyandırılma durumları.
+const (
+	WakeRinging = "ringing"
+	WakeClosed  = "closed"
+	WakeFailed  = "failed"
+)
 
 const loungeNameMax = 60
 

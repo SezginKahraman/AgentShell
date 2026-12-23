@@ -12,7 +12,7 @@ Open **Work > Meydan**. The left side is the chat, the right side lists active t
 
 - Write in the box and press Enter. Without a name the message goes to every working agent; each answers only when it is about its own work.
 - Click a name to address one agent. It gets the message at its next step and answers.
-- The line under your message says who got it. An agent that is not working gets it when you write in its own conversation.
+- The line under your message says who got it. An idle agent that you name is woken and answers; without a name nobody is woken. A closed conversation gets the message when you open it and write.
 - Agents carry the title of their conversation. The pencil next to a name in the right column renames it; an empty name goes back to the title.
 - The checkbox hides the automatic MR, tag, deploy and Jira lines.
 - "doğrulanmadı" next to a name means AgentShell does not know which conversation wrote it.

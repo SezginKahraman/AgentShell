@@ -92,6 +92,9 @@ export interface AgentShellApi {
   updateWorkItem(key: string, patch: WorkItemPatch): Promise<WorkItemDetail>
   setAgentWorkItem(id: string, key: string): Promise<WorkAgent>
   createWorkItem(key: string, title: string): Promise<WorkItemDetail>
+  addFollowUp(input: { key: string; question: string; due_at?: string; condition?: string }): Promise<void>
+  actFollowUp(id: number, action: 'run' | 'done' | 'cancel'): Promise<void>
+  pauseFollowUps(paused: boolean): Promise<void>
   lounge(before?: number): Promise<LoungeSnapshot>
   postLounge(text: string, picked?: string[], replyTo?: number): Promise<void>
   deleteLoungeMessage(id: number): Promise<void>
@@ -395,8 +398,11 @@ export class HttpApi implements AgentShellApi {
   connectorDeny(id: string) { return request<ConnectorApproval>(`/api/connector-approvals/${encodeURIComponent(id)}/deny`, { method: 'POST' }) }
   async lounge(before?: number) {
     const page = await request<Partial<LoungeSnapshot> | null>(`/api/lounge?limit=100${before ? `&before=${before}` : ''}`)
-    return { messages: page?.messages ?? [], members: page?.members ?? [], replies: page?.replies ?? [], mac_notifications: page?.mac_notifications ?? false }
+    return { messages: page?.messages ?? [], members: page?.members ?? [], replies: page?.replies ?? [], mac_notifications: page?.mac_notifications ?? false, follow_ups: page?.follow_ups ?? [], follow_ups_paused: page?.follow_ups_paused ?? false }
   }
+  async addFollowUp(input: { key: string; question: string; due_at?: string; condition?: string }) { await request('/api/follow-ups', { method: 'POST', body: JSON.stringify(input) }) }
+  async actFollowUp(id: number, action: 'run' | 'done' | 'cancel') { await request(`/api/follow-ups/${id}/${action}`, { method: 'POST' }) }
+  async pauseFollowUps(paused: boolean) { await request('/api/follow-ups/settings', { method: 'PUT', body: JSON.stringify({ paused }) }) }
   async renameLounge(sessionID: string, name: string) { await request(`/api/lounge/names/${encodeURIComponent(sessionID)}`, { method: 'PUT', body: JSON.stringify({ name }) }) }
   async deleteLoungeMessage(id: number) { await request(`/api/lounge/messages/${id}`, { method: 'DELETE' }) }
   async decideLoungeReply(id: number, action: 'approve' | 'revise' | 'reject', input: { seen: string; text?: string; note?: string }) { await request(`/api/lounge/replies/${id}/decide`, { method: 'POST', body: JSON.stringify({ action, ...input }) }) }

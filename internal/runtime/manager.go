@@ -88,13 +88,19 @@ type persistedObservation struct {
 }
 
 type Manager struct {
-	inbox     loungeInbox
-	lessons   lessonState
-	store     *store.Store
-	bus       *events.Bus
-	cfg       Config
-	mu        sync.Mutex
-	commandMu sync.Mutex
+	inbox   loungeInbox
+	lessons lessonState
+	waker   *waker
+	checker FollowUpChecker
+	// followUpKick zamanlayıcıyı beklemeden uyandırır; checking süren kontrollerin sohbetleridir.
+	followUpKick  chan struct{}
+	stopFollowUps context.CancelFunc
+	checking      sync.Map
+	store         *store.Store
+	bus           *events.Bus
+	cfg           Config
+	mu            sync.Mutex
+	commandMu     sync.Mutex
 	// restartingPorts yığın yeniden başlatmasının ayırdığı portlardır; commandMu korur.
 	restartingPorts map[int]int
 	// closing kapanışın başladığını söyler; closingMu korur. Ayrı kilittir: commandMu'yu compose up'ı 10 dakikaya dek
@@ -161,6 +167,9 @@ func NewManager(s *store.Store, b *events.Bus, cfg Config) *Manager {
 }
 func (m *Manager) Close() {
 	m.closeOnce.Do(func() {
+		if m.stopFollowUps != nil {
+			m.stopFollowUps()
+		}
 		m.packageEnvMu.RLock()
 		hooks := append([]func(){}, m.closeHooks...)
 		m.packageEnvMu.RUnlock()

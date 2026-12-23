@@ -8,6 +8,8 @@ import { ModalClose } from './modalClose'
 import { CollapsibleList, InfoTip, PageActions, StatCard } from './pageKit'
 import { defaultSprint, formatDay } from './sprints'
 import { eventIcon, NODE_STYLES, REF_COLOR_LABEL, REF_COLORS, REF_ICON_LABEL, REF_ICONS, refAppearance, refTypeName, typeIcon, typeOfEvent, typeOfRef } from './palette'
+import { FollowUpSection } from './followUps'
+import type { FollowUpApi } from './followUps'
 import { RefDetailsPanel } from './workRefPanel'
 import type { RefPanelState } from './workRefPanel'
 import { buildItemNetwork, daysText, refTreeOrder, journeyLanes, JourneyPanel, journeySummary, NetworkSection, REF_RELATION_LABEL, refRelation, reminderDraft } from './workNetwork'
@@ -1091,7 +1093,7 @@ export function mergeTimelineEntries(current: TimelineEntry[], incoming: Timelin
   return fresh.length ? [...current, ...fresh] : current
 }
 
-export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged, onOpenChat, onNewChat, onOpenItem, onMapStatus, titleOf, now = new Date(), screenshotHref }: { api: Pick<AgentShellApi, 'getWorkItem' | 'workItemTimeline' | 'updateWorkItem'>; itemKey: string; refreshToken?: number; onBack: () => void; onChanged?: () => void; onOpenChat?: (agent: WorkAgent) => void; onNewChat?: () => void; onOpenItem?: (key: string) => void; onMapStatus?: () => void; titleOf?: (key: string) => string | undefined; now?: Date; screenshotHref?: (event: AgentEvent) => string }) {
+export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged, onOpenChat, onNewChat, onOpenItem, onMapStatus, titleOf, now = new Date(), screenshotHref }: { api: Pick<AgentShellApi, 'getWorkItem' | 'workItemTimeline' | 'updateWorkItem'> & Partial<FollowUpApi>; itemKey: string; refreshToken?: number; onBack: () => void; onChanged?: () => void; onOpenChat?: (agent: WorkAgent) => void; onNewChat?: () => void; onOpenItem?: (key: string) => void; onMapStatus?: () => void; titleOf?: (key: string) => string | undefined; now?: Date; screenshotHref?: (event: AgentEvent) => string }) {
   const [detail, setDetail] = useState<WorkItemDetail | null>(null)
   const [entries, setEntries] = useState<TimelineEntry[]>([])
   const [next, setNext] = useState('')
@@ -1126,6 +1128,7 @@ export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged
     inflight.current = null
     api.workItemTimeline(itemKey, { session: session || undefined, limit: TIMELINE_PAGE }).then(page => { if (mine === generation.current) { nextRef.current = page.next_cursor; setEntries(page.entries); setNext(page.next_cursor) } }).catch(() => undefined)
   }, [api, itemKey, session, refreshToken, edits])
+  const reload = useCallback(() => { void api.getWorkItem(itemKey).then(setDetail).catch(() => undefined) }, [api, itemKey])
   // Kayıt düzenlemesi sunucuya yazılır, dönen madde sayfaya konur ve çizelgenin ilk sayfası (yeni güncelleme satırı için) yenilenir.
   const save = useCallback(async (patch: WorkItemPatch) => {
     const next = await api.updateWorkItem(itemKey, patch)
@@ -1203,6 +1206,7 @@ export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged
           <RecordText label="Ayrıntılar" field="details" value={detail.record.details} save={save} rows={10} collapsible testid="record-details" />
         </div>
         <aside className="flex min-w-0 flex-col gap-5">
+          {api.addFollowUp && api.actFollowUp && <FollowUpSection itemKey={item.key} items={detail.follow_ups ?? []} api={api as FollowUpApi} now={now} chats={detail.conversations.map(conversation => conversation.agent.id)} onOpenChat={onOpenChat ? id => { const found = detail.conversations.find(conversation => conversation.agent.id === id); if (found) onOpenChat(found.agent) } : undefined} onChanged={reload} />}
           <RecordRefs refs={detail.refs} save={save} />
           <section className={asideCard} data-testid="work-conversations">
             <div className="mb-1 flex items-center gap-2 px-5"><h3 className={asideTitle}>Konuşmalar</h3><span className={countPill}>{detail.conversations.length}</span></div>

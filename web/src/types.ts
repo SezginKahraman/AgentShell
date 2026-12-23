@@ -376,6 +376,8 @@ export interface LoungeMessage {
   // to kullanıcının seslendiği ajanlar (boşsa herkes), seen_by mesajın iletildiği ajanlardır; yalnız kullanıcı mesajında dolu.
   to?: string[]
   seen_by?: string[]
+  // wake boştaki alıcının uyandırılma durumudur (ad -> durum); mesajı alınca kaybolur.
+  wake?: Record<string, 'ringing' | 'closed' | 'failed'>
   color: number
 }
 export interface LoungeMember {
@@ -413,7 +415,25 @@ export interface LoungeReply {
   work_item?: string
   session_id?: string
 }
-export interface LoungeSnapshot { messages: LoungeMessage[]; members: LoungeMember[]; replies?: LoungeReply[]; mac_notifications?: boolean }
+// FollowUp bir maddeye kurulan takip saatidir: zamanı ya da koşulu gelince yalnız okuyan bir ajan question'a bakar.
+export interface FollowUp {
+  id: number
+  key: string
+  question: string
+  condition?: string
+  met?: boolean
+  due_at?: string
+  next_at: string
+  status: 'waiting' | 'running' | 'done' | 'needs_user' | 'cancelled'
+  source: WorkUpdateSource
+  checked_at?: string
+  result?: string
+  evidence?: string
+  // replaced kontrolün yenilediği Sıradaki alanının önceki metnidir.
+  replaced?: string
+  run_session?: string
+}
+export interface LoungeSnapshot { messages: LoungeMessage[]; members: LoungeMember[]; replies?: LoungeReply[]; mac_notifications?: boolean; follow_ups?: FollowUp[]; follow_ups_paused?: boolean }
 // before_start: geçmeden yığın başlamaz; after_ready: yığın hazır olunca koşar.
 export type CheckTrigger = 'manual' | 'before_start' | 'after_ready'
 export interface FailedGate { check_id: string; name: string; description?: string; stack_name: string; reason: string; run_id?: string }
@@ -617,6 +637,8 @@ export interface WorkItemDetail {
   updates: WorkUpdate[]
   // issue_types sayfadaki Jira anahtarlarının bilinen türleridir (üst, alt ve kardeş düğümler bununla boyanır).
   issue_types?: Record<string, string>
+  // follow_ups maddenin açık takipleri ve son bir haftada kapananlarıdır.
+  follow_ups?: FollowUp[]
   journey?: WorkJourney
   // Tarihler: geçişlerden ve güncellemelerden türer; *_explicit açıkça yazılmış olduğunu söyler. live_at canlıya çıkış, done_at Jira Done'dır; ayrı tutulur.
   started_at?: string

@@ -21,3 +21,4 @@ timestamp: 2026-08-17T14:15:00Z
 - [Worktree runs](2026-12-22-worktree-runs-design.md): start a saved launcher from another git worktree on its own ports, with shared infrastructure.
 - [Lounge and sidebar](2026-12-22-lounge-design.md): a shared chat where every agent has a nickname, and a shorter sidebar.
 - [Known errors](2026-12-22-known-errors-design.md): a failed run or command shows the recorded fix of an error that was solved before.
+- [Waking idle agents and follow-ups](2026-12-23-wake-and-follow-ups-design.md): a named idle agent is woken; a work item can carry a time or condition for a read-only check.

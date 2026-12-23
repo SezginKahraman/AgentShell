@@ -535,6 +535,11 @@ func (s *Server) writeWorkItemDetail(w http.ResponseWriter, r *http.Request, key
 		fail(w, err)
 		return
 	}
+	followUps, err := s.manager.FollowUps(ctx, key)
+	if err != nil {
+		fail(w, err)
+		return
+	}
 	updates, err := s.store.WorkItemUpdates(ctx, key, time.Time{}, detailUpdates)
 	if err != nil {
 		fail(w, err)
@@ -549,7 +554,7 @@ func (s *Server) writeWorkItemDetail(w http.ResponseWriter, r *http.Request, key
 		"journey":  journeyOf(journeyEvents),
 		"item":     workItemView{WorkItem: item, Phase: string(phase), PhaseLabel: phase.Label(), JiraPhase: string(jiraPhase), JiraPhaseLabel: jiraPhase.Label(), StatusUnmapped: item.Status != "" && !phases.Known(item.Status), URL: workItemURL(s.store.WorkItemURLTemplate(ctx), key)},
 		"children": children, "conversations": conversations, "phase_durations": durations, "waiting_reason": wait.Reason,
-		"record": recordOf(item), "refs": refs, "updates": updates, "issue_types": issueTypes,
+		"record": recordOf(item), "refs": refs, "updates": updates, "issue_types": issueTypes, "follow_ups": followUps,
 	}
 	if !wait.QuietSince.IsZero() {
 		response["quiet_since"] = wait.QuietSince

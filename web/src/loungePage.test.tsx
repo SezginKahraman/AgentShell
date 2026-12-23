@@ -8,7 +8,7 @@ import { ReplyCard, replyStateText } from './loungeReplies'
 import type { LoungeMessage } from './types'
 
 const message = (id: number, patch: Partial<LoungeMessage> = {}): LoungeMessage => ({ id, at: new Date(2026, 11, 22, 10, id % 60).toISOString(), kind: 'agent', session_id: 's1', nickname: 'HızlıMartı', verified: true, text: `mesaj ${id}`, color: 1, ...patch })
-const rest = () => ({ deleteLoungeMessage: vi.fn(async () => undefined), decideLoungeReply: vi.fn(async () => undefined), setLoungeNotifications: vi.fn(async () => undefined) })
+const rest = () => ({ deleteLoungeMessage: vi.fn(async () => undefined), decideLoungeReply: vi.fn(async () => undefined), setLoungeNotifications: vi.fn(async () => undefined), addFollowUp: vi.fn(async () => undefined), actFollowUp: vi.fn(async () => undefined), pauseFollowUps: vi.fn(async () => undefined) })
 const renderPage = (patch: Partial<LoungePageProps> = {}) => {
   const props: LoungePageProps = { api: { lounge: vi.fn(async () => ({ messages: [], members: [] })), postLounge: vi.fn(async () => undefined), renameLounge: vi.fn(async () => undefined), ...rest() }, snapshot: { messages: demoLounge(), members: demoLoungeMembers() }, onOpenItem: vi.fn(), onOpenChat: vi.fn(), onSeen: vi.fn(), ...patch }
   return { props, ...render(<LoungePage {...props} />) }
@@ -116,7 +116,10 @@ describe('Meydan', () => {
   it('says who got the message and who has to be woken', () => {
     const to = (patch: Partial<LoungeMessage>) => deliveryText(message(1, { kind: 'user', at: new Date().toISOString(), ...patch }), new Set(['Boşta']))
     expect(to({})).toContain('çalışan ajanlar bir sonraki adımında görecek')
-    expect(to({ to: ['VCC', 'Boşta'], seen_by: ['VCC'] })).toBe('İletildi: VCC · Boşta şu an çalışmıyor, sohbetine yazınca görecek')
+    expect(to({ to: ['VCC', 'Boşta'], seen_by: ['VCC'] })).toBe('İletildi: VCC · Boşta boşta, birazdan uyandırılacak')
+    expect(to({ to: ['Boşta'], wake: { Boşta: 'ringing' } })).toBe('Boşta uyandırılıyor')
+    expect(to({ to: ['Boşta'], wake: { Boşta: 'closed' } })).toBe('Boşta sohbeti kapalı, açıp yazınca görecek')
+    expect(to({ to: ['Boşta'], wake: { Boşta: 'failed' } })).toContain('uyandırılamadı')
     expect(to({ to: ['VCC'], at: new Date(Date.now() - 25 * 3600_000).toISOString() })).toBe('Süresi doldu, iletilmeyecek')
     expect(to({ to: ['VCC'] })).toBe('VCC bir sonraki adımında görecek')
   })

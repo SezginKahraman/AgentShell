@@ -7,8 +7,9 @@ import { shortDuration } from './agents'
 import { buildFeed, GROUP_MS, groupMessages, loungeColors, replyTree, stepDigest } from './loungeFeed'
 import type { LoungeColor, ReplyNode } from './loungeFeed'
 import { Markdown } from './markdown'
+import { FollowUpPanel } from './followUps'
 import { isOpenReply, needsUser, ReplyCard } from './loungeReplies'
-import type { LoungeMember, LoungeMessage, LoungeReply, LoungeSnapshot } from './types'
+import type { FollowUp, LoungeMember, LoungeMessage, LoungeReply, LoungeSnapshot } from './types'
 import { button, buttonPrimary, card, chip, cn, field, iconButtonGhost } from './ui'
 
 const MAX_TEXT = 500
@@ -68,7 +69,7 @@ export const silentText = (member: Pick<LoungeMember, 'state' | 'last_event_at'>
 }
 
 export interface LoungePageProps {
-  api: Pick<AgentShellApi, 'lounge' | 'postLounge' | 'renameLounge' | 'deleteLoungeMessage' | 'decideLoungeReply' | 'setLoungeNotifications'>
+  api: Pick<AgentShellApi, 'lounge' | 'postLounge' | 'renameLounge' | 'deleteLoungeMessage' | 'decideLoungeReply' | 'setLoungeNotifications' | 'addFollowUp' | 'actFollowUp' | 'pauseFollowUps'>
   snapshot: LoungeSnapshot | null
   // waitingItems tahtada kullanıcıdan bir şey bekleyen ya da engelli maddelerdir.
   waitingItems?: WaitingItem[]
@@ -167,7 +168,7 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
   const rename = (member: LoungeMember, name: string) => act(() => api.renameLounge(member.session_id, name), 'Ad değiştirilemedi')
 
   return <div className="flex h-[calc(100dvh-150px)] flex-col gap-4 max-[1000px]:h-auto" data-testid="lounge">
-    <WaitingStrip members={members} items={waitingItems} replies={replies} now={now} onOpenItem={onOpenItem} onOpenChat={onOpenChat} />
+    <WaitingStrip followUps={snapshot?.follow_ups ?? []} members={members} items={waitingItems} replies={replies} now={now} onOpenItem={onOpenItem} onOpenChat={onOpenChat} />
     {replies.length > 0 && <Replies replies={replies} api={api} nameOf={nameOf} onRefused={onRefresh} onOpenItem={onOpenItem} />}
     <div className="grid min-h-0 flex-[1_0_460px] grid-cols-[minmax(0,1fr)_340px] gap-4 max-[1000px]:grid-cols-1">
     <section className={cn(card, 'relative flex min-h-0 flex-col overflow-hidden max-[1000px]:order-2 max-[1000px]:h-[70dvh]')} aria-label="Meydan sohbeti">
@@ -207,41 +208,45 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
         {error && <p role="alert" className="mt-0 mb-2 text-[13px] text-red-text">{error}</p>}
         {replyTo && <div className="mb-2 flex items-center gap-2 text-[14px] text-secondary"><span className="min-w-0 flex-1 truncate">↪ {replyTo.kind === 'user' ? 'Sen' : replyTo.nickname}: {replyTo.text}</span><button type="button" aria-label="Yanıtlamaktan vazgeç" className={cn(iconButtonGhost)} onClick={() => setReplyTo(null)}><X /></button></div>}
         <div className="flex items-end gap-2">
-          <textarea ref={input} rows={1} maxLength={MAX_TEXT} value={draft} aria-label="Meydana yaz" placeholder="Herkese yaz ya da sağdan bir ada tıkla…" className={cn(field, 'h-12 min-w-0 flex-1 resize-none py-[11px] text-[16px] leading-6')} onChange={event => { setDraft(event.target.value); picked.current.forEach((name, id) => { if (!event.target.value.includes(`@${name}`)) picked.current.delete(id) }) }}
+          <textarea ref={input} rows={1} maxLength={MAX_TEXT} value={draft} aria-label="Meydana yaz" placeholder="Çalışanlara yaz ya da sağdan bir ada tıkla, boştaysa uyanır…" className={cn(field, 'h-12 min-w-0 flex-1 resize-none py-[11px] text-[16px] leading-6')} onChange={event => { setDraft(event.target.value); picked.current.forEach((name, id) => { if (!event.target.value.includes(`@${name}`)) picked.current.delete(id) }) }}
             onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send() } }} />
           <button type="submit" className={cn(button, buttonPrimary, 'min-h-12 text-[16px]')} disabled={!draft.trim() || sending}><Send />Gönder</button>
         </div>
         {draft.length > MAX_TEXT - 100 && <p className="mt-1.5 mb-0 text-[14px] text-muted">{MAX_TEXT - draft.length} karakter kaldı</p>}
       </form>
     </section>
-    <aside className={cn(card, 'flex min-h-0 flex-col overflow-hidden max-[1000px]:order-1 max-[1000px]:max-h-[240px]')} aria-label="Etkin ajanlar" data-testid="lounge-members">
+    <aside className={cn(card, 'flex min-h-0 flex-col overflow-hidden max-[1000px]:order-1 max-[1000px]:max-h-[240px] max-[1000px]:overflow-y-auto')} aria-label="Etkin ajanlar" data-testid="lounge-members">
       <header className="flex min-h-12 items-center justify-between border-b border-line-soft px-4"><h2 className="m-0 text-[17px] leading-6 font-bold">Kim ne yapıyor</h2><span className="text-[15px] text-muted">{members.length}</span></header>
-      <div className="min-h-0 flex-1 overflow-y-auto p-2">
+      <div className="min-h-0 flex-1 overflow-y-auto p-2 max-[1000px]:flex-none">
         {snapshot && !members.length && <p className="px-2 text-[15px] text-muted">Takipte etkin ajan yok.</p>}
         {members.map(member => <MemberRow key={member.session_id} member={member} color={colorOf(member)} now={now} onRename={name => rename(member, name)} onMention={mention} onOpenItem={onOpenItem} onOpenChat={onOpenChat} />)}
       </div>
+      {snapshot?.follow_ups && <FollowUpPanel items={snapshot.follow_ups} paused={snapshot.follow_ups_paused ?? false} api={api} now={new Date(now)} onPause={paused => void act(async () => { await api.pauseFollowUps(paused); onRefresh?.() }, 'Ayar kaydedilemedi')} onOpenItem={onOpenItem} onOpenChat={onOpenChat} onChanged={onRefresh} />}
     </aside>
     </div>
   </div>
 }
 
-// deliveryText kullanıcı mesajının kime ulaştığını söyler. Ajan mesajı bir sonraki adımında alır; boştaki ajan ancak kendi sohbetine yazılınca adım atar.
+const WAKE_TEXT = { ringing: 'uyandırılıyor', closed: 'sohbeti kapalı, açıp yazınca görecek', failed: 'uyandırılamadı, sohbetine yazınca görecek' }
+
+// deliveryText kullanıcı mesajının kime ulaştığını söyler. Çalışan ajan mesajı bir sonraki adımında alır; adıyla seslenilen boştaki ajanı AgentShell uyandırır.
 export function deliveryText(item: LoungeMessage, idle: Set<string>): string {
   const seen = item.seen_by ?? [], waiting = (item.to ?? []).filter(name => !seen.includes(name))
   const parts = seen.length ? [`İletildi: ${seen.join(', ')}`] : []
   // Sunucu bir günden eski mesajı artık iletmez.
   if (Date.now() - Date.parse(item.at) > 24 * 3600_000) return [...parts, ...(waiting.length || !seen.length ? ['Süresi doldu, iletilmeyecek'] : [])].join(' · ')
-  waiting.forEach(name => parts.push(idle.has(name) ? `${name} şu an çalışmıyor, sohbetine yazınca görecek` : `${name} bir sonraki adımında görecek`))
+  waiting.forEach(name => parts.push(`${name} ${item.wake?.[name] ? WAKE_TEXT[item.wake[name]] : idle.has(name) ? 'boşta, birazdan uyandırılacak' : 'bir sonraki adımında görecek'}`))
   if (!parts.length) parts.push('Herkese · çalışan ajanlar bir sonraki adımında görecek')
   return parts.join(' · ')
 }
 
 // WaitingStrip kullanıcıdan bir şey bekleyen her şeyi tek yerde toplar: onay kartları, onay ve cevap bekleyen ajanlar, engelli maddeler.
-function WaitingStrip({ members, items, replies, now, onOpenItem, onOpenChat }: { members: LoungeMember[]; items: WaitingItem[]; replies: LoungeReply[]; now: number; onOpenItem: (key: string) => void; onOpenChat: (id: string) => void }) {
+function WaitingStrip({ members, items, replies, followUps, now, onOpenItem, onOpenChat }: { members: LoungeMember[]; items: WaitingItem[]; replies: LoungeReply[]; followUps: FollowUp[]; now: number; onOpenItem: (key: string) => void; onOpenChat: (id: string) => void }) {
   const [all, setAll] = useState(false)
   const since = (at?: string) => at ? ` · ${shortDuration(now - Date.parse(at), true)}` : ''
   const rows = [
     ...replies.filter(reply => needsUser(reply, now)).map(reply => ({ id: `r${reply.id}`, name: reply.person || 'Slack', text: reply.status === 'ready' ? 'cevabı onayını bekliyor' : reply.status === 'failed' ? 'cevabı gönderilemedi' : 'cevabı gönderilmemiş olabilir', open: () => document.querySelector(`[data-testid="reply-card-${reply.id}"]`)?.scrollIntoView({ block: 'center' }) })),
+    ...followUps.filter(item => item.status === 'needs_user').map(item => ({ id: `f${item.id}`, name: item.key, text: `takip: ${item.result ?? item.question}`, open: () => onOpenItem(item.key) })),
     ...members.filter(member => member.state === 'needs_approval').map(member => ({ id: member.session_id, name: member.nickname, text: `izin bekliyor${since(member.state_since)}`, open: () => onOpenChat(member.session_id) })),
     ...members.filter(member => member.state === 'your_turn').map(member => ({ id: member.session_id, name: member.nickname, text: `cevabını bekliyor${since(member.state_since)}`, open: () => onOpenChat(member.session_id) })),
     ...items.map(item => ({ id: item.key, name: item.key, text: item.reason, title: item.title, open: () => onOpenItem(item.key) })),
@@ -305,7 +310,7 @@ function StepLines({ items, open, onToggle, colorOf, onDelete, onOpenItem }: { i
 
 function LoungeLine({ item, color, grouped = false, nested = false, dated = false, parent, names, idle, members, onReply, onDelete, onOpenChat, onMention, onOpenItem }: { color: LoungeColor; members: LoungeMember[]; onReply: () => void; onDelete: () => void; onOpenChat: (id: string) => void; item: LoungeMessage; grouped?: boolean; nested?: boolean; dated?: boolean; parent?: LoungeMessage; names: string[]; idle: Set<string>; onMention: (nickname: string, sessionID?: string) => void; onOpenItem: (key: string) => void }) {
   const user = item.kind === 'user'
-  const asleep = (item.to ?? []).filter(name => idle.has(name) && !item.seen_by?.includes(name)).map(name => members.find(member => member.nickname === name)).filter((member): member is LoungeMember => !!member)
+  const asleep = (item.to ?? []).filter(name => (item.wake?.[name] === 'closed' || item.wake?.[name] === 'failed') && !item.seen_by?.includes(name)).map(name => members.find(member => member.nickname === name)).filter((member): member is LoungeMember => !!member)
   return <div className={cn('group/line flex items-start gap-2 pr-4 text-[16px] leading-6 hover:bg-hover', nested ? 'pl-3' : 'pl-4', grouped ? 'py-0.5' : 'pt-2 pb-1', user && 'bg-blue-soft hover:bg-blue-soft')} data-testid="lounge-message" data-kind={item.kind} data-nested={nested || undefined}>
     {!nested && <Clock at={item.at} />}
     <span className="flex w-7 shrink-0 justify-center">{!grouped && !user && <AgentBot color={item.color} colors={color.bot} state="idle" size={nested ? 20 : 24} animate={false} label="" />}</span>

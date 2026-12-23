@@ -33,6 +33,9 @@ func (m *Manager) LoungeInbox(h agents.HookInput) string {
 	if h.AgentID != "" || (event != "PostToolUse" && event != "UserPromptSubmit" && event != "Stop") || !m.agent.isTracked(h.SessionID) {
 		return ""
 	}
+	if _, busy := m.checking.Load(h.SessionID); busy {
+		return "" // takip kontrolü kimseyle konuşmaz
+	}
 	ctx, now := context.Background(), time.Now()
 	box := &m.inbox
 	box.mu.Lock()
@@ -198,6 +201,10 @@ func (m *Manager) LoungePage(ctx context.Context, before int64, limit int) ([]do
 	if err != nil {
 		return nil, err
 	}
+	wakes, err := m.store.LoungeWakes(ctx, messages[0].ID, messages[len(messages)-1].ID)
+	if err != nil {
+		return nil, err
+	}
 	// Adlar sayfa başına bir kez okunur: bu yol her ajan olayından sonra çalışır.
 	var ids []string
 	for _, msg := range messages {
@@ -218,6 +225,14 @@ func (m *Manager) LoungePage(ctx context.Context, before int64, limit int) ([]do
 		}
 		for _, id := range seen[msg.ID] {
 			msg.SeenBy = append(msg.SeenBy, names[id])
+		}
+		for _, id := range msg.Targets {
+			if state := wakes[msg.ID][id]; state != "" {
+				if msg.Wake == nil {
+					msg.Wake = map[string]string{}
+				}
+				msg.Wake[names[id]] = state
+			}
 		}
 	}
 	return messages, nil
