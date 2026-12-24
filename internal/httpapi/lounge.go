@@ -120,7 +120,7 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 					questionViews[i].Block = &block
 				}
 			}
-			out["questions"] = questionViews
+			out["questions"], out["open_chats"] = questionViews, s.manager.MissingChats(members)
 			out["replies"], out["mac_notifications"] = replies, s.store.MacNotifications(r.Context())
 			followUps, followErr := s.manager.FollowUps(r.Context(), "")
 			if followErr != nil {
@@ -271,6 +271,19 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 		}
 	case len(rest) >= 1 && rest[0] == "replies":
 		s.loungeReplies(w, r, rest[1:])
+	case len(rest) == 2 && rest[0] == "members":
+		if r.Method != http.MethodPost {
+			method(w)
+			return
+		}
+		if !s.dashboardOnly(w, r) {
+			return
+		}
+		if err := s.manager.AddOpenChat(r.Context(), rest[1]); err != nil {
+			fail(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 	case len(rest) == 2 && rest[0] == "names":
 		if r.Method != http.MethodPut {
 			method(w)

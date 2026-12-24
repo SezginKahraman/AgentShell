@@ -350,6 +350,7 @@ func (a *agentIngest) run() {
 		select {
 		case <-watch.C:
 			a.watchTitles()
+			a.m.reviveOpenChats()
 		case item := <-a.queue:
 			a.process(item)
 			if len(a.pending) >= agentFlushBatch {

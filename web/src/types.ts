@@ -468,7 +468,9 @@ export interface FollowUp {
   replaced?: string
   run_session?: string
 }
-export interface LoungeSnapshot { messages: LoungeMessage[]; members: LoungeMember[]; questions?: LoungeMessage[]; replies?: LoungeReply[]; mac_notifications?: boolean; follow_ups?: FollowUp[]; follow_ups_paused?: boolean; page_count?: number }
+// OpenChat bu makinede açık olup listede olmayan bir Claude Code sohbetidir.
+export interface OpenChat { id: string; name: string; cwd: string; busy: boolean; started_at: string }
+export interface LoungeSnapshot { messages: LoungeMessage[]; members: LoungeMember[]; open_chats?: OpenChat[]; questions?: LoungeMessage[]; replies?: LoungeReply[]; mac_notifications?: boolean; follow_ups?: FollowUp[]; follow_ups_paused?: boolean; page_count?: number }
 // before_start: geçmeden yığın başlamaz; after_ready: yığın hazır olunca koşar.
 export type CheckTrigger = 'manual' | 'before_start' | 'after_ready'
 export interface FailedGate { check_id: string; name: string; description?: string; stack_name: string; reason: string; run_id?: string }

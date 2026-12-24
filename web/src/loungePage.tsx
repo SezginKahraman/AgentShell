@@ -3,6 +3,7 @@ import type { ReactNode, RefObject } from 'react'
 import { ArrowDown, ChevronRight, ClipboardPen, ExternalLink, GitPullRequest, Pencil, Reply, Rocket, Trash2, X, Send, SquareKanban, Tag } from 'lucide-react'
 import { AgentBot, botLabel, botStateOf } from './agentBot'
 import type { AgentShellApi } from './api/client'
+import { AddChats } from './addChats'
 import { shortDuration } from './agents'
 import { buildFeed, GROUP_MS, groupMessages, loungeColors, replyTree, stepDigest } from './loungeFeed'
 import type { LoungeColor, ReplyNode } from './loungeFeed'
@@ -92,7 +93,7 @@ export const silentText = (member: Pick<LoungeMember, 'state' | 'last_event_at'>
 }
 
 export interface LoungePageProps {
-  api: Pick<AgentShellApi, 'chatFolders' | 'startChat' | 'answerQuestion' | 'lounge' | 'postLounge' | 'renameLounge' | 'deleteLoungeMessage' | 'decideLoungeReply' | 'setReplyPriority' | 'tryNotice' | 'setLoungeNotifications' | 'addFollowUp' | 'actFollowUp' | 'pauseFollowUps' | 'loungePage' | 'loungePages' | 'deleteLoungePage'>
+  api: Pick<AgentShellApi, 'chatFolders' | 'startChat' | 'addLoungeMember' | 'answerQuestion' | 'lounge' | 'postLounge' | 'renameLounge' | 'deleteLoungeMessage' | 'decideLoungeReply' | 'setReplyPriority' | 'tryNotice' | 'setLoungeNotifications' | 'addFollowUp' | 'actFollowUp' | 'pauseFollowUps' | 'loungePage' | 'loungePages' | 'deleteLoungePage'>
   snapshot: LoungeSnapshot | null
   // waitingItems tahtada kullanıcıdan bir şey bekleyen ya da engelli maddelerdir.
   waitingItems?: WaitingItem[]
@@ -317,6 +318,7 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
       {shownSide === 'slack' ? <ReplyInbox replies={replies} now={now} onOpen={setSlackView} /> : shownSide === 'approvals' ? <ApprovalInbox members={approvals} now={now} onOpenItem={onOpenItem} onOpenChat={onOpenChat} /> : shownSide === 'questions' ? <QuestionInbox items={questions} api={api} lastAnswer={lastAnswer} now={now} onDone={onRefresh} onOpenItem={onOpenItem} onOpenChat={onOpenChat} /> : <>
       <div className="min-h-0 flex-1 overflow-y-auto p-2 max-[1000px]:flex-none">
         {snapshot && !members.length && <p className="px-2 text-[15px] text-muted">Takipte etkin ajan yok.</p>}
+        {snapshot?.open_chats && <AddChats chats={snapshot.open_chats} api={api} onAdded={onRefresh} />}
         {members.length > 1 && <button type="button" className="mb-1 min-h-9 w-full cursor-pointer rounded-lg border-0 bg-transparent px-2 text-left text-[15px] font-semibold text-blue-text hover:bg-hover" title="Mesaj bütün ajanlara gider, boştakiler uyanır" onClick={() => mention('all')}>@all · hepsine yaz</button>}
         {members.map(member => <MemberRow key={member.session_id} member={member} color={colorOf(member)} now={now} onRename={name => rename(member, name)} onMention={mention} onOpenItem={onOpenItem} onOpenChat={onOpenChat} />)}
       </div>

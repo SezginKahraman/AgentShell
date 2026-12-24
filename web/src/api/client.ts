@@ -99,6 +99,8 @@ export interface AgentShellApi {
   pauseFollowUps(paused: boolean): Promise<void>
   lounge(before?: number): Promise<LoungeSnapshot>
   postLounge(text: string, picked?: string[], replyTo?: number): Promise<void>
+  // addLoungeMember açık bir sohbeti takibe alır ve listeye koyar.
+  addLoungeMember(id: string): Promise<void>
   // answerQuestion cevabı yalnız soruyu soran sohbete iletir.
   answerQuestion(id: number, text: string): Promise<void>
   deleteLoungeMessage(id: number): Promise<void>
@@ -416,6 +418,7 @@ export class HttpApi implements AgentShellApi {
   async actFollowUp(id: number, action: 'run' | 'done' | 'cancel') { await request(`/api/follow-ups/${id}/${action}`, { method: 'POST' }) }
   async pauseFollowUps(paused: boolean) { await request('/api/follow-ups/settings', { method: 'PUT', body: JSON.stringify({ paused }) }) }
   async renameLounge(sessionID: string, name: string) { await request(`/api/lounge/names/${encodeURIComponent(sessionID)}`, { method: 'PUT', body: JSON.stringify({ name }) }) }
+  async addLoungeMember(id: string) { await request(`/api/lounge/members/${encodeURIComponent(id)}`, { method: 'POST' }) }
   async answerQuestion(id: number, text: string) { await request(`/api/lounge/questions/${id}/answer`, { method: 'POST', body: JSON.stringify({ text }) }) }
   async deleteLoungeMessage(id: number) { await request(`/api/lounge/messages/${id}`, { method: 'DELETE' }) }
   async loungePages() { return (await request<{ pages?: LoungePage[] }>('/api/lounge/pages')).pages ?? [] }

@@ -122,6 +122,17 @@ test('Cmd+K lists the shortcuts and goes to a page, Cmd+Shift+R loads the panel 
   await expect(page).toHaveURL(/\/ports$/)
 })
 
+test('an open chat joins the list with one click', async ({ page }) => {
+  await page.goto('/lounge')
+  const members = page.getByTestId('lounge-member')
+  await expect(members.first()).toBeVisible()
+  const before = await members.count()
+  await page.getByRole('button', { name: /Sohbet ekle/ }).click()
+  await page.getByRole('button', { name: 'Voice Agent ekle' }).click()
+  await expect(members).toHaveCount(before + 1)
+  await expect(page.getByTestId('open-chats')).not.toContainText('Voice Agent')
+})
+
 test('a question is answered with one click and leaves the waiting strip', async ({ page }) => {
   await page.goto('/lounge')
   await page.getByRole('button', { name: '1 soru' }).click()

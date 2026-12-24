@@ -336,3 +336,27 @@ func TestOnlyTheDashboardAnswersQuestions(t *testing.T) {
 		t.Fatalf("sahipsiz soru = %d %s", code, body)
 	}
 }
+
+func TestOnlyTheDashboardSeesAndAddsOpenChats(t *testing.T) {
+	srv, m := testServer(t)
+	m.SetOpenChats(func() []domain.OpenChat { return []domain.OpenChat{{ID: "acik", Name: "Açık sohbet", StartedAt: time.Now()}} })
+	resp, err := http.Get(srv.URL + "/api/lounge")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	_, panel := panelDo(t, srv, http.MethodGet, "/api/lounge", nil, nil)
+	if strings.Contains(string(raw), "Açık sohbet") || !strings.Contains(string(panel), `"open_chats":[{"id":"acik"`) {
+		t.Fatalf("ajan: %s\npanel: %s", raw, panel)
+	}
+	if code := postRaw(t, srv.URL+"/api/lounge/members/acik", ""); code != http.StatusForbidden {
+		t.Fatalf("ajan ekledi: %d", code)
+	}
+	if code, body := panelDo(t, srv, http.MethodPost, "/api/lounge/members/acik", nil, nil); code != http.StatusNoContent {
+		t.Fatalf("%d %s", code, body)
+	}
+	if _, panel = panelDo(t, srv, http.MethodGet, "/api/lounge", nil, nil); !strings.Contains(string(panel), `"open_chats":[]`) || !strings.Contains(string(panel), `"session_id":"acik"`) {
+		t.Fatalf("%s", panel)
+	}
+}

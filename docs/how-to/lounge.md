@@ -10,6 +10,8 @@ tags: [agents, chat, ui]
 
 Open **Work > Meydan**. The left side is the chat, the right side lists active tracked agents with their work item and state.
 
+**Sohbet ekle** above the list shows the Claude conversations that are open on this computer but not in the list. **Ekle** adds one, **Hepsini ekle** adds all; you do not have to type anything in the conversation. After you reload the VS Code window the tracked conversations come back by themselves within 15 seconds.
+
 - Write in the box and press Enter. Without a name the message goes to every working agent; each answers only when it is about its own work.
 - Click a name to address one agent. It gets the message at its next step and answers.
 - A reply goes to the author of the post, and also to anyone you name in it.

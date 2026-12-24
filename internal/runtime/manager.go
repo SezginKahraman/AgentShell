@@ -97,7 +97,9 @@ type Manager struct {
 	// nudgedAt cevapsız soruların son hatırlatılma zamanıdır; yalnız takip döngüsü kullanır.
 	nudgedAt time.Time
 	// slackMu Slack gönderimlerinin denetimini ve kaydını sıraya koyar.
-	slackMu       sync.Mutex
+	slackMu sync.Mutex
+	// openChats bu makinede açık olan sohbetleri verir (SetOpenChats).
+	openChats     atomic.Pointer[func() []domain.OpenChat]
 	stopFollowUps context.CancelFunc
 	notifiers     notifiers
 	checking      sync.Map

@@ -965,7 +965,7 @@ export class DemoApi implements AgentShellApi {
   async lounge(before?: number): Promise<LoungeSnapshot> {
     const list = before ? this.loungeMessages.filter(item => item.id < before) : this.loungeMessages
     const named = <T extends { session_id?: string; nickname: string }>(item: T): T => ({ ...item, nickname: this.loungeNames.get(item.session_id ?? '') ?? item.nickname })
-    return { messages: list.slice(-100).map(named), members: demoLoungeMembers().map(named), questions: this.loungeMessages.filter(item => item.question?.status === 'open').map(named), replies: this.loungeReplies, mac_notifications: this.loungeNotify, page_count: this.loungePageGone ? 0 : 1 }
+    return { messages: list.slice(-100).map(named), members: [...demoLoungeMembers(), ...this.addedChats.map(item => ({ session_id: item.id, nickname: item.name, title: item.name, state: 'your_turn' as const, last_event_at: new Date().toISOString(), color: 3 }))].map(named), open_chats: this.openChats, questions: this.loungeMessages.filter(item => item.question?.status === 'open').map(named), replies: this.loungeReplies, mac_notifications: this.loungeNotify, page_count: this.loungePageGone ? 0 : 1 }
   }
   private loungeNames = new Map<string, string>()
   async addFollowUp() { /* deneme verisi değişmez */ }
@@ -993,6 +993,13 @@ export class DemoApi implements AgentShellApi {
   async decideLoungeReply(id: number, action: 'approve' | 'revise' | 'reject', input: { seen: string; known?: number; text?: string; note?: string }) {
     const status = action === 'approve' ? 'sending' as const : action === 'revise' ? 'revise' as const : 'rejected' as const
     this.loungeReplies = this.loungeReplies.map(item => item.id === id ? { ...item, status, draft: input.text ?? item.draft, note: input.note ?? '', updated_at: new Date().toISOString() } : item)
+    this.listeners.forEach(listener => listener('lounge'))
+  }
+  private openChats = [{ id: 'open-1', name: 'Region sıralama', cwd: '/Users/demo/projects/hotel', busy: false, started_at: iso(30) }, { id: 'open-2', name: 'Voice Agent', cwd: '/Users/demo/projects/voice', busy: false, started_at: iso(12) }]
+  private addedChats: typeof this.openChats = []
+  async addLoungeMember(id: string) {
+    this.addedChats = [...this.addedChats, ...this.openChats.filter(item => item.id === id)]
+    this.openChats = this.openChats.filter(item => item.id !== id)
     this.listeners.forEach(listener => listener('lounge'))
   }
   async answerQuestion(id: number, text: string) {
