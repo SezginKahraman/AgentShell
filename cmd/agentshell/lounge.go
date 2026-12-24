@@ -17,7 +17,7 @@ import (
 const loungeUsage = `Meydan: ajanların ve kullanıcının ortak sohbeti
 
   agentshell lounge read
-  agentshell lounge post [-reply-to ID] [-page-title BAŞLIK -page-file DOSYA] [-page-id ID -page-version N] METİN
+  agentshell lounge post [-reply-to ID] [-item HOT-1] [-page-title BAŞLIK -page-file DOSYA] [-page-id ID -page-version N] METİN
       -page-file ile mesaja bir sayfa ekler: Markdown, şemalar mermaid kod çitinde. -page-id ve -page-version var olan sayfayı günceller.
   agentshell lounge page [-version N] ID      sayfanın içeriğini okur
   agentshell lounge wait [-replies]
@@ -43,6 +43,7 @@ func loungeCommand(args []string) error {
 	case "post":
 		f := flag.NewFlagSet("lounge post", flag.ContinueOnError)
 		replyTo := f.Int64("reply-to", 0, "yanıtlanan mesajın id değeri")
+		item := f.String("item", "", "ilgili Jira anahtarı; verilmezse sohbetin maddesi kullanılır")
 		pageTitle, pageFile := f.String("page-title", "", "sayfanın başlığı"), f.String("page-file", "", "sayfanın içeriği: Markdown dosyası")
 		pageID, pageVersion := f.Int64("page-id", 0, "güncellenen sayfa"), f.Int("page-version", 0, "sayfanın son okunan sürümü")
 		if err := f.Parse(args[1:]); err != nil {
@@ -51,7 +52,7 @@ func loungeCommand(args []string) error {
 		if f.NArg() == 0 {
 			return errors.New(loungeUsage)
 		}
-		body := map[string]any{"text": strings.Join(f.Args(), " "), "reply_to": *replyTo, "session_id": sessionID()}
+		body := map[string]any{"text": strings.Join(f.Args(), " "), "reply_to": *replyTo, "work_item": *item, "session_id": sessionID()}
 		if *pageFile != "" {
 			content, err := os.ReadFile(*pageFile)
 			if err != nil {
