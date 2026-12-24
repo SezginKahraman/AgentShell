@@ -106,7 +106,7 @@ export interface AgentShellApi {
   // version sıfırsa son sürüm döner.
   loungePage(id: number, version?: number): Promise<LoungePage>
   deleteLoungePage(id: number): Promise<void>
-  decideLoungeReply(id: number, action: 'approve' | 'revise' | 'reject', input: { seen: string; text?: string; note?: string }): Promise<void>
+  decideLoungeReply(id: number, action: 'approve' | 'revise' | 'reject', input: { seen: string; known?: number; text?: string; note?: string }): Promise<void>
   setReplyPriority(id: number, priority: ReplyPriority): Promise<void>
   setLoungeNotifications(enabled: boolean): Promise<void>
   // tryNotice deneme bildirimi gönderir ve kimin gösterdiğini döner.
@@ -421,7 +421,7 @@ export class HttpApi implements AgentShellApi {
   async loungePages() { return (await request<{ pages?: LoungePage[] }>('/api/lounge/pages')).pages ?? [] }
   loungePage(id: number, version = 0) { return request<LoungePage>(`/api/lounge/pages/${id}${version ? `?version=${version}` : ''}`) }
   async deleteLoungePage(id: number) { await request(`/api/lounge/pages/${id}`, { method: 'DELETE' }) }
-  async decideLoungeReply(id: number, action: 'approve' | 'revise' | 'reject', input: { seen: string; text?: string; note?: string }) { await request(`/api/lounge/replies/${id}/decide`, { method: 'POST', body: JSON.stringify({ action, ...input }) }) }
+  async decideLoungeReply(id: number, action: 'approve' | 'revise' | 'reject', input: { seen: string; known?: number; text?: string; note?: string }) { await request(`/api/lounge/replies/${id}/decide`, { method: 'POST', body: JSON.stringify({ action, ...input }) }) }
   async setReplyPriority(id: number, priority: ReplyPriority) { await request(`/api/lounge/replies/${id}/priority`, { method: 'POST', body: JSON.stringify({ priority }) }) }
   async tryNotice() { return (await request<{ shown_by: 'app' | 'web' | 'system' | '' }>('/api/lounge/try-notice', { method: 'POST', body: '{}' })).shown_by }
   async setLoungeNotifications(enabled: boolean) { await request('/api/lounge/settings', { method: 'PUT', body: JSON.stringify({ mac_notifications: enabled }) }) }

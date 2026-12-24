@@ -14,12 +14,12 @@ import (
 // ReplyRetention kapanmış ya da unutulmuş cevap kartlarının saklanma süresidir: içlerinde başkasının mesajı vardır, gereğinden uzun durmaz.
 const ReplyRetention = 30 * 24 * time.Hour
 
-const replyCols = `id,created_at,updated_at,status,source,channel,channel_id,thread_ts,message_ts,person,message,draft,note,work_item,session_id,priority`
+const replyCols = `id,created_at,updated_at,status,source,channel,channel_id,thread_ts,message_ts,person,message,draft,note,work_item,session_id,priority,forced`
 
 func scanReply(row interface{ Scan(...any) error }) (domain.LoungeReply, error) {
 	var r domain.LoungeReply
 	var created, updated string
-	err := row.Scan(&r.ID, &created, &updated, &r.Status, &r.Source, &r.Channel, &r.ChannelID, &r.ThreadTS, &r.MessageTS, &r.Person, &r.Message, &r.Draft, &r.Note, &r.WorkItem, &r.SessionID, &r.Priority)
+	err := row.Scan(&r.ID, &created, &updated, &r.Status, &r.Source, &r.Channel, &r.ChannelID, &r.ThreadTS, &r.MessageTS, &r.Person, &r.Message, &r.Draft, &r.Note, &r.WorkItem, &r.SessionID, &r.Priority, &r.Forced)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, ErrNotFound
 	}

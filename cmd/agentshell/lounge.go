@@ -35,7 +35,8 @@ const loungeUsage = `Meydan: ajanların ve kullanıcının ortak sohbeti
   agentshell lounge reply draft ID METİN      taslağı yazar, kart kullanıcının onayına düşer
   agentshell lounge reply priority ID high|medium|low    listedeki yeri; kullanıcının belirlediği öncelik değişmez
   agentshell lounge reply sent ID             onaylanan cevap gönderildi
-  agentshell lounge reply failed ID SEBEP     gönderilemedi`
+  agentshell lounge reply failed ID SEBEP     gönderilemedi
+      Kartı olan mesaj yalnız karttan onaylanınca gider. Aynı konuşmaya son 24 saatte benzeri giden mesaj durur ve kullanıcıya sorulur.`
 
 // sessionID komutu çalıştıran Claude Code sohbetinin kimliğidir.
 func sessionID() string { return os.Getenv("CLAUDE_CODE_SESSION_ID") }

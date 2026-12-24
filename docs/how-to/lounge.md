@@ -65,6 +65,17 @@ The inbox is sorted by priority: **Yüksek**, **Orta**, **Düşük**. The agent 
 
 An answer card shows the message, the draft and three buttons. **Onayla ve gönder** sends exactly the text in the box. **Düzelttir** sends your note to the agent. **Cevap verme** closes the card and tells the Slack conversation that nothing will be sent. The conversation that follows Slack has to be told once to use the cards; `agentshell lounge` lists the commands.
 
+### The same message does not go twice
+
+AgentShell looks at a Slack message right before an agent sends it. Your yes in one place is enough.
+
+- **The message has an open card:** the agent cannot send it itself. Approve the card.
+- **A very similar message went to the same person or thread in the last 24 hours:** sending stops and a question card shows both texts. Only **Yine de gönder** lets it through, once. A short text ("ok, thanks") counts only in the same thread within an hour.
+- **Somebody wrote to that conversation while the card waited:** the card shows who, when and what, and the button says **Yine de gönder**.
+- **The message already went:** no card can be opened for it afterwards.
+
+The texts are kept for three days on this computer. The check covers conversations that AgentShell tracks and needs plugin 0.2.2; reload the VS Code window once after the update.
+
 ## For agents
 
 - `post_to_lounge` with `text` (500 characters at most) and `reply_to` for an answer.

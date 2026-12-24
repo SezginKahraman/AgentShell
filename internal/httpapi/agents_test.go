@@ -1104,3 +1104,31 @@ func TestInstallCanSetTheRepairToggleAndUninstallTurnsItOff(t *testing.T) {
 		t.Fatalf("başarısız kaldırma: %d", code)
 	}
 }
+
+func TestSlackCopyIsDeniedBeforeTheToolRuns(t *testing.T) {
+	server, _ := testServer(t)
+	trackOverHTTP(t, server.URL, "a")
+	trackOverHTTP(t, server.URL, "b")
+	send := func(session, event, extra string) (int, string) {
+		t.Helper()
+		body := fmt.Sprintf(`{"session_id":%q,"hook_event_name":%q,"cwd":"/p","tool_name":"mcp__claude_ai_Slack__slack_send_message","tool_use_id":"%s-1","tool_input":{"channel_id":"D1","message":"Yeni kart bilgilerini test ortamına girdik, denemeye hazır."}%s}`, session, event, session, extra)
+		resp, err := http.Post(server.URL+"/api/agent-events/claude-code", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(raw)
+	}
+	if code, body := send("a", "PreToolUse", ""); code != http.StatusNoContent {
+		t.Fatalf("%d %s", code, body)
+	}
+	send("a", "PostToolUse", `,"tool_response":"{\"message_link\":\"https://x.slack.com/archives/D1/p1\"}"`)
+	if code, body := send("b", "PreToolUse", ""); code != http.StatusOK || !strings.Contains(body, `"permissionDecision":"deny"`) || !strings.Contains(body, "soru kartı") {
+		t.Fatalf("%d %s", code, body)
+	}
+	_, raw := panelDo(t, server, http.MethodGet, "/api/lounge", nil, nil)
+	if strings.Count(string(raw), `"block":{"earlier":"Yeni kart`) != 2 {
+		t.Fatalf("panel durdurulan metni görmüyor: %s", raw)
+	}
+}

@@ -68,7 +68,7 @@ func PendingTool(transcriptPath string) (name, detail string) {
 		}
 		var input map[string]any
 		_ = json.Unmarshal(calls[i].Input, &input)
-		for _, key := range []string{"description", "command", "file_path", "url", "query"} {
+		for _, key := range []string{"description", "command", "message", "file_path", "url", "query"} {
 			if text, _ := input[key].(string); strings.TrimSpace(text) != "" {
 				return calls[i].Name, strings.Join(strings.Fields(text), " ")
 			}

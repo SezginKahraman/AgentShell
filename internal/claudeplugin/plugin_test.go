@@ -75,8 +75,12 @@ func TestWritePluginContent(t *testing.T) {
 		t.Fatalf("plugin.json = %v", manifest)
 	}
 	hooks := readJSON(t, filepath.Join(dir, "agentshell", "hooks", "hooks.json"))["hooks"].(map[string]any)
-	if len(hooks) != 9 {
-		t.Fatalf("%d olay, beklenen 9", len(hooks))
+	if len(hooks) != 10 {
+		t.Fatalf("%d olay, beklenen 10", len(hooks))
+	}
+	// Araç öncesi olay yalnız Slack'e yazan araçlarda gelir: her araç çağrısını yavaşlatmasın.
+	if guard := hooks["PreToolUse"].([]any)[0].(map[string]any); guard["matcher"] != agents.SlackSendMatcher {
+		t.Fatalf("PreToolUse = %v", guard)
 	}
 	for _, event := range agents.HookEvents {
 		groups, ok := hooks[event].([]any)

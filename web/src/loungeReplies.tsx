@@ -10,6 +10,7 @@ const STUCK_MS = 10 * 60_000
 const UNCOLLECTED_MS = 2 * 60_000
 // Yeni taslak kutuya geldikten sonra onay düğmesi bu kadar kapalı kalır: okunmamış metin tıklamanın altına gelmesin.
 const READ_MS = 1500
+const clock = (at: string) => new Date(at).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })
 const age = (reply: LoungeReply, now: number) => now - Date.parse(reply.updated_at)
 
 // replyStateText kartın durumunu kullanıcının anlayacağı bir cümleyle söyler.
@@ -66,7 +67,7 @@ export function ReplyCard({ reply, author, api, locked = false, onOpenItem, onRe
     return () => window.clearTimeout(timer)
   }, [fresh, reply.draft])
   const busy = decided === reply.updated_at
-  const act = async (action: Decision, input: { text?: string; note?: string } = {}) => {
+  const act = async (action: Decision, input: { text?: string; note?: string; known?: number } = {}) => {
     if (busy || locked) return
     setDecided(reply.updated_at); setError('')
     try { await api.decideLoungeReply(reply.id, action, { seen: reply.updated_at, ...input }); setNote(null); if (action === 'revise') setEdited(false); onDecided?.(action) } catch (cause) { setDecided(''); onRefused?.(); setError(cause instanceof Error ? cause.message : 'İşlem tamamlanamadı') }
@@ -78,6 +79,7 @@ export function ReplyCard({ reply, author, api, locked = false, onOpenItem, onRe
     <span className="text-muted" data-testid="reply-state">{replyStateText(reply)}</span>
     <button type="button" className={cn(button, buttonSmall)} onClick={() => setOwn(true)}>Kendim yazayım</button>
   </article>
+  const recent = reply.recent ?? [], known = Math.max(0, ...recent.map(send => send.id))
   const newDraft = edited && !!reply.draft && reply.draft !== text && reply.status === 'ready'
   return <article className={cn(card, 'p-4', needsUser(reply) && 'border-amber-border bg-amber-soft')} data-testid={`reply-card-${reply.id}`} data-status={reply.status}>
     <header className="flex flex-wrap items-center gap-2 text-[14px] leading-5 text-secondary">
@@ -90,10 +92,14 @@ export function ReplyCard({ reply, author, api, locked = false, onOpenItem, onRe
     <blockquote className="my-3 max-h-[20vh] overflow-y-auto border-0 border-l-[3px] border-solid border-line-strong pl-3 text-[15px] leading-6 whitespace-pre-wrap text-secondary [overflow-wrap:anywhere]">{reply.message}</blockquote>
     {editable ? <>
       <textarea aria-label={`${reply.person || 'Slack'} için cevap`} rows={2} maxLength={4000} value={text} placeholder="Ajanın taslağını bekle ya da cevabı kendin yaz" className={cn(field, 'h-auto max-h-[32vh] min-h-[70px] w-full py-2.5 text-[16px] leading-6 [field-sizing:content]')} onChange={event => { setText(event.target.value); setEdited(true) }} />
+      {recent.length > 0 && <div role="alert" data-testid="reply-recent" className="mt-2 rounded-lg border border-solid border-red-border bg-red-soft px-3 py-2 text-[15px] leading-6 text-red-text">
+        <strong>Bu konuşmaya zaten yazıldı.</strong> Göndermeden önce oku.
+        <ul className="m-0 mt-1 max-h-[18vh] list-none overflow-y-auto p-0">{recent.map(send => <li key={send.id} className="[overflow-wrap:anywhere]"><strong>{clock(send.at)}, {send.by}:</strong> {send.text}</li>)}</ul>
+      </div>}
       {newDraft && <button type="button" className="mt-1 cursor-pointer border-0 bg-transparent p-0 text-[14px] font-semibold text-blue-text hover:underline" onClick={() => { shown.current = ''; setEdited(false) }}>Ajan yeni taslak yazdı, onu göster</button>}
       {note != null && <input autoFocus aria-label="Ne değişsin?" value={note} maxLength={1000} placeholder="Ne değişsin? Örnek: daha kısa yaz, tarih verme" className={cn(field, 'mt-2 w-full text-[15px]')} onChange={event => setNote(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && note.trim()) void act('revise', { note, text }); if (event.key === 'Escape') { event.stopPropagation(); setNote(null) } }} />}
       <footer className="mt-3 flex flex-wrap items-center gap-2">
-        <button type="button" className={cn(button, buttonPrimary)} data-approve disabled={busy || locked || fresh || !text.trim()} onClick={() => void act('approve', { text })}><Check />{locked ? 'Yeni cevap, önce oku' : fresh ? 'Yeni taslak geldi, oku' : reply.status === 'failed' || reply.status === 'sending' ? 'Yeniden gönder' : 'Onayla ve gönder'}</button>
+        <button type="button" className={cn(button, buttonPrimary)} data-approve disabled={busy || locked || fresh || !text.trim()} onClick={() => void act('approve', { text, known })}><Check />{locked ? 'Yeni cevap, önce oku' : fresh ? 'Yeni taslak geldi, oku' : recent.length ? 'Yine de gönder' : reply.status === 'failed' || reply.status === 'sending' ? 'Yeniden gönder' : 'Onayla ve gönder'}</button>
         {(reply.status === 'ready' || reply.status === 'revise' || reply.status === 'failed') && <button type="button" className={button} disabled={busy || (note != null && !note.trim())} onClick={() => note == null ? setNote('') : void act('revise', { note, text })}><PencilLine />{note == null ? 'Düzelttir' : 'Ajana yolla'}</button>}
         <button type="button" className={cn(button, buttonDangerSubtle)} disabled={busy || locked} onClick={() => void act('reject')}><X />Cevap verme</button>
         {author && <span className="ml-auto text-[14px] text-muted">Taslak: {author}</span>}

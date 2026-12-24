@@ -134,6 +134,25 @@ describe('Meydan', () => {
     expect(to({ to: ['VCC'] })).toBe('VCC bir sonraki adımında görecek')
   })
 
+  it('marks only the name in the box, also in lower case', () => {
+    renderPage({ snapshot: { messages: [], members: demoLoungeMembers().slice(0, 2).map((member, index) => ({ ...member, nickname: ['Freya', 'Işık'][index] })), questions: [] } })
+    const box = screen.getByLabelText('Meydana yaz')
+    const marks = () => [...box.parentElement!.querySelectorAll('mark')].map(mark => mark.textContent)
+    fireEvent.change(box, { target: { value: '@freya vcc yeni token girdim' } })
+    expect(marks()).toEqual(['@freya'])
+    fireEvent.change(box, { target: { value: '@isik bak' } })
+    expect(marks()).toEqual(['@isik'])
+    fireEvent.change(box, { target: { value: '@yok böyle biri' } })
+    expect(marks()).toEqual([])
+  })
+
+  it('shows both texts of a stopped message', () => {
+    const question = message(5, { text: 'Yine de gönderilsin mi?', question: { options: ['Gönderme', 'Yine de gönder'], status: 'open' }, block: { earlier: 'ilk metin', now: 'ikinci metin' } })
+    renderPage({ snapshot: { messages: [], members: [], questions: [question] } })
+    fireEvent.click(screen.getByRole('button', { name: '1 soru' }))
+    expect(screen.getByTestId('question-actions-5')).toHaveTextContent('Giden mesajilk metinDurdurulan mesajikinci metin')
+  })
+
   it('answers a question once, from the list or in the chat', async () => {
     const question = message(5, { text: 'Base master mı?', question: { options: ['Evet', 'Hayır'], status: 'open' } })
     const { props, rerender } = renderPage({ onRefresh: vi.fn(), snapshot: { messages: [question], members: [], questions: [question] } })
@@ -537,10 +556,19 @@ describe('ReplyCard', () => {
     fireEvent.keyDown(box, { key: 'Enter' })
     expect(api.decideLoungeReply).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Onayla ve gönder' }))
-    await waitFor(() => expect(api.decideLoungeReply).toHaveBeenCalledWith(1, 'approve', { seen: reply.updated_at, text: 'Yarın 11 gibi canlıda.' }))
+    await waitFor(() => expect(api.decideLoungeReply).toHaveBeenCalledWith(1, 'approve', { seen: reply.updated_at, known: 0, text: 'Yarın 11 gibi canlıda.' }))
     // İkinci tık ikinci karar değildir; kart yenilenene dek düğmeler kapalıdır.
     fireEvent.click(screen.getByRole('button', { name: 'Onayla ve gönder' }))
     expect(api.decideLoungeReply).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows what was already written there and sends only knowingly', async () => {
+    const at = new Date(2026, 11, 24, 14, 18).toISOString()
+    const { api, reply } = show({ recent: [{ id: 3, at, by: 'Ödeme', text: 'Selam' }, { id: 7, at, by: 'VCC', text: 'Yeni anahtarı girdik' }] })
+    expect(screen.getByTestId('reply-recent')).toHaveTextContent('14:18, VCC: Yeni anahtarı girdik')
+    expect(screen.queryByRole('button', { name: 'Onayla ve gönder' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Yine de gönder' }))
+    await waitFor(() => expect(api.decideLoungeReply).toHaveBeenCalledWith(1, 'approve', { seen: reply.updated_at, known: 7, text: reply.draft }))
   })
 
   it('asks what to change before sending it back', async () => {

@@ -34,6 +34,9 @@ func (m *Manager) AddReply(ctx context.Context, r domain.LoungeReply) (domain.Lo
 	r.Source, r.Status = "slack", domain.ReplyDrafting
 	r.Message = agents.RedactText(r.Message, m.librarySecrets(ctx))
 	if r.Draft != "" {
+		if err := m.alreadySent(ctx, r.ChannelID, r.ThreadTS, r.Draft); err != nil {
+			return r, err
+		}
 		r.Status = domain.ReplyReady
 	}
 	reply, created, err := m.store.AddReply(ctx, r, time.Now())
@@ -55,6 +58,11 @@ func (m *Manager) DraftReply(ctx context.Context, id int64, draft, sessionID str
 	draft = strings.TrimSpace(draft)
 	if err := (domain.LoungeReply{ChannelID: "x", MessageTS: "x", Message: "x", Draft: draft}).Validate(); err != nil || draft == "" {
 		return domain.LoungeReply{}, errors.Join(ErrLoungeInvalid, errors.New("draft 1-4000 karakter olmalı"))
+	}
+	if card, err := m.store.Reply(ctx, id); err != nil {
+		return card, err
+	} else if err = m.alreadySent(ctx, card.ChannelID, card.ThreadTS, draft); err != nil {
+		return card, err
 	}
 	var author *string
 	if sessionID != "" {
@@ -84,8 +92,8 @@ func (m *Manager) PrioritizeReply(ctx context.Context, id int64, priority string
 const ReplyStuckAfter = 10 * time.Minute
 
 // DecideReply kullanıcının kararını yazar: approve (text gönderilecek son metindir), revise (note ve kutudaki metin ajana gider) ya da reject. Yalnız panel
-// çağırır. seen kullanıcının gördüğü kartın updated_at değeridir; kart o arada değiştiyse karar kabul edilmez (çift tık, ikinci sekme, yeni taslak).
-func (m *Manager) DecideReply(ctx context.Context, id int64, action, text, note string, seen time.Time) (domain.LoungeReply, error) {
+// çağırır. known kullanıcının kartta gördüğü son gönderimin kimliğidir: görmediği bir mesaj gittiyse onay kabul edilmez. seen kullanıcının gördüğü kartın updated_at değeridir; kart o arada değiştiyse karar kabul edilmez (çift tık, ikinci sekme, yeni taslak).
+func (m *Manager) DecideReply(ctx context.Context, id int64, action, text, note string, known int64, seen time.Time) (domain.LoungeReply, error) {
 	text, note = strings.TrimSpace(text), strings.TrimSpace(note)
 	if err := (domain.LoungeReply{ChannelID: "x", MessageTS: "x", Message: "x", Draft: text, Note: note}).Validate(); err != nil {
 		return domain.LoungeReply{}, errors.Join(ErrLoungeInvalid, err)
@@ -102,6 +110,18 @@ func (m *Manager) DecideReply(ctx context.Context, id int64, action, text, note 
 	case "approve":
 		if text == "" {
 			return reply, errors.Join(ErrLoungeInvalid, errors.New("gönderilecek metin boş olamaz"))
+		}
+		card, readErr := m.store.Reply(ctx, id)
+		if readErr != nil {
+			return card, readErr
+		}
+		card.Draft = text
+		force, sendErr := m.unseenSends(ctx, card, known)
+		if sendErr == nil {
+			sendErr = m.store.SetReplyForced(ctx, id, force)
+		}
+		if sendErr != nil {
+			return card, sendErr
 		}
 		reply, err = m.store.MoveReply(ctx, id, open, domain.ReplyApproved, &text, &empty, nil, &seen, now)
 	case "revise":
@@ -143,7 +163,21 @@ func (m *Manager) FinishReply(ctx context.Context, id int64, problem string) (do
 
 // Replies panelde gösterilecek kartlardır: açık olanlar ve yeni kapananlar.
 func (m *Manager) Replies(ctx context.Context) ([]domain.LoungeReply, error) {
-	return m.store.Replies(ctx, time.Now().Add(-replyClosedAge))
+	now := time.Now()
+	cards, err := m.store.Replies(ctx, now.Add(-replyClosedAge))
+	if err != nil {
+		return nil, err
+	}
+	sends, talks, err := m.slackHistory(ctx, now)
+	if err != nil {
+		return nil, err
+	}
+	for i := range cards {
+		if waitsForSending(cards[i].Status) {
+			cards[i].Recent = sentMeanwhile(cards[i], now, sends, talks)
+		}
+	}
+	return cards, nil
 }
 
 func (m *Manager) replyChanged(r domain.LoungeReply) {

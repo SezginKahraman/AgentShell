@@ -179,6 +179,10 @@ CREATE TABLE IF NOT EXISTS lounge_replies (
  person TEXT NOT NULL DEFAULT '', message TEXT NOT NULL, draft TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', work_item TEXT NOT NULL DEFAULT '',
  session_id TEXT NOT NULL DEFAULT '', handed INTEGER NOT NULL DEFAULT 0, UNIQUE(source, channel_id, message_ts)
 );
+CREATE TABLE IF NOT EXISTS slack_sends (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE, at TEXT NOT NULL, target TEXT NOT NULL, channel TEXT NOT NULL DEFAULT '', thread_ts TEXT NOT NULL DEFAULT '',
+ text TEXT NOT NULL, session_id TEXT NOT NULL DEFAULT '', status TEXT NOT NULL, question_id INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS lounge_questions (message_id INTEGER PRIMARY KEY, options TEXT NOT NULL, status TEXT NOT NULL, answer TEXT NOT NULL DEFAULT '', answer_id INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS lounge_names (session_id TEXT PRIMARY KEY, name TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS lounge_seen (message_id INTEGER NOT NULL, session_id TEXT NOT NULL, PRIMARY KEY(message_id, session_id));
@@ -258,7 +262,7 @@ CREATE TABLE IF NOT EXISTS package_objects (
 		// geçiş takipten çıkarır. Yeni satırların takip durumunu çalışma zamanı açıkça yazar (SetAgentTracking).
 		// connector_calls.connector_id sonradan eklendi: önceki sürümde oluşmuş tablolar açılışta eksiksiz olsun (dizin kolondan SONRA kurulur).
 		"connector_calls": {"connector_id TEXT NOT NULL DEFAULT ''"},
-		"lounge_replies":  {"priority TEXT NOT NULL DEFAULT ''", "priority_user INTEGER NOT NULL DEFAULT 0"},
+		"lounge_replies":  {"priority TEXT NOT NULL DEFAULT ''", "priority_user INTEGER NOT NULL DEFAULT 0", "forced INTEGER NOT NULL DEFAULT 0"},
 		"lounge_messages": {"targets TEXT NOT NULL DEFAULT ''", "page_id INTEGER NOT NULL DEFAULT 0", "page_version INTEGER NOT NULL DEFAULT 0"},
 		"agent_sessions":  {"tracked INTEGER NOT NULL DEFAULT 1", "tracked_at TEXT", "untracked_at TEXT", "web_run INTEGER NOT NULL DEFAULT 0", "permission_mode TEXT NOT NULL DEFAULT ''"},
 	}

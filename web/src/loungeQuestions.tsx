@@ -30,6 +30,10 @@ export function QuestionActions({ item, api, lastAnswer, onDone }: { lastAnswer:
     onDone?.()
   }
   return <div className="mt-2 whitespace-normal" data-testid={`question-actions-${item.id}`}>
+    {item.block && <dl className="mt-0 mb-2 grid max-h-[24vh] gap-2 overflow-y-auto rounded-lg bg-inset px-3 py-2 text-[14px] leading-5 [&_dd]:m-0 [&_dd]:whitespace-pre-wrap [&_dd]:[overflow-wrap:anywhere] [&_dt]:font-semibold [&_dt]:text-muted">
+      {item.block.earlier && <div><dt>Giden mesaj</dt><dd>{item.block.earlier}</dd></div>}
+      <div><dt>Durdurulan mesaj</dt><dd>{item.block.now}</dd></div>
+    </dl>}
     {writing
       ? <form className="flex gap-2" onSubmit={event => { event.preventDefault(); void send(text) }}>
         <input autoFocus aria-label="Cevabın" maxLength={500} value={text} placeholder="Cevabını yaz" className={cn(field, 'h-9 min-w-0 flex-1 px-2.5 text-[15px]')} onChange={event => setText(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setWriting(false) } }} />

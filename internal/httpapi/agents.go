@@ -104,6 +104,16 @@ func (s *Server) agentEventsAPI(w http.ResponseWriter, r *http.Request, rest []s
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	// Bu olay yalnız Slack'e mesaj yazan araçlardan önce gelir; sebep dönerse mesaj gitmez.
+	if h.HookEventName == "PreToolUse" {
+		if reason := s.manager.GuardSlackSend(h); reason != "" {
+			writeJSON(w, http.StatusOK, map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}})
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	s.manager.NoteSlackSend(h)
 	reply, err := s.manager.IngestAgentEvent(rest[0], h)
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, err.Error())

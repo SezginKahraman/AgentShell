@@ -13,7 +13,7 @@ import (
 const (
 	defaultBaseURL        = "http://127.0.0.1:4242"
 	defaultRequestTimeout = 15 * time.Second
-	defaultVersion        = "0.2.0"
+	defaultVersion        = "0.2.2"
 )
 
 // Config configures the stdio MCP bridge. The bridge never starts processes

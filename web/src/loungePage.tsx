@@ -54,9 +54,13 @@ export function mergeMessages(current: LoungeMessage[], next: LoungeMessage[]): 
 const ALL = /(?:^|[\s(])@(?:all|herkes)(?![\p{L}\p{N}_])/iu
 const ALL_LABEL = 'rounded-md bg-purple-soft shadow-[inset_0_0_0_1px_var(--purple-border)]'
 
+// anyCase harfin büyük/küçük ve Türkçe karşılıklarını da kabul eder (domain.FoldNickname ile aynı kural): "@freya" da "Freya"ya gider.
+const SAME_LETTERS = ['iıİI', 'sşSŞ', 'gğGĞ', 'uüUÜ', 'oöOÖ', 'cçCÇ']
+const anyCase = (name: string) => [...name].map(letter => /\p{L}/u.test(letter) ? `[${SAME_LETTERS.find(group => group.includes(letter)) ?? letter.toLowerCase() + letter.toUpperCase()}]` : letter.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('')
+
 // tokenPattern adresleri, @adları ve madde anahtarlarını yakalar. Adlar boşluk içerebildiği için bilinen adlardan kurulur; uzun ad önce denenir.
 function tokenPattern(names: string[]): RegExp {
-  const known = [...new Set(names)].filter(Boolean).sort((a, b) => b.length - a.length).map(name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  const known = [...new Set(names)].filter(Boolean).sort((a, b) => b.length - a.length).map(anyCase)
   const mention = `(?<![\\p{L}\\p{N}_])@(?:[aA][lL][lL]|[hH][eE][rR][kK][eE][sS])(?![\\p{L}\\p{N}_])|${known.length ? `@(?:${known.join('|')})(?![\\p{L}\\p{N}])|` : ''}`
   return new RegExp(`(https?:\\/\\/[^\\s<>"']+|${mention}\\b(?!(?:UTF|SHA|ISO|RFC|AES|HTTP)-)[A-Z][A-Z0-9]+-\\d+\\b)`, 'u')
 }

@@ -93,9 +93,11 @@ type Manager struct {
 	waker   *waker
 	checker FollowUpChecker
 	// followUpKick zamanlayıcıyı beklemeden uyandırır; checking süren kontrollerin sohbetleridir.
-	followUpKick  chan struct{}
+	followUpKick chan struct{}
 	// nudgedAt cevapsız soruların son hatırlatılma zamanıdır; yalnız takip döngüsü kullanır.
 	nudgedAt time.Time
+	// slackMu Slack gönderimlerinin denetimini ve kaydını sıraya koyar.
+	slackMu       sync.Mutex
 	stopFollowUps context.CancelFunc
 	notifiers     notifiers
 	checking      sync.Map

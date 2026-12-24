@@ -990,7 +990,7 @@ export class DemoApi implements AgentShellApi {
   async tryNotice() { return '' as const }
   async setLoungeNotifications(enabled: boolean) { this.loungeNotify = enabled; this.listeners.forEach(listener => listener('lounge')) }
   async deleteLoungeMessage(id: number) { this.loungeMessages = this.loungeMessages.filter(item => item.id !== id); this.listeners.forEach(listener => listener('lounge')) }
-  async decideLoungeReply(id: number, action: 'approve' | 'revise' | 'reject', input: { seen: string; text?: string; note?: string }) {
+  async decideLoungeReply(id: number, action: 'approve' | 'revise' | 'reject', input: { seen: string; known?: number; text?: string; note?: string }) {
     const status = action === 'approve' ? 'sending' as const : action === 'revise' ? 'revise' as const : 'rejected' as const
     this.loungeReplies = this.loungeReplies.map(item => item.id === id ? { ...item, status, draft: input.text ?? item.draft, note: input.note ?? '', updated_at: new Date().toISOString() } : item)
     this.listeners.forEach(listener => listener('lounge'))

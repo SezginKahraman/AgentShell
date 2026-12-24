@@ -25,7 +25,9 @@ const (
 	PriorityLow    = "low"
 )
 
-func ValidPriority(p string) bool { return p == PriorityHigh || p == PriorityMedium || p == PriorityLow }
+func ValidPriority(p string) bool {
+	return p == PriorityHigh || p == PriorityMedium || p == PriorityLow
+}
 
 const replyTextMax = 4000
 
@@ -49,6 +51,9 @@ type LoungeReply struct {
 	SessionID string `json:"session_id,omitempty"`
 	// Priority boşsa henüz kimse belirlememiştir; orta gibi sıralanır.
 	Priority string `json:"priority,omitempty"`
+	// Recent kart beklerken aynı konuşmaya giden ya da bu taslağa çok benzeyen mesajlardır; Forced kullanıcının bunları görerek onayladığını söyler.
+	Recent []SlackSend `json:"recent,omitempty"`
+	Forced bool        `json:"-"`
 }
 
 // Validate yeni bir kartın zorunlu alanlarını ve uzunluklarını denetler.

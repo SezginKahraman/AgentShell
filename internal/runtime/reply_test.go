@@ -36,7 +36,7 @@ func TestReplyIsHandedOutOnlyAfterTheUserApproves(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return m.DecideReply(ctx, id, action, text, note, current.UpdatedAt)
+		return m.DecideReply(ctx, id, action, text, note, 0, current.UpdatedAt)
 	}
 	card, err := m.AddReply(ctx, slackMessage("1.1"))
 	if err != nil || card.Status != domain.ReplyDrafting {
@@ -114,14 +114,14 @@ func TestReplyFailureRejectionAndRetention(t *testing.T) {
 	if card.Status != domain.ReplyReady {
 		t.Fatalf("%+v", card)
 	}
-	_, _ = m.DecideReply(ctx, card.ID, "approve", "hazır", "", card.UpdatedAt)
+	_, _ = m.DecideReply(ctx, card.ID, "approve", "hazır", "", 0, card.UpdatedAt)
 	if _, err := m.WaitLounge(ctx, "", true); err != nil {
 		t.Fatal(err)
 	}
 	if card, _ = m.FinishReply(ctx, card.ID, "kanal bulunamadı"); card.Status != domain.ReplyFailed || card.Note != "kanal bulunamadı" {
 		t.Fatalf("%+v", card)
 	}
-	if card, _ = m.DecideReply(ctx, card.ID, "reject", "", "", card.UpdatedAt); card.Status != domain.ReplyRejected {
+	if card, _ = m.DecideReply(ctx, card.ID, "reject", "", "", 0, card.UpdatedAt); card.Status != domain.ReplyRejected {
 		t.Fatalf("%+v", card)
 	}
 	for _, bad := range []domain.LoungeReply{{}, {ChannelID: "C1", MessageTS: "3.1"}, {ChannelID: "C1", MessageTS: "3.1", Message: strings.Repeat("a", 4001)}} {
@@ -246,10 +246,10 @@ func TestReplyDecisionIsBoundToWhatTheUserSaw(t *testing.T) {
 	add := slackMessage("1.1")
 	add.Draft = "ajanın taslağı"
 	shown, _ := m.AddReply(ctx, add)
-	if _, err := m.DecideReply(ctx, shown.ID, "approve", "düzelttiğim metin", "", shown.UpdatedAt); err != nil {
+	if _, err := m.DecideReply(ctx, shown.ID, "approve", "düzelttiğim metin", "", 0, shown.UpdatedAt); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.DecideReply(ctx, shown.ID, "approve", "ajanın taslağı", "", shown.UpdatedAt); !IsReplyConflict(err) {
+	if _, err := m.DecideReply(ctx, shown.ID, "approve", "ajanın taslağı", "", 0, shown.UpdatedAt); !IsReplyConflict(err) {
 		t.Fatalf("ikinci tık kabul edildi: %v", err)
 	}
 	got, err := m.WaitLounge(ctx, "", true)
@@ -259,7 +259,7 @@ func TestReplyDecisionIsBoundToWhatTheUserSaw(t *testing.T) {
 	sending, _ := s.Reply(ctx, shown.ID)
 	for _, action := range []string{"approve", "reject"} {
 		for _, seen := range []time.Time{shown.UpdatedAt, sending.UpdatedAt} {
-			if _, err = m.DecideReply(ctx, shown.ID, action, "ajanın taslağı", "", seen); !IsReplyConflict(err) {
+			if _, err = m.DecideReply(ctx, shown.ID, action, "ajanın taslağı", "", 0, seen); !IsReplyConflict(err) {
 				t.Fatalf("gönderilirken %s kabul edildi: %v", action, err)
 			}
 		}
@@ -269,12 +269,12 @@ func TestReplyDecisionIsBoundToWhatTheUserSaw(t *testing.T) {
 		t.Fatal(err)
 	}
 	stuck, _ := s.Reply(ctx, shown.ID)
-	if _, err = m.DecideReply(ctx, shown.ID, "approve", "yeniden", "", stuck.UpdatedAt); err != nil {
+	if _, err = m.DecideReply(ctx, shown.ID, "approve", "yeniden", "", 0, stuck.UpdatedAt); err != nil {
 		t.Fatal(err)
 	}
 	// Alınmamış onay geri çekilebilir; Slack sohbeti metni değil, ret kararını bir kez alır.
 	approved, _ := s.Reply(ctx, shown.ID)
-	if _, err = m.DecideReply(ctx, shown.ID, "reject", "", "", approved.UpdatedAt); err != nil {
+	if _, err = m.DecideReply(ctx, shown.ID, "reject", "", "", 0, approved.UpdatedAt); err != nil {
 		t.Fatal(err)
 	}
 	if got, err = m.WaitLounge(ctx, "", true); err != nil || len(got.Replies) != 1 || got.Replies[0].Status != domain.ReplyRejected {

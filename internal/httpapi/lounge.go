@@ -26,6 +26,8 @@ const (
 type loungeMessageView struct {
 	domain.LoungeMessage
 	Color int `json:"color"`
+	// Block durdurulan Slack mesajının metinleridir; yalnız panele gider.
+	Block *runtimepkg.SendBlock `json:"block,omitempty"`
 }
 
 type loungeMemberView struct {
@@ -101,9 +103,22 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 				fail(w, questionErr)
 				return
 			}
+			blocks, blockErr := s.manager.SendBlocks(r.Context())
+			if blockErr != nil {
+				fail(w, blockErr)
+				return
+			}
+			for i := range views {
+				if block, ok := blocks[views[i].ID]; ok {
+					views[i].Block = &block
+				}
+			}
 			questionViews := make([]loungeMessageView, len(questions))
 			for i, m := range questions {
 				questionViews[i] = loungeMessageView{LoungeMessage: m, Color: agentColor(loungeColorKey(m))}
+				if block, ok := blocks[m.ID]; ok {
+					questionViews[i].Block = &block
+				}
 			}
 			out["questions"] = questionViews
 			out["replies"], out["mac_notifications"] = replies, s.store.MacNotifications(r.Context())
@@ -387,6 +402,8 @@ func (s *Server) loungeReplies(w http.ResponseWriter, r *http.Request, rest []st
 		Priority  string `json:"priority"`
 		// Seen kullanıcının karar verdiği kartın updated_at değeridir.
 		Seen time.Time `json:"seen"`
+		// Known kullanıcının kartta gördüğü son gönderimin kimliğidir.
+		Known int64 `json:"known"`
 	}
 	switch rest[1] {
 	case "draft", "result", "priority":
@@ -410,7 +427,7 @@ func (s *Server) loungeReplies(w http.ResponseWriter, r *http.Request, rest []st
 	case "result":
 		reply, err = s.manager.FinishReply(r.Context(), id, input.Error)
 	case "decide":
-		reply, err = s.manager.DecideReply(r.Context(), id, input.Action, input.Text, input.Note, input.Seen)
+		reply, err = s.manager.DecideReply(r.Context(), id, input.Action, input.Text, input.Note, input.Known, input.Seen)
 	}
 	respondReply(w, reply, err)
 }

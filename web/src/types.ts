@@ -377,6 +377,8 @@ export interface LoungeMessage {
   page?: LoungePageRef
   // question doluysa mesaj cevap bekleyen ya da cevaplanmış bir soru kartıdır.
   question?: LoungeQuestion
+  // block soru, durdurulan bir Slack mesajı içinse doludur.
+  block?: SendBlock
   // to kullanıcının seslendiği ajanlar (boşsa herkes), seen_by mesajın iletildiği ajanlardır; yalnız kullanıcı mesajında dolu.
   to?: string[]
   seen_by?: string[]
@@ -384,6 +386,10 @@ export interface LoungeMessage {
   wake?: Record<string, 'ringing' | 'closed' | 'failed'>
   color: number
 }
+// SendBlock benzeri gittiği için durdurulan Slack mesajıdır: önce giden ve gitmek isteyen metin.
+export interface SendBlock { earlier: string; now: string }
+// SlackSend bir ajanın Slack'e gönderdiği mesajdır.
+export interface SlackSend { id: number; at: string; by: string; text: string }
 export interface LoungeQuestion { options: string[]; status: 'open' | 'answered' | 'withdrawn'; answer?: string }
 // LoungePageRef: version mesajın yazdığı, latest son sürüm; preview ilk şemanın kaynağı.
 export interface LoungePageRef { id: number; title: string; version: number; latest: number; diagrams: number; preview?: string }
@@ -440,6 +446,8 @@ export interface LoungeReply {
   session_id?: string
   // priority boşsa kimse belirlememiştir, orta sayılır.
   priority?: ReplyPriority
+  // recent kart beklerken aynı konuşmaya giden ya da taslağa çok benzeyen mesajlardır.
+  recent?: SlackSend[]
 }
 export type ReplyPriority = 'high' | 'medium' | 'low'
 // FollowUp bir maddeye kurulan takip saatidir: zamanı ya da koşulu gelince yalnız okuyan bir ajan question'a bakar.

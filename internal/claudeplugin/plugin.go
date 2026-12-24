@@ -41,7 +41,8 @@ type hookEntry struct {
 }
 
 type hookGroup struct {
-	Hooks []hookEntry `json:"hooks"`
+	Matcher string      `json:"matcher,omitempty"`
+	Hooks   []hookEntry `json:"hooks"`
 }
 
 var versionPattern = regexp.MustCompile(`^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?`)
@@ -74,24 +75,29 @@ func marshalIndent(v any) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
+// guardEvent araç çalışmadan önce gelir; yalnız Slack'e mesaj yazan araçlarda dinlenir (kopya mesaj denetimi).
+const guardEvent = "PreToolUse"
+
 // WritePlugin yerel pazar yerini ve eklentiyi dir altına yazar: .claude-plugin/marketplace.json,
-// agentshell/.claude-plugin/plugin.json, agentshell/hooks/hooks.json (dokuz olay, matcher'sız, hookURL'ye http kancası)
+// agentshell/.claude-plugin/plugin.json, agentshell/hooks/hooks.json (dokuz olay matcher'sız, Slack gönderiminin öncesi matcher'lı, hookURL'ye http kancası)
 // ve agentshell/commands/track.md, untrack.md. Aynı girdiyle yeniden yazmak aynı baytları üretir.
 func WritePlugin(dir, hookURL, version string) error {
-	hooks := make(map[string][]hookGroup, len(agents.HookEvents))
+	entries := []hookEntry{{Type: "http", URL: hookURL, Timeout: hookTimeoutSeconds}}
+	hooks := map[string][]hookGroup{guardEvent: {{Matcher: agents.SlackSendMatcher, Hooks: entries}}}
 	for _, event := range agents.HookEvents {
-		hooks[event] = []hookGroup{{Hooks: []hookEntry{{Type: "http", URL: hookURL, Timeout: hookTimeoutSeconds}}}}
+		hooks[event] = []hookGroup{{Hooks: entries}}
 	}
+	order := append([]string{guardEvent}, agents.HookEvents...)
 	// Olay sırası sabit kalsın diye hooks.json elle sıralı yazılır (map anahtarları alfabetik olurdu).
 	var hooksJSON bytes.Buffer
 	hooksJSON.WriteString("{\n  \"hooks\": {\n")
-	for i, event := range agents.HookEvents {
+	for i, event := range order {
 		body, err := marshalIndent(hooks[event])
 		if err != nil {
 			return err
 		}
 		fmt.Fprintf(&hooksJSON, "    %q: %s", event, indentFrom(strings.TrimRight(string(body), "\n"), "    "))
-		if i < len(agents.HookEvents)-1 {
+		if i < len(order)-1 {
 			hooksJSON.WriteString(",")
 		}
 		hooksJSON.WriteString("\n")
