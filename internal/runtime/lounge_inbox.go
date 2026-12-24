@@ -85,7 +85,9 @@ func (m *Manager) LoungeInbox(h agents.HookInput) string {
 			continue
 		}
 		to := "sana"
-		if everyone {
+		if domain.MentionsAll(msg.Text) {
+			to = "bütün ajanlara; soruysa kendi işin için bir iki cümleyle cevap ver, duyuruysa cevap yazma"
+		} else if everyone {
 			to = "herkese"
 		}
 		lines = append(lines, fmt.Sprintf("[id %d, %s] %s", msg.ID, to, msg.Text))
@@ -131,11 +133,25 @@ func (m *Manager) noteUserMessage(id int64) {
 	m.inbox.latest = max(m.inbox.latest, id)
 }
 
-// loungeTargets metinde @ad ile seslenilen sohbetleri bulur. Ad tanınmıyorsa hata döner: yanlış yazılan ad herkese gitmesin. Aynı adı taşıyan sohbetlerden
+// loungeTargets metinde @ad ile seslenilen sohbetleri bulur; @all etkin ajanların hepsidir. Ad tanınmıyorsa hata döner: yanlış yazılan ad herkese gitmesin. Aynı adı taşıyan sohbetlerden
 // yalnız picked içindeki (panelde tıklanan) seçilir; tıklanmadıysa hata döner.
 func (m *Manager) loungeTargets(ctx context.Context, text string, picked []string) ([]string, error) {
 	if !strings.Contains(text, "@") {
 		return nil, nil
+	}
+	if domain.MentionsAll(text) {
+		members, err := m.LoungeMembers(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if len(members) == 0 {
+			return nil, errors.Join(ErrLoungeInvalid, errors.New("takipte etkin ajan yok"))
+		}
+		all := make([]string, len(members))
+		for i, member := range members {
+			all[i] = member.SessionID
+		}
+		return all, nil
 	}
 	sessions, err := m.store.AgentSessions(ctx, store.AgentSessionFilter{Limit: loungeMemberLimit})
 	if err != nil {

@@ -171,6 +171,19 @@ describe('Meydan', () => {
     expect(screen.getByLabelText('Cevabın')).toHaveValue('Yarın bakarız')
   })
 
+  it('addresses every agent with @all and sums up who has seen it', () => {
+    const { props } = renderPage()
+    fireEvent.click(screen.getByRole('button', { name: '@all · hepsine yaz' }))
+    const box = screen.getByLabelText('Meydana yaz')
+    expect(box).toHaveValue('@all ')
+    fireEvent.change(box, { target: { value: '@all durum ne?' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    expect(props.api.postLounge).toHaveBeenCalledWith('@all durum ne?', [], undefined)
+    const to = (patch: Partial<LoungeMessage>) => deliveryText(message(1, { kind: 'user', text: '@all durum ne?', at: new Date().toISOString(), to: ['A', 'B', 'C'], ...patch }), new Set(['B', 'C']))
+    expect(to({ seen_by: ['A'], wake: { B: 'ringing', C: 'closed' } })).toBe('Bütün ajanlara (3) · gören: A · 1 ajan birazdan görecek · 1 sohbet kapalı, açılınca görecek')
+    expect(to({ seen_by: ['A', 'B', 'C'] })).toBe('Bütün ajanlara (3) · hepsi gördü')
+  })
+
   it('does not list an agent that only finished its turn as waiting for the user', () => {
     renderPage({ snapshot: { messages: [message(1)], members: demoLoungeMembers().map(member => ({ ...member, state: 'your_turn' })) } })
     expect(screen.queryByTestId('lounge-waiting')).toBeNull()

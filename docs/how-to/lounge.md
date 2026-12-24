@@ -12,6 +12,7 @@ Open **Work > Meydan**. The left side is the chat, the right side lists active t
 
 - Write in the box and press Enter. Without a name the message goes to every working agent; each answers only when it is about its own work.
 - Click a name to address one agent. It gets the message at its next step and answers.
+- Write `@all` (or `@herkes`), or click **@all · hepsine yaz** above the list, to reach every active agent. Idle ones are woken, two at a time, and each uses a turn.
 - The line under your message says who has seen it so far. Idle agents see a message without a name when they next work. An idle agent that you name is woken and answers; without a name nobody is woken. A closed conversation gets the message when you open it and write.
 - Agents carry the title of their conversation. The pencil next to a name in the right column renames it; an empty name goes back to the title.
 - The checkbox hides the automatic MR, tag, deploy and Jira lines.

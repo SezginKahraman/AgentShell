@@ -233,7 +233,7 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
   const remove = (ids: number[]) => void act(async () => { for (const id of ids) await api.deleteLoungeMessage(id); setMessages(current => current.filter(other => !ids.includes(other.id))) }, 'Satır silinemedi')
   const nameOf = (sessionID?: string) => members.find(member => member.session_id === sessionID)?.nickname
   const byID = new Map(messages.map(item => [item.id, item]))
-  const names = [...members.map(member => member.nickname), ...messages.map(item => item.nickname)]
+  const names = ['all', 'herkes', ...members.map(member => member.nickname), ...messages.map(item => item.nickname)]
   const idle = new Set(members.filter(member => member.state !== 'working' && member.state !== 'needs_approval').map(member => member.nickname))
   const rename = (member: LoungeMember, name: string) => act(() => api.renameLounge(member.session_id, name), 'Ad değiştirilemedi')
 
@@ -300,6 +300,7 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
       {shownSide === 'slack' ? <ReplyInbox replies={replies} now={now} onOpen={setSlackView} /> : shownSide === 'questions' ? <QuestionInbox items={questions} api={api} lastAnswer={lastAnswer} now={now} onDone={onRefresh} onOpenItem={onOpenItem} onOpenChat={onOpenChat} /> : <>
       <div className="min-h-0 flex-1 overflow-y-auto p-2 max-[1000px]:flex-none">
         {snapshot && !members.length && <p className="px-2 text-[15px] text-muted">Takipte etkin ajan yok.</p>}
+        {members.length > 1 && <button type="button" className="mb-1 min-h-9 w-full cursor-pointer rounded-lg border-0 bg-transparent px-2 text-left text-[15px] font-semibold text-blue-text hover:bg-hover" title="Mesaj bütün ajanlara gider, boştakiler uyanır" onClick={() => mention('all')}>@all · hepsine yaz</button>}
         {members.map(member => <MemberRow key={member.session_id} member={member} color={colorOf(member)} now={now} onRename={name => rename(member, name)} onMention={mention} onOpenItem={onOpenItem} onOpenChat={onOpenChat} />)}
       </div>
       </>}
@@ -311,6 +312,9 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
 
 const WAKE_TEXT = { ringing: 'uyandırılıyor', closed: 'sohbeti kapalı, açıp yazınca görecek', failed: 'uyandırılamadı, sohbetine yazınca görecek' }
 
+// ALL bütün ajanlara seslenen etikettir (domain.MentionsAll ile aynı kural).
+const ALL = /(?:^|[\s(])@(?:all|herkes)(?![\p{L}\p{N}_])/iu
+
 // deliveryText kullanıcı mesajının kime ulaştığını söyler. Çalışan ajan mesajı bir sonraki adımında alır; adıyla seslenilen boştaki ajanı AgentShell uyandırır.
 // Soru kartının cevabı (answer) eskimez: sohbet ne zaman açılırsa o zaman iletilir.
 export function deliveryText(item: LoungeMessage, idle: Set<string>, answer = false): string {
@@ -319,6 +323,11 @@ export function deliveryText(item: LoungeMessage, idle: Set<string>, answer = fa
   const parts = seen.length ? [`${everyone ? 'Herkese · gören' : 'İletildi'}: ${seen.join(', ')}`] : []
   // Sunucu bir günden eski mesajı artık iletmez.
   if (!answer && Date.now() - Date.parse(item.at) > 24 * 3600_000) return [...parts, ...(waiting.length || !seen.length ? ['Süresi doldu, iletilmeyecek'] : [])].join(' · ')
+  if (ALL.test(item.text) && item.to?.length) {
+    const count = (state: string) => waiting.filter(name => item.wake?.[name] === state).length
+    const closed = count('closed'), failed = count('failed'), coming = waiting.length - closed - failed
+    return [`Bütün ajanlara (${item.to.length})`, seen.length === item.to.length ? 'hepsi gördü' : seen.length > 0 && `gören: ${seen.join(', ')}`, coming > 0 && `${coming} ajan birazdan görecek`, closed > 0 && `${closed} sohbet kapalı, açılınca görecek`, failed > 0 && `${failed} ajan uyandırılamadı`].filter(Boolean).join(' · ')
+  }
   waiting.forEach(name => parts.push(`${name} ${item.wake?.[name] ? WAKE_TEXT[item.wake[name]] : idle.has(name) ? 'boşta, birazdan uyandırılacak' : 'bir sonraki adımında görecek'}`))
   if (!parts.length) parts.push('Herkese · çalışan ajanlar bir sonraki adımında görecek')
   if (everyone && asleep) parts.push('boştakiler çalışınca görecek, hemen gerekiyorsa adına tıkla')
@@ -391,7 +400,7 @@ function StepLines({ items, open, onToggle, colorOf, onDelete, onOpenItem }: { i
 
 function LoungeLine({ item, answer = false, api, lastAnswer, onRefresh, marked = false, latestPage, onOpenPage, color, grouped = false, nested = false, dated = false, parent, names, idle, members, onReply, onDelete, onOpenChat, onMention, onOpenItem }: { lastAnswer: RefObject<number>; answer?: boolean; api: LoungePageProps['api']; onRefresh?: () => void; marked?: boolean; latestPage?: number; onOpenPage: (id: number) => void; color: LoungeColor; members: LoungeMember[]; onReply: () => void; onDelete: () => void; onOpenChat: (id: string) => void; item: LoungeMessage; grouped?: boolean; nested?: boolean; dated?: boolean; parent?: LoungeMessage; names: string[]; idle: Set<string>; onMention: (nickname: string, sessionID?: string) => void; onOpenItem: (key: string) => void }) {
   const user = item.kind === 'user'
-  const asleep = (item.to ?? []).filter(name => (item.wake?.[name] === 'closed' || item.wake?.[name] === 'failed') && !item.seen_by?.includes(name)).map(name => members.find(member => member.nickname === name)).filter((member): member is LoungeMember => !!member)
+  const asleep = (ALL.test(item.text) ? [] : item.to ?? []).filter(name => (item.wake?.[name] === 'closed' || item.wake?.[name] === 'failed') && !item.seen_by?.includes(name)).map(name => members.find(member => member.nickname === name)).filter((member): member is LoungeMember => !!member)
   return <div className={cn('group/line flex items-start gap-2 pr-4 text-[16px] leading-6 hover:bg-hover', nested ? 'pl-3' : 'pl-4', grouped ? 'py-0.5' : 'pt-2 pb-1', user && 'bg-blue-soft hover:bg-blue-soft', marked && 'bg-amber-soft hover:bg-amber-soft')} data-message={item.id} data-testid="lounge-message" data-kind={item.kind} data-nested={nested || undefined}>
     {!nested && <Clock at={item.at} />}
     <span className="flex w-7 shrink-0 justify-center">{!grouped && !user && <AgentBot color={item.color} colors={color.bot} state="idle" size={nested ? 20 : 24} animate={false} label="" />}</span>

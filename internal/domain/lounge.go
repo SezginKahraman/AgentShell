@@ -131,6 +131,11 @@ func MistypedMention(text string, names []string) bool {
 	return false
 }
 
+var mentionAll = regexp.MustCompile(`(?i)(?:^|[\s(])@(?:all|herkes)(?:$|[^\p{L}\p{N}_])`)
+
+// MentionsAll metnin @all ya da @herkes ile bütün ajanlara seslendiğini söyler.
+func MentionsAll(text string) bool { return mentionAll.MatchString(text) }
+
 // MentionedNames metinde @ ile seslenilen adları döner. Adlar boşluk içerebilir: her @ için uyan en uzun ad seçilir; büyük/küçük ve Türkçe harf farkı yok sayılır.
 func MentionedNames(text string, names []string) map[string]bool {
 	out := map[string]bool{}
@@ -157,7 +162,7 @@ func MentionedNames(text string, names []string) map[string]bool {
 	return out
 }
 
-var reservedNicknames = map[string]bool{"sen": true, "kullanici": true, "user": true, "agentshell": true, "sistem": true, "system": true, "anonim": true}
+var reservedNicknames = map[string]bool{"sen": true, "kullanici": true, "user": true, "agentshell": true, "sistem": true, "system": true, "anonim": true, "all": true, "herkes": true}
 
 // FoldNickname takma adları karşılaştırmak için tek biçime indirir: büyük/küçük harf ve Türkçe harf farkı yok sayılır.
 func FoldNickname(nick string) string {

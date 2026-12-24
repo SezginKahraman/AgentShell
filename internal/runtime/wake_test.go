@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -168,5 +169,39 @@ func TestRestartResumesUnfinishedWakes(t *testing.T) {
 	defer bell.mu.Unlock()
 	if len(bell.rung) != 1 || bell.rung[0] != "s1" {
 		t.Fatalf("zil = %v", bell.rung)
+	}
+}
+
+func TestAllReachesEveryActiveAgent(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{})
+	ctx := context.Background()
+	if _, err := m.PostLounge(ctx, domain.LoungeMessage{Kind: domain.LoungeKindUser, Text: "@all kimse var mı"}); err == nil {
+		t.Fatal("etkin ajan yokken kabul edildi")
+	}
+	bell := &fakeBell{live: map[string]string{"s1": "idle", "s2": "idle", "s3": "busy"}}
+	for id := range bell.live {
+		loungeSession(t, s, id, "Sohbet "+id, time.Now().Add(-time.Hour))
+		m.agent.markTracked(id)
+	}
+	m.SetBell(bell)
+	m.waker.delay, m.waker.poll, m.waker.settle = 10*time.Millisecond, 50*time.Millisecond, time.Second
+	bell.onRing = func(id string) { m.LoungeInbox(hook(id, "UserPromptSubmit")) }
+	id, err := m.PostLounge(ctx, domain.LoungeMessage{Kind: domain.LoungeKindUser, Text: "selam @ALL, durum ne?"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := func() int { all, _ := s.LoungeSeen(ctx, id, id); return len(all[id]) }
+	eventually(t, "boştakiler uyandı", func() bool { return seen() == 2 })
+	// Çalışan ajan uyandırılmaz, turunun sonunda alır.
+	if note := m.LoungeInbox(hook("s3", "Stop")); !strings.Contains(note, "bütün ajanlara") || seen() != 3 {
+		t.Fatalf("not = %q, gören = %d", note, seen())
+	}
+	if rung, _ := bell.count(); rung != 2 {
+		t.Fatalf("zil = %v", bell.rung)
+	}
+	for text, want := range map[string]bool{"@all": true, "tamam (@herkes)": true, "@allah": false, "a@all.com": false, "@all_x": false, "all": false} {
+		if domain.MentionsAll(text) != want {
+			t.Errorf("MentionsAll(%q) = %v", text, !want)
+		}
 	}
 }
