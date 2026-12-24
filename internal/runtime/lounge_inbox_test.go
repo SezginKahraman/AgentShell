@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -141,5 +142,30 @@ func TestLoungeNamesFollowTitleUntilRenamed(t *testing.T) {
 	members, err := m.LoungeMembers(ctx)
 	if err != nil || len(members) != 2 {
 		t.Fatalf("%+v %v", members, err)
+	}
+}
+
+func TestReplyWithAMentionAlsoReachesTheAuthor(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{})
+	ctx := context.Background()
+	for id, title := range map[string]string{"s1": "Yazar", "s2": "Yardımcı", "s3": "Diğer"} {
+		loungeSession(t, s, id, title, time.Now().Add(-time.Hour))
+		m.agent.markTracked(id)
+	}
+	asked, err := m.PostLounge(ctx, domain.LoungeMessage{Kind: domain.LoungeKindAgent, Text: "Pod'a bakar mısın"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.ClaimLoungePost(ctx, asked, "s1", true)
+	for text, want := range map[string][]string{"@Yardımcı takip sende": {"s1", "s2"}, "@Yazar tamam": {"s1"}, "tamam": {"s1"}} {
+		id, postErr := m.PostLounge(ctx, domain.LoungeMessage{Kind: domain.LoungeKindUser, Text: text, ReplyTo: asked})
+		if postErr != nil {
+			t.Fatal(postErr)
+		}
+		got, _ := s.LoungeMessage(ctx, id)
+		slices.Sort(got.Targets)
+		if !slices.Equal(got.Targets, want) {
+			t.Errorf("%q -> %v, beklenen %v", text, got.Targets, want)
+		}
 	}
 }

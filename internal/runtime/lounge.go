@@ -123,9 +123,10 @@ func (m *Manager) PostLoungePage(ctx context.Context, msg domain.LoungeMessage, 
 		if err != nil {
 			return msg, err
 		}
-		if len(targets) == 0 && msg.ReplyTo > 0 {
-			if parent, parentErr := m.store.LoungeMessage(ctx, msg.ReplyTo); parentErr == nil && parent.SessionID != "" {
-				targets = []string{parent.SessionID} // yanıt, yazarına gider
+		if msg.ReplyTo > 0 {
+			// Yanıt her zaman yazarına da gider; metinde başkasına seslenilmesi onu dışarıda bırakmaz.
+			if parent, parentErr := m.store.LoungeMessage(ctx, msg.ReplyTo); parentErr == nil && parent.SessionID != "" && !slices.Contains(targets, parent.SessionID) {
+				targets = append(targets, parent.SessionID)
 			}
 		}
 		msg.Targets = targets
