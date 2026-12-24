@@ -161,7 +161,17 @@ Bu JSON içindeki absolute yollar makineye özeldir. Dosya takımla paylaşılac
 - AgentShell binary'sini herkesin `PATH` ortamında bulunan kararlı bir konuma kurmak ve `command` alanını `agentshell` yapmak.
 - Her geliştiricinin kendi local MCP kaydını oluşturmasını sağlamak ve `.mcp.json` dosyasını repoya koymamak.
 
-### 4.3. Claude Code için önerilen talimat
+### 4.3. Sohbet takibi eklentisi
+
+MCP kaydı tek başına `/agentshell:track` komutunu eklemez. Komut ve kancalar ayrı bir Claude Code eklentisiyle gelir:
+
+1. Runtime çalışırken Dashboard'da **Settings > Claude Code** bölümünü açın ve **Kur** düğmesine basın.
+2. Çalışacak `claude plugin` komutlarını okuyup onaylayın.
+3. Claude Code'da yeni bir oturum açın ve `/agentshell:track` yazın.
+
+Claude Code `/agentshell:track` komutunu tanımıyorsa eklenti kurulu ya da etkin değildir; aynı bölüm durumunu gösterir.
+
+### 4.4. Claude Code için önerilen talimat
 
 Aşağıdaki metin proje `CLAUDE.md` dosyasına eklenebilir:
 
@@ -837,6 +847,7 @@ Beklenti:
 - [ ] `./start.sh` ile Runtime çalışıyor.
 - [ ] Dashboard `http://127.0.0.1:4242` açılıyor.
 - [ ] Claude Code `claude mcp list` içinde `agentshell` görüyor.
+- [ ] Sohbet takibi kullanılacaksa Settings > Claude Code eklentiyi kurulu ve etkin gösteriyor.
 - [ ] Cursor Tools & MCP içinde `agentshell` enabled.
 - [ ] Her config gerçek absolute binary yolunu kullanıyor.
 - [ ] Her config explicit `-workspace-root` içeriyor.

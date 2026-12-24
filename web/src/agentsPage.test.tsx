@@ -265,6 +265,28 @@ describe('AgentsPage', () => {
     expect(screen.queryByTestId('agents-empty-hint')).toBeNull()
   })
 
+  it('asks for the plugin first when /agentshell:track is not available', async () => {
+    const onOpenPluginSettings = vi.fn()
+    renderPage([], { pluginUsable: () => Promise.resolve(false), onOpenPluginSettings })
+    fireEvent.click(await screen.findByTestId('agents-plugin-settings'))
+    expect(onOpenPluginSettings).toHaveBeenCalledOnce()
+    expect(screen.getByTestId('agents-empty-hint').textContent).toBe('Önce Claude Code eklentisini kur ya da etkinleştir, sonra yeni bir sohbete /agentshell:track yaz.')
+  })
+
+  it.each([['usable', () => Promise.resolve(true)], ['unknown', () => Promise.reject(new Error('503'))]])('keeps the plain hint when the plugin state is %s', async (_, load) => {
+    const pluginUsable = vi.fn(load)
+    renderPage([], { pluginUsable, onOpenPluginSettings: () => undefined })
+    await act(async () => { await pluginUsable.mock.results[0].value.catch(() => undefined) })
+    expect(screen.getByTestId('agents-empty-hint').textContent).toBe('Takip etmek istediğin sohbete /agentshell:track yaz.')
+    expect(screen.queryByTestId('agents-plugin-settings')).toBeNull()
+  })
+
+  it('does not read the plugin state while there are agents', () => {
+    const pluginUsable = vi.fn(() => Promise.resolve(false))
+    renderPage(fleet(), { pluginUsable })
+    expect(pluginUsable).not.toHaveBeenCalled()
+  })
+
   it('shows the approval hero badge in orange and the your-turn badge in blue', () => {
     renderPage(fleet())
     expect(screen.getByTestId('agents-hero-badge').className).toContain('bg-orange')
