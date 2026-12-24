@@ -166,6 +166,10 @@ func NewManager(s *store.Store, b *events.Bus, cfg Config) *Manager {
 	}
 	return m
 }
+
+// Done çalışma zamanı kapanınca kapanır: açık olay akışları sunucunun kapanışını bekletmesin, istemci yeni sunucuya hemen bağlansın.
+func (m *Manager) Done() <-chan struct{} { return m.ctx.Done() }
+
 func (m *Manager) Close() {
 	m.closeOnce.Do(func() {
 		if m.stopFollowUps != nil {

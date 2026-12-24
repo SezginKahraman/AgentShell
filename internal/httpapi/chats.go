@@ -272,6 +272,8 @@ func (s *Server) chatEvents(w http.ResponseWriter, r *http.Request, id string) {
 	defer ticker.Stop()
 	for {
 		select {
+		case <-s.manager.Done():
+			return
 		case <-r.Context().Done():
 			return
 		case <-ticker.C:

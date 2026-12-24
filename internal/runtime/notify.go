@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os/exec"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -117,7 +118,8 @@ func (m *Manager) TryNotice(ctx context.Context) (string, error) {
 
 // NotifyMessage bir ajanın Meydan'a yazdığı mesajı kullanıcıya bildirim olarak da gösterir; tıklanınca o mesaj açılır. Kimin gösterdiğini döner.
 func (m *Manager) NotifyMessage(ctx context.Context, title string, msg domain.LoungeMessage) string {
-	return m.notifyUser(agents.RedactText(title, m.librarySecrets(ctx)), msg.Text, fmt.Sprintf("/lounge?message=%d", msg.ID))
+	title = agents.RedactText(title, m.librarySecrets(ctx))
+	return m.notifyUser(title, strings.TrimPrefix(msg.Text, title+"\n"), fmt.Sprintf("/lounge?message=%d", msg.ID))
 }
 
 // notifyUser ayar açıksa bildirimi gösterir ve kimin gösterdiğini döner; beklemez, hata önemsizdir.

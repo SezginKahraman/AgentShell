@@ -245,7 +245,7 @@ func TestNoticeStreamIsOnlyForThePanel(t *testing.T) {
 	}
 	agent, panel := listen(false), listen(true)
 	// Ajanın bildirimli mesajı: panele düşer, adresi mesajın kendisidir.
-	resp, err := http.Post(srv.URL+"/api/lounge/messages", "application/json", strings.NewReader(`{"text":"onay tamam","notify":"hot-review"}`))
+	resp, err := http.Post(srv.URL+"/api/lounge/messages", "application/json", strings.NewReader(`{"text":"hot-review\nonay tamam","notify":"hot-review"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,6 +262,9 @@ func TestNoticeStreamIsOnlyForThePanel(t *testing.T) {
 	for {
 		select {
 		case line := <-panel:
+			if strings.Contains(line, `"title":"hot-review"`) && !strings.Contains(line, `"text":"onay tamam"`) {
+				t.Fatalf("başlık metinde yinelendi: %s", line)
+			}
 			if strings.Contains(line, "gizli taslak") {
 				if !strings.Contains(line, `"url":"/lounge?reply=1"`) {
 					t.Fatalf("adres yok: %s", line)
@@ -276,5 +279,22 @@ func TestNoticeStreamIsOnlyForThePanel(t *testing.T) {
 		case <-deadline:
 			t.Fatal("bildirim panele gelmedi")
 		}
+	}
+}
+
+func TestEventStreamEndsWhenTheRuntimeCloses(t *testing.T) {
+	srv, manager, _ := chatServer(t)
+	resp, err := http.Get(srv.URL + "/api/events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	ended := make(chan struct{})
+	go func() { _, _ = io.Copy(io.Discard, resp.Body); close(ended) }()
+	manager.Close()
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Fatal("açık akış kapanışı bekletiyor")
 	}
 }

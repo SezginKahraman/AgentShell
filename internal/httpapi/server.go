@@ -1379,6 +1379,8 @@ func (s *Server) sse(w http.ResponseWriter, r *http.Request) {
 	defer ticker.Stop()
 	for {
 		select {
+		case <-s.manager.Done():
+			return
 		case <-r.Context().Done():
 			return
 		case <-ticker.C:
