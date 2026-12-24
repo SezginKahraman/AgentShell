@@ -318,17 +318,39 @@ describe('Meydan', () => {
 
   it('opens the next card after a decision, closed for a moment', async () => {
     const [ready] = demoLoungeReplies()
-    const { props } = renderPage({ snapshot: { messages: demoLounge(), members: [], replies: [{ ...ready, id: 1, person: 'Bir', priority: 'low' }, { ...ready, id: 2, person: 'İki', priority: 'high' }] } })
+    const refresh = vi.fn()
+    const { props, rerender } = renderPage({ onRefresh: refresh, snapshot: { messages: demoLounge(), members: [], replies: [{ ...ready, id: 1, person: 'Bir', priority: 'low' }, { ...ready, id: 2, person: 'İki', priority: 'high' }] } })
     fireEvent.click(screen.getByRole('tab', { name: /Slack/ }))
     fireEvent.click(screen.getByTestId('inbox-2'))
-    const approve = (id: number) => within(screen.getByTestId(`reply-card-${id}`)).getByRole('button', { name: 'Onayla ve gönder' })
+    const approve = (id: number) => within(screen.getByTestId(`reply-card-${id}`)).getByRole('button', { name: /Onayla ve gönder|önce oku/ })
     fireEvent.click(approve(2))
     await waitFor(() => expect(screen.getByTestId('reply-card-1').closest('.hidden')).toBeNull())
-    expect(screen.getByRole('status')).toHaveTextContent('İki: cevap onaylandı')
+    expect(screen.getByRole('status')).toHaveTextContent('İki: onaylandı, gönderiliyor')
+    expect(screen.getByRole('heading', { name: 'Sıradaki cevap: Bir' })).toBeInTheDocument()
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(approve(1)).toHaveTextContent('Yeni cevap, önce oku')
     // Çift tık, okunmamış kartı onaylamaz.
     fireEvent.click(approve(1))
     expect(props.api.decideLoungeReply).toHaveBeenCalledTimes(1)
     await waitFor(() => expect(approve(1)).toBeEnabled(), { timeout: 2500 })
+    // Önceki kartın sonucu gelince şerit de değişir.
+    const replies = (status: 'sent' | 'failed') => [{ ...ready, id: 1, person: 'Bir' }, { ...ready, id: 2, person: 'İki', status }]
+    rerender(<LoungePage {...props} snapshot={{ messages: demoLounge(), members: [], replies: replies('sent') }} />)
+    expect(screen.getByRole('status')).toHaveTextContent("İki: Slack'e gönderildi")
+    rerender(<LoungePage {...props} snapshot={{ messages: demoLounge(), members: [], replies: replies('failed') }} />)
+    expect(screen.getByRole('status')).toHaveTextContent('İki: gönderilemedi')
+  })
+
+  it('approves the open card with Cmd+Enter, but not while the key is held', async () => {
+    const [ready] = demoLoungeReplies()
+    const { props } = renderPage({ snapshot: { messages: demoLounge(), members: [], replies: [ready] } })
+    fireEvent.keyDown(document.body, { key: 'Enter', metaKey: true }) // pencere kapalı
+    fireEvent.click(screen.getByRole('tab', { name: /Slack/ }))
+    fireEvent.click(screen.getByTestId('inbox-1'))
+    fireEvent.keyDown(document.body, { key: 'Enter', metaKey: true, repeat: true })
+    expect(props.api.decideLoungeReply).not.toHaveBeenCalled()
+    fireEvent.keyDown(document.body, { key: 'Enter', metaKey: true })
+    await waitFor(() => expect(props.api.decideLoungeReply).toHaveBeenCalledTimes(1))
   })
 
   it('stays on the card when the decision is refused', async () => {

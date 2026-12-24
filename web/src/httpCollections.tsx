@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { GitCompare, Maximize2, Minimize2, X, ChevronDown, ChevronsDownUp, ChevronsUpDown, Copy, CopyPlus, Download, Folder, FolderInput, FolderPlus, Globe2, Pencil, Upload, GripVertical, Loader2, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Play, Plus, Save, SquareTerminal, TestTube2, Trash2, TriangleAlert } from 'lucide-react'
 import type { AgentShellApi } from './api/client'
 import { EnvPicker, envTone, setLibraryValue } from './environments'
+import { modKey } from './shortcuts'
 import { button, buttonPrimary, buttonSmall, cn, field, fieldSmall, iconButton, iconButtonGhost, modalCopy, modalControl, modalFoot, modalIcon, modalIconSafe, modalLabel, modalScrim, modalShell, modalTitle } from './ui'
 
 const btn = button
@@ -13,7 +14,6 @@ const iconBtn28 = iconButtonGhost
 const spin = 'animate-[spin_0.8s_linear_infinite] motion-reduce:animate-none'
 const field32 = cn(field, fieldSmall, 'w-full font-mono')
 const editorLabel = 'grid gap-1.5 text-[12px] font-semibold text-muted'
-const modKey = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+'
 // Başlık çubuğu tek satıra sığsın diye alan adı yalnız geniş çubukta görünür; dar çubukta ad ekran okuyucuya ve tooltip'e kalır.
 const collectionField = 'flex h-9 min-w-0 items-center gap-1.5 rounded-lg border border-line bg-surface pl-2.5 text-[13px] text-muted'
 const collectionSelect = 'h-full w-[112px] max-w-full min-w-0 border-0 bg-transparent text-[13px] font-semibold text-strong outline-none'

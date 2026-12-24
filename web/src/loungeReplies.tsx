@@ -93,7 +93,7 @@ export function ReplyCard({ reply, author, api, locked = false, onOpenItem, onRe
       {newDraft && <button type="button" className="mt-1 cursor-pointer border-0 bg-transparent p-0 text-[14px] font-semibold text-blue-text hover:underline" onClick={() => { shown.current = ''; setEdited(false) }}>Ajan yeni taslak yazdı, onu göster</button>}
       {note != null && <input autoFocus aria-label="Ne değişsin?" value={note} maxLength={1000} placeholder="Ne değişsin? Örnek: daha kısa yaz, tarih verme" className={cn(field, 'mt-2 w-full text-[15px]')} onChange={event => setNote(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && note.trim()) void act('revise', { note, text }); if (event.key === 'Escape') { event.stopPropagation(); setNote(null) } }} />}
       <footer className="mt-3 flex flex-wrap items-center gap-2">
-        <button type="button" className={cn(button, buttonPrimary)} disabled={busy || locked || fresh || !text.trim()} onClick={() => void act('approve', { text })}><Check />{fresh ? 'Yeni taslak geldi, oku' : reply.status === 'failed' || reply.status === 'sending' ? 'Yeniden gönder' : 'Onayla ve gönder'}</button>
+        <button type="button" className={cn(button, buttonPrimary)} data-approve disabled={busy || locked || fresh || !text.trim()} onClick={() => void act('approve', { text })}><Check />{locked ? 'Yeni cevap, önce oku' : fresh ? 'Yeni taslak geldi, oku' : reply.status === 'failed' || reply.status === 'sending' ? 'Yeniden gönder' : 'Onayla ve gönder'}</button>
         {(reply.status === 'ready' || reply.status === 'revise' || reply.status === 'failed') && <button type="button" className={button} disabled={busy || (note != null && !note.trim())} onClick={() => note == null ? setNote('') : void act('revise', { note, text })}><PencilLine />{note == null ? 'Düzelttir' : 'Ajana yolla'}</button>}
         <button type="button" className={cn(button, buttonDangerSubtle)} disabled={busy || locked} onClick={() => void act('reject')}><X />Cevap verme</button>
         {author && <span className="ml-auto text-[14px] text-muted">Taslak: {author}</span>}
@@ -140,21 +140,28 @@ export function ReplyInbox({ replies, now, onOpen }: { replies: LoungeReply[]; n
 }
 
 // RepliesDialog Slack kartlarını sohbetin yerini daraltmadan ortada açar. Kapalıyken de bağlı kalır ki yarım kalan düzeltme kaybolmasın.
-const DONE_TEXT: Record<Decision, string> = { approve: 'cevap onaylandı, gönderiliyor', revise: 'düzeltme ajana gitti', reject: 'cevap verilmeyecek' }
+const DONE_TEXT: Record<Decision, string> = { approve: 'onaylandı, gönderiliyor', revise: 'düzeltme ajana gitti', reject: 'cevap verilmeyecek' }
 
-export function RepliesDialog({ view, replies, api, nameOf, now, onOpenItem, onRefused, onView }: { view: RepliesView; replies: LoungeReply[]; now: number; api: ReplyApi; nameOf: (id?: string) => string | undefined; onOpenItem: (key: string) => void; onRefused?: () => void; onView: (view: RepliesView) => void }) {
+// doneText karar verilen kartın son hâlidir: onaylanan cevap gidince ya da gidemeyince değişir.
+const doneText = (action: Decision, reply?: LoungeReply) => action !== 'approve' || !reply ? DONE_TEXT[action] : reply.status === 'sent' ? "Slack'e gönderildi" : reply.status === 'failed' ? 'gönderilemedi' : DONE_TEXT.approve
+
+export function RepliesDialog({ view, replies, api, nameOf, now, onOpenItem, onRefresh, onView }: { view: RepliesView; replies: LoungeReply[]; now: number; api: ReplyApi; nameOf: (id?: string) => string | undefined; onOpenItem: (key: string) => void; onRefresh?: () => void; onView: (view: RepliesView) => void }) {
   const dialog = useRef<HTMLDivElement>(null)
   const visible = view === 'closed' || replies.some(reply => reply.id === view)
   useEffect(() => {
     if (!visible) return
     dialog.current?.focus()
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') onView(null) }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onView(null)
+      // Basılı tutulan tuş sayılmaz: yoksa arka arkaya açılan kartlar okunmadan onaylanırdı.
+      if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.repeat) [...dialog.current?.querySelectorAll<HTMLButtonElement>('[data-approve]') ?? []].find(item => !item.closest('.hidden'))?.click()
+    }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
   }, [visible, onView])
   const next = typeof view === 'number' ? nextWaiting(replies, view, now) : undefined
   // arrived karardan sonra kendiliğinden açılan kart ve bir öncekine ne yapıldığıdır.
-  const [arrived, setArrived] = useState<{ id: number; note: string } | null>(null)
+  const [arrived, setArrived] = useState<{ id: number; from: number; action: Decision } | null>(null)
   const [locked, setLocked] = useState(0)
   const shownView = useRef(view)
   shownView.current = view
@@ -165,19 +172,23 @@ export function RepliesDialog({ view, replies, api, nameOf, now, onOpenItem, onR
   }, [locked])
   // Karar verilince sıradaki kart açılır; sırada kart kalmadıysa pencere kapanır.
   const decided = (reply: LoungeReply, action: Decision) => {
+    onRefresh?.() // olay beklenmez: yoksa kararı verilen kart bir süre daha sırada görünür
     if (shownView.current !== reply.id) return // kullanıcı bu arada başka karta geçti ya da pencereyi kapattı
     const following = nextWaiting(replies, reply.id, now)
-    if (following) { setArrived({ id: following.id, note: `${reply.person || 'Slack'}: ${DONE_TEXT[action]}` }); setLocked(following.id) }
+    if (following) { setArrived({ id: following.id, from: reply.id, action }); setLocked(following.id) }
     onView(following?.id ?? null)
   }
+  const done = arrived && arrived.id === view ? arrived : null
+  const before = done ? replies.find(reply => reply.id === done.from) : undefined
+  const failed = done?.action === 'approve' && before?.status === 'failed'
   return <>
     {visible && <button type="button" className={modalScrim} aria-label="Pencereyi kapat" onClick={() => onView(null)} />}
     <div ref={dialog} tabIndex={-1} className={cn(modalShell, 'w-[min(820px,calc(100vw-28px))] outline-none', !visible && 'hidden')} role="dialog" aria-modal="true" aria-labelledby="slack-replies-title" data-testid="lounge-replies">
       <button type="button" className={cn(iconButtonGhost, 'absolute top-3 right-3')} aria-label="Kapat" title="Kapat (Esc)" onClick={() => onView(null)}><X /></button>
-      <div className="mb-4 flex min-h-9 items-center gap-3 pr-10"><h2 className="m-0 flex-1 text-[18px] leading-7 font-bold" id="slack-replies-title">{view === 'closed' ? 'Kapanan Slack cevapları' : 'Slack cevabı'}</h2>{next && <button type="button" className={cn(button, buttonSmall, 'min-w-0')} onClick={() => onView(next.id)}><span className="truncate">Sıradaki: {next.person || 'Slack'}</span><ChevronRight /></button>}</div>
-      {arrived && arrived.id === view && <p role="status" className="mt-0 mb-3 flex items-center gap-2 text-[15px] text-green-strong [&_svg]:size-4"><Check />{arrived.note}. Sıradaki kart bu.</p>}
+      {done && <p role="status" className={cn('-mx-6 -mt-6 mb-4 flex items-center gap-2 border-0 border-b border-solid py-3 pr-14 pl-6 text-[15px] leading-6 font-semibold [&_svg]:size-5', failed ? 'border-red-border bg-red-soft text-red-text' : 'border-green-border bg-green-soft text-green-strong')}>{failed ? <X /> : <Check />}{before?.person || 'Slack'}: {doneText(done.action, before)}</p>}
+      <div className="mb-4 flex min-h-9 items-center gap-3 pr-10"><h2 className="m-0 flex-1 text-[18px] leading-7 font-bold" id="slack-replies-title">{view === 'closed' ? 'Kapanan Slack cevapları' : done ? `Sıradaki cevap: ${replies.find(reply => reply.id === view)?.person || 'Slack'}` : 'Slack cevabı'}</h2>{next && <button type="button" className={cn(button, buttonSmall, 'min-w-0')} onClick={() => onView(next.id)}><span className="truncate">Sıradaki: {next.person || 'Slack'}</span><ChevronRight /></button>}</div>
       <div className="flex flex-col gap-3">
-        {replies.map(reply => <div key={reply.id} className={(view === 'closed' ? !isOpenReply(reply) : reply.id === view) ? undefined : 'hidden'}><ReplyCard reply={reply} author={nameOf(reply.session_id)} locked={locked === reply.id} onRefused={onRefused} onDecided={action => decided(reply, action)} api={api} onOpenItem={onOpenItem} /></div>)}
+        {replies.map(reply => <div key={reply.id} className={(view === 'closed' ? !isOpenReply(reply) : reply.id === view) ? done && 'reply-arrive' || undefined : 'hidden'}><ReplyCard reply={reply} author={nameOf(reply.session_id)} locked={locked === reply.id} onRefused={onRefresh} onDecided={action => decided(reply, action)} api={api} onOpenItem={onOpenItem} /></div>)}
       </div>
     </div>
   </>

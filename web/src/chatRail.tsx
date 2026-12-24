@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { agentTitle, agoText } from './agents'
 import { AgentBot, botStateOf } from './agentBot'
 import type { AgentSession, AgentState } from './types'
+import { modKey, shiftKey } from './shortcuts'
 import { cn } from './ui'
 import { useUntrackFlow } from './untrack'
 import type { UntrackFn } from './untrack'
@@ -71,7 +72,7 @@ export interface AgentRailProps {
   now: Date
 }
 
-// AgentRail sol sütundur: arama, "Yeni sohbet" ve konuşma satırları. ⌘/Ctrl+K aramaya odaklanır; Alt+↑/↓ listede önceki/sonraki konuşmaya geçer.
+// AgentRail sol sütundur: arama, "Yeni sohbet" ve konuşma satırları. ⌘/Ctrl+Shift+K aramaya odaklanır; Alt+↑/↓ listede önceki/sonraki konuşmaya geçer.
 export function AgentRail({ agents, currentID, collapsed, onCollapsed, onSwitch, onNewChat, onUntrack, now }: AgentRailProps) {
   const [query, setQuery] = useState('')
   const narrow = useMediaQuery('(max-width: 899px)')
@@ -92,12 +93,12 @@ export function AgentRail({ agents, currentID, collapsed, onCollapsed, onSwitch,
   })
   const flow = useUntrackFlow(railUntrack)
 
-  // Kısayollar sayfa açıkken her yerde çalışır (yazı alanındayken de): ⌘/Ctrl+K arama, Alt+↑/↓ konuşma değiştirme.
+  // Kısayollar sayfa açıkken her yerde çalışır (yazı alanındayken de): ⌘/Ctrl+Shift+K arama, Alt+↑/↓ konuşma değiştirme.
   const move = useRef({ list, currentID, onSwitch })
   move.current = { list, currentID, onSwitch }
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+      if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'k') {
         event.preventDefault()
         if (search.current) search.current.focus()
         else { wantFocus.current = true; onCollapsed(false) }
@@ -126,7 +127,7 @@ export function AgentRail({ agents, currentID, collapsed, onCollapsed, onSwitch,
       {!icons && <label className="flex h-9 items-center gap-2 rounded-lg border border-line bg-surface px-2.5 text-muted focus-within:border-blue focus-within:shadow-[0_0_0_3px_var(--blue-soft)]">
         <Search className="size-4 shrink-0" aria-hidden="true" />
         <input ref={search} className="h-full min-w-0 flex-1 border-0 bg-transparent text-[13px] text-strong outline-none placeholder:text-faint" placeholder="Başlık ya da madde ara" aria-label="Sohbetlerde ara" data-testid="rail-search" value={query} onChange={event => setQuery(event.target.value)} />
-        <kbd className="shrink-0 rounded border border-line-soft px-1 font-sans text-[10px] leading-4 text-faint" aria-hidden="true">⌘K</kbd>
+        <kbd className="shrink-0 rounded border border-line-soft px-1 font-sans text-[10px] leading-4 text-faint" aria-hidden="true">{modKey}{shiftKey}K</kbd>
       </label>}
       {onNewChat && (icons
         ? <button type="button" className="inline-flex size-9 cursor-pointer items-center justify-center rounded-lg border border-line bg-surface text-strong hover:bg-hover [&_svg]:size-4" aria-label="Yeni sohbet" title="Yeni sohbet" data-testid="rail-new-chat" onClick={onNewChat}><MessageSquarePlus /></button>

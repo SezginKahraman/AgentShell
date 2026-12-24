@@ -122,11 +122,11 @@ describe('agent rail', () => {
     expect(screen.getByTestId('rail-agent-a2')).toHaveAttribute('aria-current', 'true')
   })
 
-  it('focuses the search with Ctrl/Cmd+K and moves between conversations with Alt+Up/Down', () => {
+  it('focuses the search with Ctrl/Cmd+Shift+K and moves between conversations with Alt+Up/Down', () => {
     const { onSwitch } = renderPage({}, 'a3')
-    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true, shiftKey: true })
     expect(screen.getByTestId('rail-search')).toHaveFocus()
-    fireEvent.keyDown(window, { key: 'k', metaKey: true })
+    fireEvent.keyDown(window, { key: 'k', metaKey: true, shiftKey: true })
     expect(screen.getByTestId('rail-search')).toHaveFocus()
     // Sıra: a1, a3, a2, a4 (a3 ikinci).
     fireEvent.keyDown(window, { key: 'ArrowDown', altKey: true })
@@ -158,8 +158,8 @@ describe('agent rail', () => {
     cleanup()
     renderPage({ onNewChat })
     expect(screen.getByTestId('chat-rail')).toHaveAttribute('data-collapsed', 'true')
-    // Ctrl+K daralmış listeyi açar ve aramaya odaklanır.
-    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+    // Ctrl+Shift+K daralmış listeyi açar ve aramaya odaklanır.
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true, shiftKey: true })
     expect(screen.getByTestId('chat-rail')).toHaveAttribute('data-collapsed', 'false')
     expect(screen.getByTestId('rail-search')).toHaveFocus()
   })

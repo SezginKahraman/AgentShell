@@ -106,3 +106,18 @@ test('the address of a notification opens its card once', async ({ page }) => {
   await page.evaluate(() => (window as unknown as { agentshellOpen: (url: string) => void }).agentshellOpen('/lounge?message=9'))
   await expect(page.locator('[data-message="9"]')).toBeInViewport()
 })
+
+test('Cmd+K lists the shortcuts and goes to a page, Cmd+Shift+R loads the panel again', async ({ page }) => {
+  await page.goto('/lounge')
+  await expect(page.getByLabel('Meydana yaz')).toBeVisible()
+  await page.keyboard.press('Control+k')
+  await expect(page.getByTestId('shortcuts')).toContainText('Pencereyi yeniden yükle')
+  await page.keyboard.type('ports')
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(/\/ports$/)
+  await expect(page.getByTestId('shortcuts')).toHaveCount(0)
+  await page.evaluate(() => { (window as unknown as { marker?: number }).marker = 1 })
+  await Promise.all([page.waitForEvent('load'), page.keyboard.press('Control+Shift+R')])
+  expect(await page.evaluate(() => (window as unknown as { marker?: number }).marker)).toBeUndefined()
+  await expect(page).toHaveURL(/\/ports$/)
+})

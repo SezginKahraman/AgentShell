@@ -6,13 +6,14 @@ import {
   Power, Star, Terminal, Unplug, X, Zap, FolderOpen, BookmarkPlus, ScrollText,
   Layers3, Check, Tag, Save, ArrowLeft, ArrowRight, Globe2, Trash2, ChevronDown, ChevronUp, Sun, TestTube2,
   PanelLeftClose, PanelLeftOpen, RefreshCcwDot, Bot, ClipboardList, Compass, PackageCheck, Library, GitBranch, MessagesSquare } from 'lucide-react'
-import { CircleAlert } from 'lucide-react'
+import { CircleAlert, Keyboard } from 'lucide-react'
 import { ChatPage, NewChatDialog } from './chat'
 import { activeAgentCount, AgentDetail, AgentHeading, agentTitle, ClaudeCodeSettings, demoScreenshotHref } from './agents'
 import { AgentsPage } from './agentsPage'
 import { MarketplacePage } from './marketplacePage'
 import { EVENT_DEBOUNCE_MS, approvalPath, createDebounced, pendingOf, sidebarSection } from './marketplaceKit'
 import { VersionBanner } from './versionBanner'
+import { Keys, modKey, ShortcutsDialog } from './shortcuts'
 import { needsUser } from './loungeReplies'
 import { askNoticePermission, loungeTarget, noticePermission, showNotice } from './notices'
 import { LoungePage, type WaitingItem, loungeUnread, readLoungeSeen, writeLoungeSeen } from './loungePage'
@@ -332,11 +333,13 @@ function writeSidebarPinned(pinned: boolean) {
   try { localStorage.setItem(SIDEBAR_PIN_KEY, String(pinned)) } catch { /* ignore quota / private mode */ }
 }
 
-function Sidebar({ loungeCount, page, setPage, open, close, runtime, mode, pinned, onTogglePin, data, agentCount, workCount, workspaceID, onWorkspace, onNewWorkspace, onManageWorkspaces, marketRest, pendingInstalls, pendingApprovals, onMarketplace }: { marketRest: string; pendingInstalls: number; pendingApprovals: number; onMarketplace: (rest: string) => void; agentCount: number; workCount: number; loungeCount: number; page: Page; setPage: (p: Page) => void; open: boolean; close: () => void; runtime?: RuntimeInfo; mode: AgentShellApi['mode']; pinned: boolean; onTogglePin: () => void; data: Snapshot; workspaceID: string | null; onWorkspace: (id: string | null) => void; onNewWorkspace: () => void; onManageWorkspaces: () => void }) {
-  const groups: { label: string; links: [Page, string, React.ReactNode][] }[] = [
-    { label: 'Work', links: [['dashboard', 'Dashboard', <LayoutDashboard />], ['lounge', 'Meydan', <MessagesSquare />], ['work-items', 'Work items', <ClipboardList />], ['agents', 'Agents', <Bot />]] },
-    { label: 'Environment', links: [['services', 'Services', <Server />], ['tasks', 'Tasks', <ListChecks />], ['stacks', 'Stacks', <Boxes />], ['tests', 'Tests', <TestTube2 />], ['http', 'HTTP', <Globe2 />], ['runs', 'Runs', <Activity />], ['ports', 'Ports', <Network />]] },
-  ]
+// NAV_GROUPS kenar çubuğundaki ve kısayol listesindeki sayfalardır.
+const NAV_GROUPS: { label: string; links: [Page, string, React.ReactNode][] }[] = [
+  { label: 'Work', links: [['dashboard', 'Dashboard', <LayoutDashboard />], ['lounge', 'Meydan', <MessagesSquare />], ['work-items', 'Work items', <ClipboardList />], ['agents', 'Agents', <Bot />]] },
+  { label: 'Environment', links: [['services', 'Services', <Server />], ['tasks', 'Tasks', <ListChecks />], ['stacks', 'Stacks', <Boxes />], ['tests', 'Tests', <TestTube2 />], ['http', 'HTTP', <Globe2 />], ['runs', 'Runs', <Activity />], ['ports', 'Ports', <Network />]] },
+]
+
+function Sidebar({ onShortcuts, loungeCount, page, setPage, open, close, runtime, mode, pinned, onTogglePin, data, agentCount, workCount, workspaceID, onWorkspace, onNewWorkspace, onManageWorkspaces, marketRest, pendingInstalls, pendingApprovals, onMarketplace }: { onShortcuts: () => void; marketRest: string; pendingInstalls: number; pendingApprovals: number; onMarketplace: (rest: string) => void; agentCount: number; workCount: number; loungeCount: number; page: Page; setPage: (p: Page) => void; open: boolean; close: () => void; runtime?: RuntimeInfo; mode: AgentShellApi['mode']; pinned: boolean; onTogglePin: () => void; data: Snapshot; workspaceID: string | null; onWorkspace: (id: string | null) => void; onNewWorkspace: () => void; onManageWorkspaces: () => void }) {
   const [hovered, setHovered] = useState(false)
   const [holdCollapsed, setHoldCollapsed] = useState(false)
   // Ray, imleç kısa bir süre üstünde kalınca açılır. Anında açılsaydı ikonlar basma ile bırakma arasında
@@ -388,7 +391,7 @@ function Sidebar({ loungeCount, page, setPage, open, close, runtime, mode, pinne
         {!!runtime?.mcp.clients.length && <div className={cn('flex flex-wrap gap-1 pt-[3px] pl-4', railHidden)}>{runtime.mcp.clients.map(client => <span className="max-w-40 truncate rounded border border-green-border bg-green-soft px-1.5 py-[3px] text-[12px] text-green-strong" key={client.id} title={`Bridge PID ${client.pid ?? 'unknown'}`}>{client.name}</span>)}</div>}
       </div>
       <nav className="min-h-0 flex-1 overflow-y-auto" aria-label="Main navigation">
-        {groups.map(group => <div className={cn('nav-group mb-[22px] min-[881px]:group-data-[collapsed=true]/side:mb-2.5')} key={group.label}>
+        {NAV_GROUPS.map(group => <div className={cn('nav-group mb-[22px] min-[881px]:group-data-[collapsed=true]/side:mb-2.5')} key={group.label}>
           <div className={navLabel}>{group.label}</div>
           {group.links.map(([id, label, icon]) => <button key={id} type="button" aria-label={label} title={label} aria-current={navPage(page) === id ? 'page' : undefined} className={cn(navButton, 'min-[881px]:group-data-[collapsed=true]/side:justify-center min-[881px]:group-data-[collapsed=true]/side:px-0', navPage(page) === id && 'bg-nav font-bold text-green-strong')} onClick={() => { setPage(id); close() }}>{icon}<span className={cn('min-w-0 truncate', railHidden)}>{label}</span>{id === 'lounge' && loungeCount > 0 && <em data-testid="lounge-count" className={cn('ml-auto rounded-full bg-blue-soft px-1.5 text-[11px] leading-[18px] font-semibold text-blue-text not-italic', railHidden)}>{loungeCount > 99 ? '99+' : loungeCount}</em>}{id === 'work-items' && workCount > 0 && <em data-testid="work-items-count" className={cn('ml-auto rounded-full bg-amber px-1.5 text-[11px] leading-[18px] font-semibold text-on-accent not-italic', railHidden)}>{workCount}</em>}{id === 'agents' && agentCount > 0 && <em data-testid="agents-count" className={cn('ml-auto rounded-full border border-line px-1.5 text-[11px] leading-[18px] text-muted not-italic', railHidden)}>{agentCount}</em>}{page === id && <i className={cn('absolute top-[9px] -left-3 bottom-[9px] w-[3px] rounded-sm bg-green', railHidden)} />}</button>)}
         </div>)}
@@ -401,7 +404,7 @@ function Sidebar({ loungeCount, page, setPage, open, close, runtime, mode, pinne
         </div>
         <div className="nav-group mb-[22px] min-[881px]:group-data-[collapsed=true]/side:mb-2.5"><div className={navLabel}>Resources</div><button type="button" disabled title="Databases" className={cn(navButton, 'min-[881px]:group-data-[collapsed=true]/side:justify-center min-[881px]:group-data-[collapsed=true]/side:px-0')}><Database /><span className={cn('min-w-0 truncate', railHidden)}>Databases</span><em className={cn('ml-auto rounded-[5px] bg-inset px-1.5 py-1 text-[12px] text-muted not-italic uppercase', railHidden)}>Soon</em></button><button type="button" disabled title="Containers" className={cn(navButton, 'min-[881px]:group-data-[collapsed=true]/side:justify-center min-[881px]:group-data-[collapsed=true]/side:px-0')}><Archive /><span className={cn('min-w-0 truncate', railHidden)}>Containers</span><em className={cn('ml-auto rounded-[5px] bg-inset px-1.5 py-1 text-[12px] text-muted not-italic uppercase', railHidden)}>Soon</em></button></div>
       </nav>
-      <div className="mt-auto border-t border-line-soft pt-2.5"><button type="button" aria-label="Settings" title="Settings" className={cn(navButton, 'min-[881px]:group-data-[collapsed=true]/side:justify-center min-[881px]:group-data-[collapsed=true]/side:px-0', page === 'settings' && 'bg-nav font-bold text-green-strong')} onClick={() => { setPage('settings'); close() }}><Settings /><span className={cn('min-w-0 truncate', railHidden)}>Settings</span></button><div className={cn('flex justify-between px-[9px] pt-[15px] text-[12px] text-faint', railHidden)}><span>v0.2.1</span><span>{mode === 'demo' ? 'Demo' : runtime ? `PID ${runtime.pid}` : 'PID —'}</span></div></div>
+      <div className="mt-auto border-t border-line-soft pt-2.5"><button type="button" aria-label="Kısayollar" title="Kısayollar" className={cn(navButton, 'min-[881px]:group-data-[collapsed=true]/side:justify-center min-[881px]:group-data-[collapsed=true]/side:px-0')} onClick={() => { close(); onShortcuts() }}><Keyboard /><span className={cn('min-w-0 flex-1 truncate', railHidden)}>Kısayollar</span><span className={railHidden}><Keys>{`${modKey}K`}</Keys></span></button><button type="button" aria-label="Settings" title="Settings" className={cn(navButton, 'min-[881px]:group-data-[collapsed=true]/side:justify-center min-[881px]:group-data-[collapsed=true]/side:px-0', page === 'settings' && 'bg-nav font-bold text-green-strong')} onClick={() => { setPage('settings'); close() }}><Settings /><span className={cn('min-w-0 truncate', railHidden)}>Settings</span></button><div className={cn('flex justify-between px-[9px] pt-[15px] text-[12px] text-faint', railHidden)}><span>v0.2.1</span><span>{mode === 'demo' ? 'Demo' : runtime ? `PID ${runtime.pid}` : 'PID —'}</span></div></div>
     </aside>
   </>
 }
@@ -2034,6 +2037,7 @@ export default function App() {
     return () => { throttle.cancel(); workThrottle.current = null }
   }, [reloadBoard])
   const [lounge, setLounge] = useState<LoungeSnapshot | null>(null)
+  const [shortcutsOpen, setShortcutsOpen] = useState(false)
   // serverConnects sunucuya yeniden bağlanma sayısıdır: güncelleme çoğu zaman yeniden başlatmayla gelir.
   const [serverConnects, setServerConnects] = useState(0)
   const [loungeSeen, setLoungeSeen] = useState(readLoungeSeen)
@@ -2372,7 +2376,7 @@ export default function App() {
   })
 
   return <ConnectorPageContext.Provider value={() => openMarketplace('installed')}><div className={cn('app-shell group/shell min-h-screen', `runtime-${runtime?.status ?? 'loading'}`, sidebarOpen ? 'sidebar-pinned' : 'sidebar-collapsed')} data-testid="app-shell">
-    <Sidebar loungeCount={loungeUnread(lounge?.messages ?? [], loungeSeen) + (lounge?.replies ?? []).filter(reply => needsUser(reply)).length} agentCount={activeAgentCount(agents)} workCount={board?.waiting_count ?? 0} page={page} setPage={setPage} open={sidebar} close={() => setSidebar(false)} runtime={runtime} mode={api?.mode ?? 'live'} pinned={sidebarOpen} onTogglePin={toggleSidebarPin} data={data} workspaceID={workspaceID} onWorkspace={id => setWorkspace(id)} onNewWorkspace={() => setWorkspaceCreateOpen(true)} onManageWorkspaces={() => setWorkspaceManageOpen(true)} marketRest={marketRest} pendingInstalls={pendingInstalls.length} pendingApprovals={pendingApprovals.length} onMarketplace={openMarketplace} />
+    <Sidebar onShortcuts={() => setShortcutsOpen(true)} loungeCount={loungeUnread(lounge?.messages ?? [], loungeSeen) + (lounge?.replies ?? []).filter(reply => needsUser(reply)).length} agentCount={activeAgentCount(agents)} workCount={board?.waiting_count ?? 0} page={page} setPage={setPage} open={sidebar} close={() => setSidebar(false)} runtime={runtime} mode={api?.mode ?? 'live'} pinned={sidebarOpen} onTogglePin={toggleSidebarPin} data={data} workspaceID={workspaceID} onWorkspace={id => setWorkspace(id)} onNewWorkspace={() => setWorkspaceCreateOpen(true)} onManageWorkspaces={() => setWorkspaceManageOpen(true)} marketRest={marketRest} pendingInstalls={pendingInstalls.length} pendingApprovals={pendingApprovals.length} onMarketplace={openMarketplace} />
     <main className={cn('main ml-0 min-h-screen min-[881px]:group-[.sidebar-pinned]/shell:ml-60 min-[881px]:group-[.sidebar-collapsed]/shell:ml-16', chatFull && 'flex h-screen flex-col')}>
       {!chatFull && <PageHeader
         hideTitle={page === 'agents'}
@@ -2444,6 +2448,7 @@ export default function App() {
 	{composeOpen && api && <ComposeImportDialog api={api} projects={data.projects} collections={data.collections} selectedProject={workspaceID ?? undefined} close={() => setComposeOpen(false)} created={() => { setComposeOpen(false); void reload() }} />}
     {parameterRequest && <ParameterDialog request={parameterRequest} close={() => setParameterRequest(null)} />}
     {worktreeCommand && api && <WorktreeStartDialog command={worktreeCommand} commands={data.commands} runs={data.runs} api={api} close={() => setWorktreeCommandID('')} started={() => void reload()} failed={setLateError} />}
+	<ShortcutsDialog open={shortcutsOpen} onOpen={setShortcutsOpen} onTheme={() => setTheme(current => current === 'light' ? 'dark' : 'light')} pages={[...NAV_GROUPS.flatMap(group => group.links.map(([id, label]) => ({ label, open: () => setPage(id) }))), { label: 'Marketplace', open: () => openMarketplace('') }, { label: 'Settings', open: () => setPage('settings') }]} />
 	{gateRequest && <StackGateDialog request={gateRequest} close={() => setGateRequest(null)} />}
 	{prereqRequest && <StackPrerequisitesDialog request={prereqRequest} close={() => setPrereqRequest(null)} />}
   </div></ConnectorPageContext.Provider>

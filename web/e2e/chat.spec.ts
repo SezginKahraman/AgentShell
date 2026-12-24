@@ -148,8 +148,8 @@ test('the wide chat page: switch conversations from the rail, collapse the tool 
   const before = page.url()
   await page.keyboard.press('Alt+ArrowDown')
   await expect.poll(() => page.url()).not.toBe(before)
-  // Arama süzer; Ctrl+K odaklar.
-  await page.keyboard.press('Control+k')
+  // Arama süzer; Ctrl+Shift+K odaklar.
+  await page.keyboard.press('Control+Shift+k')
   await expect(page.getByTestId('rail-search')).toBeFocused()
   const rows = page.locator('[data-testid^="rail-agent-"]')
   const total = await rows.count()
