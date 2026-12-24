@@ -78,7 +78,7 @@ type folderChoice struct {
 }
 
 // chatFolders GET /api/chats/folders: "Yeni sohbet" penceresinin klasör önerileri. recent takipteki sohbetlerin en son kullanılan repo kökleridir
-// (en yeni önce, en çok 8); projects ~/projects altındaki alt klasörlerdir (gizli olanlar hariç, ada göre, en çok 200).
+// (en yeni önce, en çok 8); projects ~/projects altındaki alt klasörlerdir (gizli olanlar hariç, ada göre, en çok 200); root ~/projects'in kendisidir (yoksa boş).
 func (s *Server) chatFolders(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		method(w)
@@ -102,10 +102,11 @@ func (s *Server) chatFolders(w http.ResponseWriter, r *http.Request) {
 		seen[dir] = true
 		recent = append(recent, folderChoice{Name: filepath.Base(dir), Path: dir})
 	}
-	projects := []folderChoice{}
+	projects, projectsRoot := []folderChoice{}, ""
 	if home, homeErr := os.UserHomeDir(); homeErr == nil {
 		root := filepath.Join(home, "projects")
 		if entries, readErr := os.ReadDir(root); readErr == nil {
+			projectsRoot = root
 			for _, entry := range entries {
 				if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") || len(projects) >= 200 {
 					continue
@@ -114,7 +115,7 @@ func (s *Server) chatFolders(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"recent": recent, "projects": projects})
+	writeJSON(w, http.StatusOK, map[string]any{"recent": recent, "projects": projects, "root": projectsRoot})
 }
 
 type chatStartInput struct {

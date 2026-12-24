@@ -44,6 +44,10 @@ type LoungeMessage struct {
 	EventKind string `json:"event_kind,omitempty"`
 	// Page mesajın eklediği ya da güncellediği sayfadır; sayfa silindiyse boştur.
 	Page *LoungePageRef `json:"page,omitempty"`
+	// Question doluysa mesaj kullanıcıdan cevap bekleyen (ya da cevaplanmış) bir karttır.
+	Question *LoungeQuestion `json:"question,omitempty"`
+	// Asked bu kullanıcı mesajının cevapladığı sorunun metnidir; yalnız iletim için okunur.
+	Asked string `json:"-"`
 	// Targets kullanıcının @ad ile seslendiği sohbetlerdir; boşsa mesaj herkesedir. To aynı sohbetlerin güncel adlarıdır.
 	Targets []string `json:"-"`
 	To      []string `json:"to,omitempty"`

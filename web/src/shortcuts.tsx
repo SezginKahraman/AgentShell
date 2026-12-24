@@ -17,7 +17,7 @@ const plain = (text: string) => text.toLocaleLowerCase('tr')
 export const Keys = ({ children }: { children: string }) => <kbd className="shrink-0 rounded-md border border-line bg-inset px-1.5 font-sans text-[13px] leading-6 font-semibold text-secondary">{children}</kbd>
 
 // ShortcutsDialog ⌘K ile açılan kısayol listesidir: yazınca süzer, Enter ya da tık seçileni yapar. Yalnız bir sayfada geçerli olanlar nerede çalıştığıyla görünür, seçilemez.
-export function ShortcutsDialog({ open, onOpen, pages, onTheme, reload = reloadPanel }: { open: boolean; onOpen: (open: boolean) => void; pages: ShortcutPage[]; onTheme: () => void; reload?: () => void }) {
+export function ShortcutsDialog({ open, onOpen, pages, onNewAgent, onTheme, reload = reloadPanel }: { onNewAgent?: () => void; open: boolean; onOpen: (open: boolean) => void; pages: ShortcutPage[]; onTheme: () => void; reload?: () => void }) {
   const [query, setQuery] = useState('')
   // at seçili satırdır; bir şey yazılmadan ya da ok tuşuna basılmadan seçim yoktur ki boş Enter bir şey yapmasın.
   const [at, setAt] = useState(-1)
@@ -26,6 +26,7 @@ export function ShortcutsDialog({ open, onOpen, pages, onTheme, reload = reloadP
   const groups: { label: string; rows: Row[] }[] = [
     { label: 'Her yerde', rows: [
       { label: 'Pencereyi yeniden yükle', keys: `${modKey}${shiftKey}R`, run: reload },
+      ...(onNewAgent ? [{ label: 'Yeni ajan aç', run: onNewAgent }] : []),
       { label: 'Açık / koyu tema', run: onTheme },
     ] },
     { label: 'Bulunduğun yerde', rows: [

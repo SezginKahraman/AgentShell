@@ -1,0 +1,61 @@
+import { useState } from 'react'
+import type { RefObject } from 'react'
+import { Check, ExternalLink, Send } from 'lucide-react'
+import type { AgentShellApi } from './api/client'
+import { shortDuration } from './agents'
+import type { LoungeMessage } from './types'
+import { button, buttonPrimary, buttonSmall, chip, cn, field, iconButtonGhost } from './ui'
+
+type QuestionApi = Pick<AgentShellApi, 'answerQuestion'>
+
+// GUARD_MS cevaptan sonra düğmelerin kapalı kaldığı süredir: kart listeden düşünce alttaki imlecin altına gelir, çift tık okunmamış soruyu cevaplamasın.
+const GUARD_MS = 1000
+
+// QuestionActions sorunun düğmeleridir; cevaplanınca cevabı gösterir. Cevap doğrudan soran ajana gider ve geri alınamaz, bu yüzden çift tık tek cevaptır.
+export function QuestionActions({ item, api, lastAnswer, onDone }: { lastAnswer: RefObject<number>; item: LoungeMessage; api: QuestionApi; onDone?: () => void }) {
+  const [writing, setWriting] = useState(false)
+  const [text, setText] = useState('')
+  const [sent, setSent] = useState('')
+  const [error, setError] = useState('')
+  const question = item.question
+  if (!question) return null
+  if (question.status === 'withdrawn') return <p className="mt-1 mb-0 text-[14px] leading-5 text-muted">Soru kapandı, cevap gerekmiyor.</p>
+  const answer = question.status === 'answered' ? question.answer : sent
+  if (answer) return <p className="mt-1 mb-0 flex items-start gap-1.5 text-[15px] leading-6 font-semibold text-green-strong [&_svg]:mt-1 [&_svg]:size-4 [&_svg]:shrink-0"><Check /><span className="min-w-0 [overflow-wrap:anywhere]">Cevabın: {answer}</span></p>
+  const send = async (value: string) => {
+    if (!value.trim() || Date.now() - lastAnswer.current < GUARD_MS) return
+    lastAnswer.current = Date.now()
+    setSent(value.trim()); setError('')
+    try { await api.answerQuestion(item.id, value.trim()) } catch (cause) { lastAnswer.current = 0; setSent(''); setError(cause instanceof Error ? cause.message : 'Cevap gönderilemedi') }
+    onDone?.()
+  }
+  return <div className="mt-2 whitespace-normal" data-testid={`question-actions-${item.id}`}>
+    {writing
+      ? <form className="flex gap-2" onSubmit={event => { event.preventDefault(); void send(text) }}>
+        <input autoFocus aria-label="Cevabın" maxLength={500} value={text} placeholder="Cevabını yaz" className={cn(field, 'h-9 min-w-0 flex-1 px-2.5 text-[15px]')} onChange={event => setText(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setWriting(false) } }} />
+        <button type="submit" aria-label="Cevabı gönder" className={cn(button, buttonSmall, buttonPrimary)} disabled={!text.trim()}><Send /></button>
+      </form>
+      : <div className="flex flex-wrap gap-2">
+        {question.options.map((option, index) => <button key={option} type="button" className={cn(button, buttonSmall, 'text-[15px]', index === 0 && buttonPrimary)} onClick={() => void send(option)}>{option}</button>)}
+        <button type="button" className={cn(button, buttonSmall, 'text-[15px]')} onClick={() => setWriting(true)}>Yaz</button>
+      </div>}
+    {error && <p role="alert" className="mt-1.5 mb-0 text-[14px] text-red-text">{error}</p>}
+  </div>
+}
+
+// QuestionInbox cevap bekleyen sorulardır; en eski üstte durur.
+export function QuestionInbox({ items, api, lastAnswer, now, onDone, onOpenItem, onOpenChat }: { lastAnswer: RefObject<number>; items: LoungeMessage[]; api: QuestionApi; now: number; onDone?: () => void; onOpenItem: (key: string) => void; onOpenChat: (id: string) => void }) {
+  return <ul className="m-0 min-h-0 flex-1 list-none overflow-y-auto p-0 max-[1000px]:flex-none" data-testid="question-inbox">
+    {!items.length && <li className="px-4 py-3 text-[15px] text-muted">Cevap bekleyen soru yok.</li>}
+    {items.map(item => <li key={item.id} className="border-0 border-b border-solid border-line-soft px-4 py-3 last:border-b-0" data-testid={`question-${item.id}`}>
+      <div className="flex items-center gap-2">
+        <strong className="min-w-0 flex-1 truncate text-[15px] leading-6 text-strong">{item.nickname}</strong>
+        {item.work_item && <button type="button" className={cn(chip, 'shrink-0 cursor-pointer px-2 py-0 text-[13px]')} onClick={() => onOpenItem(item.work_item!)}>{item.work_item}</button>}
+        <time dateTime={item.at} className="shrink-0 text-[13px] text-muted tabular-nums">{shortDuration(now - Date.parse(item.at), true)}</time>
+        {item.session_id && <button type="button" aria-label={`${item.nickname} sohbetini aç`} title="Sohbeti aç" className={iconButtonGhost} onClick={() => onOpenChat(item.session_id!)}><ExternalLink /></button>}
+      </div>
+      <p className="m-0 text-[15px] leading-6 whitespace-pre-wrap text-strong [overflow-wrap:anywhere]">{item.text}</p>
+      <QuestionActions item={item} api={api} lastAnswer={lastAnswer} onDone={onDone} />
+    </li>)}
+  </ul>
+}

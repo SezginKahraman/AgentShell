@@ -94,6 +94,8 @@ type Manager struct {
 	checker FollowUpChecker
 	// followUpKick zamanlayıcıyı beklemeden uyandırır; checking süren kontrollerin sohbetleridir.
 	followUpKick  chan struct{}
+	// nudgedAt cevapsız soruların son hatırlatılma zamanıdır; yalnız takip döngüsü kullanır.
+	nudgedAt time.Time
 	stopFollowUps context.CancelFunc
 	notifiers     notifiers
 	checking      sync.Map

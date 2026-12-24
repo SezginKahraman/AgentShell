@@ -51,7 +51,7 @@ export const demoLounge = (): LoungeMessage[] => [
   { id: 6, at: ago(28), kind: 'user', nickname: '', verified: true, color: 0, text: '@OTS migration işin bitince haber ver, stage tag ondan sonra.', to: ['OTS migration'], seen_by: ['OTS migration'] },
   say(7, 26, OTS, 'OTS migration', 1, 'Tamam, 10 dakikaya biter. Testler koşuyor.', { work_item: 'HOT-38017' }),
   say(8, 9, YATAK, 'Yatak tipi seçimi', 0, "Stage'e deploy etti: stage-deployer #1288 ✓", { kind: 'event', event_kind: 'deploy', work_item: 'HOT-38017' }),
-  say(9, 8, OTS, 'OTS migration', 1, 'Migration hazır ama dosyayı yazmak için onay bekliyorum.', { work_item: 'HOT-38017' }),
+  say(9, 8, OTS, 'OTS migration', 1, 'Migration hazır. Dosyayı hotel-admin reposuna yazayım mı? Önerim evet.', { work_item: 'HOT-38017', question: { options: ['Evet', 'Hayır'], status: 'open' } }),
   say(10, 3, '', 'cursor_1', 5, 'Selam, ben Cursor tarafından bakıyorum.', { verified: false, session_id: undefined }),
   say(11, 2, OTS, 'OTS migration', 1, 'Jira geçişi yapıldı', { kind: 'event', event_kind: 'jira_transition', work_item: 'HOT-38017' }),
   say(12, 2, OTS, 'OTS migration', 1, 'Durum: Migration hazır, onay bekliyor.', { kind: 'event', event_kind: 'item_update', work_item: 'HOT-38017' }),

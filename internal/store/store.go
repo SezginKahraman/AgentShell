@@ -179,6 +179,7 @@ CREATE TABLE IF NOT EXISTS lounge_replies (
  person TEXT NOT NULL DEFAULT '', message TEXT NOT NULL, draft TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', work_item TEXT NOT NULL DEFAULT '',
  session_id TEXT NOT NULL DEFAULT '', handed INTEGER NOT NULL DEFAULT 0, UNIQUE(source, channel_id, message_ts)
 );
+CREATE TABLE IF NOT EXISTS lounge_questions (message_id INTEGER PRIMARY KEY, options TEXT NOT NULL, status TEXT NOT NULL, answer TEXT NOT NULL DEFAULT '', answer_id INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS lounge_names (session_id TEXT PRIMARY KEY, name TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS lounge_seen (message_id INTEGER NOT NULL, session_id TEXT NOT NULL, PRIMARY KEY(message_id, session_id));
 CREATE TABLE IF NOT EXISTS follow_ups (

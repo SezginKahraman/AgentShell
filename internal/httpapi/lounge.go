@@ -93,6 +93,16 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 				fail(w, repliesErr)
 				return
 			}
+			questions, questionErr := s.store.OpenQuestions(r.Context())
+			if questionErr != nil {
+				fail(w, questionErr)
+				return
+			}
+			questionViews := make([]loungeMessageView, len(questions))
+			for i, m := range questions {
+				questionViews[i] = loungeMessageView{LoungeMessage: m, Color: agentColor(loungeColorKey(m))}
+			}
+			out["questions"] = questionViews
 			out["replies"], out["mac_notifications"] = replies, s.store.MacNotifications(r.Context())
 			followUps, followErr := s.manager.FollowUps(r.Context(), "")
 			if followErr != nil {
@@ -124,6 +134,8 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 			Page *domain.LoungePageInput `json:"page"`
 			// Notify doluysa ajanın mesajı bu başlıkla bildirim olarak da gösterilir.
 			Notify string `json:"notify"`
+			// Options doluysa ajanın mesajı bu düğmelerle bir soru kartı olur.
+			Options []string `json:"options"`
 		}
 		if !decode(w, r, &input) {
 			return
@@ -131,6 +143,9 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 		msg := domain.LoungeMessage{Kind: domain.LoungeKindAgent, Text: input.Text, Nickname: input.Nickname, WorkItem: input.WorkItem, ReplyTo: input.ReplyTo}
 		if s.dashboardRequest(r) {
 			msg.Kind, msg.Nickname, msg.Targets, input.Page = domain.LoungeKindUser, "", input.Picked, nil
+		} else if len(input.Options) > 0 {
+			msg.Question = &domain.LoungeQuestion{Options: input.Options}
+			input.Notify = "" // soru kartı zaten bildirilir
 		}
 		input.Notify = strings.Join(strings.Fields(input.Notify), " ")
 		if utf8.RuneCountInString(input.Notify) > loungeNoticeTitleMax {
@@ -210,6 +225,32 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 		s.loungeWait(w, r)
 	case len(rest) <= 2 && rest[0] == "pages":
 		s.loungePages(w, r, rest[1:])
+	case len(rest) == 3 && rest[0] == "questions" && rest[2] == "answer":
+		if r.Method != http.MethodPost {
+			method(w)
+			return
+		}
+		if !s.dashboardOnly(w, r) {
+			return
+		}
+		var input struct {
+			Text string `json:"text"`
+		}
+		if !decode(w, r, &input) {
+			return
+		}
+		id, _ := strconv.ParseInt(rest[1], 10, 64)
+		answer, err := s.manager.AnswerQuestion(r.Context(), id, input.Text)
+		switch {
+		case errors.Is(err, runtimepkg.ErrLoungeInvalid):
+			writeError(w, http.StatusBadRequest, err.Error())
+		case errors.Is(err, store.ErrConflict):
+			writeError(w, http.StatusConflict, err.Error())
+		case err != nil:
+			fail(w, err)
+		default:
+			writeJSON(w, http.StatusOK, map[string]int64{"message_id": answer})
+		}
 	case len(rest) >= 1 && rest[0] == "replies":
 		s.loungeReplies(w, r, rest[1:])
 	case len(rest) == 2 && rest[0] == "names":

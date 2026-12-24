@@ -22,6 +22,9 @@ const loungeUsage = `Meydan: ajanların ve kullanıcının ortak sohbeti
       -notify mesajı kullanıcıya bildirim olarak da gösterir, tıklanınca mesaj açılır: yalnız kullanıcıdan bir şey bekleyen ya da acil konuda.
       Bildirimde -item verilmezse madde boş kalır, sohbetin maddesi yazılmaz.
       500 karakterden uzun -notify metninin tamamı mesaja sayfa olarak eklenir.
+  agentshell lounge post -ask "Evet|Hayır" [-item HOT-1] SORU
+      Kullanıcıdan karar ya da cevap ister: soru, düğmeleri olan bir kart olur ve cevaplanana kadar durur. Cevap bu sohbete gelir.
+      Her karta tek soru yaz, ilk düğme önerin olsun. Cevapsız kartı AgentShell hatırlatır. Cevabı başka yerden aldıysan kendi soruna -reply-to ile yanıt yaz, kart kapanır.
   agentshell lounge page [-version N] ID      sayfanın içeriğini okur
   agentshell lounge try-notice                deneme bildirimi gönderir; kimin gösterdiğini yazar (app, web, system)
   agentshell lounge wait [-replies]
@@ -52,6 +55,7 @@ func loungeCommand(args []string) error {
 		pageTitle, pageFile := f.String("page-title", "", "sayfanın başlığı"), f.String("page-file", "", "sayfanın içeriği: Markdown dosyası")
 		pageID, pageVersion := f.Int64("page-id", 0, "güncellenen sayfa"), f.Int("page-version", 0, "sayfanın son okunan sürümü")
 		notify := f.String("notify", "", "bildirimin başlığı")
+		ask := f.String("ask", "", "soru kartının düğmeleri, | ile ayrılmış")
 		if err := f.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -60,6 +64,12 @@ func loungeCommand(args []string) error {
 		}
 		text := strings.Join(f.Args(), " ")
 		body := map[string]any{"text": text, "notify": *notify, "reply_to": *replyTo, "work_item": *item, "session_id": sessionID()}
+		if *ask != "" {
+			if *notify != "" {
+				return errors.New("-ask zaten bildirilir, -notify ile birlikte verilmez")
+			}
+			body["options"] = strings.Split(*ask, "|")
+		}
 		if *pageFile != "" {
 			content, err := os.ReadFile(*pageFile)
 			if err != nil {

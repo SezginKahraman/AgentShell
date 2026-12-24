@@ -56,6 +56,7 @@ func (m *Manager) StartFollowUps(checker FollowUpChecker) {
 
 // runFollowUps zamanı gelenleri sırayla çalıştırır: aynı anda tek kontrol ajanı vardır.
 func (m *Manager) runFollowUps(ctx context.Context, now time.Time) {
+	m.nudgeQuestions(ctx, now)
 	if m.checker == nil {
 		return
 	}

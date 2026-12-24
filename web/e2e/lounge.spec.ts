@@ -4,10 +4,10 @@ test('Meydan shows the stream and members, sends a message and clears the unread
   const problems: string[] = []
   page.on('console', entry => { if (entry.type() === 'error') problems.push(entry.text()) })
   await page.goto('/')
-  await expect(page.getByTestId('lounge-count')).toHaveText('8')
+  await expect(page.getByTestId('lounge-count')).toHaveText('9')
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Meydan', exact: true }).click()
   await expect(page).toHaveURL(/\/lounge$/)
-  await expect(page.getByTestId('lounge-count')).toHaveText('1') // onay bekleyen Slack cevabı
+  await expect(page.getByTestId('lounge-count')).toHaveText('2') // onay bekleyen Slack cevabı ve soru kartı
   await expect(page.getByTestId('lounge-member')).toHaveCount(3)
   await page.getByTestId('lounge-member').first().getByTitle('@Yatak tipi seçimi yaz').click()
   await page.getByLabel('Meydana yaz').pressSequentially('eline sağlık')
@@ -23,7 +23,7 @@ test('Meydan shows the stream and members, sends a message and clears the unread
   await expect(row).toContainText('Kabuk işleri')
   await expect(page.getByTestId('lounge-stream')).toContainText('Kabuk işleri')
   await page.reload()
-  await expect(page.getByTestId('lounge-count')).toHaveText('1') // onay bekleyen Slack cevabı
+  await expect(page.getByTestId('lounge-count')).toHaveText('2') // onay bekleyen Slack cevabı ve soru kartı
   expect(problems).toEqual([])
 })
 
@@ -67,7 +67,7 @@ test('a Slack answer is edited and approved in Meydan, and the waiting strip fol
   await expect(card).toContainText('Yarın öğlen canlıda.')
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('lounge-waiting')).not.toContainText('Slack cevabı')
-  await expect(page.getByTestId('lounge-count')).toHaveCount(0)
+  await expect(page.getByTestId('lounge-count')).toHaveText('1') // kalan soru kartı
 })
 
 test('a page opens from its card with the diagram drawn, and from the item page', async ({ page }) => {
@@ -120,4 +120,25 @@ test('Cmd+K lists the shortcuts and goes to a page, Cmd+Shift+R loads the panel 
   await Promise.all([page.waitForEvent('load'), page.keyboard.press('Control+Shift+R')])
   expect(await page.evaluate(() => (window as unknown as { marker?: number }).marker)).toBeUndefined()
   await expect(page).toHaveURL(/\/ports$/)
+})
+
+test('a question is answered with one click and leaves the waiting strip', async ({ page }) => {
+  await page.goto('/lounge')
+  await page.getByRole('button', { name: '1 soru' }).click()
+  const inbox = page.getByTestId('question-inbox')
+  await expect(inbox).toContainText('Dosyayı hotel-admin reposuna yazayım mı?')
+  await inbox.getByRole('button', { name: 'Evet', exact: true }).click()
+  await expect(page.getByTestId('lounge-waiting')).not.toContainText('soru')
+  await expect(page.getByTestId('lounge-stream')).toContainText('Cevabın: Evet')
+})
+
+test('a message that asks for a new agent opens a filled window and starts it on the click', async ({ page }) => {
+  await page.goto('/lounge')
+  await page.getByLabel('Meydana yaz').fill('hotel-next-js tarafı için yeni bir ajan lazım')
+  await page.keyboard.press('Enter')
+  const dialog = page.getByRole('dialog', { name: 'Yeni ajan açılsın mı?' })
+  await expect(dialog.getByTestId('new-chat-folder')).toHaveValue('/Users/dev/projects/hotel-next-js')
+  await dialog.getByRole('button', { name: 'Başlat' }).click()
+  await page.getByRole('button', { name: 'Sohbetini aç' }).click()
+  await expect(page).toHaveURL(/\/agents\//)
 })

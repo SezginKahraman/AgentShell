@@ -8,7 +8,7 @@ import { ReplyCard, replyStateText } from './loungeReplies'
 import type { LoungeMessage } from './types'
 
 const message = (id: number, patch: Partial<LoungeMessage> = {}): LoungeMessage => ({ id, at: new Date(2026, 11, 22, 10, id % 60).toISOString(), kind: 'agent', session_id: 's1', nickname: 'HızlıMartı', verified: true, text: `mesaj ${id}`, color: 1, ...patch })
-const rest = () => ({ loungePages: vi.fn(async () => [demoPage()]), loungePage: vi.fn(async (_id: number, version?: number) => demoPage(version)), deleteLoungePage: vi.fn(async () => undefined), deleteLoungeMessage: vi.fn(async () => undefined), decideLoungeReply: vi.fn(async () => undefined), setReplyPriority: vi.fn(async () => undefined), tryNotice: vi.fn(async () => 'system' as const), setLoungeNotifications: vi.fn(async () => undefined), addFollowUp: vi.fn(async () => undefined), actFollowUp: vi.fn(async () => undefined), pauseFollowUps: vi.fn(async () => undefined) })
+const rest = () => ({ answerQuestion: vi.fn(async () => undefined), chatFolders: vi.fn(async () => ({ recent: [{ name: 'hotel', path: '/p/hotel' }], projects: [{ name: 'hotel', path: '/p/hotel' }, { name: 'hotel-admin', path: '/p/hotel-admin' }], root: '/p' })), startChat: vi.fn(async () => ({ id: 'yeni-1', session: {} as never })), loungePages: vi.fn(async () => [demoPage()]), loungePage: vi.fn(async (_id: number, version?: number) => demoPage(version)), deleteLoungePage: vi.fn(async () => undefined), deleteLoungeMessage: vi.fn(async () => undefined), decideLoungeReply: vi.fn(async () => undefined), setReplyPriority: vi.fn(async () => undefined), tryNotice: vi.fn(async () => 'system' as const), setLoungeNotifications: vi.fn(async () => undefined), addFollowUp: vi.fn(async () => undefined), actFollowUp: vi.fn(async () => undefined), pauseFollowUps: vi.fn(async () => undefined) })
 const renderPage = (patch: Partial<LoungePageProps> = {}) => {
   const props: LoungePageProps = { api: { lounge: vi.fn(async () => ({ messages: [], members: [] })), postLounge: vi.fn(async () => undefined), renameLounge: vi.fn(async () => undefined), ...rest() }, snapshot: { messages: demoLounge(), members: demoLoungeMembers() }, onOpenItem: vi.fn(), onOpenChat: vi.fn(), onSeen: vi.fn(), ...patch }
   return { props, ...render(<LoungePage {...props} />) }
@@ -124,12 +124,83 @@ describe('Meydan', () => {
   it('says who got the message and who has to be woken', () => {
     const to = (patch: Partial<LoungeMessage>) => deliveryText(message(1, { kind: 'user', at: new Date().toISOString(), ...patch }), new Set(['Boşta']))
     expect(to({})).toContain('çalışan ajanlar bir sonraki adımında görecek')
+    expect(to({ seen_by: ['VCC'] })).toBe('Herkese · gören: VCC · boştakiler çalışınca görecek, hemen gerekiyorsa adına tıkla')
+    expect(to({ seen_by: ['VCC', 'Boşta'] })).toBe('Herkese · gören: VCC, Boşta')
     expect(to({ to: ['VCC', 'Boşta'], seen_by: ['VCC'] })).toBe('İletildi: VCC · Boşta boşta, birazdan uyandırılacak')
     expect(to({ to: ['Boşta'], wake: { Boşta: 'ringing' } })).toBe('Boşta uyandırılıyor')
     expect(to({ to: ['Boşta'], wake: { Boşta: 'closed' } })).toBe('Boşta sohbeti kapalı, açıp yazınca görecek')
     expect(to({ to: ['Boşta'], wake: { Boşta: 'failed' } })).toContain('uyandırılamadı')
     expect(to({ to: ['VCC'], at: new Date(Date.now() - 25 * 3600_000).toISOString() })).toBe('Süresi doldu, iletilmeyecek')
     expect(to({ to: ['VCC'] })).toBe('VCC bir sonraki adımında görecek')
+  })
+
+  it('answers a question once, from the list or in the chat', async () => {
+    const question = message(5, { text: 'Base master mı?', question: { options: ['Evet', 'Hayır'], status: 'open' } })
+    const { props, rerender } = renderPage({ onRefresh: vi.fn(), snapshot: { messages: [question], members: [], questions: [question] } })
+    fireEvent.click(screen.getByRole('button', { name: '1 soru' }))
+    const card = within(screen.getByTestId('question-5'))
+    fireEvent.click(card.getByRole('button', { name: 'Evet' }))
+    expect(props.api.answerQuestion).toHaveBeenCalledWith(5, 'Evet')
+    expect(card.getByText('Cevabın: Evet')).toBeInTheDocument()
+    expect(card.queryByRole('button', { name: 'Evet' })).toBeNull()
+    await waitFor(() => expect(props.onRefresh).toHaveBeenCalled())
+    rerender(<LoungePage {...props} snapshot={{ messages: [{ ...question, question: { options: ['Evet', 'Hayır'], status: 'answered', answer: 'Evet' } }], members: [], questions: [] }} />)
+    expect(screen.queryByRole('tab', { name: /Sorular/ })).toBeNull()
+    expect(within(screen.getByTestId('lounge-message')).getByText('Cevabın: Evet')).toBeInTheDocument()
+  })
+
+  it('does not let a double click answer the next question', () => {
+    const ask = (id: number) => message(id, { question: { options: ['Evet'], status: 'open' } })
+    const { props, rerender } = renderPage({ snapshot: { messages: [], members: [], questions: [ask(5), ask(6)] } })
+    fireEvent.click(screen.getByRole('button', { name: '2 soru' }))
+    fireEvent.click(within(screen.getByTestId('question-5')).getByRole('button', { name: 'Evet' }))
+    rerender(<LoungePage {...props} snapshot={{ messages: [], members: [], questions: [ask(6)] }} />)
+    fireEvent.click(within(screen.getByTestId('question-6')).getByRole('button', { name: 'Evet' }))
+    expect(props.api.answerQuestion).toHaveBeenCalledTimes(1)
+  })
+
+  it('takes a written answer and gives the buttons back when it is refused', async () => {
+    const question = message(5, { question: { options: ['Evet'], status: 'open' } })
+    const { props } = renderPage({ snapshot: { messages: [question], members: [] } })
+    vi.mocked(props.api.answerQuestion).mockRejectedValueOnce(new Error('bu soru artık açık değil'))
+    fireEvent.click(screen.getByRole('button', { name: 'Yaz' }))
+    fireEvent.change(screen.getByLabelText('Cevabın'), { target: { value: 'Yarın bakarız' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Cevabı gönder' }))
+    expect(props.api.answerQuestion).toHaveBeenCalledWith(5, 'Yarın bakarız')
+    expect(await screen.findByRole('alert')).toHaveTextContent('artık açık değil')
+    expect(screen.getByLabelText('Cevabın')).toHaveValue('Yarın bakarız')
+  })
+
+  it('does not list an agent that only finished its turn as waiting for the user', () => {
+    renderPage({ snapshot: { messages: [message(1)], members: demoLoungeMembers().map(member => ({ ...member, state: 'your_turn' })) } })
+    expect(screen.queryByTestId('lounge-waiting')).toBeNull()
+  })
+
+  it('opens a filled window when the message asks for a new agent, and starts it only on the click', async () => {
+    const { props } = renderPage()
+    const box = screen.getByLabelText('Meydana yaz')
+    fireEvent.change(box, { target: { value: 'HOT-38017 testleri için yeni bir agent lazım' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    const dialog = within(await screen.findByRole('dialog', { name: 'Yeni ajan açılsın mı?' }))
+    await waitFor(() => expect(dialog.getByTestId('new-chat-folder')).toHaveValue('/p'))
+    expect((dialog.getByTestId('new-chat-prompt') as HTMLTextAreaElement).value).toContain('HOT-38017 testleri için yeni bir agent lazım')
+    expect(props.api.postLounge).not.toHaveBeenCalled()
+    expect(props.api.startChat).not.toHaveBeenCalled()
+    fireEvent.click(dialog.getByRole('button', { name: 'Başlat' }))
+    await waitFor(() => expect(props.api.startChat).toHaveBeenCalledWith(expect.objectContaining({ cwd: '/p', work_item: 'HOT-38017' })))
+    fireEvent.click(await screen.findByRole('button', { name: 'Sohbetini aç' }))
+    expect(props.onOpenChat).toHaveBeenCalledWith('yeni-1')
+    expect(box).toHaveValue('')
+  })
+
+  it('can still send that text as a plain message', async () => {
+    const { props } = renderPage()
+    const box = screen.getByLabelText('Meydana yaz')
+    fireEvent.change(box, { target: { value: 'yarın yeni ajan açarız' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Yalnız mesaj gönder' }))
+    await waitFor(() => expect(props.api.postLounge).toHaveBeenCalledWith('yarın yeni ajan açarız', [], undefined))
+    expect(props.api.startChat).not.toHaveBeenCalled()
   })
 
   it('renames an agent, resets with an empty name and leaves it alone on Escape', () => {

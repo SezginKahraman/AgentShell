@@ -98,6 +98,16 @@ func (m *Manager) PostLoungePage(ctx context.Context, msg domain.LoungeMessage, 
 		}
 	}
 	secrets := m.librarySecrets(ctx)
+	if msg.Question != nil {
+		options, err := domain.CleanQuestionOptions(msg.Question.Options)
+		if err != nil {
+			return msg, errors.Join(ErrLoungeInvalid, err)
+		}
+		for i := range options {
+			options[i] = agents.RedactText(options[i], secrets)
+		}
+		msg.Question = &domain.LoungeQuestion{Options: options, Status: domain.QuestionOpen}
+	}
 	msg.Text = agents.RedactText(msg.Text, secrets)
 	msg.At = time.Now()
 	if msg.Kind == domain.LoungeKindAgent {
@@ -176,6 +186,7 @@ func (m *Manager) bindLounge(ctx context.Context, id int64, sessionID, wanted st
 	// Yineleme yalnız sahibi bilinince aranır: iki ajan aynı anda "Tamam." yazabilir.
 	if dropped, _ := m.store.DropRepeatedLoungePost(ctx, id, sessionID, time.Now().Add(-time.Minute)); !dropped {
 		m.notifyAnswer(ctx, id)
+		m.settleQuestion(ctx, id)
 	}
 	m.publishLounge(id)
 }

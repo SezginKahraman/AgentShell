@@ -16,8 +16,8 @@ const LoungeRetention = 5000
 
 // loungeName bir sohbetin Meydan'daki adıdır: kullanıcının verdiği ad, sohbetin başlığı, yoksa takma adı. Sorguda u, s ve n takma adlı tablolar bağlanır.
 const loungeName = `COALESCE(u.name,''),COALESCE(s.title,''),COALESCE(n.nickname,'')`
-const loungeCols = `m.id,m.at,m.kind,m.session_id,` + loungeName + `,m.nickname,m.text,m.work_item,m.reply_to,m.event_kind,m.targets,m.page_version,COALESCE(p.id,0),COALESCE(p.title,''),COALESCE(p.version,0),COALESCE(p.diagrams,0),COALESCE(p.preview,'')`
-const loungeFrom = ` FROM lounge_messages m LEFT JOIN lounge_names u ON u.session_id=m.session_id LEFT JOIN agent_sessions s ON s.id=m.session_id LEFT JOIN lounge_nicks n ON n.session_id=m.session_id LEFT JOIN lounge_pages p ON p.id=m.page_id`
+const loungeCols = `m.id,m.at,m.kind,m.session_id,` + loungeName + `,m.nickname,m.text,m.work_item,m.reply_to,m.event_kind,m.targets,m.page_version,COALESCE(p.id,0),COALESCE(p.title,''),COALESCE(p.version,0),COALESCE(p.diagrams,0),COALESCE(p.preview,''),COALESCE(q.options,''),COALESCE(q.status,''),COALESCE(q.answer,'')`
+const loungeFrom = ` FROM lounge_messages m LEFT JOIN lounge_names u ON u.session_id=m.session_id LEFT JOIN agent_sessions s ON s.id=m.session_id LEFT JOIN lounge_nicks n ON n.session_id=m.session_id LEFT JOIN lounge_pages p ON p.id=m.page_id LEFT JOIN lounge_questions q ON q.message_id=m.id`
 
 // loungeDisplayName sırayla kullanıcının verdiği adı, başlığın kısa hâlini ve takma adı dener.
 func loungeDisplayName(given, title, nick string) string {
@@ -44,10 +44,15 @@ func (s *Store) AddLoungeMessage(ctx context.Context, m *domain.LoungeMessage) e
 	if m.ID, err = result.LastInsertId(); err != nil {
 		return err
 	}
+	if m.Question != nil {
+		if err = s.addQuestion(ctx, m.ID, m.Question.Options); err != nil {
+			return err
+		}
+	}
 	if _, err = s.db.ExecContext(ctx, `DELETE FROM lounge_messages WHERE id<=?`, m.ID-LoungeRetention); err != nil {
 		return err
 	}
-	for _, table := range []string{"lounge_seen", "lounge_wakes"} {
+	for _, table := range []string{"lounge_seen", "lounge_wakes", "lounge_questions"} {
 		if _, err = s.db.ExecContext(ctx, `DELETE FROM `+table+` WHERE message_id<=?`, m.ID-LoungeRetention); err != nil {
 			return err
 		}
@@ -57,12 +62,15 @@ func (s *Store) AddLoungeMessage(ctx context.Context, m *domain.LoungeMessage) e
 
 // LoungeMessages mesajları eskiden yeniye verir; before doluysa yalnız ondan eskiler.
 func (s *Store) LoungeMessages(ctx context.Context, before int64, limit int) ([]domain.LoungeMessage, error) {
-	query, args := `SELECT `+loungeCols+loungeFrom, []any{}
 	if before > 0 {
-		query += ` WHERE m.id<?`
-		args = append(args, before)
+		return s.loungeMessages(ctx, `WHERE m.id<? ORDER BY m.id DESC LIMIT ?`, before, limit)
 	}
-	rows, err := s.db.QueryContext(ctx, query+` ORDER BY m.id DESC LIMIT ?`, append(args, limit)...)
+	return s.loungeMessages(ctx, `ORDER BY m.id DESC LIMIT ?`, limit)
+}
+
+// loungeMessages yeniden eskiye sıralayan bir sorgunun sonucunu eskiden yeniye verir.
+func (s *Store) loungeMessages(ctx context.Context, tail string, args ...any) ([]domain.LoungeMessage, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+loungeCols+loungeFrom+` `+tail, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -71,13 +79,18 @@ func (s *Store) LoungeMessages(ctx context.Context, before int64, limit int) ([]
 	for rows.Next() {
 		var m domain.LoungeMessage
 		var page domain.LoungePageRef
-		var at, targets, given, title, nick string
+		var at, targets, given, title, nick, options string
+		var question domain.LoungeQuestion
 		if err = rows.Scan(&m.ID, &at, &m.Kind, &m.SessionID, &given, &title, &nick, &m.Nickname, &m.Text, &m.WorkItem, &m.ReplyTo, &m.EventKind, &targets,
-			&page.Version, &page.ID, &page.Title, &page.Latest, &page.Diagrams, &page.Preview); err != nil {
+			&page.Version, &page.ID, &page.Title, &page.Latest, &page.Diagrams, &page.Preview, &options, &question.Status, &question.Answer); err != nil {
 			return nil, err
 		}
 		if page.ID != 0 { // silinen sayfanın mesajı kalır
 			m.Page = &page
+		}
+		if question.Status != "" {
+			question.Options = strings.Split(options, "\n")
+			m.Question = &question
 		}
 		if name := loungeDisplayName(given, title, nick); name != "" {
 			m.Nickname = name
@@ -194,9 +207,11 @@ func (s *Store) LoungeNames(ctx context.Context, sessionIDs []string) (map[strin
 	return out, nil
 }
 
-// LoungeUserMessages after'dan büyük kimlikli ve since'ten yeni kullanıcı mesajlarını eskiden yeniye verir.
+// LoungeUserMessages after'dan büyük kimlikli ve since'ten yeni kullanıcı mesajlarını eskiden yeniye verir. Soru kartının cevabı eskimez: soran sohbet
+// onu alana kadar listede kalır.
 func (s *Store) LoungeUserMessages(ctx context.Context, after int64, since time.Time) ([]domain.LoungeMessage, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,at,text,targets FROM lounge_messages WHERE kind=? AND id>? AND at>=? ORDER BY id`, domain.LoungeKindUser, after, agentTS(since))
+	rows, err := s.db.QueryContext(ctx, `SELECT m.id,m.at,m.text,m.targets,COALESCE(a.text,'') FROM lounge_messages m LEFT JOIN lounge_questions q ON q.answer_id=m.id LEFT JOIN lounge_messages a ON a.id=q.message_id
+WHERE m.kind=? AND m.id>? AND (m.at>=? OR (q.message_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM lounge_seen s WHERE s.message_id=m.id))) ORDER BY m.id`, domain.LoungeKindUser, after, agentTS(since))
 	if err != nil {
 		return nil, err
 	}
@@ -205,7 +220,7 @@ func (s *Store) LoungeUserMessages(ctx context.Context, after int64, since time.
 	for rows.Next() {
 		m := domain.LoungeMessage{Kind: domain.LoungeKindUser}
 		var at, targets string
-		if err = rows.Scan(&m.ID, &at, &m.Text, &targets); err != nil {
+		if err = rows.Scan(&m.ID, &at, &m.Text, &targets, &m.Asked); err != nil {
 			return nil, err
 		}
 		m.At, m.Targets = parseTime(at), strings.Fields(targets)
@@ -277,8 +292,12 @@ func (s *Store) DeleteLoungeMessage(ctx context.Context, id int64) error {
 	if err := affected(s.db.ExecContext(ctx, `DELETE FROM lounge_messages WHERE id=?`, id)); err != nil {
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, `DELETE FROM lounge_seen WHERE message_id=?`, id)
-	return err
+	for _, table := range []string{"lounge_seen", "lounge_questions"} {
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM `+table+` WHERE message_id=?`, id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ReplaceLoungeEvent sohbetin aynı maddeye since'ten sonra yazdığı aynı türdeki olay satırlarını siler: art arda güncellemeler tek satır kalır. Engel bildiren satır kalır.

@@ -319,3 +319,20 @@ func TestEventStreamEndsWhenTheRuntimeCloses(t *testing.T) {
 		t.Fatal("açık akış kapanışı bekletiyor")
 	}
 }
+
+func TestOnlyTheDashboardAnswersQuestions(t *testing.T) {
+	srv, _, _ := chatServer(t)
+	if code := postRaw(t, srv.URL+"/api/lounge/messages", `{"text":"soru","options":["a","b","c","d","e"]}`); code != http.StatusBadRequest {
+		t.Fatalf("beş seçenek = %d", code)
+	}
+	if code := postRaw(t, srv.URL+"/api/lounge/messages", `{"text":"Merge edeyim mi?","options":["Evet","Hayır"]}`); code != http.StatusCreated {
+		t.Fatalf("soru = %d", code)
+	}
+	if code := postRaw(t, srv.URL+"/api/lounge/questions/1/answer", `{"text":"Evet"}`); code != http.StatusForbidden {
+		t.Fatalf("ajan cevapladı: %d", code)
+	}
+	// Hangi sohbetin sorduğu bilinmiyor: cevap kimseye ulaşmaz, kabul edilmez.
+	if code, body := panelDo(t, srv, http.MethodPost, "/api/lounge/questions/1/answer", map[string]any{"text": "Evet"}, nil); code != http.StatusBadRequest {
+		t.Fatalf("sahipsiz soru = %d %s", code, body)
+	}
+}

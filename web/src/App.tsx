@@ -2006,7 +2006,9 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
   // Anlık görüntü olay başına yeniden okunur; yüklemeler tek sırada koşar ki geç biten eski yanıt taze veriyi ezmesin.
-  const loadSnapshot = useCallback(async () => { if (!api) return; try { const [snapshot, runtimeInfo, docker] = await Promise.all([api.getSnapshot(), api.getRuntime(), api.getDockerStatus().catch(() => undefined)]); setData(snapshot); setRuntime(runtimeInfo); setDockerStatus(docker); setLoaded(true); setError(undefined) } catch (e) { if (!shutdownRequested) setError(e instanceof Error ? e.message : 'Unable to load data') } }, [api, shutdownRequested])
+  // Son yanıt gövdeleri megabaytlarca yer tutar; yalnız onları gösteren ekranlarda istenir.
+  const httpResults = page === 'http' || !!selectedStackID
+  const loadSnapshot = useCallback(async () => { if (!api) return; try { const [snapshot, runtimeInfo, docker] = await Promise.all([api.getSnapshot(httpResults), api.getRuntime(), api.getDockerStatus().catch(() => undefined)]); setData(snapshot); setRuntime(runtimeInfo); setDockerStatus(docker); setLoaded(true); setError(undefined) } catch (e) { if (!shutdownRequested) setError(e instanceof Error ? e.message : 'Unable to load data') } }, [api, shutdownRequested, httpResults])
   const reload = useMemo(() => createSingleFlight(loadSnapshot), [loadSnapshot])
   // Ajan listesi anlık görüntüden ayrı yüklenir: hook olayları sık gelir ve yalnız bu liste yenilenmelidir.
   const reloadPending = useCallback(async () => {
@@ -2376,7 +2378,7 @@ export default function App() {
   })
 
   return <ConnectorPageContext.Provider value={() => openMarketplace('installed')}><div className={cn('app-shell group/shell min-h-screen', `runtime-${runtime?.status ?? 'loading'}`, sidebarOpen ? 'sidebar-pinned' : 'sidebar-collapsed')} data-testid="app-shell">
-    <Sidebar onShortcuts={() => setShortcutsOpen(true)} loungeCount={loungeUnread(lounge?.messages ?? [], loungeSeen) + (lounge?.replies ?? []).filter(reply => needsUser(reply)).length} agentCount={activeAgentCount(agents)} workCount={board?.waiting_count ?? 0} page={page} setPage={setPage} open={sidebar} close={() => setSidebar(false)} runtime={runtime} mode={api?.mode ?? 'live'} pinned={sidebarOpen} onTogglePin={toggleSidebarPin} data={data} workspaceID={workspaceID} onWorkspace={id => setWorkspace(id)} onNewWorkspace={() => setWorkspaceCreateOpen(true)} onManageWorkspaces={() => setWorkspaceManageOpen(true)} marketRest={marketRest} pendingInstalls={pendingInstalls.length} pendingApprovals={pendingApprovals.length} onMarketplace={openMarketplace} />
+    <Sidebar onShortcuts={() => setShortcutsOpen(true)} loungeCount={loungeUnread(lounge?.messages ?? [], loungeSeen) + (lounge?.replies ?? []).filter(reply => needsUser(reply)).length + (lounge?.questions ?? []).length} agentCount={activeAgentCount(agents)} workCount={board?.waiting_count ?? 0} page={page} setPage={setPage} open={sidebar} close={() => setSidebar(false)} runtime={runtime} mode={api?.mode ?? 'live'} pinned={sidebarOpen} onTogglePin={toggleSidebarPin} data={data} workspaceID={workspaceID} onWorkspace={id => setWorkspace(id)} onNewWorkspace={() => setWorkspaceCreateOpen(true)} onManageWorkspaces={() => setWorkspaceManageOpen(true)} marketRest={marketRest} pendingInstalls={pendingInstalls.length} pendingApprovals={pendingApprovals.length} onMarketplace={openMarketplace} />
     <main className={cn('main ml-0 min-h-screen min-[881px]:group-[.sidebar-pinned]/shell:ml-60 min-[881px]:group-[.sidebar-collapsed]/shell:ml-16', chatFull && 'flex h-screen flex-col')}>
       {!chatFull && <PageHeader
         hideTitle={page === 'agents'}
@@ -2448,7 +2450,7 @@ export default function App() {
 	{composeOpen && api && <ComposeImportDialog api={api} projects={data.projects} collections={data.collections} selectedProject={workspaceID ?? undefined} close={() => setComposeOpen(false)} created={() => { setComposeOpen(false); void reload() }} />}
     {parameterRequest && <ParameterDialog request={parameterRequest} close={() => setParameterRequest(null)} />}
     {worktreeCommand && api && <WorktreeStartDialog command={worktreeCommand} commands={data.commands} runs={data.runs} api={api} close={() => setWorktreeCommandID('')} started={() => void reload()} failed={setLateError} />}
-	<ShortcutsDialog open={shortcutsOpen} onOpen={setShortcutsOpen} onTheme={() => setTheme(current => current === 'light' ? 'dark' : 'light')} pages={[...NAV_GROUPS.flatMap(group => group.links.map(([id, label]) => ({ label, open: () => setPage(id) }))), { label: 'Marketplace', open: () => openMarketplace('') }, { label: 'Settings', open: () => setPage('settings') }]} />
+	<ShortcutsDialog onNewAgent={() => setNewChat({ from: 'agents' })} open={shortcutsOpen} onOpen={setShortcutsOpen} onTheme={() => setTheme(current => current === 'light' ? 'dark' : 'light')} pages={[...NAV_GROUPS.flatMap(group => group.links.map(([id, label]) => ({ label, open: () => setPage(id) }))), { label: 'Marketplace', open: () => openMarketplace('') }, { label: 'Settings', open: () => setPage('settings') }]} />
 	{gateRequest && <StackGateDialog request={gateRequest} close={() => setGateRequest(null)} />}
 	{prereqRequest && <StackPrerequisitesDialog request={prereqRequest} close={() => setPrereqRequest(null)} />}
   </div></ConnectorPageContext.Provider>

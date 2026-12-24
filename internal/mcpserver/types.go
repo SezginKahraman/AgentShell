@@ -406,6 +406,8 @@ type PostToLoungeInput struct {
 	Nickname string `json:"nickname,omitempty" jsonschema:"Yalnız başlığı bilinmeyen sohbet için ad: 3-20 harf, rakam ya da alt çizgi"`
 	WorkItem string `json:"work_item,omitempty" jsonschema:"İlgili Jira anahtarı; verilmezse sohbetin bağlı olduğu madde kullanılır"`
 	ReplyTo  int64  `json:"reply_to,omitempty" jsonschema:"Yanıtlanan mesajın id değeri"`
+	// Options doluysa mesaj kullanıcının cevaplayacağı bir soru kartı olur.
+	Options []string `json:"options,omitempty" jsonschema:"Kullanıcıdan karar ya da cevap istiyorsan 1-4 düğme metni (ör. Evet, Hayır): mesaj soru kartı olur"`
 	// Page mesaja eklenen sayfadır.
 	Page *domain.LoungePageInput `json:"page,omitempty" jsonschema:"Mesaja eklenen sayfa: şema, tablo ve uzun anlatım"`
 }
@@ -421,6 +423,11 @@ func (in PostToLoungeInput) validate() error {
 	}
 	if in.ReplyTo < 0 {
 		return errors.New("reply_to geçersiz")
+	}
+	if len(in.Options) > 0 {
+		if _, err := domain.CleanQuestionOptions(in.Options); err != nil {
+			return err
+		}
 	}
 	if in.Page != nil {
 		if err := in.Page.Clean(); err != nil {

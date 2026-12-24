@@ -5,7 +5,8 @@ import type { PostmanEnvironmentDocument } from '../environmentTransfer'
 
 export interface AgentShellApi {
   mode: 'live' | 'demo'
-  getSnapshot(): Promise<Snapshot>
+  // httpResults false ise HTTP isteklerinin son yanıt gövdeleri gelmez: listenin neredeyse tamamı odur ve yalnız HTTP ekranları gösterir.
+  getSnapshot(httpResults?: boolean): Promise<Snapshot>
   getRuntime(): Promise<RuntimeInfo>
   shutdownRuntime(): Promise<ShutdownResult>
   getRun(id: string): Promise<Run>
@@ -98,6 +99,8 @@ export interface AgentShellApi {
   pauseFollowUps(paused: boolean): Promise<void>
   lounge(before?: number): Promise<LoungeSnapshot>
   postLounge(text: string, picked?: string[], replyTo?: number): Promise<void>
+  // answerQuestion cevabı yalnız soruyu soran sohbete iletir.
+  answerQuestion(id: number, text: string): Promise<void>
   deleteLoungeMessage(id: number): Promise<void>
   loungePages(): Promise<LoungePage[]>
   // version sıfırsa son sürüm döner.
@@ -191,14 +194,14 @@ const optionalArrayRequest = async <T>(path: string): Promise<T[]> => {
 export class HttpApi implements AgentShellApi {
   mode = 'live' as const
   async health() { return request<{ status: string }>('/api/health') }
-  async getSnapshot(): Promise<Snapshot> {
+  async getSnapshot(httpResults = true): Promise<Snapshot> {
     const [summary, runs, ports, history, commands, stacks, projects, collections, checks, httpCollections, httpFolders] = await Promise.all([
       request<Summary>('/api/summary'), request<Run[] | { items?: Run[] } | null>('/api/runs'),
       request<Listener[] | { items?: Listener[] } | null>('/api/ports'), request<Run[] | { items?: Run[] } | null>('/api/history'),
       request<SavedCommand[] | { items?: SavedCommand[] } | null>('/api/commands'), request<Stack[] | { items?: Stack[] } | null>('/api/stacks'),
       request<Project[] | { items?: Project[] } | null>('/api/projects'), optionalArrayRequest<Collection>('/api/collections'),
 		optionalArrayRequest<CheckDefinition>('/api/checks'),
-		optionalArrayRequest<HTTPCollection>('/api/http-collections'),
+		optionalArrayRequest<HTTPCollection>(`/api/http-collections${httpResults ? '' : '?omit_result_body=1'}`),
 		optionalArrayRequest<HTTPFolder>('/api/http-folders'),
     ])
     return { summary, runs: array(runs), ports: array(ports), history: array(history), commands: array(commands), stacks: array(stacks), projects: array(projects), collections: array(collections), checks: array(checks), http_collections: array(httpCollections), http_folders: array(httpFolders) }
@@ -301,7 +304,7 @@ export class HttpApi implements AgentShellApi {
   async agentLastMessage(id: string) { return (await request<{ text?: string } | null>(`/api/agents/${encodeURIComponent(id)}/last-message`))?.text ?? '' }
   async chatFolders() {
     const folders = await request<Partial<ChatFolders> | null>('/api/chats/folders')
-    return { recent: folders?.recent ?? [], projects: folders?.projects ?? [] }
+    return { recent: folders?.recent ?? [], projects: folders?.projects ?? [], root: folders?.root || undefined }
   }
   startChat(input: ChatStartInput) { return request<{ id: string; session: AgentSession }>('/api/chats', { method: 'POST', body: JSON.stringify(input) }) }
   async chatState(id: string) { return (await request<{ state: ChatState }>(`/api/chats/${encodeURIComponent(id)}`)).state }
@@ -407,12 +410,13 @@ export class HttpApi implements AgentShellApi {
   connectorDeny(id: string) { return request<ConnectorApproval>(`/api/connector-approvals/${encodeURIComponent(id)}/deny`, { method: 'POST' }) }
   async lounge(before?: number) {
     const page = await request<Partial<LoungeSnapshot> | null>(`/api/lounge?limit=100${before ? `&before=${before}` : ''}`)
-    return { messages: page?.messages ?? [], members: page?.members ?? [], replies: page?.replies ?? [], mac_notifications: page?.mac_notifications ?? false, follow_ups: page?.follow_ups ?? [], follow_ups_paused: page?.follow_ups_paused ?? false, page_count: page?.page_count ?? 0 }
+    return { messages: page?.messages ?? [], members: page?.members ?? [], questions: page?.questions ?? [], replies: page?.replies ?? [], mac_notifications: page?.mac_notifications ?? false, follow_ups: page?.follow_ups ?? [], follow_ups_paused: page?.follow_ups_paused ?? false, page_count: page?.page_count ?? 0 }
   }
   async addFollowUp(input: { key: string; question: string; due_at?: string; condition?: string }) { await request('/api/follow-ups', { method: 'POST', body: JSON.stringify(input) }) }
   async actFollowUp(id: number, action: 'run' | 'done' | 'cancel') { await request(`/api/follow-ups/${id}/${action}`, { method: 'POST' }) }
   async pauseFollowUps(paused: boolean) { await request('/api/follow-ups/settings', { method: 'PUT', body: JSON.stringify({ paused }) }) }
   async renameLounge(sessionID: string, name: string) { await request(`/api/lounge/names/${encodeURIComponent(sessionID)}`, { method: 'PUT', body: JSON.stringify({ name }) }) }
+  async answerQuestion(id: number, text: string) { await request(`/api/lounge/questions/${id}/answer`, { method: 'POST', body: JSON.stringify({ text }) }) }
   async deleteLoungeMessage(id: number) { await request(`/api/lounge/messages/${id}`, { method: 'DELETE' }) }
   async loungePages() { return (await request<{ pages?: LoungePage[] }>('/api/lounge/pages')).pages ?? [] }
   loungePage(id: number, version = 0) { return request<LoungePage>(`/api/lounge/pages/${id}${version ? `?version=${version}` : ''}`) }

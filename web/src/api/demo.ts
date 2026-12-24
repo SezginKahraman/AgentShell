@@ -965,7 +965,7 @@ export class DemoApi implements AgentShellApi {
   async lounge(before?: number): Promise<LoungeSnapshot> {
     const list = before ? this.loungeMessages.filter(item => item.id < before) : this.loungeMessages
     const named = <T extends { session_id?: string; nickname: string }>(item: T): T => ({ ...item, nickname: this.loungeNames.get(item.session_id ?? '') ?? item.nickname })
-    return { messages: list.slice(-100).map(named), members: demoLoungeMembers().map(named), replies: this.loungeReplies, mac_notifications: this.loungeNotify, page_count: this.loungePageGone ? 0 : 1 }
+    return { messages: list.slice(-100).map(named), members: demoLoungeMembers().map(named), questions: this.loungeMessages.filter(item => item.question?.status === 'open').map(named), replies: this.loungeReplies, mac_notifications: this.loungeNotify, page_count: this.loungePageGone ? 0 : 1 }
   }
   private loungeNames = new Map<string, string>()
   async addFollowUp() { /* deneme verisi değişmez */ }
@@ -994,6 +994,10 @@ export class DemoApi implements AgentShellApi {
     const status = action === 'approve' ? 'sending' as const : action === 'revise' ? 'revise' as const : 'rejected' as const
     this.loungeReplies = this.loungeReplies.map(item => item.id === id ? { ...item, status, draft: input.text ?? item.draft, note: input.note ?? '', updated_at: new Date().toISOString() } : item)
     this.listeners.forEach(listener => listener('lounge'))
+  }
+  async answerQuestion(id: number, text: string) {
+    this.loungeMessages = this.loungeMessages.map(item => item.id === id && item.question ? { ...item, question: { ...item.question, status: 'answered' as const, answer: text } } : item)
+    await this.postLounge(text, [], id)
   }
   async postLounge(text: string, _picked: string[] = [], replyTo = 0) {
     this.loungeMessages = [...this.loungeMessages, { id: this.loungeMessages[this.loungeMessages.length - 1].id + 1, at: new Date().toISOString(), kind: 'user', nickname: '', verified: true, text, color: 0, reply_to: replyTo || undefined }]

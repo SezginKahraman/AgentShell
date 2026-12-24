@@ -111,7 +111,7 @@ export class DemoChats {
   async folders(known: AgentSession[]): Promise<ChatFolders> {
     const recent = [...new Set(known.map(agent => agent.repo_root || agent.cwd).filter((path): path is string => !!path))].slice(0, 6).map(path => ({ name: path.split('/').pop() ?? path, path }))
     const projects = ['agentshell', 'hotel', 'hotel-next-js', 'hotel-search-core'].map(name => ({ name, path: `/Users/dev/projects/${name}` }))
-    return { recent, projects }
+    return { recent, projects, root: '/Users/dev/projects' }
   }
 
   async start(input: ChatStartInput): Promise<{ id: string; session: AgentSession }> {

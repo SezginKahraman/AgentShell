@@ -375,6 +375,8 @@ export interface LoungeMessage {
   event_kind?: string
   // page mesajın eklediği ya da güncellediği sayfadır.
   page?: LoungePageRef
+  // question doluysa mesaj cevap bekleyen ya da cevaplanmış bir soru kartıdır.
+  question?: LoungeQuestion
   // to kullanıcının seslendiği ajanlar (boşsa herkes), seen_by mesajın iletildiği ajanlardır; yalnız kullanıcı mesajında dolu.
   to?: string[]
   seen_by?: string[]
@@ -382,6 +384,7 @@ export interface LoungeMessage {
   wake?: Record<string, 'ringing' | 'closed' | 'failed'>
   color: number
 }
+export interface LoungeQuestion { options: string[]; status: 'open' | 'answered' | 'withdrawn'; answer?: string }
 // LoungePageRef: version mesajın yazdığı, latest son sürüm; preview ilk şemanın kaynağı.
 export interface LoungePageRef { id: number; title: string; version: number; latest: number; diagrams: number; preview?: string }
 // LoungePage bir sayfanın tek sürümüdür: Markdown metni, şemalar mermaid çitinde. Listelerde content ve versions boştur.
@@ -455,7 +458,7 @@ export interface FollowUp {
   replaced?: string
   run_session?: string
 }
-export interface LoungeSnapshot { messages: LoungeMessage[]; members: LoungeMember[]; replies?: LoungeReply[]; mac_notifications?: boolean; follow_ups?: FollowUp[]; follow_ups_paused?: boolean; page_count?: number }
+export interface LoungeSnapshot { messages: LoungeMessage[]; members: LoungeMember[]; questions?: LoungeMessage[]; replies?: LoungeReply[]; mac_notifications?: boolean; follow_ups?: FollowUp[]; follow_ups_paused?: boolean; page_count?: number }
 // before_start: geçmeden yığın başlamaz; after_ready: yığın hazır olunca koşar.
 export type CheckTrigger = 'manual' | 'before_start' | 'after_ready'
 export interface FailedGate { check_id: string; name: string; description?: string; stack_name: string; reason: string; run_id?: string }
@@ -534,7 +537,8 @@ export interface ChatEvent {
 export interface ChatDecision { behavior: 'allow' | 'deny'; message?: string; answers?: Record<string, string> }
 export interface ChatStartInput { cwd: string; prompt: string; model?: string; permission_mode?: string; title?: string; work_item?: string }
 export interface ChatFolderChoice { name: string; path: string }
-export interface ChatFolders { recent: ChatFolderChoice[]; projects: ChatFolderChoice[] }
+// root bütün repoların üst klasörüdür (~/projects).
+export interface ChatFolders { recent: ChatFolderChoice[]; projects: ChatFolderChoice[]; root?: string }
 // Kurulum ve kaldırma: confirm gelmeden yapılacak komutlar listelenir (confirm_required), confirm ile çalıştırılır (ok).
 export interface ClaudeCodeActions { confirm_required?: boolean; ok?: boolean; actions: string[] }
 // Eski kanca girdilerinin kaldırılması: dry_run true iken before/after (gizli değerler maskeli) ve after_sha256, false iken backup dolu gelir.

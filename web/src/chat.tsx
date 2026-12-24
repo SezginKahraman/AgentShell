@@ -3,6 +3,8 @@ import type { ReactNode } from 'react'
 import { Check, ChevronLeft, ChevronRight, Copy, MessageSquarePlus, Monitor, Moon, Send, ShieldQuestion, Square, Sun, X } from 'lucide-react'
 import { agentTitle, clientLabel, stateText } from './agents'
 import type { AgentShellApi } from './api/client'
+import { pickFolder } from './agentRequest'
+import type { AgentRequest } from './agentRequest'
 import { isChatMode, ModeMenu } from './chatMode'
 import { SessionPanel } from './chatPanel'
 import { AgentRail, PANEL_KEY, RAIL_KEY, railBadge, readFlag, useMediaQuery, writeFlag } from './chatRail'
@@ -532,13 +534,15 @@ export const CHAT_MODES: [string, string][] = [['', 'Varsayılan (her işlem iç
 const CUSTOM_FOLDER = '__custom'
 
 // NewChatDialog "Yeni sohbet" penceresidir: klasör, model, izin kipi ve ilk mesaj. workItemKey doluysa anahtar mesaja yazılır ve work_item olarak gönderilir.
-export function NewChatDialog({ api, workItemKey, onClose, onStarted }: { api: Pick<AgentShellApi, 'chatFolders' | 'startChat'>; workItemKey?: string; onClose: () => void; onStarted: (id: string) => void | Promise<void> }) {
+// request doluysa pencere Meydan'daki istekten doldurulur; onMessage aynı metni ajan açmadan mesaj olarak gönderir.
+export function NewChatDialog({ api, workItemKey: givenKey, request, onMessage, onClose, onStarted }: { api: Pick<AgentShellApi, 'chatFolders' | 'startChat'>; workItemKey?: string; request?: AgentRequest; onMessage?: () => void; onClose: () => void; onStarted: (id: string) => void | Promise<void> }) {
+  const workItemKey = request?.workItem ?? givenKey
   const [folders, setFolders] = useState<ChatFolders>({ recent: [], projects: [] })
   const [folder, setFolder] = useState('')
   const [custom, setCustom] = useState('')
   const [model, setModel] = useState('')
   const [mode, setMode] = useState('')
-  const [prompt, setPrompt] = useState(workItemKey ? `${workItemKey} ` : '')
+  const [prompt, setPrompt] = useState(request?.prompt ?? (workItemKey ? `${workItemKey} ` : ''))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   useEffect(() => {
@@ -546,10 +550,10 @@ export function NewChatDialog({ api, workItemKey, onClose, onStarted }: { api: P
     api.chatFolders().then(value => {
       if (cancelled) return
       setFolders(value)
-      setFolder(current => current || value.recent[0]?.path || value.projects[0]?.path || CUSTOM_FOLDER)
+      setFolder(current => current || (request && pickFolder(value, request)) || value.recent[0]?.path || value.projects[0]?.path || CUSTOM_FOLDER)
     }).catch(() => { if (!cancelled) setFolder(current => current || CUSTOM_FOLDER) })
     return () => { cancelled = true }
-  }, [api])
+  }, [api, request])
   const cwd = (folder === CUSTOM_FOLDER ? custom : folder).trim()
   const submit = async () => {
     if (!cwd.startsWith('/')) { setError('Klasör mutlak bir yol olmalı (ör. /Users/ad/projects/repo).'); return }
@@ -563,11 +567,12 @@ export function NewChatDialog({ api, workItemKey, onClose, onStarted }: { api: P
   }
   return <><button className={modalScrim} aria-label="Vazgeç" onClick={onClose} /><form className={cn(modalShell, 'w-[min(560px,calc(100vw-28px))]')} role="dialog" aria-modal="true" aria-labelledby="new-chat-title" data-testid="new-chat-dialog" onSubmit={event => { event.preventDefault(); void submit() }}><ModalClose />
     <span className={cn(modalIcon, modalIconSafe)}><MessageSquarePlus /></span>
-    <h2 className={modalTitle} id="new-chat-title">Yeni sohbet</h2>
+    <h2 className={modalTitle} id="new-chat-title">{request ? 'Yeni ajan açılsın mı?' : 'Yeni sohbet'}</h2>
     <p className={modalCopy}>Claude Code bu klasörde AgentShell tarafından çalıştırılır. Sohbet baştan takibe alınır; araç izinlerini bu sayfadan verirsin.</p>
     <label className={modalLabel}>Klasör
       <select className={modalControl} data-testid="new-chat-folder" value={folder} onChange={event => { setFolder(event.target.value); setError('') }}>
-        {folders.recent.length > 0 && <optgroup label="Son kullanılanlar">{folders.recent.map(item => <option key={`r-${item.path}`} value={item.path}>{item.name} · {item.path}</option>)}</optgroup>}
+        {folders.root && <option value={folders.root}>Bütün projeler · {folders.root}</option>}
+        {folders.recent.some(item => item.path !== folders.root) && <optgroup label="Son kullanılanlar">{folders.recent.filter(item => item.path !== folders.root).map(item => <option key={`r-${item.path}`} value={item.path}>{item.name} · {item.path}</option>)}</optgroup>}
         {folders.projects.length > 0 && <optgroup label="~/projects">{folders.projects.map(item => <option key={`p-${item.path}`} value={item.path}>{item.name}</option>)}</optgroup>}
         <option value={CUSTOM_FOLDER}>Başka yol…</option>
       </select>
@@ -582,6 +587,6 @@ export function NewChatDialog({ api, workItemKey, onClose, onStarted }: { api: P
     </label>
     {workItemKey && <p className="m-0 mt-1.5 text-[13px] text-muted">Sohbet <strong className="font-mono text-ink">{workItemKey}</strong> maddesine bağlanır.</p>}
     {error && <div className="mt-3 rounded-lg border border-red-border bg-red-soft p-2.5 text-[13px] text-red-text" role="alert" data-testid="new-chat-error">{error}</div>}
-    <footer className={modalFoot}><button type="button" className={button} onClick={onClose} disabled={busy}>Vazgeç</button><button type="submit" className={cn(button, buttonPrimary)} data-testid="new-chat-submit" disabled={busy}><Send /> Başlat</button></footer>
+    <footer className={modalFoot}><button type="button" className={button} onClick={onClose} disabled={busy}>Vazgeç</button>{onMessage && <button type="button" className={button} onClick={onMessage} disabled={busy}>Yalnız mesaj gönder</button>}<button type="submit" className={cn(button, buttonPrimary)} data-testid="new-chat-submit" disabled={busy}><Send /> Başlat</button></footer>
   </form></>
 }

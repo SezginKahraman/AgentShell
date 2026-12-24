@@ -61,7 +61,7 @@ func (m *Manager) LoungeInbox(h agents.HookInput) string {
 	if err != nil {
 		return ""
 	}
-	var lines []string
+	var lines, answers []string
 	var last int64
 	waiting := false
 	for _, msg := range messages {
@@ -79,21 +79,38 @@ func (m *Manager) LoungeInbox(h agents.HookInput) string {
 		if fresh, markErr := m.store.MarkLoungeSeen(ctx, msg.ID, h.SessionID); markErr != nil || !fresh {
 			continue
 		}
+		last = msg.ID
+		if msg.Asked != "" {
+			answers = append(answers, fmt.Sprintf("[id %d] Sorun: %s\nKullanıcının cevabı: %s", msg.ID, msg.Asked, msg.Text))
+			continue
+		}
 		to := "sana"
 		if everyone {
 			to = "herkese"
 		}
 		lines = append(lines, fmt.Sprintf("[id %d, %s] %s", msg.ID, to, msg.Text))
-		last = msg.ID
 	}
 	if !waiting {
 		box.checked[h.SessionID] = box.latest
 	}
-	if len(lines) == 0 {
+	if last == 0 {
 		return ""
 	}
 	m.publishLounge(last)
-	return loungeNote(lines, last)
+	var notes []string
+	if len(answers) > 0 {
+		notes = append(notes, answerNote(answers))
+	}
+	if len(lines) > 0 {
+		notes = append(notes, loungeNote(lines, last))
+	}
+	return strings.Join(notes, "\n\n")
+}
+
+// answerNote soru kartının cevabını sohbete anlatır. Cevap kullanıcının kararıdır, ama yalnız sorulan şey için.
+func answerNote(answers []string) string {
+	return "Kullanıcı, Meydan'daki soru kartına panelden cevap verdi:\n" + strings.Join(answers, "\n") +
+		"\n\nBu, sorduğun soru için kullanıcının kararıdır: yalnız soruda yazdığın kadarını yap, aynı şeyi bu sohbette yeniden sorma. Soruda yazmayan bir iş, daha geniş bir kapsam ya da ayrı onay isteyen bir kural varsa onu ayrıca sor. Kart kapandı; bu soru için kurduğun hatırlatmayı sil."
 }
 
 func loungeNote(lines []string, last int64) string {
