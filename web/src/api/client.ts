@@ -1,4 +1,5 @@
 import type { FailedGate, LoungePage, LoungeSnapshot, AuthoringApproval, MarketplaceExternalSource, MarketplaceLocalRoots, MarketplaceManifest, MarketplaceRecipeResult, MarketplaceUpdateInput, MarketplaceUpdatePlan, MarketplaceRegistry, MarketplaceRegistryInput, MarketplaceSources, Connector, ConnectorApproval, ConnectorApprovalView, ConnectorCall, ConnectorCallPage, ConnectorTool, MarketplaceApproveInput, MarketplaceDetail, MarketplaceErrorBody, MarketplaceInstall, MarketplaceInstance, MarketplaceObject, MarketplaceRequestInput, MarketplaceSearch, MarketplaceSheet, MarketplaceSource, ChatCapabilities, ChatMode, ChatDecision, ChatEvent, ChatFolders, ChatMessagePage, ChatStartInput, ChatState, AgentEventPage, AgentSession, CheckDefinition, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckInput, Collection, CollectionInput, CommandInput, CommandSource, ComposeInspectInput, ComposeProject, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPFolder, HTTPCompareResult, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, LogResponse, NeededStack, Project, ProjectInput, PromoteRunInput, PromoteRunResult, Run, RuntimeInfo, SavedCommand, ShutdownResult, Snapshot, Stack, StackInput, Summary, Listener, TimelinePage, WorktreeInfo, WorktreeStartInput, WorkAgent, WorkBoard, WorkItemDetail, WorkItemPatch, WorkSprint, WorkspaceSettings } from '../types'
+import type { Notice } from '../notices'
 import type { PostmanCollectionDocument } from '../httpCollectionTransfer'
 import type { PostmanEnvironmentDocument } from '../environmentTransfer'
 
@@ -105,7 +106,8 @@ export interface AgentShellApi {
   decideLoungeReply(id: number, action: 'approve' | 'revise' | 'reject', input: { seen: string; text?: string; note?: string }): Promise<void>
   setLoungeNotifications(enabled: boolean): Promise<void>
   renameLounge(sessionID: string, name: string): Promise<void>
-  subscribe(onChange: (event?: string) => void): () => void
+  // onNotice verilirse bağlantı bildirim gösterebildiğini söyler ve sunucu bildirimleri buraya gönderir.
+  subscribe(onChange: (event?: string) => void, onNotice?: (notice: Notice) => void): () => void
   // Pazar yeri: yalnız panel uçları (onay, ret, kaldırma, gösterme, parametre) gizli değer alabilir ya da döndürebilir.
   marketplaceSearch(query?: string, type?: string, source?: string): Promise<MarketplaceSearch>
   marketplaceDescribe(source: string, name: string, version?: string): Promise<MarketplaceDetail>
@@ -415,8 +417,9 @@ export class HttpApi implements AgentShellApi {
   async decideLoungeReply(id: number, action: 'approve' | 'revise' | 'reject', input: { seen: string; text?: string; note?: string }) { await request(`/api/lounge/replies/${id}/decide`, { method: 'POST', body: JSON.stringify({ action, ...input }) }) }
   async setLoungeNotifications(enabled: boolean) { await request('/api/lounge/settings', { method: 'PUT', body: JSON.stringify({ mac_notifications: enabled }) }) }
   async postLounge(text: string, picked: string[] = [], replyTo = 0) { await request('/api/lounge/messages', { method: 'POST', body: JSON.stringify({ text, picked, reply_to: replyTo }) }) }
-  subscribe(onChange: (event?: string) => void) {
-    const source = new EventSource('/api/events')
+  subscribe(onChange: (event?: string) => void, onNotice?: (notice: Notice) => void) {
+    const source = new EventSource(onNotice ? '/api/events?notify=web' : '/api/events')
+    if (onNotice) source.addEventListener('notice', event => onNotice(JSON.parse((event as MessageEvent<string>).data) as Notice))
     const handler = (event: Event) => onChange(event.type)
     source.addEventListener('run', handler)
     source.addEventListener('catalog', handler)

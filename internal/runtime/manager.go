@@ -47,7 +47,7 @@ func (e *ErrPrerequisites) Error() string {
 
 type Config struct {
 	// Notify macOS bildirimi yerine çağrılır (testler).
-	Notify              func(title, text string)
+	Notify              func(Notice)
 	DataDir             string
 	StopGrace           time.Duration
 	PollInterval        time.Duration
@@ -95,6 +95,7 @@ type Manager struct {
 	// followUpKick zamanlayıcıyı beklemeden uyandırır; checking süren kontrollerin sohbetleridir.
 	followUpKick  chan struct{}
 	stopFollowUps context.CancelFunc
+	notifiers     notifiers
 	checking      sync.Map
 	store         *store.Store
 	bus           *events.Bus

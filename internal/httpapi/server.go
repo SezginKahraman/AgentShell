@@ -1366,6 +1366,13 @@ func (s *Server) sse(w http.ResponseWriter, r *http.Request) {
 		eventsCh, cancel = s.bus.Subscribe()
 	}
 	defer cancel()
+	// ?notify=app|web bu bağlantının bildirim gösterebildiğini söyler. Bildirim Slack taslağı taşıdığı için yalnız panele ve Mac uygulamasına açılır.
+	var notices <-chan runtimepkg.Notice
+	if kind := r.URL.Query().Get("notify"); (kind == runtimepkg.NotifierApp || kind == runtimepkg.NotifierWeb) && s.dashboardRequest(r) {
+		var stop func()
+		notices, stop = s.manager.SubscribeNotices(kind)
+		defer stop()
+	}
 	fmt.Fprint(w, ": connected\n\n")
 	fl.Flush()
 	ticker := time.NewTicker(20 * time.Second)
@@ -1376,6 +1383,10 @@ func (s *Server) sse(w http.ResponseWriter, r *http.Request) {
 			return
 		case <-ticker.C:
 			fmt.Fprint(w, ": keepalive\n\n")
+			fl.Flush()
+		case notice := <-notices:
+			b, _ := json.Marshal(notice)
+			fmt.Fprintf(w, "event: notice\ndata: %s\n\n", b)
 			fl.Flush()
 		case e, ok := <-eventsCh:
 			if !ok {

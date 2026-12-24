@@ -19,3 +19,4 @@ tags: [docs]
 - [Check something before a stack starts](check-before-stack-start.md): hold a stack until a check passes and tell the user what to do.
 - [Show the fix of a known error](known-errors.md): record an error text with its fix for failed runs and agents.
 - [Look at something later](follow-ups.md): set a time or a condition on a work item; a read-only agent looks and reports.
+- [Use the Mac app](mac-app.md)

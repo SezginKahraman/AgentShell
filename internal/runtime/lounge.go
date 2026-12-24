@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -185,7 +186,7 @@ func (m *Manager) notifyAnswer(ctx context.Context, id int64) {
 		return
 	}
 	if asked, askErr := m.store.LoungeMessage(ctx, msg.ReplyTo); askErr == nil && asked.Kind == domain.LoungeKindUser {
-		m.notifyUser(msg.Nickname+" cevap verdi", msg.Text)
+		m.notifyUser(msg.Nickname+" cevap verdi", msg.Text, fmt.Sprintf("/lounge?message=%d", id))
 	}
 }
 

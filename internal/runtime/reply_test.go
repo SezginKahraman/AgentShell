@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -188,7 +189,7 @@ func TestItemUpdatesBecomeOneReadableLine(t *testing.T) {
 func TestNotifications(t *testing.T) {
 	var mu sync.Mutex
 	var sent []string
-	m, s, _ := agentTestManager(t, Config{Notify: func(title, text string) { mu.Lock(); sent = append(sent, title+"|"+text); mu.Unlock() }})
+	m, s, _ := agentTestManager(t, Config{Notify: func(n Notice) { mu.Lock(); sent = append(sent, n.Title+"|"+n.Text+"|"+n.URL); mu.Unlock() }})
 	ctx := context.Background()
 	card := slackMessage("1.1")
 	card.Draft = "taslak"
@@ -211,7 +212,7 @@ func TestNotifications(t *testing.T) {
 	m.notifyApprovals(told, now)
 	mu.Lock()
 	defer mu.Unlock()
-	if len(sent) != 3 || sent[0] != "Onay bekleyen cevap: Ekip|taslak" || !strings.HasSuffix(sent[1], "cevap verdi|bitti") || !strings.HasPrefix(sent[2], "VCC onayını bekliyor") {
+	if len(sent) != 3 || sent[0] != "Onay bekleyen cevap: Ekip|taslak|/lounge?reply=2" || !strings.HasSuffix(sent[1], fmt.Sprintf("cevap verdi|bitti|/lounge?message=%d", answer)) || !strings.HasPrefix(sent[2], "VCC onayını bekliyor") || !strings.HasSuffix(sent[2], "|/agents/s2") {
 		t.Fatalf("bildirimler = %q", sent)
 	}
 }
@@ -299,5 +300,35 @@ func TestReplyFieldsStayOnOneLineAndUntrackedWaitIsRefused(t *testing.T) {
 	}
 	if _, err = m.WaitLounge(context.Background(), "takipsiz", false); !errors.Is(err, ErrLoungeInvalid) {
 		t.Fatalf("takipsiz sohbet sessizce bekledi: %v", err)
+	}
+}
+
+func TestNoticesGoToOneKindOfViewer(t *testing.T) {
+	var fallback []Notice
+	m, s, _ := agentTestManager(t, Config{Notify: func(n Notice) { fallback = append(fallback, n) }})
+	_ = s.SetMacNotifications(context.Background(), true)
+	web, stopWeb := m.SubscribeNotices(NotifierWeb)
+	second, stopSecond := m.SubscribeNotices(NotifierWeb)
+	defer stopSecond()
+	app, stopApp := m.SubscribeNotices(NotifierApp)
+	m.notifyUser("a", strings.Repeat("ş", 1200), "/lounge")
+	if len(app) != 1 || len(web) != 0 || len(fallback) != 0 {
+		t.Fatalf("uygulama varken yalnız ona gitmeli: %d %d %d", len(app), len(web), len(fallback))
+	}
+	if n := <-app; len([]rune(n.Text)) != noticeMax || n.URL != "/lounge" {
+		t.Fatalf("bildirim = %d karakter, %s", len([]rune(n.Text)), n.URL)
+	}
+	stopApp()
+	m.notifyUser("b", "x", "/")
+	if len(web) != 1 || len(second) != 1 || len(fallback) != 0 {
+		t.Fatalf("sekmelere gitmeli: %d %d %d", len(web), len(second), len(fallback))
+	}
+	// Tıkanan gösterici bildirimi yutmaz.
+	stopWeb()
+	for range cap(second) {
+		m.notifyUser("c", "x", "/")
+	}
+	if len(fallback) != 1 {
+		t.Fatalf("tıkalı sekmede sistem bildirimi çıkmalı: %d", len(fallback))
 	}
 }

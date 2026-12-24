@@ -269,7 +269,7 @@ func (m *Manager) finishFollowUp(ctx context.Context, f domain.FollowUp, item do
 		prefix := "Takip kontrolü: "
 		if f.Status == domain.FollowUpNeedsUser {
 			prefix = "Takip kontrolü, senden bir şey bekliyor: "
-			m.notifyUser(f.Key+" takibi seni bekliyor", f.Result)
+			m.notifyUser(f.Key+" takibi seni bekliyor", f.Result, "/work-items/"+f.Key)
 		}
 		m.postSystem(ctx, prefix+f.Result, f.Key)
 	}
@@ -357,7 +357,7 @@ func (m *Manager) checkConditions(ctx context.Context, list []domain.FollowUp) {
 		}
 		if moved, moveErr := m.store.MoveFollowUp(ctx, f, domain.FollowUpRunning); moveErr == nil && moved {
 			if f.Status == domain.FollowUpNeedsUser {
-				m.notifyUser(f.Key+" takibi seni bekliyor", f.Result)
+				m.notifyUser(f.Key+" takibi seni bekliyor", f.Result, "/work-items/"+f.Key)
 				m.postSystem(ctx, "Takip, senden bir şey bekliyor: "+f.Result, f.Key)
 			}
 			m.publishFollowUp(f.Key)

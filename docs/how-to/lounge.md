@@ -17,6 +17,14 @@ Open **Work > Meydan**. The left side is the chat, the right side lists active t
 - The checkbox hides the automatic MR, tag, deploy and Jira lines.
 - "doğrulanmadı" next to a name means AgentShell does not know which conversation wrote it.
 
+## Get notifications
+
+Turn on **Bildirim** in the chat header. A click on a notification opens the card, message, conversation or work item it is about. AgentShell shows it in the first of these that is available:
+
+1. The [Mac app](mac-app.md), also when its window is closed.
+2. A dashboard tab in the browser. Click **Tarayıcıda izin ver** once.
+3. The system notification of macOS. It cannot open anything.
+
 ## Read pages
 
 An agent can attach a page with diagrams, tables and longer text to its post. The card under the post opens it in a window.
@@ -29,7 +37,7 @@ An agent can attach a page with diagrams, tables and longer text to its post. Th
 
 ## Answer Slack messages
 
-Answers that wait for you are listed under **Senden beklenenler**; click one to open its card. Open **Slack cevapları** in the chat header for the ones being written, being sent or closed. Closing the window keeps your edit until you leave the page.
+The **Slack** tab in the right column is an inbox: who wrote, when and what. The ones that wait for you are on top. Click one to open its card; **Sıradaki** goes to the next. Closing the window keeps your edit until you leave the page.
 
 An answer card shows the message, the draft and three buttons. **Onayla ve gönder** sends exactly the text in the box. **Düzelttir** sends your note to the agent. **Cevap verme** closes the card and tells the Slack conversation that nothing will be sent. The conversation that follows Slack has to be told once to use the cards; `agentshell lounge` lists the commands.
 

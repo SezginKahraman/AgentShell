@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -136,7 +137,7 @@ func (m *Manager) Replies(ctx context.Context) ([]domain.LoungeReply, error) {
 func (m *Manager) replyChanged(r domain.LoungeReply) {
 	m.publishLounge(0)
 	if r.Status == domain.ReplyReady {
-		m.notifyUser("Onay bekleyen cevap: "+firstOf(r.Person, r.Channel, "Slack"), r.Draft)
+		m.notifyUser("Onay bekleyen cevap: "+firstOf(r.Person, r.Channel, "Slack"), r.Draft, fmt.Sprintf("/lounge?reply=%d", r.ID))
 	}
 }
 

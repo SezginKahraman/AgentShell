@@ -114,7 +114,7 @@ it('a broken diagram prepares an answer to the author in Meydan', async () => {
   render(<LoungePage api={api} snapshot={{ messages, members: demoLoungeMembers(), page_count: 1 }} onOpenItem={vi.fn()} onOpenChat={vi.fn()} onSeen={vi.fn()} />)
   expect(screen.getByRole('button', { name: 'Sayfalar (1)' })).toBeInTheDocument()
   fireEvent.click(screen.getByTestId('page-card'))
-  fireEvent.click(await screen.findByRole('button', { name: 'Yazarına bildir' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Yazarına bildir' }, { timeout: 4000 })) // çizim motoru ilk kez yüklenir
   expect(screen.queryByRole('dialog', { name: /Yatak tipi/ })).toBeNull()
   expect((screen.getByLabelText('Meydana yaz') as HTMLTextAreaElement).value).toContain('şema çizilemedi')
   fireEvent.click(screen.getByRole('button', { name: 'Gönder' }))

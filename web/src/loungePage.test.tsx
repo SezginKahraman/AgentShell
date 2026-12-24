@@ -244,23 +244,26 @@ describe('Meydan', () => {
     await waitFor(() => expect(props.api.deleteLoungeMessage).toHaveBeenCalledWith(4))
   })
 
-  it('collects everything that waits for the user, replies first', () => {
+  it('collects everything that waits for the user in one row, Slack as a count', () => {
     const { props } = renderPage({ snapshot: { messages: demoLounge(), members: demoLoungeMembers(), replies: demoLoungeReplies() }, waitingItems: [{ key: 'HOT-9', title: 'Başlık', reason: 'İki onay gerekiyor' }] })
     const rows = within(screen.getByTestId('lounge-waiting')).getAllByRole('listitem').map(row => row.textContent)
-    expect(rows[0]).toContain('cevabı onayını bekliyor')
+    expect(rows[0]).toBe('1 Slack cevabı')
     expect(rows[1]).toContain('OTS migration')
     expect(rows[2]).toBe('HOT-9İki onay gerekiyor')
     fireEvent.click(screen.getByText('HOT-9'))
     expect(props.onOpenItem).toHaveBeenCalledWith('HOT-9')
   })
 
-  it('opens a Slack answer in a window from its waiting row, and keeps the edit when the window closes', () => {
+  it('opens a Slack answer in a window from the inbox, and keeps the edit when the window closes', () => {
     const [ready] = demoLoungeReplies()
     const other = { ...ready, id: 9, person: 'Başka biri' }
     renderPage({ snapshot: { messages: demoLounge(), members: [], replies: [ready, other] } })
     const dialog = screen.getByTestId('lounge-replies'), shown = (id: number) => !screen.getByTestId(`reply-card-${id}`).closest('.hidden')
-    const row = () => within(screen.getByTestId('lounge-waiting')).getAllByRole('button')[0]
+    const row = () => screen.getByTestId('inbox-1')
     expect(shown(1)).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: '2 Slack cevabı' }))
+    expect(within(screen.getByTestId('reply-inbox')).getAllByRole('listitem').map(item => item.querySelector('strong')?.textContent)).toEqual(['Başka biri', 'Ürün ekibi'])
+    expect(row()).toHaveTextContent('Yatak tipi seçimi ne zaman canlıda olur?')
     fireEvent.click(row())
     expect([shown(1), shown(9)]).toEqual([true, false])
     const box = () => within(screen.getByTestId('reply-card-1')).getByLabelText(/için cevap/) as HTMLTextAreaElement
@@ -274,16 +277,58 @@ describe('Meydan', () => {
     expect(box().value).toBe('yarım kalan düzeltme')
   })
 
-  it('reaches the answers that do not wait for the user from the chat header', () => {
+  it('keeps moving and closed answers in the inbox without asking the user for them', () => {
     const [ready] = demoLoungeReplies()
     const at = new Date().toISOString()
     renderPage({ snapshot: { messages: demoLounge(), members: [], replies: [{ ...ready, id: 2, status: 'drafting', draft: '', updated_at: at }, { ...ready, id: 3, status: 'sending', updated_at: at }, { ...ready, id: 4, status: 'sent' }] } })
     expect(screen.queryByTestId('lounge-waiting')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Slack cevapları · 1 hazırlanıyor · 1 gönderiliyor' }))
-    const shown = (id: number) => !screen.getByTestId(`reply-card-${id}`).closest('.hidden')
-    expect([shown(2), shown(3), shown(4)]).toEqual([true, true, false])
+    fireEvent.click(screen.getByRole('tab', { name: /Slack/ }))
+    expect(screen.getByTestId('inbox-3')).toHaveTextContent('gönderiliyor')
+    expect(screen.getByTestId('inbox-2')).toHaveTextContent('taslak hazırlanıyor')
+    expect(screen.queryByTestId('inbox-4')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Kapananlar (1)' }))
-    expect(shown(4)).toBe(true)
+    const shown = (id: number) => !screen.getByTestId(`reply-card-${id}`).closest('.hidden')
+    expect([shown(2), shown(3), shown(4)]).toEqual([false, false, true])
+  })
+
+  it('goes from one waiting answer to the next inside the window', () => {
+    const [ready] = demoLoungeReplies()
+    renderPage({ snapshot: { messages: demoLounge(), members: [], replies: [{ ...ready, id: 5, person: 'Beş' }, { ...ready, id: 7, person: 'Yedi' }, { ...ready, id: 6, status: 'drafting' }] } })
+    fireEvent.click(screen.getByRole('tab', { name: /Slack/ }))
+    fireEvent.click(screen.getByTestId('inbox-7'))
+    fireEvent.click(screen.getByRole('button', { name: 'Sıradaki: Beş' }))
+    expect(screen.getByRole('button', { name: 'Sıradaki: Yedi' })).toBeInTheDocument()
+  })
+
+  it('opens the card or marks the message that a notification points to', () => {
+    const shownTarget = vi.fn()
+    const [ready] = demoLoungeReplies()
+    const { props, rerender } = renderPage({ target: { kind: 'reply', id: 1 }, onTargetShown: shownTarget, snapshot: { messages: demoLounge(), members: [], replies: [ready] } })
+    expect(screen.getByTestId('reply-card-1').closest('.hidden')).toBeNull()
+    expect(shownTarget).toHaveBeenCalled()
+    rerender(<LoungePage {...props} target={{ kind: 'message', id: 9 }} />)
+    expect(document.querySelector('[data-message="9"]')).toHaveClass('bg-amber-soft')
+  })
+
+  it('reads the list again before saying that the card of a notification is gone', () => {
+    const refresh = vi.fn(), [ready] = demoLoungeReplies()
+    const empty = () => ({ messages: [], members: [], replies: [] })
+    const { props, rerender } = renderPage({ target: { kind: 'reply', id: 1 }, onRefresh: refresh, snapshot: empty() })
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('alert')).toBeNull()
+    rerender(<LoungePage {...props} snapshot={{ ...empty(), replies: [ready] }} />)
+    expect(screen.getByTestId('reply-card-1').closest('.hidden')).toBeNull() // hiç mesaj yokken de açılır
+    rerender(<LoungePage {...props} target={{ kind: 'reply', id: 99 }} snapshot={empty()} />)
+    rerender(<LoungePage {...props} target={{ kind: 'reply', id: 99 }} snapshot={empty()} />)
+    expect(screen.getByRole('alert')).toHaveTextContent('artık yok')
+  })
+
+  it('asks for the browser permission only from a click', () => {
+    const ask = vi.fn()
+    renderPage({ notices: 'default', onAskNotices: ask, snapshot: { messages: demoLounge(), members: [], mac_notifications: true } })
+    expect(ask).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Tarayıcıda izin ver' }))
+    expect(ask).toHaveBeenCalledTimes(1)
   })
 })
 

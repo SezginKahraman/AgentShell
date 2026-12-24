@@ -1,12 +1,15 @@
 package httpapi
 
 import (
+	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/agentshell/agentshell/internal/domain"
 )
@@ -207,5 +210,61 @@ func TestLoungePagesAPI(t *testing.T) {
 	}
 	if code, _ := agentGet("/api/lounge/pages/1"); code != http.StatusNotFound {
 		t.Fatalf("silinen sayfa = %d", code)
+	}
+}
+
+func TestNoticeStreamIsOnlyForThePanel(t *testing.T) {
+	srv, _, _ := chatServer(t)
+	if code, _ := panelDo(t, srv, http.MethodPut, "/api/lounge/settings", map[string]any{"mac_notifications": true}, nil); code != http.StatusOK {
+		t.Fatalf("ayar = %d", code)
+	}
+	listen := func(panel bool) <-chan string {
+		req, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/events?notify=web", nil)
+		if panel {
+			req.Header.Set("Origin", srv.URL)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+		resp, err := http.DefaultClient.Do(req.WithContext(ctx))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { resp.Body.Close() })
+		lines, ready := make(chan string, 100), make(chan struct{})
+		go func() {
+			scanner := bufio.NewScanner(resp.Body)
+			for scanner.Scan() {
+				if scanner.Text() == ": connected" {
+					close(ready)
+				}
+				lines <- scanner.Text()
+			}
+		}()
+		<-ready
+		return lines
+	}
+	agent, panel := listen(false), listen(true)
+	card := `{"channel_id":"C1","message_ts":"1.1","message":"ne zaman?","person":"Ekip","draft":"gizli taslak"}`
+	if code := postRaw(t, srv.URL+"/api/lounge/replies", card); code != http.StatusOK {
+		t.Fatalf("kart = %d", code)
+	}
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case line := <-panel:
+			if strings.Contains(line, "gizli taslak") {
+				if !strings.Contains(line, `"url":"/lounge?reply=1"`) {
+					t.Fatalf("adres yok: %s", line)
+				}
+				for len(agent) > 0 {
+					if got := <-agent; strings.Contains(got, "gizli") {
+						t.Fatalf("taslak panel dışına gitti: %s", got)
+					}
+				}
+				return
+			}
+		case <-deadline:
+			t.Fatal("bildirim panele gelmedi")
+		}
 	}
 }

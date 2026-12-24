@@ -51,19 +51,20 @@ test('Runs, History and Logs are tabs of one page with their own addresses', asy
 
 test('a Slack answer is edited and approved in Meydan, and the waiting strip follows', async ({ page }) => {
   await page.goto('/lounge')
-  await expect(page.getByTestId('lounge-waiting')).toContainText('cevabı onayını bekliyor')
+  await expect(page.getByTestId('lounge-waiting')).toContainText('1 Slack cevabı')
   const card = page.getByTestId('reply-card-1')
   // Kart kapalıyken yer kaplamaz: sohbet ilk ekranda kalır.
   await expect(card).toBeHidden()
   await expect(page.getByLabel('Meydana yaz')).toBeInViewport()
-  await page.getByTestId('lounge-waiting').getByRole('button', { name: /cevabı onayını bekliyor/ }).first().click()
+  await page.getByRole('button', { name: '1 Slack cevabı' }).click()
+  await page.getByTestId('inbox-1').click()
   await card.getByRole('textbox').fill('Yarın öğlen canlıda.')
   await card.getByRole('button', { name: 'Onayla ve gönder' }).click()
   await expect(card.getByTestId('reply-state')).toHaveText('Slack ajanı gönderiyor')
   await expect(card).toContainText('Yarın öğlen canlıda.')
   await page.keyboard.press('Escape')
   await expect(card).toBeHidden()
-  await expect(page.getByTestId('lounge-waiting')).not.toContainText('cevabı onayını bekliyor')
+  await expect(page.getByTestId('lounge-waiting')).not.toContainText('Slack cevabı')
   await expect(page.getByTestId('lounge-count')).toHaveCount(0)
 })
 
@@ -89,4 +90,17 @@ test('a page opens from its card with the diagram drawn, and from the item page'
   expect((await dialog.boundingBox())!.width).toBeGreaterThan(900) // pencere kenar sütununun içine sıkışmaz
   expect(problems).toEqual([])
   expect(outside).toEqual([])
+})
+
+test('the address of a notification opens its card once', async ({ page }) => {
+  await page.goto('/lounge?reply=1')
+  await expect(page.getByTestId('reply-card-1')).toBeVisible()
+  await expect(page).toHaveURL(/\/lounge$/)
+  await page.reload()
+  await expect(page.getByTestId('lounge-message').first()).toBeVisible()
+  await expect(page.getByTestId('reply-card-1')).toBeHidden()
+  // Başka sayfadayken gelen bildirim: sayfa yeniden yüklenmeden açılır.
+  await page.goto('/runs')
+  await page.evaluate(() => (window as unknown as { agentshellOpen: (url: string) => void }).agentshellOpen('/lounge?message=9'))
+  await expect(page.locator('[data-message="9"]')).toBeInViewport()
 })
