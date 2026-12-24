@@ -136,3 +136,39 @@ func TestRedactSummaryExtraSecretShapes(t *testing.T) {
 		}
 	}
 }
+
+func TestRedactTextKeepsPlainLinks(t *testing.T) {
+	for _, plain := range []string{
+		"https://git.mulk.net/EnuygunCom/hotel/-/merge_requests/8197",
+		"!8197 hazır (https://git.mulk.net/EnuygunCom/hotel/-/merge_requests/8197/diffs?tab=notes#note_12), bakar mısın",
+		"[MR](https://git.mulk.net/EnuygunCom/hotel-search-core/-/merge_requests/512)",
+		"https://jira.enuygun.tech/browse/HOT-40830",
+		"https://jenkins.enuygun.tech/view/stage/job/HotCore-stage-deployer/12345/console",
+	} {
+		if out := RedactText(plain, nil); out != plain {
+			t.Errorf("adres bozuldu: %s\n%s", plain, out)
+		}
+	}
+}
+
+func TestRedactTextMasksSecretsInsideLinks(t *testing.T) {
+	short, long := strings.Repeat("aB3", 8), strings.Repeat("aB3", 20)
+	for in, leaked := range map[string]string{
+		"https://hooks.example.com/services/T0AB12CD3/B0AB12CD3/" + short:     short, // webhook adresinin sırrı yolun son parçasıdır
+		"https://x.example.com/dosya/" + long + "/indir":                      long,
+		"https://x.example.com/a?sig=" + long:                                 long,
+		"https://x.example.com/a?token=abc123":                                "abc123",
+		"https://x.example.com/a#" + long:                                     long,
+		"https://ali:parola1@git.mulk.net/EnuygunCom/hotel/merge_requests/81": "parola1",
+		"https://x.example.com/a " + long:                                     long,
+		"https://x.example.com/a?next=https://y.example.com/" + long:          long,
+	} {
+		out := RedactText(in, nil)
+		if strings.Contains(out, leaked) || !strings.Contains(out, "***") {
+			t.Errorf("%q sızdı: %s", leaked, out)
+		}
+		if !strings.HasPrefix(out, "https://") {
+			t.Errorf("adresin başı korunmalı: %s", out)
+		}
+	}
+}

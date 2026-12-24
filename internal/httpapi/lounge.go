@@ -149,7 +149,8 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 			fail(w, err)
 		default:
 			if msg.Kind == domain.LoungeKindAgent && input.SessionID != "" && r.Header.Get(mcpClientHeader) == "" { // MCP ve kayıtlı HTTP isteği başka sohbetin adını veremez
-				s.manager.ClaimLoungePost(r.Context(), posted.ID, input.SessionID)
+				// Bildirimleri izleyici sohbetler gönderir: konu, sohbetin o anki maddesi değildir.
+				s.manager.ClaimLoungePost(r.Context(), posted.ID, input.SessionID, input.Notify == "")
 			}
 			out := map[string]any{"message_id": posted.ID}
 			if posted.Page != nil {

@@ -149,20 +149,21 @@ func (m *Manager) bindLoungePost(h agents.HookInput) {
 	if h.AgentID != "" {
 		wanted = "" // alt ajan, ana sohbetin takma adını değiştiremez
 	}
-	m.bindLounge(context.Background(), id, h.SessionID, wanted)
+	m.bindLounge(context.Background(), id, h.SessionID, wanted, true)
 }
 
 // ClaimLoungePost komut satırından yazılan mesajı, komutun çalıştığı sohbete bağlar. Kimliği komut bildirir (Claude Code'un ortam değişkeni); yalnız takipteki
 // bir sohbet kabul edilir. Kanca aynı mesajı sonra da görse değişen bir şey olmaz: ilk bağ kalır.
-func (m *Manager) ClaimLoungePost(ctx context.Context, id int64, sessionID string) {
+// guessItem false ise maddesi verilmemiş mesaja sohbetin maddesi yazılmaz.
+func (m *Manager) ClaimLoungePost(ctx context.Context, id int64, sessionID string, guessItem bool) {
 	if m.agent.isTracked(sessionID) {
-		m.bindLounge(ctx, id, sessionID, "")
+		m.bindLounge(ctx, id, sessionID, "", guessItem)
 	}
 }
 
-func (m *Manager) bindLounge(ctx context.Context, id int64, sessionID, wanted string) {
+func (m *Manager) bindLounge(ctx context.Context, id int64, sessionID, wanted string, guessItem bool) {
 	workItem := ""
-	if session, err := m.store.AgentSession(ctx, sessionID); err == nil {
+	if session, err := m.store.AgentSession(ctx, sessionID); err == nil && guessItem {
 		workItem = session.WorkItem
 	}
 	// Ad bağdan önce kesinleşir: başkasının adı bir an bile doğrulanmış görünmez.

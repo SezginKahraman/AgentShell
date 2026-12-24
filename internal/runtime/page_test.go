@@ -84,7 +84,7 @@ func TestLoungePageTakesTheWorkItemOfItsConversation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.bindLounge(ctx, got.ID, "s1", "")
+	m.bindLounge(ctx, got.ID, "s1", "", true)
 	if pages, listErr := s.LoungePages(ctx, "HOT-7"); listErr != nil || len(pages) != 1 || pages[0].Content != "" || pages[0].SessionID != "s1" {
 		t.Fatalf("maddenin sayfaları = %+v %v", pages, listErr)
 	}

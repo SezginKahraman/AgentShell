@@ -85,6 +85,27 @@ func TestLoungeCommandLinePostIsBoundToItsConversation(t *testing.T) {
 	}
 }
 
+func TestNoticeDoesNotGuessTheWorkItem(t *testing.T) {
+	srv, manager, _ := chatServer(t)
+	trackOverHTTP(t, srv.URL, "cli-1")
+	seedAgent(t, manager, domain.AgentSession{ID: "cli-1", WorkItem: "HOT-1"})
+	for _, body := range []string{`{"text":"a","session_id":"cli-1"}`, `{"text":"b","session_id":"cli-1","notify":"b"}`, `{"text":"c","session_id":"cli-1","notify":"c","work_item":"HOT-2"}`} {
+		if code := postRaw(t, srv.URL+"/api/lounge/messages", body); code != http.StatusCreated {
+			t.Fatalf("post = %d", code)
+		}
+	}
+	_, body := panelDo(t, srv, http.MethodGet, "/api/lounge", nil, nil)
+	var got loungeResponse
+	if err := json.Unmarshal(body, &got); err != nil || len(got.Messages) != 3 {
+		t.Fatalf("%+v %v", got.Messages, err)
+	}
+	for i, want := range []string{"HOT-1", "", "HOT-2"} {
+		if m := got.Messages[i]; m.WorkItem != want || m.SessionID != "cli-1" {
+			t.Errorf("%d: madde %q, beklenen %q (sohbet %q)", i, m.WorkItem, want, m.SessionID)
+		}
+	}
+}
+
 func TestMCPRequestCannotNameAnotherConversation(t *testing.T) {
 	srv, _, _ := chatServer(t)
 	trackOverHTTP(t, srv.URL, "baskasi")

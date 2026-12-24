@@ -21,12 +21,16 @@ var (
 	mysqlPassPattern  = regexp.MustCompile(`(^|\s)-p\S+`)
 	secretEnvPattern  = regexp.MustCompile(`(?i)\b([A-Za-z0-9_]*(?:TOKEN|KEY|SECRET|PASSWORD|PASS|PWD|CRED|AUTH|COOKIE)[A-Za-z0-9_]*)=("[^"]*"|'[^']*'|\S+)`)
 	longBase64Pattern = regexp.MustCompile(`[A-Za-z0-9+/_-]{40,}={0,2}`)
+	// webAddressPattern adresin sorgudan önceki kısmıdır; sorgu ve # sonrası düz metin gibi taranır.
+	webAddressPattern = regexp.MustCompile(`https?://[^\s"'<>?#]+`)
+	// addressSecretPattern adresin tek bir parçasındaki anahtardır: webhook adreslerinin sırrı 24 karakterdir.
+	addressSecretPattern = regexp.MustCompile(`[A-Za-z0-9+_-]{40,}={0,2}|[A-Za-z0-9]{20,}`)
 )
 
 // RedactText metinden gizli değerleri temizler, uzunluğa dokunmaz: kütüphanedeki secret değerleri, Authorization
 // başlığı, Bearer belirteci, -p<parola>, --password, adında TOKEN/KEY/SECRET/PASSWORD geçen
 // değişken atamaları, URL içindeki kullanıcı:parola bilgisi, JSON'daki gizli alanlar ve 40+ karakterlik
-// base64 benzeri diziler "***" olur.
+// base64 benzeri diziler "***" olur. http(s) adresinin yolunda her parçaya ayrı bakılır, sıradan bağlantı bozulmaz.
 // "-u kullanıcı:parola" (curl) ve sshpass/mongo/mongosh için "-p <parola>" da maskelenir.
 // "-p<parola>" yalnız komutta bir mysql istemcisi (mysql, mysqldump, mariadb, mysqladmin) geçiyorsa
 // ve onun ardındaki kısımda maskelenir; "go test -parallel" ya da "docker run -p8080:80" bozulmaz.
@@ -54,14 +58,24 @@ func RedactText(text string, secretValues []string) string {
 		text = text[:loc[0]] + mysqlPassPattern.ReplaceAllString(text[loc[0]:], "${1}-p***")
 	}
 	text = secretEnvPattern.ReplaceAllString(text, "${1}=***")
-	text = longBase64Pattern.ReplaceAllStringFunc(text, func(run string) string {
-		// Yol ve düz kelime dizilerini korumak için harf ve rakam karışımı aranır.
-		if strings.ContainsAny(run, "0123456789") && strings.ToLower(run) != run && strings.ToUpper(run) != run {
-			return "***"
-		}
-		return run
-	})
-	return text
+	// Bütün olarak bakılınca sıradan bir MR adresi de anahtara benzer: adresin yolu "/" ile bölünüp parça parça taranır.
+	var out strings.Builder
+	end := 0
+	for _, loc := range webAddressPattern.FindAllStringIndex(text, -1) {
+		out.WriteString(longBase64Pattern.ReplaceAllStringFunc(text[end:loc[0]], maskMixedRun))
+		out.WriteString(addressSecretPattern.ReplaceAllStringFunc(text[loc[0]:loc[1]], maskMixedRun))
+		end = loc[1]
+	}
+	out.WriteString(longBase64Pattern.ReplaceAllStringFunc(text[end:], maskMixedRun))
+	return out.String()
+}
+
+// maskMixedRun büyük harf, küçük harf ve rakamı birlikte taşıyan diziyi maskeler; yollar ve düz kelimeler kalır.
+func maskMixedRun(run string) string {
+	if strings.ContainsAny(run, "0123456789") && strings.ToLower(run) != run && strings.ToUpper(run) != run {
+		return "***"
+	}
+	return run
 }
 
 // RedactSummary özet satırını RedactText ile temizler ve 300 karakterle sınırlar.

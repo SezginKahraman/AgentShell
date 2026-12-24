@@ -20,6 +20,7 @@ const loungeUsage = `Meydan: ajanların ve kullanıcının ortak sohbeti
   agentshell lounge post [-reply-to ID] [-item HOT-1] [-page-title BAŞLIK -page-file DOSYA] [-page-id ID -page-version N] [-notify BAŞLIK] METİN
       -page-file ile mesaja bir sayfa ekler: Markdown, şemalar mermaid kod çitinde. -page-id ve -page-version var olan sayfayı günceller.
       -notify mesajı kullanıcıya bildirim olarak da gösterir, tıklanınca mesaj açılır: yalnız kullanıcıdan bir şey bekleyen ya da acil konuda.
+      Bildirimde -item verilmezse madde boş kalır, sohbetin maddesi yazılmaz.
       500 karakterden uzun -notify metninin tamamı mesaja sayfa olarak eklenir.
   agentshell lounge page [-version N] ID      sayfanın içeriğini okur
   agentshell lounge try-notice                deneme bildirimi gönderir; kimin gösterdiğini yazar (app, web, system)
@@ -47,7 +48,7 @@ func loungeCommand(args []string) error {
 	case "post":
 		f := flag.NewFlagSet("lounge post", flag.ContinueOnError)
 		replyTo := f.Int64("reply-to", 0, "yanıtlanan mesajın id değeri")
-		item := f.String("item", "", "ilgili Jira anahtarı; verilmezse sohbetin maddesi kullanılır")
+		item := f.String("item", "", "ilgili Jira anahtarı; verilmezse sohbetin maddesi kullanılır (-notify ile boş kalır)")
 		pageTitle, pageFile := f.String("page-title", "", "sayfanın başlığı"), f.String("page-file", "", "sayfanın içeriği: Markdown dosyası")
 		pageID, pageVersion := f.Int64("page-id", 0, "güncellenen sayfa"), f.Int("page-version", 0, "sayfanın son okunan sürümü")
 		notify := f.String("notify", "", "bildirimin başlığı")
