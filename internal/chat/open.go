@@ -2,10 +2,8 @@ package chat
 
 import (
 	"encoding/json"
-	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -40,7 +38,7 @@ func OpenChats(home string) []domain.OpenChat {
 		if syscall.Kill(file.PID, 0) != nil {
 			continue // süreç kapanmış, kaydı kalmış
 		}
-		out = append(out, domain.OpenChat{ID: file.SessionID, Transcript: transcriptOf(home, file.SessionID), Name: strings.TrimSpace(file.Name), Cwd: file.Cwd, Busy: file.Status == "busy", StartedAt: time.UnixMilli(file.StartedAt).UTC()})
+		out = append(out, domain.OpenChat{ID: file.SessionID, PID: file.PID, Transcript: transcriptOf(home, file.SessionID), Name: strings.TrimSpace(file.Name), Cwd: file.Cwd, Busy: file.Status == "busy", StartedAt: time.UnixMilli(file.StartedAt).UTC()})
 	}
 	return out
 }
@@ -52,10 +50,6 @@ func transcriptOf(home, id string) string {
 	}
 	return found[0]
 }
-
-const cwdHeadBytes = 64 << 10
-
-var cwdPattern = regexp.MustCompile(`"cwd":("(?:[^"\\]|\\.)*")`)
 
 // PastChats bu makinede kaydı olan bütün sohbetlerdir, açık olanlar dahil hepsi kapalı işaretli döner. Betiklerin açtığı oturumlar ve içinde konuşma olmayan
 // kayıtlar atlanır.
@@ -69,23 +63,7 @@ func PastChats(home string) []domain.OpenChat {
 			continue
 		}
 		title, _, _ := agents.ReadTranscriptFacts(path)
-		out = append(out, domain.OpenChat{ID: strings.TrimSuffix(filepath.Base(path), ".jsonl"), Name: title, Cwd: headCwd(path), Closed: true, LastAt: info.ModTime().UTC(), Transcript: path})
+		out = append(out, domain.OpenChat{ID: strings.TrimSuffix(filepath.Base(path), ".jsonl"), Name: title, Cwd: agents.ReadStartDir(path), Closed: true, LastAt: info.ModTime().UTC(), Transcript: path})
 	}
 	return out
-}
-
-// headCwd sohbetin başladığı klasördür.
-func headCwd(path string) string {
-	f, err := os.Open(path)
-	if err != nil {
-		return ""
-	}
-	defer f.Close()
-	head := make([]byte, cwdHeadBytes)
-	n, _ := io.ReadFull(f, head)
-	cwd := ""
-	if m := cwdPattern.FindSubmatch(head[:n]); m != nil {
-		_ = json.Unmarshal(m[1], &cwd)
-	}
-	return cwd
 }

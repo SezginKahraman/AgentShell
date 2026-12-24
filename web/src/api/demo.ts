@@ -786,7 +786,7 @@ export class DemoApi implements AgentShellApi {
     return structuredClone({ ...session, work_item: clean || undefined, tracked: true, effective_state: effectiveAgentState(session, new Date()), short_id: id.slice(0, 8) })
   }
   async untrackAgent(id: string): Promise<AgentSession> {
-    const session = [...demoAgentSessions, ...this.chats.sessions].find(agent => agent.id === id)
+    const session = [...demoAgentSessions, ...this.chats.sessions].find(agent => agent.id === id) ?? (id === 'closed-1' ? { ...demoAgentSessions[0], id } : undefined)
     if (!session) throw demoError('not found', 404)
     this.untrackedAgents.add(id)
     this.emit()
@@ -965,7 +965,7 @@ export class DemoApi implements AgentShellApi {
   async lounge(before?: number): Promise<LoungeSnapshot> {
     const list = before ? this.loungeMessages.filter(item => item.id < before) : this.loungeMessages
     const named = <T extends { session_id?: string; nickname: string }>(item: T): T => ({ ...item, nickname: this.loungeNames.get(item.session_id ?? '') ?? item.nickname })
-    return { messages: list.slice(-100).map(named), members: [...demoLoungeMembers(), ...this.addedChats.map(item => ({ session_id: item.id, nickname: item.name, title: item.name, state: 'your_turn' as const, last_event_at: new Date().toISOString(), color: 3 }))].map(named), open_chats: this.openChats, questions: this.loungeMessages.filter(item => item.question?.status === 'open').map(named), replies: this.loungeReplies, mac_notifications: this.loungeNotify, page_count: this.loungePageGone ? 0 : 1 }
+    return { messages: list.slice(-100).map(named), members: [...demoLoungeMembers(), ...this.addedChats.map(item => ({ session_id: item.id, nickname: item.name, title: item.name, state: 'your_turn' as const, last_event_at: new Date().toISOString(), color: 3 }))].map(named), open_chats: this.openChats, closed: [{ session_id: 'closed-1', nickname: 'Nexo', title: 'Nexo', work_item: 'HOT-39734', state: 'ended' as const, last_event_at: iso(200), color: 2 }].filter(item => !this.untrackedAgents.has(item.session_id)), questions: this.loungeMessages.filter(item => item.question?.status === 'open').map(named), replies: this.loungeReplies, mac_notifications: this.loungeNotify, page_count: this.loungePageGone ? 0 : 1 }
   }
   private loungeNames = new Map<string, string>()
   async addFollowUp() { /* deneme verisi değişmez */ }

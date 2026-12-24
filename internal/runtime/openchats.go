@@ -12,9 +12,12 @@ import (
 	"github.com/agentshell/agentshell/internal/store"
 )
 
-// ChatSources bu makinedeki sohbetlerin kaynaklarıdır (chat.OpenChats ve chat.PastChats). Open ucuzdur, sık çağrılır; Past dosyaları okur.
+// ChatSources bu makinedeki sohbetlerin kaynaklarıdır (chat.OpenChats ve chat.PastChats). Open ucuzdur, sık çağrılır; Past dosyaları okur. Running ve Release
+// arka planda sürdürülen sohbetler içindir (chat.Runner).
 type ChatSources struct {
 	Open, Past func() []domain.OpenChat
+	Running    func(sessionID string) bool
+	Release    func(sessionID string) bool
 }
 
 // SetChatSources verilmezse yalnız hook olaylarıyla tanınan sohbetler bilinir.
@@ -130,6 +133,40 @@ func (m *Manager) reopenSession(ctx context.Context, chat domain.OpenChat, creat
 	return m.store.UpsertAgentSession(ctx, &session)
 }
 
+// closedChatAge kapalı sohbetin Meydan listesinde kaldığı süredir.
+const closedChatAge = 30 * 24 * time.Hour
+
+// ClosedChats takipte olup hiçbir yerde açık olmayan sohbetlerdir, en son çalışan önce. Kullanıcı @adıyla seslenince arka planda sürdürülürler. Takip saatinin
+// kendi denetim sohbetleri yer almaz.
+func (m *Manager) ClosedChats(ctx context.Context) ([]LoungeMember, error) {
+	sessions, err := m.store.AgentSessions(ctx, store.AgentSessionFilter{IncludeEnded: true, Limit: loungeMemberLimit})
+	if err != nil {
+		return nil, err
+	}
+	followUps, err := m.FollowUps(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	open, now, out := m.listOpenChats(), time.Now(), []LoungeMember{}
+	for _, session := range sessions {
+		state := domain.EffectiveAgentState(session, now)
+		if (state != domain.AgentEnded && state != domain.AgentDormant) || now.Sub(session.LastEventAt) > closedChatAge || !canResume(session) ||
+			slices.ContainsFunc(open, func(c domain.OpenChat) bool { return c.ID == session.ID }) ||
+			slices.ContainsFunc(followUps, func(f domain.FollowUp) bool { return f.RunSession == session.ID }) {
+			continue
+		}
+		names, nameErr := m.store.LoungeNames(ctx, []string{session.ID})
+		if nameErr != nil {
+			return nil, nameErr
+		}
+		if names[session.ID] == "" {
+			continue // adı olmayana seslenilemez
+		}
+		out = append(out, LoungeMember{SessionID: session.ID, Nickname: names[session.ID], Title: session.Title, WorkItem: session.WorkItem, State: domain.AgentEnded, StateSince: session.LastEventAt, LastEventAt: session.LastEventAt})
+	}
+	return out, nil
+}
+
 // reviveOpenChats bitti görünen ama bitişinden sonra yeniden açılmış takipteki sohbetleri listeye döndürür: VS Code penceresi yenilenince bütün sohbetler
 // biter, yeniden açılır ve bir şey yazılana kadar olay göndermez.
 func (m *Manager) reviveOpenChats() {
@@ -140,6 +177,11 @@ func (m *Manager) reviveOpenChats() {
 			continue
 		}
 		session, err := m.store.AgentSession(ctx, open.ID)
+		// Arka planda sürdürülen sohbet VS Code'da açıldı: konuşmayı iki süreç yazmasın, izinleri de artık orada verilir.
+		if release := m.chatSources.Load().Release; err == nil && session.WebRun && release != nil && release(open.ID) {
+			_ = m.store.SetAgentWebRun(ctx, open.ID, false)
+			_ = m.store.SetAgentPermissionMode(ctx, open.ID, "") // kip bundan sonra yine VS Code'daki seçimdir
+		}
 		if err != nil || session.State != domain.AgentEnded || session.EndedAt == nil || !open.StartedAt.After(*session.EndedAt) {
 			continue
 		}

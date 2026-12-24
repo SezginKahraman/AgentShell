@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -201,8 +202,10 @@ func serverCommand(args []string) error {
 	chatRunner := chat.NewRunner(chat.Config{Sessions: manager, CLI: resolveCLI})
 	defer chatRunner.Close()
 	chatRunner.Recover(context.Background())
-	manager.SetBell(sessionBell{Bell: &chat.Bell{CLI: resolveCLI, Home: homeDir, Dir: *dataDir}, runner: chatRunner})
-	manager.SetChatSources(runtimepkg.ChatSources{Open: func() []domain.OpenChat { return chat.OpenChats(homeDir) }, Past: func() []domain.OpenChat { return chat.PastChats(homeDir) }})
+	manager.SetBell(sessionBell{Bell: &chat.Bell{CLI: resolveCLI, Home: homeDir, Dir: *dataDir}, runner: chatRunner, manager: manager})
+	manager.SetChatSources(runtimepkg.ChatSources{Open: func() []domain.OpenChat {
+		return slices.DeleteFunc(chat.OpenChats(homeDir), func(c domain.OpenChat) bool { return chatRunner.Owns(c.ID, c.PID) })
+	}, Past: func() []domain.OpenChat { return chat.PastChats(homeDir) }, Running: chatRunner.Running, Release: chatRunner.Release})
 	manager.ResumeWakes()
 	if self, selfErr := os.Executable(); selfErr == nil {
 		manager.StartFollowUps(&chat.Checker{CLI: resolveCLI, Self: self})
@@ -249,14 +252,27 @@ func serverCommand(args []string) error {
 	}
 }
 
-// sessionBell açık sohbeti mesajla, panelden başlatılmış olup süreci kapananı sürdürerek uyandırır.
+// sessionBell açık sohbeti mesajla, kapalı olanı arka planda sürdürerek uyandırır.
 type sessionBell struct {
 	*chat.Bell
-	runner *chat.Runner
+	runner  *chat.Runner
+	manager *runtimepkg.Manager
 }
 
 func (b sessionBell) Resume(ctx context.Context, sessionID, text string) error {
-	return b.runner.Send(ctx, sessionID, text)
+	if mode := b.manager.UserPermissionMode(ctx, sessionID); mode != "" {
+		if _, err := b.runner.SetMode(ctx, sessionID, mode); err != nil {
+			return err
+		}
+	}
+	return b.runner.Wake(ctx, sessionID, text)
+}
+
+func (b sessionBell) Ring(ctx context.Context, sessionID, text string) error {
+	if b.runner.Running(sessionID) {
+		return b.runner.Wake(ctx, sessionID, text)
+	}
+	return b.Bell.Ring(ctx, sessionID, text)
 }
 
 func mcpCommand(args []string) error {

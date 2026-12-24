@@ -47,6 +47,8 @@ type LoungeMember struct {
 	// SharesRepo son iki saatte aynı klasöre yazan diğer etkin ajanlardır: birbirlerinin değişikliğini ezebilirler.
 	SharesRepo  []string  `json:"shares_repo,omitempty"`
 	LastEventAt time.Time `json:"last_event_at"`
+	// Background sohbetin VS Code'da değil, AgentShell'de arka planda çalıştığını söyler.
+	Background bool `json:"background,omitempty"`
 	// Approval yalnız izin bekleyen sohbette doludur.
 	Approval *ApprovalAsk `json:"approval,omitempty"`
 }
@@ -313,6 +315,9 @@ func (m *Manager) LoungeMembers(ctx context.Context) ([]LoungeMember, error) {
 		}
 		out = append(out, LoungeMember{SessionID: session.ID, Nickname: names[session.ID], Title: session.Title, WorkItem: session.WorkItem,
 			Repo: repoName(session.RepoRoot), Branch: session.Branch, State: state, StateSince: session.StateSince, LastEventAt: session.LastEventAt})
+		if sources := m.chatSources.Load(); sources != nil && sources.Running != nil {
+			out[len(out)-1].Background = sources.Running(session.ID)
+		}
 		if state == domain.AgentNeedsApproval {
 			out[len(out)-1].Approval = m.approvalAsk(ctx, session)
 		}

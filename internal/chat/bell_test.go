@@ -75,3 +75,10 @@ func TestCleanEnvDropsTheParentConversation(t *testing.T) {
 		t.Fatalf("env = %v", got)
 	}
 }
+
+func TestCleanEnvForgetsTheStartingConversation(t *testing.T) {
+	got := cleanEnv([]string{"PATH=/bin", "CLAUDECODE=1", "CLAUDE_CODE_ENTRYPOINT=claude-vscode", "CLAUDE_CODE_SESSION_ID=a", "CLAUDE_CODE_MESSAGING_TOKEN=b", "CLAUDE_PID=1", "CLAUDE_CODE_USE_BEDROCK=1"})
+	if strings.Join(got, " ") != "PATH=/bin CLAUDE_CODE_USE_BEDROCK=1" {
+		t.Fatalf("%v", got)
+	}
+}

@@ -134,6 +134,16 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 				}
 			}
 			out["questions"], out["open_chats"] = questionViews, s.manager.MissingChats(members)
+			closed, closedErr := s.manager.ClosedChats(r.Context())
+			if closedErr != nil {
+				fail(w, closedErr)
+				return
+			}
+			closedViews := make([]loungeMemberView, len(closed))
+			for i, m := range closed {
+				closedViews[i] = loungeMemberView{LoungeMember: m, Color: agentColor(m.SessionID)}
+			}
+			out["closed"] = closedViews
 			out["replies"], out["mac_notifications"] = replies, s.store.MacNotifications(r.Context())
 			followUps, followErr := s.manager.FollowUps(r.Context(), "")
 			if followErr != nil {

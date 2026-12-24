@@ -133,7 +133,7 @@ func (m *Manager) noteUserMessage(id int64) {
 	m.inbox.latest = max(m.inbox.latest, id)
 }
 
-// loungeTargets metinde @ad ile seslenilen sohbetleri bulur; @all etkin ajanların hepsidir. Ad tanınmıyorsa hata döner: yanlış yazılan ad herkese gitmesin. Aynı adı taşıyan sohbetlerden
+// loungeTargets metinde @ad ile seslenilen sohbetleri bulur; @all etkin ajanların hepsidir, kapalı sohbetleri başlatmaz. Ad tanınmıyorsa hata döner: yanlış yazılan ad herkese gitmesin. Aynı adı taşıyan sohbetlerden
 // yalnız picked içindeki (panelde tıklanan) seçilir; tıklanmadıysa hata döner.
 func (m *Manager) loungeTargets(ctx context.Context, text string, picked []string) ([]string, error) {
 	if !strings.Contains(text, "@") {
@@ -161,6 +161,16 @@ func (m *Manager) loungeTargets(ctx context.Context, text string, picked []strin
 	for i, session := range sessions {
 		ids[i] = session.ID
 	}
+	closed, err := m.ClosedChats(ctx)
+	if err != nil {
+		return nil, err
+	}
+	isClosed := map[string]bool{}
+	for _, member := range closed {
+		if isClosed[member.SessionID] = true; !slices.Contains(ids, member.SessionID) {
+			ids = append(ids, member.SessionID)
+		}
+	}
 	names, err := m.store.LoungeNames(ctx, ids)
 	if err != nil {
 		return nil, err
@@ -185,6 +195,10 @@ func (m *Manager) loungeTargets(ctx context.Context, text string, picked []strin
 	}
 	var targets []string
 	for _, same := range byName {
+		// Aynı adda açık bir sohbet varken kapalısı kastedilmez; istenirse listeden tıklanır.
+		if !slices.ContainsFunc(same, func(id string) bool { return slices.Contains(picked, id) }) && slices.ContainsFunc(same, func(id string) bool { return !isClosed[id] }) {
+			same = slices.DeleteFunc(same, func(id string) bool { return isClosed[id] })
+		}
 		if len(same) > 1 {
 			same = slices.DeleteFunc(same, func(id string) bool { return !slices.Contains(picked, id) })
 			if len(same) == 0 {

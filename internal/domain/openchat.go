@@ -6,6 +6,7 @@ import "time"
 type OpenChat struct {
 	ID        string    `json:"id"`
 	Name      string    `json:"name"`
+	PID       int       `json:"-"`
 	Cwd       string    `json:"cwd"`
 	Busy      bool      `json:"busy"`
 	StartedAt time.Time `json:"started_at"`

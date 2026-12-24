@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -168,14 +169,13 @@ func groupKill(cmd *exec.Cmd) {
 	cmd.WaitDelay = 5 * time.Second
 }
 
+// sessionEnv Claude Code'un kendi sohbetinden başlattığı süreçlere geçirdiği değişkenlerin önekleridir.
+var sessionEnv = []string{"CLAUDECODE=", "CLAUDE_PID=", "CLAUDE_EFFORT=", "CLAUDE_AGENT_SDK_VERSION=", "CLAUDE_CODE_SESSION", "CLAUDE_CODE_ENTRYPOINT=", "CLAUDE_CODE_SSE_PORT=",
+	"CLAUDE_CODE_MESSAGING_", "CLAUDE_CODE_CHILD_", "CLAUDE_CODE_STARTER_", "CLAUDE_CODE_HOST_", "CLAUDE_CODE_EXECPATH="}
+
 // cleanEnv AgentShell'i başlatan sohbetin izlerini siler: AgentShell bir Claude sohbetinden başlatıldıysa yeni süreç kendini o sohbetin parçası saymasın.
 func cleanEnv(env []string) []string {
-	out := make([]string, 0, len(env))
-	for _, entry := range env {
-		if strings.HasPrefix(entry, "CLAUDECODE=") || strings.HasPrefix(entry, "CLAUDE_CODE_SESSION") || strings.HasPrefix(entry, "CLAUDE_CODE_ENTRYPOINT=") || strings.HasPrefix(entry, "CLAUDE_CODE_SSE_PORT=") {
-			continue
-		}
-		out = append(out, entry)
-	}
-	return out
+	return slices.DeleteFunc(slices.Clone(env), func(entry string) bool {
+		return slices.ContainsFunc(sessionEnv, func(prefix string) bool { return strings.HasPrefix(entry, prefix) })
+	})
 }

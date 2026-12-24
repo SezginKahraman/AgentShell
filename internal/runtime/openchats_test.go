@@ -3,6 +3,9 @@ package runtime
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -82,5 +85,77 @@ func TestReloadedChatsComeBackAndOthersAreAddedWithOneClick(t *testing.T) {
 	m.reviveOpenChats()
 	if got := list()["eski"]; got.Title != "Eski" || got.State != domain.AgentYourTurn {
 		t.Fatalf("%+v", list())
+	}
+}
+
+func TestClosedChatWakesByNameButNotWithAll(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{})
+	ctx, now := context.Background(), time.Now().UTC()
+	<-m.AgentReady()
+	transcript := filepath.Join(t.TempDir(), "x.jsonl")
+	if err := os.WriteFile(transcript, []byte(`{"cwd":"/baslangic"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	add := func(id, title, state, file string) {
+		t.Helper()
+		v := domain.AgentSession{ID: id, Title: title, Cwd: "/sonraki", StartedAt: now, LastEventAt: now, State: state, StateSince: now, TranscriptPath: file}
+		if err := s.UpsertAgentSession(ctx, &v); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.SetAgentTracked(ctx, id, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("acik", "VCC", domain.AgentYourTurn, transcript)
+	add("eski-vcc", "VCC", domain.AgentEnded, transcript)
+	add("kapali", "Nexo", domain.AgentEnded, transcript)
+	add("dosyasiz", "Silinmiş", domain.AgentEnded, "/yok.jsonl")
+	add("pencerede", "Pencere", domain.AgentEnded, transcript)
+	released := []string{}
+	m.SetChatSources(ChatSources{Open: func() []domain.OpenChat { return []domain.OpenChat{{ID: "pencerede"}} }, Release: func(id string) bool { released = append(released, id); return true }})
+	closed, err := m.ClosedChats(ctx)
+	if err != nil || len(closed) != 2 {
+		t.Fatalf("%+v %v", closed, err)
+	}
+	bell := &fakeBell{live: map[string]string{"acik": "busy"}}
+	m.SetBell(bell)
+	m.waker.delay, m.waker.poll, m.waker.settle = time.Millisecond, 20*time.Millisecond, 20*time.Millisecond
+	targets := func(text string, picked ...string) []string {
+		t.Helper()
+		got, targetErr := m.loungeTargets(ctx, text, picked)
+		if targetErr != nil {
+			t.Fatal(targetErr)
+		}
+		return got
+	}
+	if got := targets("@all ne durumdayız"); !slices.Equal(got, []string{"acik"}) {
+		t.Fatalf("@all kapalı sohbeti başlattı: %v", got)
+	}
+	if got := targets("@VCC token geldi mi"); !slices.Equal(got, []string{"acik"}) {
+		t.Fatalf("açık VCC varken: %v", got)
+	}
+	if got := targets("@VCC token geldi mi", "eski-vcc"); !slices.Equal(got, []string{"eski-vcc"}) {
+		t.Fatalf("tıklanan kapalı VCC: %v", got)
+	}
+	if _, err = m.PostLounge(ctx, domain.LoungeMessage{Kind: domain.LoungeKindUser, Text: "@nexo durum ne"}); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for _, resumed := bell.count(); resumed == 0 && time.Now().Before(deadline); _, resumed = bell.count() {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if rung, resumed := bell.count(); rung != 0 || resumed != 1 {
+		t.Fatalf("zil %d, sürdürme %d", rung, resumed)
+	}
+	if cwd, _, _, _ := m.ChatSession(ctx, "kapali"); cwd != "/baslangic" {
+		t.Fatalf("sohbet %s klasöründen sürdürülüyor", cwd)
+	}
+	// Arka planda sürdürülen sohbet VS Code'da açılınca süreci bırakılır.
+	if err = s.SetAgentWebRun(ctx, "pencerede", true); err != nil {
+		t.Fatal(err)
+	}
+	m.reviveOpenChats()
+	if session, _ := s.AgentSession(ctx, "pencerede"); session.WebRun || !slices.Equal(released, []string{"pencerede"}) {
+		t.Fatalf("%v %v", session.WebRun, released)
 	}
 }

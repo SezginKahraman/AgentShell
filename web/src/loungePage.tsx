@@ -4,6 +4,7 @@ import { ArrowDown, ChevronRight, ClipboardPen, ExternalLink, GitPullRequest, Pe
 import { AgentBot, botLabel, botStateOf } from './agentBot'
 import type { AgentShellApi } from './api/client'
 import { AddChats } from './addChats'
+import { ClosedChats } from './closedChats'
 import { shortDuration } from './agents'
 import { buildFeed, GROUP_MS, groupMessages, loungeColors, replyTree, stepDigest } from './loungeFeed'
 import type { LoungeColor, ReplyNode } from './loungeFeed'
@@ -93,7 +94,7 @@ export const silentText = (member: Pick<LoungeMember, 'state' | 'last_event_at'>
 }
 
 export interface LoungePageProps {
-  api: Pick<AgentShellApi, 'chatFolders' | 'startChat' | 'addLoungeMember' | 'loungeChats' | 'answerQuestion' | 'lounge' | 'postLounge' | 'renameLounge' | 'deleteLoungeMessage' | 'decideLoungeReply' | 'setReplyPriority' | 'tryNotice' | 'setLoungeNotifications' | 'addFollowUp' | 'actFollowUp' | 'pauseFollowUps' | 'loungePage' | 'loungePages' | 'deleteLoungePage'>
+  api: Pick<AgentShellApi, 'chatFolders' | 'startChat' | 'addLoungeMember' | 'loungeChats' | 'untrackAgent' | 'answerQuestion' | 'lounge' | 'postLounge' | 'renameLounge' | 'deleteLoungeMessage' | 'decideLoungeReply' | 'setReplyPriority' | 'tryNotice' | 'setLoungeNotifications' | 'addFollowUp' | 'actFollowUp' | 'pauseFollowUps' | 'loungePage' | 'loungePages' | 'deleteLoungePage'>
   snapshot: LoungeSnapshot | null
   // waitingItems tahtada kullanıcıdan bir şey bekleyen ya da engelli maddelerdir.
   waitingItems?: WaitingItem[]
@@ -194,7 +195,7 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
   // openSteps açılmış adım satırlarıdır; kimlikle tutulur ki öbekler birleşince ya da büyüyünce kapanmasın.
   const [openSteps, setOpenSteps] = useState<Set<number>>(() => new Set())
   const [boxHeight, setBoxHeight] = useBoxHeight()
-  const members = snapshot?.members ?? []
+  const members = snapshot?.members ?? [], closed = snapshot?.closed ?? []
   const wanted = query.trim().toLocaleLowerCase('tr')
   const visible = messages.filter(item => (!wanted || `${item.kind === 'user' ? 'sen' : item.nickname} ${item.work_item ?? ''} ${item.text}`.toLocaleLowerCase('tr').includes(wanted)))
   const flat = !!wanted
@@ -251,7 +252,7 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
   const remove = (ids: number[]) => void act(async () => { for (const id of ids) await api.deleteLoungeMessage(id); setMessages(current => current.filter(other => !ids.includes(other.id))) }, 'Satır silinemedi')
   const nameOf = (sessionID?: string) => members.find(member => member.session_id === sessionID)?.nickname
   const byID = new Map(messages.map(item => [item.id, item]))
-  const names = [...members.map(member => member.nickname), ...messages.map(item => item.nickname)]
+  const names = [...[...members, ...closed].map(member => member.nickname), ...messages.map(item => item.nickname)]
   const idle = new Set(members.filter(member => member.state !== 'working' && member.state !== 'needs_approval').map(member => member.nickname))
   const rename = (member: LoungeMember, name: string) => act(() => api.renameLounge(member.session_id, name), 'Ad değiştirilemedi')
 
@@ -322,6 +323,7 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
         {snapshot && !members.length && <p className="px-2 text-[15px] text-muted">Takipte etkin ajan yok.</p>}
         {members.length > 1 && <button type="button" className="mb-1 min-h-9 w-full cursor-pointer rounded-lg border-0 bg-transparent px-2 text-left text-[15px] font-semibold text-blue-text hover:bg-hover" title="Mesaj bütün ajanlara gider, boştakiler uyanır" onClick={() => mention('all')}>@all · hepsine yaz</button>}
         {members.map(member => <MemberRow key={member.session_id} member={member} color={colorOf(member)} now={now} onRename={name => rename(member, name)} onMention={mention} onOpenItem={onOpenItem} onOpenChat={onOpenChat} />)}
+        <ClosedChats chats={closed} now={now} api={api} onMention={mention} onOpenItem={onOpenItem} onChanged={onRefresh} />
       </AddChats></div>
       </>}
       {snapshot?.follow_ups && <FollowUpPanel items={snapshot.follow_ups} paused={snapshot.follow_ups_paused ?? false} api={api} now={new Date(now)} onPause={paused => void act(async () => { await api.pauseFollowUps(paused); onRefresh?.() }, 'Ayar kaydedilemedi')} onOpenItem={onOpenItem} onOpenChat={onOpenChat} onChanged={onRefresh} />}
@@ -469,7 +471,7 @@ function MemberRow({ member, color, now: tick, onRename, onMention, onOpenItem, 
           <button type="button" aria-label="Sohbeti aç" title="Sohbeti aç" className="cursor-pointer rounded border-0 bg-transparent p-0.5 text-muted opacity-0 group-hover/member:opacity-100 hover:text-strong focus-visible:opacity-100 max-[1000px]:opacity-100 [&_svg]:size-4" onClick={() => onOpenChat(member.session_id)}><ExternalLink /></button>
         </div>}
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 text-[14px] leading-5 text-muted">
-        <span>{botLabel({ ...bot, state_since: member.state_since ?? member.last_event_at }, now)}{silentText(member, tick)}</span>
+        <span>{botLabel({ ...bot, state_since: member.state_since ?? member.last_event_at }, now)}{silentText(member, tick)}{member.background && ' · arka planda'}</span>
         {member.work_item && <button type="button" className="cursor-pointer border-0 bg-transparent p-0 font-semibold text-blue-text hover:underline" onClick={() => onOpenItem(member.work_item!)}>{member.work_item}</button>}
         {member.repo && <span className="max-w-full truncate" title={member.branch}>{member.repo}</span>}
         {!!member.shares_repo?.length && <span className="font-semibold text-amber-text" title="Son iki saatte aynı klasöre ikisi de yazdı; birbirlerinin değişikliğini ezebilirler">⚠ aynı klasörde: {member.shares_repo.join(', ')}</span>}

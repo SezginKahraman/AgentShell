@@ -27,6 +27,8 @@ import (
 
 const (
 	defaultIdleTimeout = 30 * time.Minute
+	// wokenIdleTimeout Meydan'dan uyandırılan kapalı sohbetin işi bitince açık kaldığı süredir: her süreç 1 GB kadar bellek tutar.
+	wokenIdleTimeout   = 5 * time.Minute
 	defaultInitTimeout = 5 * time.Second
 	// defaultTermGrace süreç kapatılırken her basamağın süresidir: stdin kapanır, 5 sn sonra SIGTERM, 5 sn sonra SIGKILL.
 	defaultTermGrace = 5 * time.Second
@@ -186,8 +188,11 @@ type proc struct {
 	pending map[string]*pendingApproval
 	order   []string
 	idle    *time.Timer
-	runID   string
-	seq     int
+	idleFor time.Duration
+	// fresh sürecin daha mesaj almadığını söyler: ilk mesaj idleFor'u belirler, sonrakiler yalnız uzatır.
+	fresh bool
+	runID string
+	seq   int
 	// waiters bekleyen control_request'lerin (set_permission_mode) yanıt kanallarıdır, istek kimliğine göre.
 	waiters map[string]chan controlResult
 
@@ -531,6 +536,65 @@ func (r *Runner) Recover(ctx context.Context) {
 // Send bir mesajı sohbetin sürecine yazar: süreç yoksa (ilk kez, boşta kapanmış ya da çökmüş) `--resume` ile yeniden başlatılır; tur sürerken de hemen
 // yazma kuyruğuna alınır (düşmez). Takipli bir VS Code konuşmasına da yazılabilir: çalışma klasörü oturum satırından gelir.
 func (r *Runner) Send(ctx context.Context, sessionID, text string) error {
+	return r.send(ctx, sessionID, text, r.cfg.IdleTimeout)
+}
+
+// Wake kapalı bir sohbeti arka planda sürdürür. İşi bitince süreç kısa süre sonra kapanır; panelden yazılırsa (Send) olağan süreye döner.
+func (r *Runner) Wake(ctx context.Context, sessionID, text string) error {
+	return r.send(ctx, sessionID, text, min(wokenIdleTimeout, r.cfg.IdleTimeout))
+}
+
+// Running sohbetin AgentShell'de çalışan bir süreci olduğunu söyler.
+func (r *Runner) Running(sessionID string) bool {
+	r.mu.Lock()
+	c := r.convs[sessionID]
+	r.mu.Unlock()
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.p != nil && !c.p.closing
+}
+
+// Owns verilen sürecin bu sohbeti sürdüren AgentShell süreci olduğunu söyler.
+func (r *Runner) Owns(sessionID string, pid int) bool {
+	r.mu.Lock()
+	c := r.convs[sessionID]
+	r.mu.Unlock()
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.p != nil && c.p.cmd.Process != nil && c.p.cmd.Process.Pid == pid
+}
+
+// Release sohbet başka bir pencerede açılınca boştaki süreci kapatır: aynı konuşmayı iki süreç yazmasın. Tur sürüyorsa dokunmaz ve false döner.
+func (r *Runner) Release(sessionID string) bool {
+	r.mu.Lock()
+	c := r.convs[sessionID]
+	r.mu.Unlock()
+	if c == nil {
+		return true
+	}
+	c.mu.Lock()
+	p := c.p
+	if p == nil || p.closing {
+		c.mu.Unlock()
+		return true
+	}
+	if p.turn || len(p.pending) > 0 {
+		c.mu.Unlock()
+		return false
+	}
+	p.closing = true
+	c.mu.Unlock()
+	go c.shutdown(p)
+	return true
+}
+
+func (r *Runner) send(ctx context.Context, sessionID, text string, idle time.Duration) error {
 	text = strings.TrimSpace(text)
 	if text == "" || len(text) > maxPrompt {
 		return fmt.Errorf("%w: mesaj boş olamaz ve %d KiB'ı aşamaz", ErrInvalid, maxPrompt>>10)
@@ -561,6 +625,10 @@ func (r *Runner) Send(ctx context.Context, sessionID, text string) error {
 			return err
 		}
 	}
+	if idle > c.p.idleFor || c.p.fresh {
+		c.p.idleFor = idle
+	}
+	c.p.fresh = false
 	err = c.sendLocked(text)
 	c.mu.Unlock()
 	if err != nil {
@@ -787,7 +855,7 @@ func (c *conv) spawnLocked(resume bool) error {
 	}
 	cmd := exec.Command(path, args...)
 	cmd.Dir = c.cwd
-	cmd.Env = append(os.Environ(), c.r.cfg.Env...)
+	cmd.Env = append(cleanEnv(os.Environ()), c.r.cfg.Env...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	// stdout ve stderr birer *os.File olarak verilir: Wait boru kapanmasını beklemez (torun süreç uçları tutsa bile süreç çıkışı görülür ve temiz çıkış hata sayılmaz).
 	// stderr'i exec'in kopyalama goroutine'ine bırakmak, torun ucu tuttuğunda Wait'i WaitDelay kadar bekletip temiz bir çıkışı "WaitDelay expired" hatasına çevirirdi.
@@ -829,7 +897,8 @@ func (c *conv) spawnLocked(resume bool) error {
 	pwErr.Close()
 	c.p, c.lastError = p, ""
 	p.runID = c.r.cfg.Sessions.ChatRunStarted(context.Background(), c.id, c.cwd, cmd.Process.Pid)
-	p.idle = time.AfterFunc(c.r.cfg.IdleTimeout, func() { c.idleClose(p) })
+	p.idleFor, p.fresh = c.r.cfg.IdleTimeout, true
+	p.idle = time.AfterFunc(p.idleFor, func() { c.idleClose(p) })
 	// Süreç initialize isteğini ister (2.1.317+); onaylanana ya da süre dolana dek mesajlar kuyrukta bekler.
 	_ = p.enqueue(initializeLine(p.initID), true)
 	time.AfterFunc(c.r.cfg.InitTimeout, p.setReady)
@@ -891,7 +960,7 @@ func (c *conv) sendLocked(text string) error {
 
 func (c *conv) touchLocked(p *proc) {
 	if p.idle != nil {
-		p.idle.Reset(c.r.cfg.IdleTimeout)
+		p.idle.Reset(p.idleFor)
 	}
 }
 
@@ -903,7 +972,7 @@ func (c *conv) idleClose(p *proc) {
 		return
 	}
 	if p.turn || len(p.pending) > 0 {
-		p.idle.Reset(c.r.cfg.IdleTimeout)
+		p.idle.Reset(p.idleFor)
 		c.mu.Unlock()
 		return
 	}

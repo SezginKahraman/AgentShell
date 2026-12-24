@@ -8,11 +8,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/agentshell/agentshell/internal/agents"
 	"github.com/agentshell/agentshell/internal/chat"
 	"github.com/agentshell/agentshell/internal/domain"
 )
 
-// Bell boştaki sohbeti uyandırır (chat.Bell). Live açık sohbetlerin durumunu verir; Resume panelden başlatılmış, süreci kapanmış sohbeti sürdürür.
+// Bell boştaki sohbeti uyandırır (chat.Bell). Live açık sohbetlerin durumunu verir; Resume kapalı sohbeti arka planda sürdürür.
 type Bell interface {
 	Live(ctx context.Context) (map[string]string, error)
 	Ring(ctx context.Context, sessionID, text string) error
@@ -108,7 +109,7 @@ func (m *Manager) wake(messageID int64, sessionID string) {
 		status, open := live[sessionID]
 		if !open || status == bellIdle {
 			if !open {
-				if session, loadErr := m.store.AgentSession(ctx, sessionID); loadErr != nil || !session.WebRun {
+				if session, loadErr := m.store.AgentSession(ctx, sessionID); loadErr != nil || !canResume(session) {
 					mark(domain.WakeClosed)
 					return
 				}
@@ -132,6 +133,11 @@ func (m *Manager) wake(messageID int64, sessionID string) {
 		}
 		pause = min(pause*2, max(wakeMaxPoll, w.poll))
 	}
+}
+
+// canResume kapalı sohbetin arka planda sürdürülebileceğini söyler: takipte olmalı ve konuşma dosyası durmalı.
+func canResume(session domain.AgentSession) bool {
+	return session.WebRun || session.Tracked && agents.ReadStartDir(session.TranscriptPath) != ""
 }
 
 func (m *Manager) ring(ctx context.Context, sessionID string, open bool) bool {

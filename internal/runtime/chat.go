@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/agentshell/agentshell/internal/agents"
 	"github.com/agentshell/agentshell/internal/domain"
 	"github.com/agentshell/agentshell/internal/events"
 	"github.com/agentshell/agentshell/internal/platform"
@@ -50,13 +51,13 @@ func (m *Manager) RegisterChat(ctx context.Context, id, title, cwd, workItem str
 	return nil
 }
 
-// ChatSession oturumun çalışma klasörünü ve okunabilirlik bayraklarını döner.
+// ChatSession oturumun başladığı klasörü ve okunabilirlik bayraklarını döner.
 func (m *Manager) ChatSession(ctx context.Context, id string) (cwd string, tracked, webRun bool, err error) {
 	session, err := m.store.AgentSession(ctx, id)
 	if err != nil {
 		return "", false, false, err
 	}
-	return session.Cwd, session.Tracked, session.WebRun, nil
+	return firstOf(agents.ReadStartDir(session.TranscriptPath), session.Cwd), session.Tracked, session.WebRun, nil
 }
 
 // ChatPermissionMode oturumda saklı izin kipini döner (boş: hiç seçilmemiş ya da oturum yok).
@@ -66,6 +67,20 @@ func (m *Manager) ChatPermissionMode(ctx context.Context, id string) string {
 		return ""
 	}
 	return session.PermissionMode
+}
+
+// UserPermissionMode ilk kez arka planda sürdürülecek sohbete taşınacak izin kipidir: kullanıcının o sohbette son kullandığı. Bütün izinleri atlayan kip taşınmaz,
+// yerine otomatik denetimli kip gelir. Panelde kip seçilmişse ya da sohbet zaten AgentShell'deyse boş döner.
+func (m *Manager) UserPermissionMode(ctx context.Context, id string) string {
+	session, err := m.store.AgentSession(ctx, id)
+	if err != nil || session.WebRun || session.PermissionMode != "" {
+		return ""
+	}
+	mode := agents.ReadPermissionMode(session.TranscriptPath)
+	if mode == "bypassPermissions" {
+		return "auto"
+	}
+	return mode
 }
 
 // SetChatPermissionMode izin kipini kalıcı yazar; announce açıksa zaman çizelgesine "İzin modu: <ad>" satırı eklenir (mesaj metni taşımaz). Sonraki süreç başlatma

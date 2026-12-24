@@ -144,6 +144,14 @@ test('the message box grows with the text and keeps the height the user dragged'
   expect(await height()).toBe(48)
 })
 
+test('a closed chat is mentioned from the end of the list', async ({ page }) => {
+  await page.goto('/lounge')
+  await page.getByTestId('closed-chats').getByRole('button', { name: 'Nexo', exact: true }).click()
+  await expect(page.getByLabel('Meydana yaz')).toHaveValue('@Nexo ')
+  await page.getByRole('button', { name: 'Nexo sohbetini listeden çıkar' }).click({ force: true })
+  await expect(page.getByTestId('closed-chats')).toHaveCount(0)
+})
+
 test('an open chat joins the list with one click', async ({ page }) => {
   await page.goto('/lounge')
   const members = page.getByTestId('lounge-member')

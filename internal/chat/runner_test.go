@@ -886,3 +886,37 @@ func TestAutoAndDontAskAreAcceptedAtSpawnAndLive(t *testing.T) {
 		t.Fatal("bypass hiçbir satıra girmemeli")
 	}
 }
+
+func TestWokenChatClosesSoonAndIsReleasedForAnotherWindow(t *testing.T) {
+	h := newHarness(t, nil)
+	id, err := h.runner.Start(context.Background(), h.spec("merhaba"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	idleFor := func() time.Duration {
+		c, _ := h.runner.conv(context.Background(), id)
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.p.idleFor
+	}
+	eventually(t, "tur bitti", func() bool { return h.runner.Running(id) && h.runner.Release(id) })
+	eventually(t, "süreç kapandı", func() bool { st, _ := h.runner.State(context.Background(), id); return !st.Running })
+	if h.runner.Running(id) || !h.runner.Release(id) || !h.runner.Release("bilinmeyen") {
+		t.Fatal("kapalı sohbet bırakılmış sayılmalı")
+	}
+	if err = h.runner.Wake(context.Background(), id, "uyan"); err != nil {
+		t.Fatal(err)
+	}
+	if got := idleFor(); got != wokenIdleTimeout {
+		t.Fatalf("uyandırılan sohbet %s açık kalıyor", got)
+	}
+	if err = h.runner.Send(context.Background(), id, "panelden"); err != nil {
+		t.Fatal(err)
+	}
+	if err = h.runner.Wake(context.Background(), id, "uyan"); err != nil {
+		t.Fatal(err)
+	}
+	if got := idleFor(); got != defaultIdleTimeout {
+		t.Fatalf("panelde kullanılan sohbet %s sonra kapanacak", got)
+	}
+}
