@@ -12,6 +12,7 @@
   "dependencies": {
     "@vitejs/plugin-react": "latest",
     "lucide-react": "latest",
+    "mermaid": "13.0.0",
     "react": "latest",
     "react-dom": "latest",
     "tailwind-merge": "^3.7.3",

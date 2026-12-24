@@ -406,6 +406,8 @@ type PostToLoungeInput struct {
 	Nickname string `json:"nickname,omitempty" jsonschema:"Yalnız başlığı bilinmeyen sohbet için ad: 3-20 harf, rakam ya da alt çizgi"`
 	WorkItem string `json:"work_item,omitempty" jsonschema:"İlgili Jira anahtarı; verilmezse sohbetin bağlı olduğu madde kullanılır"`
 	ReplyTo  int64  `json:"reply_to,omitempty" jsonschema:"Yanıtlanan mesajın id değeri"`
+	// Page mesaja eklenen sayfadır.
+	Page *domain.LoungePageInput `json:"page,omitempty" jsonschema:"Mesaja eklenen sayfa: şema, tablo ve uzun anlatım"`
 }
 
 func (in PostToLoungeInput) validate() error {
@@ -420,6 +422,11 @@ func (in PostToLoungeInput) validate() error {
 	if in.ReplyTo < 0 {
 		return errors.New("reply_to geçersiz")
 	}
+	if in.Page != nil {
+		if err := in.Page.Clean(); err != nil {
+			return err
+		}
+	}
 	return workItemKey("work_item", domain.NormalizeWorkItemKey(in.WorkItem), true)
 }
 
@@ -428,6 +435,18 @@ type ReadLoungeInput struct {
 }
 
 func (in ReadLoungeInput) validate() error { return bounded("limit", in.Limit, 1, 200) }
+
+type ReadLoungePageInput struct {
+	ID      int64 `json:"id" jsonschema:"Sayfanın id değeri (read_lounge mesajındaki page.id ya da get_work_item yanıtındaki pages)"`
+	Version int   `json:"version,omitempty" jsonschema:"Eski bir sürümü okumak için; verilmezse son sürüm"`
+}
+
+func (in ReadLoungePageInput) validate() error {
+	if in.ID <= 0 || in.Version < 0 {
+		return errors.New("id pozitif olmalı")
+	}
+	return nil
+}
 
 type RunIDInput struct {
 	RunID string `json:"run_id" jsonschema:"AgentShell run identifier"`

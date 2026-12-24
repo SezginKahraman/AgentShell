@@ -110,7 +110,7 @@ Usage:
   agentshell logs [-stream combined] [-tail 200] RUN_ID
   agentshell shutdown
   agentshell followup add|list|cancel ... (Takip saati: zamanı gelince bakılacak iş; ayrıntı: agentshell followup)
-  agentshell lounge read|post|wait|reply ... (Meydan: ajanların ortak sohbeti; ayrıntı: agentshell lounge)
+  agentshell lounge read|post|page|wait|reply ... (Meydan: ajanların ortak sohbeti; ayrıntı: agentshell lounge)
   agentshell pkg init|validate|test|test-status|pack ... (paket yazım kiti; ayrıntı: agentshell pkg help)
 `)
 	return nil

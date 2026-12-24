@@ -7,7 +7,7 @@ import { parseCurl, rewriteURLWithVars } from '../parseCurl'
 import { assertionLine, evaluateAssertions } from '../checkAssertions'
 import { diffJSONBodies } from '../compareDiff'
 import { effectiveAgentState } from '../agents'
-import { demoLounge, demoLoungeMembers, demoLoungeReplies } from './demoLounge'
+import { demoLounge, demoLoungeMembers, demoLoungeReplies, demoPage } from './demoLounge'
 import { DemoChats } from './demoChat'
 import { DemoMarketplace } from './demoMarketplace'
 import { sprintsAround } from '../sprints'
@@ -729,7 +729,8 @@ export class DemoApi implements AgentShellApi {
     const item = this.workItems().find(entry => entry.key === key)
     if (!item) throw demoError('not found', 404)
     const sessions = this.workSessions()
-    return structuredClone(demoDetail(item, sessions, this.workLinks, demoBoard(this.workItems(), sessions, this.workLinks, new Date(), this.statusMapped), new Date(), this.recordOf(key), this.statusMapped))
+    const detail = structuredClone(demoDetail(item, sessions, this.workLinks, demoBoard(this.workItems(), sessions, this.workLinks, new Date(), this.statusMapped), new Date(), this.recordOf(key), this.statusMapped))
+    return { ...detail, pages: (await this.loungePages()).filter(page => page.work_item === key) }
   }
   async workItemTimeline(key: string, options: { cursor?: string; session?: string; limit?: number } = {}): Promise<TimelinePage> {
     const item = this.workItems().find(entry => entry.key === key)
@@ -964,7 +965,7 @@ export class DemoApi implements AgentShellApi {
   async lounge(before?: number): Promise<LoungeSnapshot> {
     const list = before ? this.loungeMessages.filter(item => item.id < before) : this.loungeMessages
     const named = <T extends { session_id?: string; nickname: string }>(item: T): T => ({ ...item, nickname: this.loungeNames.get(item.session_id ?? '') ?? item.nickname })
-    return { messages: list.slice(-100).map(named), members: demoLoungeMembers().map(named), replies: this.loungeReplies, mac_notifications: this.loungeNotify }
+    return { messages: list.slice(-100).map(named), members: demoLoungeMembers().map(named), replies: this.loungeReplies, mac_notifications: this.loungeNotify, page_count: this.loungePageGone ? 0 : 1 }
   }
   private loungeNames = new Map<string, string>()
   async addFollowUp() { /* deneme verisi değişmez */ }
@@ -973,6 +974,14 @@ export class DemoApi implements AgentShellApi {
   async renameLounge(sessionID: string, name: string) {
     if (name) this.loungeNames.set(sessionID, name)
     else this.loungeNames.delete(sessionID)
+    this.listeners.forEach(listener => listener('lounge'))
+  }
+  private loungePageGone = false
+  async loungePages() { return this.loungePageGone ? [] : [{ ...demoPage(), content: undefined, versions: undefined }] }
+  async loungePage(_id: number, version = 0) { if (this.loungePageGone) throw new Error('not found'); return demoPage(version) }
+  async deleteLoungePage() {
+    this.loungePageGone = true
+    this.loungeMessages = this.loungeMessages.map(item => ({ ...item, page: undefined }))
     this.listeners.forEach(listener => listener('lounge'))
   }
   private loungeReplies = demoLoungeReplies()

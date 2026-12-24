@@ -66,3 +66,27 @@ test('a Slack answer is edited and approved in Meydan, and the waiting strip fol
   await expect(page.getByTestId('lounge-waiting')).not.toContainText('cevabı onayını bekliyor')
   await expect(page.getByTestId('lounge-count')).toHaveCount(0)
 })
+
+test('a page opens from its card with the diagram drawn, and from the item page', async ({ page }) => {
+  const problems: string[] = []
+  page.on('console', entry => { if (entry.type() === 'error') problems.push(entry.text()) })
+  const outside: string[] = [] // panelin kendi yazı tipi dışında
+  page.on('request', request => { if (/^https?:/.test(request.url()) && new URL(request.url()).hostname !== '127.0.0.1' && !/^fonts\./.test(new URL(request.url()).hostname)) outside.push(request.url()) })
+  await page.goto('/lounge')
+  const card = page.getByTestId('page-card')
+  await card.scrollIntoViewIfNeeded()
+  const drawn = (image: Element) => (image as HTMLImageElement).complete && (image as HTMLImageElement).naturalWidth > 100
+  await expect.poll(() => card.locator('img').evaluate(drawn)).toBe(true)
+  await card.click()
+  const dialog = page.getByRole('dialog', { name: 'Yatak tipi seçimi nasıl akıyor' })
+  await expect.poll(() => dialog.getByAltText('Şema').evaluate(drawn)).toBe(true)
+  await expect(dialog.getByRole('table')).toContainText('Gateway')
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await page.goto('/work-items/HOT-38017')
+  await page.getByTestId('item-pages').getByTestId('page-row').click()
+  await expect(dialog.getByAltText('Şema')).toBeVisible()
+  expect((await dialog.boundingBox())!.width).toBeGreaterThan(900) // pencere kenar sütununun içine sıkışmaz
+  expect(problems).toEqual([])
+  expect(outside).toEqual([])
+})

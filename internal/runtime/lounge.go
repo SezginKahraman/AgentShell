@@ -72,33 +72,45 @@ func (m *Manager) librarySecrets(ctx context.Context) []string {
 // PostLounge mesajı denetleyip yazar. Ajan mesajının sahibi burada bilinmez; aynı çağrının PostToolUse olayı bağlar (bindLoungePost).
 // Kullanıcı mesajında msg.Targets panelde tıklanan sohbetlerdir; yalnız aynı adlıları ayırmak için kullanılır.
 func (m *Manager) PostLounge(ctx context.Context, msg domain.LoungeMessage) (int64, error) {
+	posted, err := m.PostLoungePage(ctx, msg, nil)
+	return posted.ID, err
+}
+
+// PostLoungePage mesajı, varsa eklediği ya da güncellediği sayfayla birlikte yazar.
+func (m *Manager) PostLoungePage(ctx context.Context, msg domain.LoungeMessage, page *domain.LoungePageInput) (domain.LoungeMessage, error) {
 	msg.Text = strings.TrimSpace(msg.Text)
 	if n := utf8.RuneCountInString(msg.Text); n == 0 || n > domain.LoungeMaxText {
-		return 0, errors.Join(ErrLoungeInvalid, errors.New("text 1-500 karakter olmalı"))
+		return msg, errors.Join(ErrLoungeInvalid, errors.New("text 1-500 karakter olmalı"))
 	}
 	msg.WorkItem = domain.NormalizeWorkItemKey(msg.WorkItem)
 	if msg.WorkItem != "" && !domain.ValidWorkItemKey(msg.WorkItem) {
-		return 0, errors.Join(ErrLoungeInvalid, ErrInvalidWorkItemKey)
+		return msg, errors.Join(ErrLoungeInvalid, ErrInvalidWorkItemKey)
 	}
 	if msg.Nickname != "" {
 		if err := domain.ValidateNickname(msg.Nickname); err != nil {
-			return 0, errors.Join(ErrLoungeInvalid, err)
+			return msg, errors.Join(ErrLoungeInvalid, err)
 		}
 	}
-	msg.Text = agents.RedactText(msg.Text, m.librarySecrets(ctx))
+	if page != nil {
+		if err := page.Clean(); err != nil {
+			return msg, errors.Join(ErrLoungeInvalid, err)
+		}
+	}
+	secrets := m.librarySecrets(ctx)
+	msg.Text = agents.RedactText(msg.Text, secrets)
 	msg.At = time.Now()
 	if msg.Kind == domain.LoungeKindAgent {
 		minuteAgo := msg.At.Add(-time.Minute)
 		if n, err := m.store.LoungePostCount(ctx, minuteAgo); err != nil {
-			return 0, err
+			return msg, err
 		} else if n >= loungePostsPerMinute {
-			return 0, ErrLoungeBusy
+			return msg, ErrLoungeBusy
 		}
 	}
 	if msg.Kind == domain.LoungeKindUser {
 		targets, err := m.loungeTargets(ctx, msg.Text, msg.Targets)
 		if err != nil {
-			return 0, err
+			return msg, err
 		}
 		if len(targets) == 0 && msg.ReplyTo > 0 {
 			if parent, parentErr := m.store.LoungeMessage(ctx, msg.ReplyTo); parentErr == nil && parent.SessionID != "" {
@@ -107,15 +119,23 @@ func (m *Manager) PostLounge(ctx context.Context, msg domain.LoungeMessage) (int
 		}
 		msg.Targets = targets
 	}
+	if page != nil {
+		page.Title, page.Content = agents.RedactText(page.Title, secrets), agents.RedactText(page.Content, secrets)
+		id, version, err := m.store.SaveLoungePage(ctx, *page, msg.WorkItem, msg.Nickname, msg.At)
+		if err != nil {
+			return msg, err
+		}
+		msg.Page = &domain.LoungePageRef{ID: id, Version: version}
+	}
 	if err := m.store.AddLoungeMessage(ctx, &msg); err != nil {
-		return 0, err
+		return msg, err
 	}
 	if msg.Kind == domain.LoungeKindUser {
 		m.noteUserMessage(msg.ID)
 		m.wakeTargets(msg)
 	}
 	m.publishLounge(msg.ID)
-	return msg.ID, nil
+	return msg, nil
 }
 
 // bindLoungePost post_to_lounge çağrısının yazdığı mesajı çağıran sohbete bağlar ve takma adını kesinleştirir. Takipte olmayan sohbette de çalışır:

@@ -10,6 +10,7 @@ import (
 	"github.com/agentshell/agentshell/internal/domain"
 	"github.com/agentshell/agentshell/internal/events"
 	runtimepkg "github.com/agentshell/agentshell/internal/runtime"
+	"github.com/agentshell/agentshell/internal/store"
 )
 
 const (
@@ -62,15 +63,19 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 			fail(w, err)
 			return
 		}
+		panel := s.dashboardRequest(r)
 		views, memberViews := make([]loungeMessageView, len(messages)), make([]loungeMemberView, len(members))
 		for i, m := range messages {
+			if m.Page != nil && !panel {
+				m.Page.Preview = "" // ajan şemayı isterse read_lounge_page ile okur
+			}
 			views[i] = loungeMessageView{LoungeMessage: m, Color: agentColor(loungeColorKey(m))}
 		}
 		for i, m := range members {
 			memberViews[i] = loungeMemberView{LoungeMember: m, Color: agentColor(m.SessionID)}
 		}
 		out := map[string]any{"messages": views, "members": memberViews}
-		if s.dashboardRequest(r) {
+		if panel {
 			for i, m := range members {
 				if item, itemErr := s.store.WorkItem(r.Context(), m.WorkItem); m.WorkItem != "" && itemErr == nil {
 					memberViews[i].StatusNote, memberViews[i].NextStep = item.StatusNote, item.NextStep
@@ -78,7 +83,7 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 			}
 		}
 		// Kartlarda başkalarının Slack mesajları vardır: Meydan'ı okuyan ajanlara gitmez, yalnız panel görür.
-		if s.dashboardRequest(r) {
+		if panel {
 			replies, repliesErr := s.manager.Replies(r.Context())
 			if repliesErr != nil {
 				fail(w, repliesErr)
@@ -91,6 +96,10 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 				return
 			}
 			out["follow_ups"], out["follow_ups_paused"] = followUps, s.store.FollowUpsPaused(r.Context())
+			if out["page_count"], err = s.store.LoungePageCount(r.Context()); err != nil {
+				fail(w, err)
+				return
+			}
 		}
 		writeJSON(w, http.StatusOK, out)
 	case len(rest) == 1 && rest[0] == "messages":
@@ -107,27 +116,35 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 			Picked []string `json:"picked"`
 			// SessionID komut satırının çalıştığı sohbettir.
 			SessionID string `json:"session_id"`
+			// Page ajanın eklediği ya da güncellediği sayfadır; panelden sayfa yazılmaz.
+			Page *domain.LoungePageInput `json:"page"`
 		}
 		if !decode(w, r, &input) {
 			return
 		}
 		msg := domain.LoungeMessage{Kind: domain.LoungeKindAgent, Text: input.Text, Nickname: input.Nickname, WorkItem: input.WorkItem, ReplyTo: input.ReplyTo}
 		if s.dashboardRequest(r) {
-			msg.Kind, msg.Nickname, msg.Targets = domain.LoungeKindUser, "", input.Picked
+			msg.Kind, msg.Nickname, msg.Targets, input.Page = domain.LoungeKindUser, "", input.Picked, nil
 		}
-		id, err := s.manager.PostLounge(r.Context(), msg)
+		posted, err := s.manager.PostLoungePage(r.Context(), msg, input.Page)
 		switch {
 		case errors.Is(err, runtimepkg.ErrLoungeInvalid):
 			writeError(w, http.StatusBadRequest, err.Error())
 		case errors.Is(err, runtimepkg.ErrLoungeBusy):
 			writeError(w, http.StatusTooManyRequests, err.Error())
+		case errors.Is(err, store.ErrPageChanged):
+			writeError(w, http.StatusConflict, err.Error())
 		case err != nil:
 			fail(w, err)
 		default:
 			if msg.Kind == domain.LoungeKindAgent && input.SessionID != "" && r.Header.Get(mcpClientHeader) == "" { // MCP ve kayıtlı HTTP isteği başka sohbetin adını veremez
-				s.manager.ClaimLoungePost(r.Context(), id, input.SessionID)
+				s.manager.ClaimLoungePost(r.Context(), posted.ID, input.SessionID)
 			}
-			writeJSON(w, http.StatusCreated, map[string]any{"message_id": id})
+			out := map[string]any{"message_id": posted.ID}
+			if posted.Page != nil {
+				out["page_id"], out["page_version"] = posted.Page.ID, posted.Page.Version
+			}
+			writeJSON(w, http.StatusCreated, out)
 		}
 	case len(rest) == 2 && rest[0] == "messages":
 		if r.Method != http.MethodDelete {
@@ -165,6 +182,8 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 		writeJSON(w, http.StatusOK, input)
 	case len(rest) == 1 && rest[0] == "wait":
 		s.loungeWait(w, r)
+	case len(rest) <= 2 && rest[0] == "pages":
+		s.loungePages(w, r, rest[1:])
 	case len(rest) >= 1 && rest[0] == "replies":
 		s.loungeReplies(w, r, rest[1:])
 	case len(rest) == 2 && rest[0] == "names":
@@ -190,6 +209,46 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 		}
 	default:
 		writeError(w, http.StatusNotFound, "not found")
+	}
+}
+
+// loungePages /api/lounge/pages (GET ?key=: içeriksiz liste) ve /api/lounge/pages/{id} (GET ?version=, DELETE yalnız panel) yollarını sunar.
+func (s *Server) loungePages(w http.ResponseWriter, r *http.Request, rest []string) {
+	if len(rest) == 0 {
+		if r.Method != http.MethodGet {
+			method(w)
+			return
+		}
+		pages, err := s.store.LoungePages(r.Context(), domain.NormalizeWorkItemKey(r.URL.Query().Get("key")))
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"pages": pages})
+		return
+	}
+	id, _ := strconv.ParseInt(rest[0], 10, 64)
+	switch r.Method {
+	case http.MethodGet:
+		version, _ := strconv.Atoi(r.URL.Query().Get("version"))
+		page, err := s.store.LoungePage(r.Context(), id, version)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, page)
+	case http.MethodDelete:
+		if !s.dashboardOnly(w, r) {
+			return
+		}
+		if err := s.store.DeleteLoungePage(r.Context(), id); err != nil {
+			fail(w, err)
+			return
+		}
+		s.bus.Publish(events.Event{Type: "lounge", Data: map[string]any{"id": 0}})
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		method(w)
 	}
 }
 

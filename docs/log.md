@@ -45,3 +45,4 @@ timestamp: 2026-08-17T17:20:00Z
 - 2026-12-22: Meydan shows what waits for the user, work item changes and Slack answers to approve; `agentshell lounge wait` wakes an idle conversation.
 - 2026-12-22: A failed run and the agent that got the error show the recorded fix of a known error ([how-to](how-to/known-errors.md)).
 - 2026-12-22: Meydan shows only talk in the stream, with answers under their question and steps folded; the work item status moved to the agent card. Work item columns have equal height and scroll on their own.
+- 2026-12-24: Agents can attach a page (Mermaid diagrams, tables, text) to a Meydan post; pages have versions and are listed on the work item ([design](superpowers/specs/2026-12-24-lounge-pages-design.md)).

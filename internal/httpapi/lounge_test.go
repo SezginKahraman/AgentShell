@@ -143,3 +143,69 @@ func TestLoungeSendsTheItemRecordOnlyToTheDashboard(t *testing.T) {
 		t.Fatalf("ajan yanıtı madde kaydını taşımamalı: %s", agent)
 	}
 }
+
+func TestLoungePagesAPI(t *testing.T) {
+	srv, _, _ := chatServer(t)
+	post := func(body string) (int, map[string]any) {
+		resp, err := http.Post(srv.URL+"/api/lounge/messages", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		out := map[string]any{}
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		return resp.StatusCode, out
+	}
+	const page = "\"page\":{\"title\":\"Akış\",\"content\":\"```mermaid\\nflowchart LR\\n```\"}"
+	status, made := post(`{"text":"bak","work_item":"HOT-1",` + page + `}`)
+	if status != http.StatusCreated || made["page_id"] != float64(1) || made["page_version"] != float64(1) {
+		t.Fatalf("sayfa = %d %v", status, made)
+	}
+	if status, _ = post(`{"text":"bak","page":{"id":1,"version":4,"content":"x"}}`); status != http.StatusConflict {
+		t.Fatalf("çakışma = %d", status)
+	}
+	if status, _ = post(`{"text":"bak","page":{"title":"","content":"x"}}`); status != http.StatusBadRequest {
+		t.Fatalf("başlıksız = %d", status)
+	}
+	agentGet := func(path string) (int, string) {
+		resp, err := http.Get(srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(raw)
+	}
+	if _, body := agentGet("/api/lounge"); !strings.Contains(body, `"title":"Akış"`) || strings.Contains(body, "flowchart") || strings.Contains(body, "page_count") {
+		t.Fatalf("ajan listede şema kaynağını görmemeli: %s", body)
+	}
+	if _, body := panelDo(t, srv, http.MethodGet, "/api/lounge", nil, nil); !strings.Contains(string(body), `"preview":"flowchart LR"`) || !strings.Contains(string(body), `"page_count":1`) {
+		t.Fatalf("panel = %s", body)
+	}
+	if code, body := agentGet("/api/lounge/pages/1"); code != http.StatusOK || !strings.Contains(body, "flowchart LR") {
+		t.Fatalf("ajan okur: %d %s", code, body)
+	}
+	if code, _ := agentGet("/api/lounge/pages/1?version=9"); code != http.StatusNotFound {
+		t.Fatalf("olmayan sürüm = %d", code)
+	}
+	if _, body := agentGet("/api/work-items/HOT-1"); strings.Contains(body, `"pages":[]`) {
+		t.Fatalf("madde sayfayı taşımalı: %s", body)
+	}
+	// Panelden gelen mesaj sayfa açamaz; ajan sayfa silemez.
+	_, _ = panelDo(t, srv, http.MethodPost, "/api/lounge/messages", map[string]any{"text": "selam", "page": map[string]any{"title": "a", "content": "b"}}, nil)
+	req, _ := http.NewRequest(http.MethodDelete, srv.URL+"/api/lounge/pages/1", nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if _, body := agentGet("/api/lounge/pages"); resp.StatusCode < 400 || strings.Count(body, `"title"`) != 1 {
+		t.Fatalf("ajan silmemeli, panel sayfa açmamalı: %d %s", resp.StatusCode, body)
+	}
+	if code, _ := panelDo(t, srv, http.MethodDelete, "/api/lounge/pages/1", nil, nil); code != http.StatusNoContent {
+		t.Fatalf("panel siler: %d", code)
+	}
+	if code, _ := agentGet("/api/lounge/pages/1"); code != http.StatusNotFound {
+		t.Fatalf("silinen sayfa = %d", code)
+	}
+}

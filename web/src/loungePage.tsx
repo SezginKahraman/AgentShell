@@ -10,6 +10,8 @@ import { Markdown } from './markdown'
 import { FollowUpPanel } from './followUps'
 import { needsUser, RepliesDialog, repliesSummary } from './loungeReplies'
 import type { RepliesView } from './loungeReplies'
+import { PageCard, PagesDialog } from './loungePages'
+import type { PageView } from './loungePages'
 import type { FollowUp, LoungeMember, LoungeMessage, LoungeReply, LoungeSnapshot } from './types'
 import { button, buttonPrimary, card, chip, cn, field, iconButtonGhost } from './ui'
 
@@ -70,7 +72,7 @@ export const silentText = (member: Pick<LoungeMember, 'state' | 'last_event_at'>
 }
 
 export interface LoungePageProps {
-  api: Pick<AgentShellApi, 'lounge' | 'postLounge' | 'renameLounge' | 'deleteLoungeMessage' | 'decideLoungeReply' | 'setLoungeNotifications' | 'addFollowUp' | 'actFollowUp' | 'pauseFollowUps'>
+  api: Pick<AgentShellApi, 'lounge' | 'postLounge' | 'renameLounge' | 'deleteLoungeMessage' | 'decideLoungeReply' | 'setLoungeNotifications' | 'addFollowUp' | 'actFollowUp' | 'pauseFollowUps' | 'loungePage' | 'loungePages' | 'deleteLoungePage'>
   snapshot: LoungeSnapshot | null
   // waitingItems tahtada kullanıcıdan bir şey bekleyen ya da engelli maddelerdir.
   waitingItems?: WaitingItem[]
@@ -161,6 +163,17 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
   const colorOf = loungeColors(members, messages, colors.current)
   const replies = snapshot?.replies ?? []
   const [slackView, setSlackView] = useState<RepliesView>(null)
+  const [pageView, setPageView] = useState<PageView>(null)
+  // Eski mesajlar sonraki sürümü bilmeyebilir: son sürüm bütün mesajlardan bulunur.
+  const latestPage = new Map<number, number>()
+  messages.forEach(({ page }) => { if (page) latestPage.set(page.id, Math.max(page.latest, latestPage.get(page.id) ?? 0)) })
+  const reportDiagram = (title: string, id: number, reason: string) => {
+    const from = messages.filter(item => item.page?.id === id).at(-1)
+    if (from) setReplyTo(from)
+    setPageView(null)
+    setDraft(`"${title}" sayfasındaki şema çizilemedi, düzeltir misin? ${reason.replace(/\s+/g, ' ')}`.slice(0, MAX_TEXT))
+    input.current?.focus()
+  }
   const closeSlack = useCallback(() => setSlackView(null), [])
   const act = async (call: () => Promise<void>, fallback: string) => { setError(''); try { await call() } catch (cause) { setError(cause instanceof Error ? cause.message : fallback) } }
   const remove = (ids: number[]) => void act(async () => { for (const id of ids) await api.deleteLoungeMessage(id); setMessages(current => current.filter(other => !ids.includes(other.id))) }, 'Satır silinemedi')
@@ -173,11 +186,13 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
   return <div className="flex h-[calc(100dvh-150px)] flex-col gap-4 max-[1000px]:h-auto" data-testid="lounge">
     <WaitingStrip followUps={snapshot?.follow_ups ?? []} members={members} items={waitingItems} replies={replies} now={now} onOpenItem={onOpenItem} onOpenChat={onOpenChat} onOpenReply={setSlackView} />
     {replies.length > 0 && <RepliesDialog view={slackView} replies={replies} api={api} nameOf={nameOf} onRefused={onRefresh} onOpenItem={onOpenItem} onClose={closeSlack} />}
+    <PagesDialog view={pageView} latest={typeof pageView === 'number' ? latestPage.get(pageView) : undefined} api={api} onView={setPageView} onOpenItem={onOpenItem} onProblem={(page, reason) => reportDiagram(page.title, page.id, reason)} />
     <div className="grid min-h-0 flex-[1_0_460px] grid-cols-[minmax(0,1fr)_340px] gap-4 max-[1000px]:flex-none max-[1000px]:grid-cols-1">
     <section className={cn(card, 'relative flex min-h-0 flex-col overflow-hidden max-[1000px]:h-[70dvh]')} aria-label="Meydan sohbeti">
       <header className="flex min-h-12 flex-wrap items-center gap-x-4 gap-y-2 border-b border-line-soft px-4 py-1.5">
         <h2 className="m-0 mr-auto text-[17px] leading-6 font-bold">Sohbet</h2>
         {replies.length > 0 && <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-[15px] font-semibold text-blue-text hover:underline" onClick={() => setSlackView('all')}>{repliesSummary(replies, now)}</button>}
+        {(snapshot?.page_count ?? 0) > 0 && <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-[15px] font-semibold text-blue-text hover:underline" onClick={() => setPageView('all')}>Sayfalar ({snapshot!.page_count})</button>}
         <input type="search" aria-label="Sohbette ara" placeholder="Ajan, madde ya da kelime ara" value={query} className={cn(field, 'h-9 min-w-0 flex-[0_1_300px] text-[15px]')} onChange={event => setQuery(event.target.value)} />
         <label className="flex cursor-pointer items-center gap-2 text-[15px] text-secondary"><input type="checkbox" checked={snapshot?.mac_notifications ?? false} disabled={!snapshot} onChange={event => void act(() => api.setLoungeNotifications(event.target.checked), 'Ayar kaydedilemedi')} className="size-4 accent-[var(--accent)]" />Mac bildirimi</label>
         <label className="flex cursor-pointer items-center gap-2 text-[15px] text-secondary"><input type="checkbox" checked={showEvents} onChange={event => setShowEvents(event.target.checked)} className="size-4 accent-[var(--accent)]" />Otomatik satırlar</label>
@@ -191,7 +206,7 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
         {feed.map((block, index) => {
           const previous = feed[index - 1]
           const newDay = !previous || day(previous.at) !== day(block.at)
-          const line = (item: LoungeMessage, patch: { grouped?: boolean; nested?: boolean; dated?: boolean }) => <LoungeLine key={item.id} item={item} color={colorOf(item)} {...patch} parent={flat && item.reply_to ? byID.get(item.reply_to) : undefined} onReply={() => { setReplyTo(item); input.current?.focus() }} onDelete={() => remove([item.id])} onOpenChat={onOpenChat} members={members} names={names} idle={idle} onMention={mention} onOpenItem={onOpenItem} />
+          const line = (item: LoungeMessage, patch: { grouped?: boolean; nested?: boolean; dated?: boolean }) => <LoungeLine key={item.id} item={item} color={colorOf(item)} {...patch} parent={flat && item.reply_to ? byID.get(item.reply_to) : undefined} onReply={() => { setReplyTo(item); input.current?.focus() }} onDelete={() => remove([item.id])} onOpenChat={onOpenChat} members={members} names={names} idle={idle} onMention={mention} onOpenItem={onOpenItem} onOpenPage={setPageView} latestPage={item.page && latestPage.get(item.page.id)} />
           const branchOf = (nodes: ReplyNode[], depth: number): ReactNode => <div className={depth === 1 ? branch : depth <= MAX_DEPTH ? innerBranch : undefined} data-testid="lounge-branch">{nodes.map((node, at) => <Fragment key={node.item.id}>
             {line(node.item, { nested: true, dated: day(node.item.at) !== day(block.at), grouped: at > 0 && !node.children.length && !nodes[at - 1].children.length && follows(nodes[at - 1].item, node.item) })}
             {node.children.length > 0 && branchOf(node.children, depth + 1)}
@@ -302,7 +317,7 @@ function StepLines({ items, open, onToggle, colorOf, onDelete, onOpenItem }: { i
   </div>
 }
 
-function LoungeLine({ item, color, grouped = false, nested = false, dated = false, parent, names, idle, members, onReply, onDelete, onOpenChat, onMention, onOpenItem }: { color: LoungeColor; members: LoungeMember[]; onReply: () => void; onDelete: () => void; onOpenChat: (id: string) => void; item: LoungeMessage; grouped?: boolean; nested?: boolean; dated?: boolean; parent?: LoungeMessage; names: string[]; idle: Set<string>; onMention: (nickname: string, sessionID?: string) => void; onOpenItem: (key: string) => void }) {
+function LoungeLine({ item, latestPage, onOpenPage, color, grouped = false, nested = false, dated = false, parent, names, idle, members, onReply, onDelete, onOpenChat, onMention, onOpenItem }: { latestPage?: number; onOpenPage: (id: number) => void; color: LoungeColor; members: LoungeMember[]; onReply: () => void; onDelete: () => void; onOpenChat: (id: string) => void; item: LoungeMessage; grouped?: boolean; nested?: boolean; dated?: boolean; parent?: LoungeMessage; names: string[]; idle: Set<string>; onMention: (nickname: string, sessionID?: string) => void; onOpenItem: (key: string) => void }) {
   const user = item.kind === 'user'
   const asleep = (item.to ?? []).filter(name => (item.wake?.[name] === 'closed' || item.wake?.[name] === 'failed') && !item.seen_by?.includes(name)).map(name => members.find(member => member.nickname === name)).filter((member): member is LoungeMember => !!member)
   return <div className={cn('group/line flex items-start gap-2 pr-4 text-[16px] leading-6 hover:bg-hover', nested ? 'pl-3' : 'pl-4', grouped ? 'py-0.5' : 'pt-2 pb-1', user && 'bg-blue-soft hover:bg-blue-soft')} data-testid="lounge-message" data-kind={item.kind} data-nested={nested || undefined}>
@@ -315,6 +330,7 @@ function LoungeLine({ item, color, grouped = false, nested = false, dated = fals
         {!item.verified && <span className="text-[13px] text-muted" title="Bu mesajın hangi sohbetten geldiği bilinmiyor">doğrulanmadı</span>}
         {(nested || dated) && <time dateTime={item.at} title={new Date(item.at).toLocaleString('tr-TR')} className="text-[14px] text-faint tabular-nums">{[dated && shortDay(item.at), nested && clock(item.at)].filter(Boolean).join(' ')}</time>}</div>}
       <LoungeText text={item.text} names={names} onOpenItem={onOpenItem} />
+      {item.page && <PageCard page={{ ...item.page, latest: latestPage ?? item.page.latest }} onOpen={() => onOpenPage(item.page!.id)} />}
       {user && <div className="text-[14px] leading-5 text-muted" data-testid="lounge-delivery">{deliveryText(item, idle)}{asleep.map(member => <button key={member.session_id} type="button" className="ml-2 cursor-pointer border-0 bg-transparent p-0 font-semibold text-blue-text hover:underline" onClick={() => { void navigator.clipboard?.writeText(item.text).catch(() => undefined); onOpenChat(member.session_id) }}>Kopyala ve {member.nickname} sohbetini aç</button>)}</div>}
     </div>
     <span className="flex shrink-0 gap-1">{!user && <button type="button" aria-label={`${item.nickname} mesajını yanıtla`} title="Yanıtla" className={lineAction} onClick={onReply}><Reply /></button>}<button type="button" aria-label="Satırı sil" title="Satırı sil" className={lineAction} onClick={onDelete}><Trash2 /></button></span>

@@ -42,6 +42,8 @@ type LoungeMessage struct {
 	ReplyTo  int64  `json:"reply_to,omitempty"`
 	// EventKind yalnız event satırlarında doludur (mr, tag, deploy, jira_transition).
 	EventKind string `json:"event_kind,omitempty"`
+	// Page mesajın eklediği ya da güncellediği sayfadır; sayfa silindiyse boştur.
+	Page *LoungePageRef `json:"page,omitempty"`
 	// Targets kullanıcının @ad ile seslendiği sohbetlerdir; boşsa mesaj herkesedir. To aynı sohbetlerin güncel adlarıdır.
 	Targets []string `json:"-"`
 	To      []string `json:"to,omitempty"`

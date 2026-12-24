@@ -69,8 +69,14 @@ function renderList(lines: ListLine[], start: number, depth: number, prefix: str
   return [<Tag key={prefix} className={cn('my-1 pl-5', ordered ? 'list-decimal' : 'list-disc')}>{items}</Tag>, i]
 }
 
+// MarkdownOptions: page yazıyı okuma boyutuna çıkarır (Meydan sayfaları); diagram verilirse mermaid çitleri onunla çizilir, yoksa kod olarak kalır.
+export interface MarkdownOptions { page?: boolean; diagram?: (source: string, key: string) => ReactNode }
+
+const PAGE_HEADING = ['text-[22px] leading-8 mt-6', 'text-[19px] leading-7 mt-5', 'text-[17px] leading-6 mt-4']
+
 // renderMarkdown metni blok öğelere çevirir.
-export function renderMarkdown(source: string): ReactNode[] {
+export function renderMarkdown(source: string, options: MarkdownOptions = {}): ReactNode[] {
+  const { page, diagram } = options
   const lines = source.replace(/\r\n/g, '\n').split('\n')
   const out: ReactNode[] = []
   let i = 0
@@ -81,15 +87,17 @@ export function renderMarkdown(source: string): ReactNode[] {
     if (line.trim() === '') { i++; continue }
     if (line.trim().startsWith('```')) {
       const code: string[] = []
+      const language = line.trim().replace(/^`+/, '').trim().toLowerCase()
       i++
       while (i < lines.length && !lines[i].trim().startsWith('```')) code.push(lines[i++])
       i++
-      out.push(<pre key={key} className="my-1.5 overflow-auto rounded-md border border-line bg-inset p-2.5 font-mono text-[12px] leading-[1.55] whitespace-pre">{code.join('\n')}</pre>)
+      if (diagram && language === 'mermaid') { out.push(diagram(code.join('\n'), key)); continue }
+      out.push(<pre key={key} className={cn('my-1.5 overflow-auto rounded-md border border-line bg-inset p-2.5 font-mono text-[12px] leading-[1.55] whitespace-pre', page && 'my-3 p-3.5 text-[14px]')}>{code.join('\n')}</pre>)
       continue
     }
     const heading = /^(#{1,6})\s+(.*)$/.exec(line)
     if (heading) {
-      out.push(<div key={key} className={cn('mt-2.5 mb-1 font-semibold text-strong', heading[1].length <= 2 ? 'text-[14px]' : 'text-[13px]')} role="heading" aria-level={Math.min(6, heading[1].length + 2)}>{renderInline(heading[2], key)}</div>)
+      out.push(<div key={key} className={cn('mt-2.5 mb-1 font-semibold text-strong', heading[1].length <= 2 ? 'text-[14px]' : 'text-[13px]', page && 'mb-1.5 first:mt-0', page && PAGE_HEADING[Math.min(heading[1].length, 3) - 1])} role="heading" aria-level={Math.min(6, heading[1].length + 2)}>{renderInline(heading[2], key)}</div>)
       i++
       continue
     }
@@ -99,7 +107,7 @@ export function renderMarkdown(source: string): ReactNode[] {
       const rows: string[][] = []
       i += 2
       while (i < lines.length && lines[i].trim() !== '' && TABLE_ROW.test(lines[i])) rows.push(cells(lines[i++]))
-      out.push(<div key={key} className="my-1.5 overflow-auto"><table className="w-full border-collapse text-[12px]"><thead><tr>{head.map((cell, c) => <th key={c} className="border border-line bg-table px-2 py-1 text-left font-semibold">{renderInline(cell, `${key}h${c}`)}</th>)}</tr></thead><tbody>{rows.map((row, r) => <tr key={r}>{row.map((cell, c) => <td key={c} className="border border-line px-2 py-1 align-top">{renderInline(cell, `${key}r${r}c${c}`)}</td>)}</tr>)}</tbody></table></div>)
+      out.push(<div key={key} className={cn('my-1.5 overflow-auto', page && 'my-3')}><table className={cn('w-full border-collapse text-[12px]', page && 'text-[15px] leading-[22px] [&_td]:px-3 [&_td]:py-2 [&_th]:px-3 [&_th]:py-2')}><thead><tr>{head.map((cell, c) => <th key={c} className="border border-line bg-table px-2 py-1 text-left font-semibold">{renderInline(cell, `${key}h${c}`)}</th>)}</tr></thead><tbody>{rows.map((row, r) => <tr key={r}>{row.map((cell, c) => <td key={c} className="border border-line px-2 py-1 align-top">{renderInline(cell, `${key}r${r}c${c}`)}</td>)}</tr>)}</tbody></table></div>)
       continue
     }
     if (LIST_LINE.test(line)) {
@@ -117,17 +125,17 @@ export function renderMarkdown(source: string): ReactNode[] {
     if (line.startsWith('>')) {
       const quote: string[] = []
       while (i < lines.length && lines[i].startsWith('>')) quote.push(lines[i++].replace(/^>\s?/, ''))
-      out.push(<blockquote key={key} className="my-1.5 border-l-[3px] border-line-strong pl-3 text-muted">{renderMarkdown(quote.join('\n'))}</blockquote>)
+      out.push(<blockquote key={key} className="my-1.5 border-l-[3px] border-line-strong pl-3 text-muted">{renderMarkdown(quote.join('\n'), options)}</blockquote>)
       continue
     }
     const paragraph: string[] = []
     while (i < lines.length && lines[i].trim() !== '' && !lines[i].trim().startsWith('```') && !LIST_LINE.test(lines[i]) && !/^#{1,6}\s/.test(lines[i]) && !lines[i].startsWith('>') && !(TABLE_ROW.test(lines[i]) && i + 1 < lines.length && isSeparator(lines[i + 1]))) paragraph.push(lines[i++])
-    out.push(<p key={key} className="my-1">{paragraph.map((text, n) => <span key={n}>{n > 0 && <br />}{renderInline(text, `${key}-${n}`)}</span>)}</p>)
+    out.push(<p key={key} className={page ? 'my-2.5' : 'my-1'}>{paragraph.map((text, n) => <span key={n}>{n > 0 && <br />}{renderInline(text, `${key}-${n}`)}</span>)}</p>)
   }
   return out
 }
 
 // Markdown madde kaydı, not ve konuşma metinlerini güvenle çizer (dangerouslySetInnerHTML kullanılmaz).
-export function Markdown({ text, className }: { text: string; className?: string }) {
-  return <div className={cn('text-[12px] leading-[1.6] [overflow-wrap:anywhere]', className)} data-testid="markdown">{renderMarkdown(text)}</div>
+export function Markdown({ text, className, ...options }: { text: string; className?: string } & MarkdownOptions) {
+  return <div className={cn('text-[12px] leading-[1.6] [overflow-wrap:anywhere]', className)} data-testid="markdown">{renderMarkdown(text, options)}</div>
 }

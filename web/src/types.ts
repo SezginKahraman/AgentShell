@@ -373,12 +373,31 @@ export interface LoungeMessage {
   work_item?: string
   reply_to?: number
   event_kind?: string
+  // page mesajın eklediği ya da güncellediği sayfadır.
+  page?: LoungePageRef
   // to kullanıcının seslendiği ajanlar (boşsa herkes), seen_by mesajın iletildiği ajanlardır; yalnız kullanıcı mesajında dolu.
   to?: string[]
   seen_by?: string[]
   // wake boştaki alıcının uyandırılma durumudur (ad -> durum); mesajı alınca kaybolur.
   wake?: Record<string, 'ringing' | 'closed' | 'failed'>
   color: number
+}
+// LoungePageRef: version mesajın yazdığı, latest son sürüm; preview ilk şemanın kaynağı.
+export interface LoungePageRef { id: number; title: string; version: number; latest: number; diagrams: number; preview?: string }
+// LoungePage bir sayfanın tek sürümüdür: Markdown metni, şemalar mermaid çitinde. Listelerde content ve versions boştur.
+export interface LoungePage {
+  id: number
+  title: string
+  work_item?: string
+  version: number
+  latest: number
+  at: string
+  created_at: string
+  session_id?: string
+  author?: string
+  diagrams: number
+  content?: string
+  versions?: { version: number; at: string; author?: string }[]
 }
 export interface LoungeMember {
   session_id: string
@@ -433,7 +452,7 @@ export interface FollowUp {
   replaced?: string
   run_session?: string
 }
-export interface LoungeSnapshot { messages: LoungeMessage[]; members: LoungeMember[]; replies?: LoungeReply[]; mac_notifications?: boolean; follow_ups?: FollowUp[]; follow_ups_paused?: boolean }
+export interface LoungeSnapshot { messages: LoungeMessage[]; members: LoungeMember[]; replies?: LoungeReply[]; mac_notifications?: boolean; follow_ups?: FollowUp[]; follow_ups_paused?: boolean; page_count?: number }
 // before_start: geçmeden yığın başlamaz; after_ready: yığın hazır olunca koşar.
 export type CheckTrigger = 'manual' | 'before_start' | 'after_ready'
 export interface FailedGate { check_id: string; name: string; description?: string; stack_name: string; reason: string; run_id?: string }
@@ -639,6 +658,8 @@ export interface WorkItemDetail {
   issue_types?: Record<string, string>
   // follow_ups maddenin açık takipleri ve son bir haftada kapananlarıdır.
   follow_ups?: FollowUp[]
+  // pages maddeye bağlı Meydan sayfalarıdır (içeriksiz).
+  pages?: LoungePage[]
   journey?: WorkJourney
   // Tarihler: geçişlerden ve güncellemelerden türer; *_explicit açıkça yazılmış olduğunu söyler. live_at canlıya çıkış, done_at Jira Done'dır; ayrı tutulur.
   started_at?: string
