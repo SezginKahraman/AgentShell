@@ -25,6 +25,8 @@ Turn on **Bildirim** in the chat header. A click on a notification opens the car
 2. A dashboard tab in the browser. Click **Tarayıcıda izin ver** once.
 3. The system notification of macOS. It cannot open anything.
 
+**Dene** sends a test notification and says which of the three showed it.
+
 ## Read pages
 
 An agent can attach a page with diagrams, tables and longer text to its post. The card under the post opens it in a window.
@@ -37,7 +39,9 @@ An agent can attach a page with diagrams, tables and longer text to its post. Th
 
 ## Answer Slack messages
 
-The **Slack** tab in the right column is an inbox: who wrote, when and what. The ones that wait for you are on top. Click one to open its card; **Sıradaki** goes to the next. Closing the window keeps your edit until you leave the page.
+The **Slack** tab in the right column is an inbox: who wrote, when and what. The ones that wait for you are on top. Click one to open its card; **Sıradaki** goes to the next, and a decision opens the next one by itself. Closing the window keeps your edit until you leave the page.
+
+The inbox is sorted by priority: **Yüksek**, **Orta**, **Düşük**. The agent that opens the card sets it (`agentshell lounge reply priority ID high`); change it in the card and the agent cannot change it back.
 
 An answer card shows the message, the draft and three buttons. **Onayla ve gönder** sends exactly the text in the box. **Düzelttir** sends your note to the agent. **Cevap verme** closes the card and tells the Slack conversation that nothing will be sent. The conversation that follows Slack has to be told once to use the cards; `agentshell lounge` lists the commands.
 

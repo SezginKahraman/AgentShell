@@ -433,7 +433,10 @@ export interface LoungeReply {
   note?: string
   work_item?: string
   session_id?: string
+  // priority boşsa kimse belirlememiştir, orta sayılır.
+  priority?: ReplyPriority
 }
+export type ReplyPriority = 'high' | 'medium' | 'low'
 // FollowUp bir maddeye kurulan takip saatidir: zamanı ya da koşulu gelince yalnız okuyan bir ajan question'a bakar.
 export interface FollowUp {
   id: number

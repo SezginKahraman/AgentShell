@@ -8,7 +8,7 @@ import { buildFeed, GROUP_MS, groupMessages, loungeColors, replyTree, stepDigest
 import type { LoungeColor, ReplyNode } from './loungeFeed'
 import { Markdown } from './markdown'
 import { FollowUpPanel } from './followUps'
-import { needsUser, RepliesDialog, ReplyInbox } from './loungeReplies'
+import { needsUser, priorityOf, RepliesDialog, ReplyInbox } from './loungeReplies'
 import type { RepliesView } from './loungeReplies'
 import { PageCard, PagesDialog } from './loungePages'
 import type { PageView } from './loungePages'
@@ -17,6 +17,8 @@ import type { FollowUp, LoungeMember, LoungeMessage, LoungeReply, LoungeSnapshot
 import { button, buttonPrimary, buttonSmall, card, chip, cn, field, iconButtonGhost, segmented, segmentItem, segmentItemActive } from './ui'
 
 const MAX_TEXT = 500
+// TRIED deneme bildirimini kimin gösterdiğine göre kullanıcıya söylenen cümledir.
+const TRIED: Record<string, string> = { app: 'Deneme bildirimi Mac uygulamasından gönderildi.', web: 'Deneme bildirimi tarayıcıdan gönderildi.', system: 'Deneme bildirimi eski sistem yolundan gönderildi, tıklayınca bir şey açmaz. Mac uygulamasını aç ya da tarayıcıda izin ver.' }
 // Sunucudan bir seferde istenen mesaj sayısı (client.ts lounge).
 const PAGE_SIZE = 100
 const SEEN_KEY = 'agentshell.lounge.seen'
@@ -73,7 +75,7 @@ export const silentText = (member: Pick<LoungeMember, 'state' | 'last_event_at'>
 }
 
 export interface LoungePageProps {
-  api: Pick<AgentShellApi, 'lounge' | 'postLounge' | 'renameLounge' | 'deleteLoungeMessage' | 'decideLoungeReply' | 'setLoungeNotifications' | 'addFollowUp' | 'actFollowUp' | 'pauseFollowUps' | 'loungePage' | 'loungePages' | 'deleteLoungePage'>
+  api: Pick<AgentShellApi, 'lounge' | 'postLounge' | 'renameLounge' | 'deleteLoungeMessage' | 'decideLoungeReply' | 'setReplyPriority' | 'tryNotice' | 'setLoungeNotifications' | 'addFollowUp' | 'actFollowUp' | 'pauseFollowUps' | 'loungePage' | 'loungePages' | 'deleteLoungePage'>
   snapshot: LoungeSnapshot | null
   // waitingItems tahtada kullanıcıdan bir şey bekleyen ya da engelli maddelerdir.
   waitingItems?: WaitingItem[]
@@ -104,6 +106,12 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
   const [below, setBelow] = useState(0)
+  const [tried, setTried] = useState('')
+  useEffect(() => {
+    if (!tried) return
+    const timer = window.setTimeout(() => setTried(''), 15_000)
+    return () => window.clearTimeout(timer)
+  }, [tried])
   const stream = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const atBottom = useRef(true)
@@ -225,6 +233,7 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
         {(snapshot?.page_count ?? 0) > 0 && <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-[15px] font-semibold text-blue-text hover:underline" onClick={() => setPageView('all')}>Sayfalar ({snapshot!.page_count})</button>}
         <input type="search" aria-label="Sohbette ara" placeholder="Ajan, madde ya da kelime ara" value={query} className={cn(field, 'h-9 min-w-0 flex-[0_1_300px] text-[15px]')} onChange={event => setQuery(event.target.value)} />
         <label className="flex cursor-pointer items-center gap-2 text-[15px] text-secondary"><input type="checkbox" checked={snapshot?.mac_notifications ?? false} disabled={!snapshot} onChange={event => { if (event.target.checked) onAskNotices?.(); void act(() => api.setLoungeNotifications(event.target.checked), 'Ayar kaydedilemedi') }} className="size-4 accent-[var(--accent)]" />Bildirim</label>
+        {snapshot?.mac_notifications && <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-[15px] font-semibold text-blue-text hover:underline" title="Deneme bildirimi gönder" onClick={() => void act(async () => { setTried(''); setTried(TRIED[await api.tryNotice()] ?? 'Bildirimi gösterecek bir yer bulunamadı.') }, 'Bildirim gönderilemedi')}>Dene</button>}
         {snapshot?.mac_notifications && notices === 'default' && <button type="button" className={cn(button, buttonSmall)} title="Bildirime tıklayınca ilgili kart burada açılır" onClick={onAskNotices}>Tarayıcıda izin ver</button>}
         {snapshot?.mac_notifications && notices === 'denied' && <span className="text-[14px] text-muted" title="Adres çubuğunun solundaki simgeden bu sitenin bildirim iznini aç">Tarayıcı bildirimi engelli</span>}
         <label className="flex cursor-pointer items-center gap-2 text-[15px] text-secondary"><input type="checkbox" checked={showEvents} onChange={event => setShowEvents(event.target.checked)} className="size-4 accent-[var(--accent)]" />Otomatik satırlar</label>
@@ -257,6 +266,7 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
       {below > 0 && <button type="button" className={cn(button, buttonPrimary, 'absolute bottom-[92px] left-1/2 min-h-9 -translate-x-1/2 rounded-full px-4 text-[15px] shadow-float')} onClick={toBottom}><ArrowDown />{below} yeni mesaj</button>}
       <form className="border-t border-line-soft p-3" onSubmit={event => { event.preventDefault(); void send() }}>
         {error && <p role="alert" className="mt-0 mb-2 text-[13px] text-red-text">{error}</p>}
+        {tried && <p role="status" className="mt-0 mb-2 text-[14px] text-secondary">{tried}</p>}
         {replyTo && <div className="mb-2 flex items-center gap-2 text-[14px] text-secondary"><span className="min-w-0 flex-1 truncate">↪ {replyTo.kind === 'user' ? 'Sen' : replyTo.nickname}: {replyTo.text}</span><button type="button" aria-label="Yanıtlamaktan vazgeç" className={cn(iconButtonGhost)} onClick={() => setReplyTo(null)}><X /></button></div>}
         <div className="flex items-end gap-2">
           <textarea ref={input} rows={1} maxLength={MAX_TEXT} value={draft} aria-label="Meydana yaz" placeholder="Çalışanlara yaz ya da sağdan bir ada tıkla, boştaysa uyanır…" className={cn(field, 'h-12 min-w-0 flex-1 resize-none py-[11px] text-[16px] leading-6')} onChange={event => { setDraft(event.target.value); picked.current.forEach((name, id) => { if (!event.target.value.includes(`@${name}`)) picked.current.delete(id) }) }}
@@ -300,7 +310,7 @@ const STRIP_ITEMS = 3
 function WaitingStrip({ members, items, replies, followUps, now, onOpenItem, onOpenChat, onOpenInbox }: { onOpenInbox: () => void; members: LoungeMember[]; items: WaitingItem[]; replies: LoungeReply[]; followUps: FollowUp[]; now: number; onOpenItem: (key: string) => void; onOpenChat: (id: string) => void }) {
   const [all, setAll] = useState(false)
   const since = (at?: string) => at ? ` · ${shortDuration(now - Date.parse(at), true)}` : ''
-  const slack = replies.filter(reply => needsUser(reply, now)).length
+  const waiting = replies.filter(reply => needsUser(reply, now)), slack = waiting.length, urgent = waiting.filter(reply => priorityOf(reply) === 'high').length
   const rows = [
     ...followUps.filter(item => item.status === 'needs_user').map(item => ({ id: `f${item.id}`, name: item.key, text: `takip: ${item.result ?? item.question}`, open: () => onOpenItem(item.key) })),
     ...members.filter(member => member.state === 'needs_approval').map(member => ({ id: member.session_id, name: member.nickname, text: `izin bekliyor${since(member.state_since)}`, open: () => onOpenChat(member.session_id) })),
@@ -313,7 +323,7 @@ function WaitingStrip({ members, items, replies, followUps, now, onOpenItem, onO
   return <section className={cn(card, 'flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2')} aria-label="Senden beklenenler" data-testid="lounge-waiting">
     <h2 className="m-0 text-[15px] leading-6 font-bold">Senden beklenenler</h2>
     <ul className={cn('m-0 flex min-w-0 flex-1 list-none flex-wrap gap-2 p-0', all ? 'max-h-[30vh] overflow-y-auto' : 'min-[1000px]:flex-nowrap')}>
-      {slack > 0 && <li className="shrink-0"><button type="button" className={cn(pill, 'border-amber-border bg-amber-soft font-semibold text-amber-text hover:border-amber hover:bg-amber-soft')} onClick={onOpenInbox}>{slack} Slack cevabı</button></li>}
+      {slack > 0 && <li className="shrink-0"><button type="button" className={cn(pill, 'border-amber-border bg-amber-soft font-semibold text-amber-text hover:border-amber hover:bg-amber-soft')} onClick={onOpenInbox}>{slack} Slack cevabı{urgent > 0 && <span className="text-red-text">{urgent} yüksek</span>}</button></li>}
       {shown.map(row => <li key={row.id} className={cn('flex max-w-full min-w-0', row.text.length < 16 && 'shrink-0')}><button type="button" title={`${row.name}: ${row.text}`} className={pill} onClick={row.open}><strong className="shrink-0 text-strong">{row.name}</strong><span className="max-w-[220px] min-w-0 truncate">{row.text}</span></button></li>)}
       {rows.length > STRIP_ITEMS && <li className="shrink-0"><button type="button" className="min-h-8 cursor-pointer border-0 bg-transparent px-1 text-[15px] font-semibold text-blue-text hover:underline" onClick={() => setAll(value => !value)}>{all ? 'Daha az göster' : `${rows.length - STRIP_ITEMS} tane daha`}</button></li>}
     </ul>

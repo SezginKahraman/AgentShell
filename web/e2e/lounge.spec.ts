@@ -60,10 +60,12 @@ test('a Slack answer is edited and approved in Meydan, and the waiting strip fol
   await page.getByTestId('inbox-1').click()
   await card.getByRole('textbox').fill('Yarın öğlen canlıda.')
   await card.getByRole('button', { name: 'Onayla ve gönder' }).click()
+  // Sırada kart kalmadığı için pencere kendiliğinden kapanır.
+  await expect(card).toBeHidden()
+  await page.getByTestId('inbox-1').click()
   await expect(card.getByTestId('reply-state')).toHaveText('Slack ajanı gönderiyor')
   await expect(card).toContainText('Yarın öğlen canlıda.')
   await page.keyboard.press('Escape')
-  await expect(card).toBeHidden()
   await expect(page.getByTestId('lounge-waiting')).not.toContainText('Slack cevabı')
   await expect(page.getByTestId('lounge-count')).toHaveCount(0)
 })

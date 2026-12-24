@@ -18,6 +18,15 @@ const (
 	ReplyRejected = "rejected"
 )
 
+// Cevabın önceliği listeyi sıralar. Ajan yazar, kullanıcı panelden değiştirebilir; kullanıcının yazdığını ajan ezemez.
+const (
+	PriorityHigh   = "high"
+	PriorityMedium = "medium"
+	PriorityLow    = "low"
+)
+
+func ValidPriority(p string) bool { return p == PriorityHigh || p == PriorityMedium || p == PriorityLow }
+
 const replyTextMax = 4000
 
 // LoungeReply dışarıdan (Slack) kullanıcıya gelen bir mesaj ve ona verilecek cevabın taslağıdır. Cevap yalnız kullanıcı panelde onaylayınca gönderilir.
@@ -38,6 +47,8 @@ type LoungeReply struct {
 	Note      string `json:"note,omitempty"`
 	WorkItem  string `json:"work_item,omitempty"`
 	SessionID string `json:"session_id,omitempty"`
+	// Priority boşsa henüz kimse belirlememiştir; orta gibi sıralanır.
+	Priority string `json:"priority,omitempty"`
 }
 
 // Validate yeni bir kartın zorunlu alanlarını ve uzunluklarını denetler.
@@ -47,6 +58,9 @@ func (r LoungeReply) Validate() error {
 	}
 	if r.Message == "" {
 		return errors.New("message gerekli")
+	}
+	if r.Priority != "" && !ValidPriority(r.Priority) {
+		return errors.New("priority high, medium ya da low olmalı")
 	}
 	for _, text := range []string{r.Message, r.Draft, r.Note} {
 		if utf8.RuneCountInString(text) > replyTextMax {

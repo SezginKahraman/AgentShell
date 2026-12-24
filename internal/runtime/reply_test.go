@@ -315,6 +315,9 @@ func TestNoticesGoToOneKindOfViewer(t *testing.T) {
 	if len(app) != 1 || len(web) != 0 || len(fallback) != 0 {
 		t.Fatalf("uygulama varken yalnız ona gitmeli: %d %d %d", len(app), len(web), len(fallback))
 	}
+	if shown, err := m.TryNotice(context.Background()); err != nil || shown != NotifierApp || len(app) != 2 {
+		t.Fatalf("deneme = %q %v", shown, err)
+	}
 	if n := <-app; len([]rune(n.Text)) != noticeMax || n.URL != "/lounge" {
 		t.Fatalf("bildirim = %d karakter, %s", len([]rune(n.Text)), n.URL)
 	}
@@ -330,5 +333,36 @@ func TestNoticesGoToOneKindOfViewer(t *testing.T) {
 	}
 	if len(fallback) != 1 {
 		t.Fatalf("tıkalı sekmede sistem bildirimi çıkmalı: %d", len(fallback))
+	}
+}
+
+func TestReplyPriorityOfTheUserWins(t *testing.T) {
+	m, _, _ := agentTestManager(t, Config{})
+	ctx := context.Background()
+	card := slackMessage("1.1")
+	card.Draft, card.Priority = "taslak", "acil"
+	if _, err := m.AddReply(ctx, card); !errors.Is(err, ErrLoungeInvalid) {
+		t.Fatalf("bilinmeyen öncelik = %v", err)
+	}
+	card.Priority = domain.PriorityLow
+	reply, err := m.AddReply(ctx, card)
+	if err != nil || reply.Priority != domain.PriorityLow {
+		t.Fatalf("kart = %+v %v", reply, err)
+	}
+	if _, err = m.PrioritizeReply(ctx, reply.ID, domain.PriorityMedium, false); err != nil {
+		t.Fatal(err)
+	}
+	high, err := m.PrioritizeReply(ctx, reply.ID, domain.PriorityHigh, true)
+	if err != nil || !high.UpdatedAt.Equal(reply.UpdatedAt) {
+		t.Fatalf("öncelik, verilmekte olan kararı geçersiz kılmamalı: %v %v", high.UpdatedAt, err)
+	}
+	if _, err = m.PrioritizeReply(ctx, reply.ID, domain.PriorityLow, false); !IsReplyConflict(err) {
+		t.Fatalf("ajan kullanıcının önceliğini ezdi: %v", err)
+	}
+	if _, err = m.PrioritizeReply(ctx, 99, domain.PriorityLow, false); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("olmayan kart = %v", err)
+	}
+	if after, _ := m.DraftReply(ctx, reply.ID, "yeni taslak", ""); after.Priority != domain.PriorityHigh {
+		t.Fatalf("yeni taslak önceliği sildi: %+v", after)
 	}
 }

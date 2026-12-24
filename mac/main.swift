@@ -99,6 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     // İzin yoksa akışa bağlanılmaz: yoksa sunucu bildirimi buraya verir ve kimse görmez.
     private func listenIfAllowed() {
         UNUserNotificationCenter.current().getNotificationSettings { settings in
+            if settings.authorizationStatus == .denied { DispatchQueue.main.async { self.explainDenied() } }
             guard settings.authorizationStatus == .authorized else { return }
             DispatchQueue.main.async {
                 guard let stream = self.stream, !self.listening else { return }
@@ -122,6 +123,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     // MARK: Bildirim
+
+    // explainDenied izin kapalıyken bir kez sorar: macOS soruyu yalnız ilk açılışta gösterir, kaçırılırsa reddedilmiş sayar.
+    private func explainDenied() {
+        guard !UserDefaults.standard.bool(forKey: "explainedDenied") else { return }
+        UserDefaults.standard.set(true, forKey: "explainedDenied")
+        let alert = NSAlert()
+        alert.messageText = "Bildirim izni kapalı"
+        alert.informativeText = "Slack cevapları ve ajan soruları için Sistem Ayarları'nda AgentShell bildirimlerini aç, sonra uygulamaya dön."
+        alert.addButton(withTitle: "Ayarları Aç")
+        alert.addButton(withTitle: "Şimdi Değil")
+        alert.beginSheetModal(for: window) { if $0 == .alertFirstButtonReturn { self.openNotificationSettings() } }
+    }
+
+    @objc private func openNotificationSettings() {
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(Bundle.main.bundleIdentifier ?? "")")!)
+    }
 
     private func show(_ notice: Notice) {
         let content = UNMutableNotificationContent()
@@ -253,7 +270,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             item.submenu = menu
             bar.addItem(item)
         }
-        add("AgentShell", [("AgentShell'i Gizle", #selector(NSApplication.hide(_:)), "h"), ("AgentShell'den Çık", #selector(NSApplication.terminate(_:)), "q")])
+        add("AgentShell", [("Bildirim Ayarları", #selector(openNotificationSettings), ""), ("AgentShell'i Gizle", #selector(NSApplication.hide(_:)), "h"), ("AgentShell'den Çık", #selector(NSApplication.terminate(_:)), "q")])
         add("Düzen", [("Geri Al", Selector(("undo:")), "z"), ("Yinele", Selector(("redo:")), "Z"), ("Kes", #selector(NSText.cut(_:)), "x"), ("Kopyala", #selector(NSText.copy(_:)), "c"), ("Yapıştır", #selector(NSText.paste(_:)), "v"), ("Tümünü Seç", #selector(NSText.selectAll(_:)), "a")])
         add("Görünüm", [("Yenile", #selector(reload), "r"), ("Geri", #selector(WKWebView.goBack(_:)), "["), ("İleri", #selector(WKWebView.goForward(_:)), "]"), ("Büyüt", #selector(zoomIn), "+"), ("Küçült", #selector(zoomOut), "-"), ("Gerçek Boyut", #selector(zoomReset), "0"), ("Tarayıcıda Aç", #selector(openInBrowser), "O")])
         add("Pencere", [("Kapat", #selector(NSWindow.performClose(_:)), "w"), ("Simge Durumuna Küçült", #selector(NSWindow.performMiniaturize(_:)), "m")])

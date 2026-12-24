@@ -180,6 +180,17 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 			return
 		}
 		writeJSON(w, http.StatusOK, input)
+	case len(rest) == 1 && rest[0] == "try-notice":
+		if r.Method != http.MethodPost {
+			method(w)
+			return
+		}
+		shown, err := s.manager.TryNotice(r.Context())
+		if errors.Is(err, runtimepkg.ErrLoungeInvalid) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"shown_by": shown})
 	case len(rest) == 1 && rest[0] == "wait":
 		s.loungeWait(w, r)
 	case len(rest) <= 2 && rest[0] == "pages":
@@ -275,7 +286,7 @@ func (s *Server) loungeWait(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, result)
 }
 
-// loungeReplies /api/lounge/replies: kart açma (POST), /{id}/draft ve /{id}/result (ajan), /{id}/decide (yalnız panel).
+// loungeReplies /api/lounge/replies: kart açma (POST), /{id}/draft ve /{id}/result (ajan), /{id}/priority (ajan ve panel), /{id}/decide (yalnız panel).
 func (s *Server) loungeReplies(w http.ResponseWriter, r *http.Request, rest []string) {
 	if r.Method != http.MethodPost {
 		method(w)
@@ -292,12 +303,13 @@ func (s *Server) loungeReplies(w http.ResponseWriter, r *http.Request, rest []st
 			Draft     string `json:"draft"`
 			WorkItem  string `json:"work_item"`
 			SessionID string `json:"session_id"`
+			Priority  string `json:"priority"`
 		}
 		if !decode(w, r, &input) {
 			return
 		}
 		reply, err := s.manager.AddReply(r.Context(), domain.LoungeReply{Channel: input.Channel, ChannelID: input.ChannelID, ThreadTS: input.ThreadTS, MessageTS: input.MessageTS,
-			Person: input.Person, Message: input.Message, Draft: input.Draft, WorkItem: input.WorkItem, SessionID: input.SessionID})
+			Person: input.Person, Message: input.Message, Draft: input.Draft, WorkItem: input.WorkItem, SessionID: input.SessionID, Priority: input.Priority})
 		respondReply(w, reply, err)
 		return
 	}
@@ -313,11 +325,12 @@ func (s *Server) loungeReplies(w http.ResponseWriter, r *http.Request, rest []st
 		Text      string `json:"text"`
 		Note      string `json:"note"`
 		Error     string `json:"error"`
+		Priority  string `json:"priority"`
 		// Seen kullanıcının karar verdiği kartın updated_at değeridir.
 		Seen time.Time `json:"seen"`
 	}
 	switch rest[1] {
-	case "draft", "result":
+	case "draft", "result", "priority":
 	case "decide":
 		if !s.dashboardOnly(w, r) {
 			return
@@ -333,6 +346,8 @@ func (s *Server) loungeReplies(w http.ResponseWriter, r *http.Request, rest []st
 	switch rest[1] {
 	case "draft":
 		reply, err = s.manager.DraftReply(r.Context(), id, input.Draft, input.SessionID)
+	case "priority":
+		reply, err = s.manager.PrioritizeReply(r.Context(), id, input.Priority, s.dashboardRequest(r))
 	case "result":
 		reply, err = s.manager.FinishReply(r.Context(), id, input.Error)
 	case "decide":

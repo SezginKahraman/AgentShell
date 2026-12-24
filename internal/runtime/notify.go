@@ -2,6 +2,8 @@ package runtime
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/url"
 	"os/exec"
 	"runtime"
@@ -62,8 +64,8 @@ func (m *Manager) SubscribeNotices(kind string) (<-chan Notice, func()) {
 	}
 }
 
-// offer bildirimi en öncelikli türdeki bütün göstericilere verir; alan yoksa false döner. Aynı bildirimi iki tür birden göstermez.
-func (n *notifiers) offer(notice Notice) bool {
+// offer bildirimi en öncelikli türdeki bütün göstericilere verir ve o türü döner; alan yoksa boş döner. Aynı bildirimi iki tür birden göstermez.
+func (n *notifiers) offer(notice Notice) string {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	for _, kind := range []string{NotifierApp, NotifierWeb} {
@@ -79,10 +81,10 @@ func (n *notifiers) offer(notice Notice) bool {
 			}
 		}
 		if taken {
-			return true
+			return kind
 		}
 	}
-	return false
+	return ""
 }
 
 func cutNotice(text string, limit int) string {
@@ -92,27 +94,43 @@ func cutNotice(text string, limit int) string {
 	return text
 }
 
-// notifyUser ayar açıksa bildirimi gösterir; beklemez, hata önemsizdir.
-func (m *Manager) notifyUser(title, text, path string) {
+// ErrNoticesOff bildirim ayarının kapalı olduğunu söyler.
+var ErrNoticesOff = errors.New("bildirimler kapalı: Meydan'da Bildirim kutusunu işaretle")
+
+// TryNotice deneme bildirimi gönderir ve kimin gösterdiğini döner: app, web ya da system. Tıklanınca Meydan'ın son mesajı açılır.
+func (m *Manager) TryNotice(ctx context.Context) (string, error) {
+	if !m.store.MacNotifications(ctx) {
+		return "", errors.Join(ErrLoungeInvalid, ErrNoticesOff)
+	}
+	path := "/lounge"
+	if last, err := m.store.LoungeMessages(ctx, 0, 1); err == nil && len(last) == 1 {
+		path = fmt.Sprintf("/lounge?message=%d", last[0].ID)
+	}
+	return m.notifyUser("Deneme bildirimi", "Tıklayınca Meydan'daki son mesaj açılmalı.", path), nil
+}
+
+// notifyUser ayar açıksa bildirimi gösterir ve kimin gösterdiğini döner; beklemez, hata önemsizdir.
+func (m *Manager) notifyUser(title, text, path string) string {
 	if !m.store.MacNotifications(context.Background()) {
-		return
+		return ""
 	}
 	notice := Notice{Title: title, Text: cutNotice(text, noticeMax), URL: path}
-	if m.notifiers.offer(notice) {
-		return
+	if kind := m.notifiers.offer(notice); kind != "" {
+		return kind
 	}
 	if m.cfg.Notify != nil {
 		m.cfg.Notify(notice)
-		return
+		return "system"
 	}
 	if runtime.GOOS != "darwin" {
-		return
+		return ""
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(m.ctx, 10*time.Second)
 		defer cancel()
 		_ = exec.CommandContext(ctx, "/usr/bin/osascript", "-e", notifyScript, "--", title, cutNotice(text, osascriptNoticeMax)).Run()
 	}()
+	return "system"
 }
 
 // watchApprovals onayı iki dakikadır bekleyen sohbeti bir kez bildirir (hemen verilen onaylar için bildirim çıkmaz).

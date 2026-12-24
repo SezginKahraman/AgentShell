@@ -14,12 +14,12 @@ import (
 // ReplyRetention kapanmış ya da unutulmuş cevap kartlarının saklanma süresidir: içlerinde başkasının mesajı vardır, gereğinden uzun durmaz.
 const ReplyRetention = 30 * 24 * time.Hour
 
-const replyCols = `id,created_at,updated_at,status,source,channel,channel_id,thread_ts,message_ts,person,message,draft,note,work_item,session_id`
+const replyCols = `id,created_at,updated_at,status,source,channel,channel_id,thread_ts,message_ts,person,message,draft,note,work_item,session_id,priority`
 
 func scanReply(row interface{ Scan(...any) error }) (domain.LoungeReply, error) {
 	var r domain.LoungeReply
 	var created, updated string
-	err := row.Scan(&r.ID, &created, &updated, &r.Status, &r.Source, &r.Channel, &r.ChannelID, &r.ThreadTS, &r.MessageTS, &r.Person, &r.Message, &r.Draft, &r.Note, &r.WorkItem, &r.SessionID)
+	err := row.Scan(&r.ID, &created, &updated, &r.Status, &r.Source, &r.Channel, &r.ChannelID, &r.ThreadTS, &r.MessageTS, &r.Person, &r.Message, &r.Draft, &r.Note, &r.WorkItem, &r.SessionID, &r.Priority)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, ErrNotFound
 	}
@@ -29,8 +29,8 @@ func scanReply(row interface{ Scan(...any) error }) (domain.LoungeReply, error) 
 
 // AddReply kartı yazar. Aynı Slack mesajının kartı zaten varsa yenisi açılmaz; var olan döner (created false).
 func (s *Store) AddReply(ctx context.Context, r domain.LoungeReply, now time.Time) (reply domain.LoungeReply, created bool, err error) {
-	result, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO lounge_replies(created_at,updated_at,status,source,channel,channel_id,thread_ts,message_ts,person,message,draft,work_item,session_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		agentTS(now), agentTS(now), r.Status, r.Source, r.Channel, r.ChannelID, r.ThreadTS, r.MessageTS, r.Person, r.Message, r.Draft, r.WorkItem, r.SessionID)
+	result, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO lounge_replies(created_at,updated_at,status,source,channel,channel_id,thread_ts,message_ts,person,message,draft,work_item,session_id,priority) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		agentTS(now), agentTS(now), r.Status, r.Source, r.Channel, r.ChannelID, r.ThreadTS, r.MessageTS, r.Person, r.Message, r.Draft, r.WorkItem, r.SessionID, r.Priority)
 	if err != nil {
 		return reply, false, err
 	}
@@ -40,6 +40,23 @@ func (s *Store) AddReply(ctx context.Context, r domain.LoungeReply, now time.Tim
 	}
 	reply, err = scanReply(s.db.QueryRowContext(ctx, `SELECT `+replyCols+` FROM lounge_replies WHERE source=? AND channel_id=? AND message_ts=?`, r.Source, r.ChannelID, r.MessageTS))
 	return reply, n > 0, err
+}
+
+// SetReplyPriority kartın önceliğini yazar. updated_at değişmez: kullanıcının o sırada verdiği karar geçersiz olmasın. Kullanıcının belirlediği önceliği
+// ajan değiştiremez (ErrConflict).
+func (s *Store) SetReplyPriority(ctx context.Context, id int64, priority string, byUser bool) (domain.LoungeReply, error) {
+	result, err := s.db.ExecContext(ctx, `UPDATE lounge_replies SET priority=?,priority_user=? WHERE id=? AND (? OR priority_user=0)`, priority, byUser, id, byUser)
+	if err != nil {
+		return domain.LoungeReply{}, err
+	}
+	reply, err := s.Reply(ctx, id)
+	if err != nil {
+		return reply, err
+	}
+	if n, _ := result.RowsAffected(); n == 0 {
+		return reply, fmt.Errorf("%w: bu kartın önceliğini kullanıcı belirledi (%s), değiştirme", ErrConflict, reply.Priority)
+	}
+	return reply, nil
 }
 
 // PruneReplies saklama süresi dolan kartları siler.

@@ -68,6 +68,18 @@ func (m *Manager) DraftReply(ctx context.Context, id int64, draft, sessionID str
 	return reply, err
 }
 
+// PrioritizeReply kartın önceliğini yazar.
+func (m *Manager) PrioritizeReply(ctx context.Context, id int64, priority string, byUser bool) (domain.LoungeReply, error) {
+	if !domain.ValidPriority(priority) {
+		return domain.LoungeReply{}, errors.Join(ErrLoungeInvalid, errors.New("priority high, medium ya da low olmalı"))
+	}
+	reply, err := m.store.SetReplyPriority(ctx, id, priority, byUser)
+	if err == nil {
+		m.publishLounge(0)
+	}
+	return reply, err
+}
+
 // ReplyStuckAfter teslim alınan ama sonucu bildirilmeyen kartın takılmış sayıldığı süredir. Bundan önce ne yeniden gönderilir ne reddedilir: metin yolda olabilir.
 const ReplyStuckAfter = 10 * time.Minute
 
@@ -137,7 +149,11 @@ func (m *Manager) Replies(ctx context.Context) ([]domain.LoungeReply, error) {
 func (m *Manager) replyChanged(r domain.LoungeReply) {
 	m.publishLounge(0)
 	if r.Status == domain.ReplyReady {
-		m.notifyUser("Onay bekleyen cevap: "+firstOf(r.Person, r.Channel, "Slack"), r.Draft, fmt.Sprintf("/lounge?reply=%d", r.ID))
+		title := "Onay bekleyen cevap: "
+		if r.Priority == domain.PriorityHigh {
+			title = "Yüksek öncelikli cevap: "
+		}
+		m.notifyUser(title+firstOf(r.Person, r.Channel, "Slack"), r.Draft, fmt.Sprintf("/lounge?reply=%d", r.ID))
 	}
 }
 

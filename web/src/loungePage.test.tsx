@@ -8,7 +8,7 @@ import { ReplyCard, replyStateText } from './loungeReplies'
 import type { LoungeMessage } from './types'
 
 const message = (id: number, patch: Partial<LoungeMessage> = {}): LoungeMessage => ({ id, at: new Date(2026, 11, 22, 10, id % 60).toISOString(), kind: 'agent', session_id: 's1', nickname: 'HızlıMartı', verified: true, text: `mesaj ${id}`, color: 1, ...patch })
-const rest = () => ({ loungePages: vi.fn(async () => [demoPage()]), loungePage: vi.fn(async (_id: number, version?: number) => demoPage(version)), deleteLoungePage: vi.fn(async () => undefined), deleteLoungeMessage: vi.fn(async () => undefined), decideLoungeReply: vi.fn(async () => undefined), setLoungeNotifications: vi.fn(async () => undefined), addFollowUp: vi.fn(async () => undefined), actFollowUp: vi.fn(async () => undefined), pauseFollowUps: vi.fn(async () => undefined) })
+const rest = () => ({ loungePages: vi.fn(async () => [demoPage()]), loungePage: vi.fn(async (_id: number, version?: number) => demoPage(version)), deleteLoungePage: vi.fn(async () => undefined), deleteLoungeMessage: vi.fn(async () => undefined), decideLoungeReply: vi.fn(async () => undefined), setReplyPriority: vi.fn(async () => undefined), tryNotice: vi.fn(async () => 'system' as const), setLoungeNotifications: vi.fn(async () => undefined), addFollowUp: vi.fn(async () => undefined), actFollowUp: vi.fn(async () => undefined), pauseFollowUps: vi.fn(async () => undefined) })
 const renderPage = (patch: Partial<LoungePageProps> = {}) => {
   const props: LoungePageProps = { api: { lounge: vi.fn(async () => ({ messages: [], members: [] })), postLounge: vi.fn(async () => undefined), renameLounge: vi.fn(async () => undefined), ...rest() }, snapshot: { messages: demoLounge(), members: demoLoungeMembers() }, onOpenItem: vi.fn(), onOpenChat: vi.fn(), onSeen: vi.fn(), ...patch }
   return { props, ...render(<LoungePage {...props} />) }
@@ -300,6 +300,49 @@ describe('Meydan', () => {
     expect(screen.getByRole('button', { name: 'Sıradaki: Yedi' })).toBeInTheDocument()
   })
 
+  it('sorts the inbox by priority, then newest first', () => {
+    const [ready] = demoLoungeReplies()
+    renderPage({ snapshot: { messages: demoLounge(), members: [], replies: [{ ...ready, id: 1, priority: 'low' }, { ...ready, id: 2 }, { ...ready, id: 3, priority: 'high' }, { ...ready, id: 4, priority: 'medium' }, { ...ready, id: 5, status: 'drafting', priority: 'high' }] } })
+    fireEvent.click(screen.getByRole('button', { name: /4 Slack cevabı\s*1 yüksek/ }))
+    expect(screen.getAllByTestId(/^inbox-\d/).map(row => row.dataset.testid)).toEqual(['inbox-3', 'inbox-4', 'inbox-2', 'inbox-1', 'inbox-5'])
+    expect(screen.getAllByTestId('inbox-group').map(row => row.textContent)).toEqual(['Yüksek1', 'Orta2', 'Düşük1', 'Ajanda1'])
+  })
+
+  it('opens the next card after a decision, closed for a moment', async () => {
+    const [ready] = demoLoungeReplies()
+    const { props } = renderPage({ snapshot: { messages: demoLounge(), members: [], replies: [{ ...ready, id: 1, person: 'Bir', priority: 'low' }, { ...ready, id: 2, person: 'İki', priority: 'high' }] } })
+    fireEvent.click(screen.getByRole('tab', { name: /Slack/ }))
+    fireEvent.click(screen.getByTestId('inbox-2'))
+    const approve = (id: number) => within(screen.getByTestId(`reply-card-${id}`)).getByRole('button', { name: 'Onayla ve gönder' })
+    fireEvent.click(approve(2))
+    await waitFor(() => expect(screen.getByTestId('reply-card-1').closest('.hidden')).toBeNull())
+    expect(screen.getByRole('status')).toHaveTextContent('İki: cevap onaylandı')
+    // Çift tık, okunmamış kartı onaylamaz.
+    fireEvent.click(approve(1))
+    expect(props.api.decideLoungeReply).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(approve(1)).toBeEnabled(), { timeout: 2500 })
+  })
+
+  it('stays on the card when the decision is refused', async () => {
+    const [ready] = demoLoungeReplies()
+    const { props } = renderPage({ snapshot: { messages: demoLounge(), members: [], replies: [ready, { ...ready, id: 9 }] } })
+    vi.mocked(props.api.decideLoungeReply).mockRejectedValueOnce(new Error('kart bu arada değişti'))
+    fireEvent.click(screen.getByRole('tab', { name: /Slack/ }))
+    fireEvent.click(screen.getByTestId('inbox-1'))
+    fireEvent.click(within(screen.getByTestId('reply-card-1')).getByRole('button', { name: 'Onayla ve gönder' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('değişti')
+    expect(screen.getByTestId('reply-card-1').closest('.hidden')).toBeNull()
+  })
+
+  it('closes the window after the last decision', async () => {
+    const [ready] = demoLoungeReplies()
+    renderPage({ snapshot: { messages: demoLounge(), members: [], replies: [ready] } })
+    fireEvent.click(screen.getByRole('tab', { name: /Slack/ }))
+    fireEvent.click(screen.getByTestId('inbox-1'))
+    fireEvent.click(within(screen.getByTestId('reply-card-1')).getByRole('button', { name: 'Cevap verme' }))
+    await waitFor(() => expect(screen.getByTestId('reply-card-1').closest('.hidden')).not.toBeNull())
+  })
+
   it('opens the card or marks the message that a notification points to', () => {
     const shownTarget = vi.fn()
     const [ready] = demoLoungeReplies()
@@ -323,6 +366,12 @@ describe('Meydan', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('artık yok')
   })
 
+  it('sends a test notification and says who showed it', async () => {
+    renderPage({ snapshot: { messages: demoLounge(), members: [], mac_notifications: true } })
+    fireEvent.click(screen.getByRole('button', { name: 'Dene' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('tıklayınca bir şey açmaz')
+  })
+
   it('asks for the browser permission only from a click', () => {
     const ask = vi.fn()
     renderPage({ notices: 'default', onAskNotices: ask, snapshot: { messages: demoLounge(), members: [], mac_notifications: true } })
@@ -335,7 +384,7 @@ describe('Meydan', () => {
 describe('ReplyCard', () => {
   afterEach(cleanup)
   const show = (patch = {}) => {
-    const api = { decideLoungeReply: vi.fn(async () => undefined) }
+    const api = { decideLoungeReply: vi.fn(async () => undefined), setReplyPriority: vi.fn(async () => undefined) }
     const reply = { ...demoLoungeReplies()[0], ...patch }
     return { api, reply, ...render(<ReplyCard reply={reply} api={api} onOpenItem={vi.fn()} />) }
   }
@@ -360,6 +409,14 @@ describe('ReplyCard', () => {
     fireEvent.change(screen.getByLabelText('Ne değişsin?'), { target: { value: 'daha kısa' } })
     fireEvent.click(screen.getByRole('button', { name: 'Ajana yolla' }))
     await waitFor(() => expect(api.decideLoungeReply).toHaveBeenCalledWith(1, 'revise', { seen: reply.updated_at, note: 'daha kısa', text: reply.draft }))
+  })
+
+  it('lets the user change the priority', () => {
+    const { api } = show()
+    const select = screen.getByLabelText('Öncelik')
+    expect(select).toHaveValue('medium')
+    fireEvent.change(select, { target: { value: 'high' } })
+    expect(api.setReplyPriority).toHaveBeenCalledWith(1, 'high')
   })
 
   it('keeps an edited text when the agent writes a new draft, and offers the new one', () => {
@@ -397,7 +454,7 @@ describe('ReplyCard', () => {
   it('reads the card again when the decision was refused, and opens the buttons', async () => {
     const onRefused = vi.fn()
     const reply = demoLoungeReplies()[0]
-    render(<ReplyCard reply={reply} api={{ decideLoungeReply: vi.fn(async () => { throw new Error('kart bu arada değişti') }) }} onRefused={onRefused} onOpenItem={vi.fn()} />)
+    render(<ReplyCard reply={reply} api={{ decideLoungeReply: vi.fn(async () => { throw new Error('kart bu arada değişti') }), setReplyPriority: vi.fn() }} onRefused={onRefused} onOpenItem={vi.fn()} />)
     fireEvent.click(screen.getByRole('button', { name: 'Onayla ve gönder' }))
     expect((await screen.findByRole('alert')).textContent).toContain('değişti')
     expect(onRefused).toHaveBeenCalledTimes(1)
