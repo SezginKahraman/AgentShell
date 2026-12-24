@@ -124,7 +124,8 @@ func Discover(ctx context.Context, dataDir string) (Record, error) {
 	if !pidAlive(record.PID) {
 		return Record{}, runtimeUnavailable(errors.New("recorded PID is not alive"))
 	}
-	requestCtx, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
+	// PID canlıysa cevap gecikebilir: bütün sohbetler aynı anda açılınca (pencere yenileme) bilgisayar bir iki saniye yoğun kalır.
+	requestCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(requestCtx, http.MethodGet, record.APIURL+"/api/runtime", nil)
 	if err != nil {

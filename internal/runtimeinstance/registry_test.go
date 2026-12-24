@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestAcquirePreventsDuplicateAndRemovesRecord(t *testing.T) {
@@ -51,6 +52,26 @@ func TestDiscoverValidatesRuntimeIdentity(t *testing.T) {
 	}
 	if record.APIURL != server.URL || record.PID != os.Getpid() {
 		t.Fatalf("record=%+v", record)
+	}
+}
+
+func TestDiscoverWaitsForABusyRuntime(t *testing.T) {
+	dir := t.TempDir()
+	h, err := Acquire(dir, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(time.Second)
+		_ = json.NewEncoder(w).Encode(map[string]any{"instance_id": h.Record().InstanceID, "status": "running"})
+	}))
+	defer server.Close()
+	if _, err = h.Publish(server.URL); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = Discover(context.Background(), dir); err != nil {
+		t.Fatal(err)
 	}
 }
 

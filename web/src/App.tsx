@@ -24,6 +24,7 @@ import { createSingleFlight } from './singleFlight'
 import { BrandMark } from './BrandMark'
 import { resolveApi } from './api'
 import type { AgentShellApi } from './api/client'
+import { ClientChips } from './clientChips'
 import { KnownErrorChip, LessonNotes } from './lessonNotes'
 import { classifiedLogLines, displayedLogText, logLineClass, splitLogLines, stripAnsi } from './logs'
 import type { LogFilter } from './logs'
@@ -388,7 +389,7 @@ function Sidebar({ onShortcuts, loungeCount, page, setPage, open, close, runtime
       <div className={cn('px-[7px] pb-4 text-[12px] text-secondary', 'min-[881px]:group-data-[collapsed=true]/side:flex min-[881px]:group-data-[collapsed=true]/side:flex-col min-[881px]:group-data-[collapsed=true]/side:items-center min-[881px]:group-data-[collapsed=true]/side:px-0')} aria-label="Runtime and MCP connection status">
         <div className="flex min-h-[26px] items-center gap-[9px] capitalize min-[881px]:group-data-[collapsed=true]/side:min-h-[18px] min-[881px]:group-data-[collapsed=true]/side:justify-center"><i className={cn('inline-block size-[7px] rounded-full', connectionDot(runtime?.status ?? 'unknown'))} /><span className={railHidden}>{mode === 'demo' ? 'Browser demo' : runtime ? `Runtime ${runtime.status}` : 'Runtime status loading'}</span></div>
         <div className={cn('flex min-h-[26px] items-center gap-[9px] capitalize min-[881px]:group-data-[collapsed=true]/side:min-h-[18px] min-[881px]:group-data-[collapsed=true]/side:justify-center', !runtime?.mcp.count && 'text-muted')}><i className={cn('inline-block size-[7px] rounded-full', runtime?.mcp.count ? connectionDot('running') : 'bg-faint')} /><span className={railHidden}>{runtime ? runtime.mcp.count ? `${runtime.mcp.count} MCP client${runtime.mcp.count === 1 ? '' : 's'}` : 'No MCP clients' : 'MCP status loading'}</span></div>
-        {!!runtime?.mcp.clients.length && <div className={cn('flex flex-wrap gap-1 pt-[3px] pl-4', railHidden)}>{runtime.mcp.clients.map(client => <span className="max-w-40 truncate rounded border border-green-border bg-green-soft px-1.5 py-[3px] text-[12px] text-green-strong" key={client.id} title={`Bridge PID ${client.pid ?? 'unknown'}`}>{client.name}</span>)}</div>}
+        {!!runtime?.mcp.clients.length && <div className={cn('flex flex-wrap gap-1 pt-[3px] pl-4', railHidden)}><ClientChips clients={runtime.mcp.clients} /></div>}
       </div>
       <nav className="min-h-0 flex-1 overflow-y-auto" aria-label="Main navigation">
         {NAV_GROUPS.map(group => <div className={cn('nav-group mb-[22px] min-[881px]:group-data-[collapsed=true]/side:mb-2.5')} key={group.label}>
