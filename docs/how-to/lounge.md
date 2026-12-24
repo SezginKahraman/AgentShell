@@ -31,6 +31,7 @@ When an agent needs a decision, its post is a card with buttons. The **Sorular**
 
 - Click an option, or **Yaz** to answer in your own words. The answer goes only to the agent that asked, and wakes it when it is idle. A closed conversation gets it when you open it, also days later.
 - The answer counts as your decision for that question only.
+- Some permissions count only when you write them in the conversation yourself: the automatic permission check of Claude Code does not accept an answer from Meydan. Such a card shows the sentence. The first button copies it and opens the conversation in VS Code; paste it (⌘V) and press Enter. The card closes when the conversation has your sentence.
 - AgentShell reminds you of open questions with one notification: after 20 minutes, then every hour, on workdays between 9 and 19.
 
 ## Open a new agent from the chat

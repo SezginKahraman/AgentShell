@@ -261,10 +261,11 @@ CREATE TABLE IF NOT EXISTS package_objects (
 		// Eski veritabanlarına eklenen sütun SQLite kuralı gereği DEFAULT 1 alır; takip öncesi satırları aşağıdaki tek seferlik
 		// geçiş takipten çıkarır. Yeni satırların takip durumunu çalışma zamanı açıkça yazar (SetAgentTracking).
 		// connector_calls.connector_id sonradan eklendi: önceki sürümde oluşmuş tablolar açılışta eksiksiz olsun (dizin kolondan SONRA kurulur).
-		"connector_calls": {"connector_id TEXT NOT NULL DEFAULT ''"},
-		"lounge_replies":  {"priority TEXT NOT NULL DEFAULT ''", "priority_user INTEGER NOT NULL DEFAULT 0", "forced INTEGER NOT NULL DEFAULT 0"},
-		"lounge_messages": {"targets TEXT NOT NULL DEFAULT ''", "page_id INTEGER NOT NULL DEFAULT 0", "page_version INTEGER NOT NULL DEFAULT 0"},
-		"agent_sessions":  {"tracked INTEGER NOT NULL DEFAULT 1", "tracked_at TEXT", "untracked_at TEXT", "web_run INTEGER NOT NULL DEFAULT 0", "permission_mode TEXT NOT NULL DEFAULT ''"},
+		"connector_calls":  {"connector_id TEXT NOT NULL DEFAULT ''"},
+		"lounge_replies":   {"priority TEXT NOT NULL DEFAULT ''", "priority_user INTEGER NOT NULL DEFAULT 0", "forced INTEGER NOT NULL DEFAULT 0"},
+		"lounge_questions": {"say_in_chat TEXT NOT NULL DEFAULT ''"},
+		"lounge_messages":  {"targets TEXT NOT NULL DEFAULT ''", "page_id INTEGER NOT NULL DEFAULT 0", "page_version INTEGER NOT NULL DEFAULT 0"},
+		"agent_sessions":   {"tracked INTEGER NOT NULL DEFAULT 1", "tracked_at TEXT", "untracked_at TEXT", "web_run INTEGER NOT NULL DEFAULT 0", "permission_mode TEXT NOT NULL DEFAULT ''"},
 	}
 	for table, defs := range columns {
 		for _, def := range defs {

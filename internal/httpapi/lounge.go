@@ -113,8 +113,21 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 					views[i].Block = &block
 				}
 			}
+			// Panelde çalışan sohbetin VS Code sekmesi yoktur: orada cevap olağan yoldan gider.
+			inPanel := func(q *domain.LoungeQuestion, sessionID string) {
+				if q == nil || q.SayInChat == "" {
+					return
+				}
+				if session, sessionErr := s.store.AgentSession(r.Context(), sessionID); sessionErr == nil && session.WebRun {
+					q.SayInChat = ""
+				}
+			}
+			for i := range views {
+				inPanel(views[i].Question, views[i].SessionID)
+			}
 			questionViews := make([]loungeMessageView, len(questions))
 			for i, m := range questions {
+				inPanel(m.Question, m.SessionID)
 				questionViews[i] = loungeMessageView{LoungeMessage: m, Color: agentColor(loungeColorKey(m))}
 				if block, ok := blocks[m.ID]; ok {
 					questionViews[i].Block = &block
@@ -154,6 +167,8 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 			Notify string `json:"notify"`
 			// Options doluysa ajanın mesajı bu düğmelerle bir soru kartı olur.
 			Options []string `json:"options"`
+			// SayInChat bkz. domain.LoungeQuestion.
+			SayInChat string `json:"say_in_chat"`
 		}
 		if !decode(w, r, &input) {
 			return
@@ -162,7 +177,7 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 		if s.dashboardRequest(r) {
 			msg.Kind, msg.Nickname, msg.Targets, input.Page = domain.LoungeKindUser, "", input.Picked, nil
 		} else if len(input.Options) > 0 {
-			msg.Question = &domain.LoungeQuestion{Options: input.Options}
+			msg.Question = &domain.LoungeQuestion{Options: input.Options, SayInChat: input.SayInChat}
 			input.Notify = "" // soru kartı zaten bildirilir
 		}
 		input.Notify = strings.Join(strings.Fields(input.Notify), " ")

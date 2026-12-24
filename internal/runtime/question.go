@@ -59,6 +59,26 @@ func (m *Manager) AnswerQuestion(ctx context.Context, id int64, text string) (in
 	return answer.ID, nil
 }
 
+// NoteSaidInChat kullanıcı kartın istediği cümleyi sohbete gönderince kartı ilk düğmeyle cevaplanmış sayar. Sohbet cümleyi zaten aldığı için cevap iletilmez.
+func (m *Manager) NoteSaidInChat(h agents.HookInput) {
+	if h.HookEventName != "UserPromptSubmit" || h.Prompt == "" || strings.Contains(h.Prompt, "<cross-session-message") { // başka sohbetten gelen metin kullanıcının değildir
+		return
+	}
+	ctx := context.Background()
+	open, err := m.store.OpenQuestions(ctx)
+	if err != nil {
+		return
+	}
+	for _, asked := range open {
+		if asked.SessionID != h.SessionID || !asked.Question.SaidInChat(h.Prompt) {
+			continue
+		}
+		if moved, moveErr := m.store.MoveQuestion(ctx, asked.ID, domain.QuestionOpen, domain.QuestionAnswered, asked.Question.Options[0]); moveErr == nil && moved {
+			m.publishLounge(asked.ID)
+		}
+	}
+}
+
 // settleQuestion sohbetine bağlanan ajan mesajının sorularla ilgisini işler: soran ajanın kendi sorusuna yazdığı yanıt soruyu kapatır, yeni soru
 // aynı metinli eskisinin yerine geçer ve kullanıcıya bildirilir.
 func (m *Manager) settleQuestion(ctx context.Context, id int64) {

@@ -16,7 +16,7 @@ const LoungeRetention = 5000
 
 // loungeName bir sohbetin Meydan'daki adıdır: kullanıcının verdiği ad, sohbetin başlığı, yoksa takma adı. Sorguda u, s ve n takma adlı tablolar bağlanır.
 const loungeName = `COALESCE(u.name,''),COALESCE(s.title,''),COALESCE(n.nickname,'')`
-const loungeCols = `m.id,m.at,m.kind,m.session_id,` + loungeName + `,m.nickname,m.text,m.work_item,m.reply_to,m.event_kind,m.targets,m.page_version,COALESCE(p.id,0),COALESCE(p.title,''),COALESCE(p.version,0),COALESCE(p.diagrams,0),COALESCE(p.preview,''),COALESCE(q.options,''),COALESCE(q.status,''),COALESCE(q.answer,'')`
+const loungeCols = `m.id,m.at,m.kind,m.session_id,` + loungeName + `,m.nickname,m.text,m.work_item,m.reply_to,m.event_kind,m.targets,m.page_version,COALESCE(p.id,0),COALESCE(p.title,''),COALESCE(p.version,0),COALESCE(p.diagrams,0),COALESCE(p.preview,''),COALESCE(q.options,''),COALESCE(q.status,''),COALESCE(q.answer,''),COALESCE(q.say_in_chat,'')`
 const loungeFrom = ` FROM lounge_messages m LEFT JOIN lounge_names u ON u.session_id=m.session_id LEFT JOIN agent_sessions s ON s.id=m.session_id LEFT JOIN lounge_nicks n ON n.session_id=m.session_id LEFT JOIN lounge_pages p ON p.id=m.page_id LEFT JOIN lounge_questions q ON q.message_id=m.id`
 
 // loungeDisplayName sırayla kullanıcının verdiği adı, başlığın kısa hâlini ve takma adı dener.
@@ -45,7 +45,7 @@ func (s *Store) AddLoungeMessage(ctx context.Context, m *domain.LoungeMessage) e
 		return err
 	}
 	if m.Question != nil {
-		if err = s.addQuestion(ctx, m.ID, m.Question.Options); err != nil {
+		if err = s.addQuestion(ctx, m.ID, *m.Question); err != nil {
 			return err
 		}
 	}
@@ -82,7 +82,7 @@ func (s *Store) loungeMessages(ctx context.Context, tail string, args ...any) ([
 		var at, targets, given, title, nick, options string
 		var question domain.LoungeQuestion
 		if err = rows.Scan(&m.ID, &at, &m.Kind, &m.SessionID, &given, &title, &nick, &m.Nickname, &m.Text, &m.WorkItem, &m.ReplyTo, &m.EventKind, &targets,
-			&page.Version, &page.ID, &page.Title, &page.Latest, &page.Diagrams, &page.Preview, &options, &question.Status, &question.Answer); err != nil {
+			&page.Version, &page.ID, &page.Title, &page.Latest, &page.Diagrams, &page.Preview, &options, &question.Status, &question.Answer, &question.SayInChat); err != nil {
 			return nil, err
 		}
 		if page.ID != 0 { // silinen sayfanın mesajı kalır

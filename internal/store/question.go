@@ -7,8 +7,8 @@ import (
 	"github.com/agentshell/agentshell/internal/domain"
 )
 
-func (s *Store) addQuestion(ctx context.Context, messageID int64, options []string) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO lounge_questions(message_id,options,status) VALUES(?,?,?)`, messageID, strings.Join(options, "\n"), domain.QuestionOpen)
+func (s *Store) addQuestion(ctx context.Context, messageID int64, q domain.LoungeQuestion) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO lounge_questions(message_id,options,status,say_in_chat) VALUES(?,?,?,?)`, messageID, strings.Join(q.Options, "\n"), domain.QuestionOpen, q.SayInChat)
 	return err
 }
 

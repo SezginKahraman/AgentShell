@@ -129,7 +129,11 @@ func (m *Manager) PostLoungePage(ctx context.Context, msg domain.LoungeMessage, 
 		for i := range options {
 			options[i] = agents.RedactText(options[i], secrets)
 		}
-		msg.Question = &domain.LoungeQuestion{Options: options, Status: domain.QuestionOpen}
+		say, err := domain.CleanSayInChat(msg.Question.SayInChat)
+		if err != nil {
+			return msg, errors.Join(ErrLoungeInvalid, err)
+		}
+		msg.Question = &domain.LoungeQuestion{Options: options, Status: domain.QuestionOpen, SayInChat: agents.RedactText(say, secrets)}
 	}
 	msg.Text = agents.RedactText(msg.Text, secrets)
 	msg.At = time.Now()

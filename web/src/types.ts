@@ -390,7 +390,8 @@ export interface LoungeMessage {
 export interface SendBlock { earlier: string; now: string }
 // SlackSend bir ajanın Slack'e gönderdiği mesajdır.
 export interface SlackSend { id: number; at: string; by: string; text: string }
-export interface LoungeQuestion { options: string[]; status: 'open' | 'answered' | 'withdrawn'; answer?: string }
+// say_in_chat doluysa ilk düğmenin onayı kullanıcının bu cümleyi sohbete göndermesiyle geçerli olur.
+export interface LoungeQuestion { options: string[]; status: 'open' | 'answered' | 'withdrawn'; answer?: string; say_in_chat?: string }
 // LoungePageRef: version mesajın yazdığı, latest son sürüm; preview ilk şemanın kaynağı.
 export interface LoungePageRef { id: number; title: string; version: number; latest: number; diagrams: number; preview?: string }
 // LoungePage bir sayfanın tek sürümüdür: Markdown metni, şemalar mermaid çitinde. Listelerde content ve versions boştur.

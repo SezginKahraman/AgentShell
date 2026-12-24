@@ -3,6 +3,7 @@ import type { RefObject } from 'react'
 import { Check, ExternalLink, Send } from 'lucide-react'
 import type { AgentShellApi } from './api/client'
 import { shortDuration } from './agents'
+import { openVSCode } from './loungeApprovals'
 import type { LoungeMessage } from './types'
 import { button, buttonPrimary, buttonSmall, chip, cn, field, iconButtonGhost } from './ui'
 
@@ -17,9 +18,19 @@ export function QuestionActions({ item, api, lastAnswer, onDone }: { lastAnswer:
   const [text, setText] = useState('')
   const [sent, setSent] = useState('')
   const [error, setError] = useState('')
+  const [told, setTold] = useState<'' | 'copied' | 'manual'>('')
   const question = item.question
   if (!question) return null
   if (question.status === 'withdrawn') return <p className="mt-1 mb-0 text-[14px] leading-5 text-muted">Soru kapandı, cevap gerekmiyor.</p>
+  const say = question.say_in_chat
+  // sayIt cümleyi kopyalar ve sohbeti öne getirir. Cevap iletilmez: izin, kullanıcı cümleyi sohbete kendisi gönderince geçerlidir, kart o zaman kapanır.
+  const sayIt = async () => {
+    if (Date.now() - lastAnswer.current < GUARD_MS) return
+    let copied = true
+    try { await navigator.clipboard.writeText(say!) } catch { copied = false }
+    setTold(copied ? 'copied' : 'manual')
+    openVSCode(item.session_id!)
+  }
   const answer = question.status === 'answered' ? question.answer : sent
   if (answer) return <p className="mt-1 mb-0 flex items-start gap-1.5 text-[15px] leading-6 font-semibold text-green-strong [&_svg]:mt-1 [&_svg]:size-4 [&_svg]:shrink-0"><Check /><span className="min-w-0 [overflow-wrap:anywhere]">Cevabın: {answer}</span></p>
   const send = async (value: string) => {
@@ -34,13 +45,15 @@ export function QuestionActions({ item, api, lastAnswer, onDone }: { lastAnswer:
       {item.block.earlier && <div><dt>Giden mesaj</dt><dd>{item.block.earlier}</dd></div>}
       <div><dt>Durdurulan mesaj</dt><dd>{item.block.now}</dd></div>
     </dl>}
+    {say && <div className="mb-2 rounded-lg bg-inset px-3 py-2 text-[14px] leading-5"><span className="font-semibold text-muted">Sohbete göndereceğin cümle</span><p className="m-0 select-all text-strong [overflow-wrap:anywhere]">{say}</p></div>}
+    {told && <p role="status" className="mt-0 mb-2 text-[14px] leading-5 font-semibold text-green-strong">{told === 'copied' ? "Kopyalandı. Açılan sohbette ⌘V yap, Enter'a bas." : "Kopyalanamadı. Cümleyi seçip kopyala, sohbete yapıştır, Enter'a bas."} İzin o zaman geçerli olur.</p>}
     {writing
       ? <form className="flex gap-2" onSubmit={event => { event.preventDefault(); void send(text) }}>
         <input autoFocus aria-label="Cevabın" maxLength={500} value={text} placeholder="Cevabını yaz" className={cn(field, 'h-9 min-w-0 flex-1 px-2.5 text-[15px]')} onChange={event => setText(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setWriting(false) } }} />
         <button type="submit" aria-label="Cevabı gönder" className={cn(button, buttonSmall, buttonPrimary)} disabled={!text.trim()}><Send /></button>
       </form>
       : <div className="flex flex-wrap gap-2">
-        {question.options.map((option, index) => <button key={option} type="button" className={cn(button, buttonSmall, 'text-[15px]', index === 0 && buttonPrimary)} onClick={() => void send(option)}>{option}</button>)}
+        {question.options.map((option, index) => <button key={option} type="button" className={cn(button, buttonSmall, 'text-[15px]', index === 0 && buttonPrimary)} onClick={() => void (say && index === 0 ? sayIt() : send(option))}>{option}</button>)}
         <button type="button" className={cn(button, buttonSmall, 'text-[15px]')} onClick={() => setWriting(true)}>Yaz</button>
       </div>}
     {error && <p role="alert" className="mt-1.5 mb-0 text-[14px] text-red-text">{error}</p>}

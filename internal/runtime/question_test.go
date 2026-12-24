@@ -146,3 +146,43 @@ func TestQuestionReminderKeepsWorkHours(t *testing.T) {
 		}
 	}
 }
+
+func TestPermissionCardClosesWhenTheUserSaysItInTheChat(t *testing.T) {
+	m, s, _ := questionManager(t)
+	ctx := context.Background()
+	post := func(say string) (int64, error) {
+		return m.PostLounge(ctx, domain.LoungeMessage{Kind: domain.LoungeKindAgent, Text: "Stage'e push edeyim mi?", Question: &domain.LoungeQuestion{Options: []string{"Evet", "Bekle"}, SayInChat: say}})
+	}
+	for _, bad := range []string{"/clear", strings.Repeat("a", 301)} {
+		if _, err := post(bad); !errors.Is(err, ErrLoungeInvalid) {
+			t.Fatalf("%.10s kabul edildi: %v", bad, err)
+		}
+	}
+	id, err := post("  stage dalına push et\nve v1.2.3-staging tag'ini at ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.bindLounge(ctx, id, "s1", "", true)
+	say := func(session, prompt string) string {
+		h := hook(session, "UserPromptSubmit")
+		h.Prompt = prompt
+		m.NoteSaidInChat(h)
+		asked, loadErr := s.LoungeMessage(ctx, id)
+		if loadErr != nil {
+			t.Fatal(loadErr)
+		}
+		return asked.Question.Status
+	}
+	const sentence = "Stage dalına push et ve v1.2.3-staging tag'ini at."
+	for _, c := range [][2]string{{"s2", sentence}, {"s1", "bekle, sonra bakalım"}, {"s1", `<cross-session-message from="x">` + sentence + `</cross-session-message>`}} {
+		if status := say(c[0], c[1]); status != domain.QuestionOpen {
+			t.Fatalf("%v kartı kapattı: %s", c, status)
+		}
+	}
+	if status := say("s1", sentence); status != domain.QuestionAnswered {
+		t.Fatalf("kart açık kaldı: %s", status)
+	}
+	if note := m.LoungeInbox(hook("s1", "Stop")); note != "" {
+		t.Fatalf("cümleyi alan sohbete cevap bir daha gitti: %s", note)
+	}
+}

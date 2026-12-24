@@ -114,6 +114,7 @@ func (s *Server) agentEventsAPI(w http.ResponseWriter, r *http.Request, rest []s
 		return
 	}
 	s.manager.NoteSlackSend(h)
+	s.manager.NoteSaidInChat(h)
 	reply, err := s.manager.IngestAgentEvent(rest[0], h)
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, err.Error())

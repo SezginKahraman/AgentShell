@@ -408,6 +408,8 @@ type PostToLoungeInput struct {
 	ReplyTo  int64  `json:"reply_to,omitempty" jsonschema:"Yanıtlanan mesajın id değeri"`
 	// Options doluysa mesaj kullanıcının cevaplayacağı bir soru kartı olur.
 	Options []string `json:"options,omitempty" jsonschema:"Kullanıcıdan karar ya da cevap istiyorsan 1-4 düğme metni (ör. Evet, Hayır): mesaj soru kartı olur"`
+	// SayInChat bkz. domain.LoungeQuestion.
+	SayInChat string `json:"say_in_chat,omitempty" jsonschema:"Yalnız otomatik izin kontrolü bir adımı engellediyse: kullanıcının senin sohbetine göndereceği, tam olarak neye izin verdiğini söyleyen tek cümle"`
 	// Page mesaja eklenen sayfadır.
 	Page *domain.LoungePageInput `json:"page,omitempty" jsonschema:"Mesaja eklenen sayfa: şema, tablo ve uzun anlatım"`
 }
@@ -426,6 +428,14 @@ func (in PostToLoungeInput) validate() error {
 	}
 	if len(in.Options) > 0 {
 		if _, err := domain.CleanQuestionOptions(in.Options); err != nil {
+			return err
+		}
+	}
+	if in.SayInChat != "" {
+		if len(in.Options) == 0 {
+			return errors.New("say_in_chat options ile birlikte verilir")
+		}
+		if _, err := domain.CleanSayInChat(in.SayInChat); err != nil {
 			return err
 		}
 	}
