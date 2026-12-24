@@ -412,7 +412,7 @@ export class HttpApi implements AgentShellApi {
   connectorDeny(id: string) { return request<ConnectorApproval>(`/api/connector-approvals/${encodeURIComponent(id)}/deny`, { method: 'POST' }) }
   async lounge(before?: number) {
     const page = await request<Partial<LoungeSnapshot> | null>(`/api/lounge?limit=100${before ? `&before=${before}` : ''}`)
-    return { messages: page?.messages ?? [], members: page?.members ?? [], questions: page?.questions ?? [], replies: page?.replies ?? [], mac_notifications: page?.mac_notifications ?? false, follow_ups: page?.follow_ups ?? [], follow_ups_paused: page?.follow_ups_paused ?? false, page_count: page?.page_count ?? 0 }
+    return { messages: page?.messages ?? [], members: page?.members ?? [], open_chats: page?.open_chats ?? [], questions: page?.questions ?? [], replies: page?.replies ?? [], mac_notifications: page?.mac_notifications ?? false, follow_ups: page?.follow_ups ?? [], follow_ups_paused: page?.follow_ups_paused ?? false, page_count: page?.page_count ?? 0 }
   }
   async addFollowUp(input: { key: string; question: string; due_at?: string; condition?: string }) { await request('/api/follow-ups', { method: 'POST', body: JSON.stringify(input) }) }
   async actFollowUp(id: number, action: 'run' | 'done' | 'cancel') { await request(`/api/follow-ups/${id}/${action}`, { method: 'POST' }) }
