@@ -1,4 +1,4 @@
-import type { FailedGate, ReplyPriority, LoungePage, LoungeSnapshot, AuthoringApproval, MarketplaceExternalSource, MarketplaceLocalRoots, MarketplaceManifest, MarketplaceRecipeResult, MarketplaceUpdateInput, MarketplaceUpdatePlan, MarketplaceRegistry, MarketplaceRegistryInput, MarketplaceSources, Connector, ConnectorApproval, ConnectorApprovalView, ConnectorCall, ConnectorCallPage, ConnectorTool, MarketplaceApproveInput, MarketplaceDetail, MarketplaceErrorBody, MarketplaceInstall, MarketplaceInstance, MarketplaceObject, MarketplaceRequestInput, MarketplaceSearch, MarketplaceSheet, MarketplaceSource, ChatCapabilities, ChatMode, ChatDecision, ChatEvent, ChatFolders, ChatMessagePage, ChatStartInput, ChatState, AgentEventPage, AgentSession, CheckDefinition, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckInput, Collection, CollectionInput, CommandInput, CommandSource, ComposeInspectInput, ComposeProject, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPFolder, HTTPCompareResult, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, LogResponse, NeededStack, Project, ProjectInput, PromoteRunInput, PromoteRunResult, Run, RuntimeInfo, SavedCommand, ShutdownResult, Snapshot, Stack, StackInput, Summary, Listener, TimelinePage, WorktreeInfo, WorktreeStartInput, WorkAgent, WorkBoard, WorkItemDetail, WorkItemPatch, WorkSprint, WorkspaceSettings } from '../types'
+import type { FailedGate, ReplyPriority, LoungePage, LoungeSnapshot, OpenChat, AuthoringApproval, MarketplaceExternalSource, MarketplaceLocalRoots, MarketplaceManifest, MarketplaceRecipeResult, MarketplaceUpdateInput, MarketplaceUpdatePlan, MarketplaceRegistry, MarketplaceRegistryInput, MarketplaceSources, Connector, ConnectorApproval, ConnectorApprovalView, ConnectorCall, ConnectorCallPage, ConnectorTool, MarketplaceApproveInput, MarketplaceDetail, MarketplaceErrorBody, MarketplaceInstall, MarketplaceInstance, MarketplaceObject, MarketplaceRequestInput, MarketplaceSearch, MarketplaceSheet, MarketplaceSource, ChatCapabilities, ChatMode, ChatDecision, ChatEvent, ChatFolders, ChatMessagePage, ChatStartInput, ChatState, AgentEventPage, AgentSession, CheckDefinition, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckInput, Collection, CollectionInput, CommandInput, CommandSource, ComposeInspectInput, ComposeProject, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPFolder, HTTPCompareResult, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, LogResponse, NeededStack, Project, ProjectInput, PromoteRunInput, PromoteRunResult, Run, RuntimeInfo, SavedCommand, ShutdownResult, Snapshot, Stack, StackInput, Summary, Listener, TimelinePage, WorktreeInfo, WorktreeStartInput, WorkAgent, WorkBoard, WorkItemDetail, WorkItemPatch, WorkSprint, WorkspaceSettings } from '../types'
 import type { Notice } from '../notices'
 import type { PostmanCollectionDocument } from '../httpCollectionTransfer'
 import type { PostmanEnvironmentDocument } from '../environmentTransfer'
@@ -99,8 +99,10 @@ export interface AgentShellApi {
   pauseFollowUps(paused: boolean): Promise<void>
   lounge(before?: number): Promise<LoungeSnapshot>
   postLounge(text: string, picked?: string[], replyTo?: number): Promise<void>
-  // addLoungeMember açık bir sohbeti takibe alır ve listeye koyar.
-  addLoungeMember(id: string): Promise<void>
+  // loungeChats listeye eklenebilecek açık ve kapalı bütün sohbetlerdir.
+  loungeChats(): Promise<OpenChat[]>
+  // addLoungeMember sohbeti takibe alır; opened false ise sohbet kapalıdır, VS Code'da açılınca listeye gelir.
+  addLoungeMember(id: string): Promise<{ opened: boolean }>
   // answerQuestion cevabı yalnız soruyu soran sohbete iletir.
   answerQuestion(id: number, text: string): Promise<void>
   deleteLoungeMessage(id: number): Promise<void>
@@ -418,7 +420,8 @@ export class HttpApi implements AgentShellApi {
   async actFollowUp(id: number, action: 'run' | 'done' | 'cancel') { await request(`/api/follow-ups/${id}/${action}`, { method: 'POST' }) }
   async pauseFollowUps(paused: boolean) { await request('/api/follow-ups/settings', { method: 'PUT', body: JSON.stringify({ paused }) }) }
   async renameLounge(sessionID: string, name: string) { await request(`/api/lounge/names/${encodeURIComponent(sessionID)}`, { method: 'PUT', body: JSON.stringify({ name }) }) }
-  async addLoungeMember(id: string) { await request(`/api/lounge/members/${encodeURIComponent(id)}`, { method: 'POST' }) }
+  async loungeChats() { return (await request<{ chats?: OpenChat[] } | null>('/api/lounge/chats'))?.chats ?? [] }
+  addLoungeMember(id: string) { return request<{ opened: boolean }>(`/api/lounge/members/${encodeURIComponent(id)}`, { method: 'POST' }) }
   async answerQuestion(id: number, text: string) { await request(`/api/lounge/questions/${id}/answer`, { method: 'POST', body: JSON.stringify({ text }) }) }
   async deleteLoungeMessage(id: number) { await request(`/api/lounge/messages/${id}`, { method: 'DELETE' }) }
   async loungePages() { return (await request<{ pages?: LoungePage[] }>('/api/lounge/pages')).pages ?? [] }

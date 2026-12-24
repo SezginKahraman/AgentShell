@@ -271,6 +271,20 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 		}
 	case len(rest) >= 1 && rest[0] == "replies":
 		s.loungeReplies(w, r, rest[1:])
+	case len(rest) == 1 && rest[0] == "chats":
+		if r.Method != http.MethodGet {
+			method(w)
+			return
+		}
+		if !s.dashboardOnly(w, r) { // sohbet adları ajanlara gitmez
+			return
+		}
+		chats, err := s.manager.ChatChoices(r.Context())
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"chats": chats})
 	case len(rest) == 2 && rest[0] == "members":
 		if r.Method != http.MethodPost {
 			method(w)
@@ -279,11 +293,12 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 		if !s.dashboardOnly(w, r) {
 			return
 		}
-		if err := s.manager.AddOpenChat(r.Context(), rest[1]); err != nil {
+		opened, err := s.manager.AddChat(r.Context(), rest[1])
+		if err != nil {
 			fail(w, err)
 			return
 		}
-		w.WriteHeader(http.StatusNoContent)
+		writeJSON(w, http.StatusOK, map[string]bool{"opened": opened})
 	case len(rest) == 2 && rest[0] == "names":
 		if r.Method != http.MethodPut {
 			method(w)

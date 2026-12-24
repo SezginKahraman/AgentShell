@@ -129,8 +129,11 @@ test('an open chat joins the list with one click', async ({ page }) => {
   const before = await members.count()
   await page.getByRole('button', { name: /Sohbet ekle/ }).click()
   await page.getByRole('button', { name: 'Voice Agent ekle' }).click()
+  await expect(page.getByTestId('chat-picker').getByText('Voice Agent')).toHaveCount(0)
+  await page.getByLabel('Sohbet ara').fill('kupon')
+  await expect(page.getByTestId('chat-choice')).toHaveCount(1)
+  await page.getByRole('button', { name: 'Listeye dön' }).click()
   await expect(members).toHaveCount(before + 1)
-  await expect(page.getByTestId('open-chats')).not.toContainText('Voice Agent')
 })
 
 test('a question is answered with one click and leaves the waiting strip', async ({ page }) => {

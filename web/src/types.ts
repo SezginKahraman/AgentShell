@@ -468,8 +468,8 @@ export interface FollowUp {
   replaced?: string
   run_session?: string
 }
-// OpenChat bu makinede açık olup listede olmayan bir Claude Code sohbetidir.
-export interface OpenChat { id: string; name: string; cwd: string; busy: boolean; started_at: string }
+// OpenChat bu makinede olup listede olmayan bir Claude Code sohbetidir; closed ise VS Code'da açılınca listeye gelir.
+export interface OpenChat { id: string; name: string; cwd: string; busy: boolean; started_at: string; closed?: boolean; last_at?: string }
 export interface LoungeSnapshot { messages: LoungeMessage[]; members: LoungeMember[]; open_chats?: OpenChat[]; questions?: LoungeMessage[]; replies?: LoungeReply[]; mac_notifications?: boolean; follow_ups?: FollowUp[]; follow_ups_paused?: boolean; page_count?: number }
 // before_start: geçmeden yığın başlamaz; after_ready: yığın hazır olunca koşar.
 export type CheckTrigger = 'manual' | 'before_start' | 'after_ready'

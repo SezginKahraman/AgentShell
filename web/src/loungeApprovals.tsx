@@ -4,7 +4,7 @@ import type { LoungeMember } from './types'
 import { button, buttonPrimary, buttonSmall, chip, cn } from './ui'
 
 // openVSCode sohbeti VS Code'da açar; sohbet orada zaten açıksa eklenti o sekmeye gider. Mac uygulaması dış adresleri yalnız yeni pencere isteğinde açar.
-function openVSCode(sessionID: string) {
+export function openVSCode(sessionID: string) {
   const url = `vscode://anthropic.claude-code/open?session=${encodeURIComponent(sessionID)}`
   if (navigator.userAgent.includes('AgentShellMac')) window.open(url, '_blank')
   else window.location.assign(url)

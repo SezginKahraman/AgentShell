@@ -1001,7 +1001,9 @@ export class DemoApi implements AgentShellApi {
     this.addedChats = [...this.addedChats, ...this.openChats.filter(item => item.id === id)]
     this.openChats = this.openChats.filter(item => item.id !== id)
     this.listeners.forEach(listener => listener('lounge'))
+    return { opened: true }
   }
+  async loungeChats() { return [...this.openChats, { id: 'past-1', name: 'Kupon hatası', cwd: '/Users/demo/projects/hotel', busy: false, started_at: iso(9000), closed: true, last_at: iso(4000) }] }
   async answerQuestion(id: number, text: string) {
     this.loungeMessages = this.loungeMessages.map(item => item.id === id && item.question ? { ...item, question: { ...item.question, status: 'answered' as const, answer: text } } : item)
     await this.postLounge(text, [], id)

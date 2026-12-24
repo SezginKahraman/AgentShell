@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/agentshell/agentshell/internal/domain"
+	runtimepkg "github.com/agentshell/agentshell/internal/runtime"
 )
 
 type loungeResponse struct {
@@ -339,7 +340,23 @@ func TestOnlyTheDashboardAnswersQuestions(t *testing.T) {
 
 func TestOnlyTheDashboardSeesAndAddsOpenChats(t *testing.T) {
 	srv, m := testServer(t)
-	m.SetOpenChats(func() []domain.OpenChat { return []domain.OpenChat{{ID: "acik", Name: "Açık sohbet", StartedAt: time.Now()}} })
+	m.SetChatSources(runtimepkg.ChatSources{
+		Open: func() []domain.OpenChat {
+			return []domain.OpenChat{{ID: "acik", Name: "Açık sohbet", StartedAt: time.Now()}}
+		},
+		Past: func() []domain.OpenChat {
+			return []domain.OpenChat{{ID: "eski", Name: "Eski sohbet", Closed: true, LastAt: time.Now()}}
+		},
+	})
+	if resp, err := http.Get(srv.URL + "/api/lounge/chats"); err != nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("ajan sohbet adlarını okudu: %v %v", resp, err)
+	}
+	if _, body := panelDo(t, srv, http.MethodGet, "/api/lounge/chats", nil, nil); !strings.Contains(string(body), "Açık sohbet") || !strings.Contains(string(body), "Eski sohbet") {
+		t.Fatalf("%s", body)
+	}
+	if _, body := panelDo(t, srv, http.MethodPost, "/api/lounge/members/eski", nil, nil); !strings.Contains(string(body), `"opened":false`) {
+		t.Fatalf("%s", body)
+	}
 	resp, err := http.Get(srv.URL + "/api/lounge")
 	if err != nil {
 		t.Fatal(err)
@@ -353,7 +370,7 @@ func TestOnlyTheDashboardSeesAndAddsOpenChats(t *testing.T) {
 	if code := postRaw(t, srv.URL+"/api/lounge/members/acik", ""); code != http.StatusForbidden {
 		t.Fatalf("ajan ekledi: %d", code)
 	}
-	if code, body := panelDo(t, srv, http.MethodPost, "/api/lounge/members/acik", nil, nil); code != http.StatusNoContent {
+	if code, body := panelDo(t, srv, http.MethodPost, "/api/lounge/members/acik", nil, nil); code != http.StatusOK || !strings.Contains(string(body), `"opened":true`) {
 		t.Fatalf("%d %s", code, body)
 	}
 	if _, panel = panelDo(t, srv, http.MethodGet, "/api/lounge", nil, nil); !strings.Contains(string(panel), `"open_chats":[]`) || !strings.Contains(string(panel), `"session_id":"acik"`) {

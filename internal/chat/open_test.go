@@ -30,3 +30,21 @@ func TestOpenChatsListsOnlyLivingConversations(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+func TestPastChatsReadNameAndFolderAndSkipScripts(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, ".claude", "projects", "-p")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, entrypoint := range map[string]string{"eski": "claude-vscode", "betik": "sdk-cli"} {
+		body := fmt.Sprintf(`{"type":"user","entrypoint":%q,"cwd":"/proje \"a\"","message":{"role":"user","content":"x"}}`+"\n"+`{"type":"custom-title","customTitle":"Eski iş","sessionId":%q}`+"\n", entrypoint, name)
+		if err := os.WriteFile(filepath.Join(dir, name+".jsonl"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := PastChats(home)
+	if len(got) != 1 || got[0].ID != "eski" || got[0].Name != "Eski iş" || got[0].Cwd != `/proje "a"` || !got[0].Closed || got[0].LastAt.IsZero() {
+		t.Fatalf("%+v", got)
+	}
+}

@@ -202,7 +202,7 @@ func serverCommand(args []string) error {
 	defer chatRunner.Close()
 	chatRunner.Recover(context.Background())
 	manager.SetBell(sessionBell{Bell: &chat.Bell{CLI: resolveCLI, Home: homeDir, Dir: *dataDir}, runner: chatRunner})
-	manager.SetOpenChats(func() []domain.OpenChat { return chat.OpenChats(homeDir) })
+	manager.SetChatSources(runtimepkg.ChatSources{Open: func() []domain.OpenChat { return chat.OpenChats(homeDir) }, Past: func() []domain.OpenChat { return chat.PastChats(homeDir) }})
 	manager.ResumeWakes()
 	if self, selfErr := os.Executable(); selfErr == nil {
 		manager.StartFollowUps(&chat.Checker{CLI: resolveCLI, Self: self})

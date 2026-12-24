@@ -34,7 +34,8 @@ func TestReloadedChatsComeBackAndOthersAreAddedWithOneClick(t *testing.T) {
 		{ID: "birakilan", Name: "Bırakılan", StartedAt: now},
 		{ID: "yeni", Name: "Yeni sohbet", Cwd: "/p", StartedAt: now},
 	}
-	m.SetOpenChats(func() []domain.OpenChat { return chats })
+	past := []domain.OpenChat{{ID: "eski", Name: "Eski", Cwd: "/e", Closed: true, LastAt: now.Add(-72 * time.Hour)}, {ID: "yeni", Closed: true}}
+	m.SetChatSources(ChatSources{Open: func() []domain.OpenChat { return chats }, Past: func() []domain.OpenChat { return past }})
 	m.reviveOpenChats()
 	list := func() map[string]LoungeMember {
 		t.Helper()
@@ -56,14 +57,30 @@ func TestReloadedChatsComeBackAndOthersAreAddedWithOneClick(t *testing.T) {
 		t.Fatalf("%+v", missing)
 	}
 	for _, id := range []string{"birakilan", "yeni"} {
-		if err := m.AddOpenChat(ctx, id); err != nil {
+		if opened, err := m.AddChat(ctx, id); err != nil || !opened {
 			t.Fatal(err)
 		}
 	}
 	if got := list(); len(got) != 3 || got["yeni"].Title != "Yeni sohbet" || !m.agent.isTracked("yeni") || m.agent.isOptedOut("birakilan") {
 		t.Fatalf("%+v", got)
 	}
-	if err := m.AddOpenChat(ctx, "yok"); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("açık olmayan sohbet eklendi: %v", err)
+	if _, err := m.AddChat(ctx, "yok"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("bulunmayan sohbet eklendi: %v", err)
+	}
+	// Kapalı sohbet açılınca, uzun süredir sessiz olsa da, listeye gelir.
+	if choices, err := m.ChatChoices(ctx); err != nil || len(choices) != 2 || choices[0].ID != "kapanan" || choices[1].ID != "eski" {
+		t.Fatalf("%+v %v", choices, err)
+	}
+	if opened, err := m.AddChat(ctx, "eski"); err != nil || opened {
+		t.Fatalf("%v %v", opened, err)
+	}
+	m.reviveOpenChats()
+	if _, ok := list()["eski"]; ok {
+		t.Fatal("kapalı sohbet açık göründü")
+	}
+	chats = append(chats, domain.OpenChat{ID: "eski", Name: "Eski", StartedAt: time.Now().UTC().Add(time.Second)})
+	m.reviveOpenChats()
+	if got := list()["eski"]; got.Title != "Eski" || got.State != domain.AgentYourTurn {
+		t.Fatalf("%+v", list())
 	}
 }

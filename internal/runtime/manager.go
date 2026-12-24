@@ -98,8 +98,8 @@ type Manager struct {
 	nudgedAt time.Time
 	// slackMu Slack gönderimlerinin denetimini ve kaydını sıraya koyar.
 	slackMu sync.Mutex
-	// openChats bu makinede açık olan sohbetleri verir (SetOpenChats).
-	openChats     atomic.Pointer[func() []domain.OpenChat]
+	// chatSources bu makinedeki sohbetleri verir (SetChatSources).
+	chatSources   atomic.Pointer[ChatSources]
 	stopFollowUps context.CancelFunc
 	notifiers     notifiers
 	checking      sync.Map
