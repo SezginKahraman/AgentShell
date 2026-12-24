@@ -6,16 +6,18 @@ import (
 	"unicode/utf8"
 )
 
-// Cevap kartının durumları: taslak bekliyor, onay bekliyor, düzeltme istendi, onaylandı (gönderilecek), gönderiliyor, gönderildi, gönderilemedi, reddedildi.
+// Cevap kartının durumları: taslak bekliyor, onay bekliyor, düzeltme istendi, onaylandı (gönderilecek), gönderiliyor, gönderildi, gönderilemedi (teknik hata, yeniden denenebilir), kullanıcı reddetti, ajan vazgeçti (metin
+// geçersiz kaldı; yeniden gönderilemez, ajan yeni taslak yazarsa yeniden onaya düşer).
 const (
-	ReplyDrafting = "drafting"
-	ReplyReady    = "ready"
-	ReplyRevise   = "revise"
-	ReplyApproved = "approved"
-	ReplySending  = "sending"
-	ReplySent     = "sent"
-	ReplyFailed   = "failed"
-	ReplyRejected = "rejected"
+	ReplyDrafting  = "drafting"
+	ReplyReady     = "ready"
+	ReplyRevise    = "revise"
+	ReplyApproved  = "approved"
+	ReplySending   = "sending"
+	ReplySent      = "sent"
+	ReplyFailed    = "failed"
+	ReplyRejected  = "rejected"
+	ReplyWithdrawn = "withdrawn"
 )
 
 // Cevabın önceliği listeyi sıralar. Ajan yazar, kullanıcı panelden değiştirebilir; kullanıcının yazdığını ajan ezemez.

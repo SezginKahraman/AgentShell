@@ -382,3 +382,36 @@ func TestTryNoticePointsToTheLastTalk(t *testing.T) {
 		t.Fatalf("adres = %q %v", sent.URL, err)
 	}
 }
+
+func TestWithdrawnReplyCannotBeSentAgainUntilThereIsANewDraft(t *testing.T) {
+	m, s, notices := questionManager(t)
+	ctx := context.Background()
+	card, err := m.AddReply(ctx, domain.LoungeReply{ChannelID: "D1", MessageTS: "1.1", Person: "Ekip", Message: "çıktı mı?", Draft: "henüz canlıda değil"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if card, err = m.DecideReply(ctx, card.ID, "approve", card.Draft, "", 0, card.UpdatedAt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = m.WithdrawReply(ctx, card.ID, " "); !errors.Is(err, ErrLoungeInvalid) {
+		t.Fatalf("sebepsiz vazgeçildi: %v", err)
+	}
+	before := len(*notices)
+	if card, err = m.WithdrawReply(ctx, card.ID, "sürüm bu arada canlıya çıktı"); err != nil || card.Status != domain.ReplyWithdrawn {
+		t.Fatalf("%+v %v", card, err)
+	}
+	if len(*notices) != before+1 || !strings.Contains((*notices)[before].Title, "gönderilmedi") {
+		t.Fatalf("onaylayan kullanıcı haberdar edilmedi: %+v", *notices)
+	}
+	if pending, _ := s.ReplyDecisions(ctx); len(pending) != 0 {
+		t.Fatalf("vazgeçilen kart ajana gitti: %+v", pending)
+	}
+	for _, action := range []string{"approve", "reject"} {
+		if _, err = m.DecideReply(ctx, card.ID, action, card.Draft, "", 0, card.UpdatedAt); !IsReplyConflict(err) {
+			t.Fatalf("%s kabul edildi: %v", action, err)
+		}
+	}
+	if card, err = m.DraftReply(ctx, card.ID, "canlıya çıktı", ""); err != nil || card.Status != domain.ReplyReady || card.Note != "" {
+		t.Fatalf("yeni taslak onaya düşmedi: %+v %v", card, err)
+	}
+}

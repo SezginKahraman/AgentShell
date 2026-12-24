@@ -459,7 +459,7 @@ func (s *Server) loungeReplies(w http.ResponseWriter, r *http.Request, rest []st
 		Known int64 `json:"known"`
 	}
 	switch rest[1] {
-	case "draft", "result", "priority":
+	case "draft", "result", "priority", "withdraw":
 	case "decide":
 		if !s.dashboardOnly(w, r) {
 			return
@@ -479,6 +479,8 @@ func (s *Server) loungeReplies(w http.ResponseWriter, r *http.Request, rest []st
 		reply, err = s.manager.PrioritizeReply(r.Context(), id, input.Priority, s.dashboardRequest(r))
 	case "result":
 		reply, err = s.manager.FinishReply(r.Context(), id, input.Error)
+	case "withdraw":
+		reply, err = s.manager.WithdrawReply(r.Context(), id, input.Note)
 	case "decide":
 		reply, err = s.manager.DecideReply(r.Context(), id, input.Action, input.Text, input.Note, input.Known, input.Seen)
 	}

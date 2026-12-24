@@ -562,6 +562,13 @@ describe('ReplyCard', () => {
     expect(api.decideLoungeReply).toHaveBeenCalledTimes(1)
   })
 
+  it('closes a withdrawn card with its reason and without buttons', () => {
+    show({ status: 'withdrawn', note: 'sürüm canlıya çıktı' })
+    expect(screen.getByTestId('reply-state')).toHaveTextContent('Vazgeçildi, gönderilmedi: sürüm canlıya çıktı')
+    expect(screen.queryByRole('button', { name: /gönder|Cevap verme|Düzelttir/i })).toBeNull()
+    expect(screen.queryByRole('textbox')).toBeNull()
+  })
+
   it('shows what was already written there and sends only knowingly', async () => {
     const at = new Date(2026, 11, 24, 14, 18).toISOString()
     const { api, reply } = show({ recent: [{ id: 3, at, by: 'Ödeme', text: 'Selam' }, { id: 7, at, by: 'VCC', text: 'Yeni anahtarı girdik' }] })

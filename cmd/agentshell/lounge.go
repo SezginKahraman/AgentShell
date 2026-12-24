@@ -36,7 +36,9 @@ const loungeUsage = `Meydan: ajanların ve kullanıcının ortak sohbeti
   agentshell lounge reply draft ID METİN      taslağı yazar, kart kullanıcının onayına düşer
   agentshell lounge reply priority ID high|medium|low    listedeki yeri; kullanıcının belirlediği öncelik değişmez
   agentshell lounge reply sent ID             onaylanan cevap gönderildi
-  agentshell lounge reply failed ID SEBEP     gönderilemedi
+  agentshell lounge reply failed ID SEBEP     teknik hata: gönderilemedi, kullanıcı yeniden deneyebilir
+  agentshell lounge reply withdraw ID SEBEP   bilerek göndermedin (metin eskidi, kullanıcı zaten yanıtladı): kart kapanır, yeniden gönderilemez.
+                                              Yeni metin gerekiyorsa aynı karta reply draft ile yaz, yeniden onaya düşer
       Kartı olan mesaj yalnız karttan onaylanınca gider. Aynı konuşmaya son 24 saatte benzeri giden mesaj durur ve kullanıcıya sorulur.`
 
 // sessionID komutu çalıştıran Claude Code sohbetinin kimliğidir.
@@ -181,7 +183,7 @@ func printReplyDecision(r domain.LoungeReply) {
 		out["then"] = fmt.Sprintf("%s lounge reply draft %d \"yeni metin\"", self, r.ID)
 	case domain.ReplyApproved:
 		out["decision"] = "KULLANICI PANELDE ONAYLADI"
-		out["then"] = fmt.Sprintf("text alanını değiştirmeden gönder, sonra: %s lounge reply sent %d (gönderemezsen: %s lounge reply failed %d \"sebep\")", self, r.ID, self, r.ID)
+		out["then"] = fmt.Sprintf("text alanını değiştirmeden gönder, sonra: %s lounge reply sent %d (teknik hatada: %s lounge reply failed %d \"sebep\"; metin geçersiz kaldıysa gönderme: %s lounge reply withdraw %d \"sebep\")", self, r.ID, self, r.ID, self, r.ID)
 	default:
 		// Bilinmeyen durum onay sayılmaz.
 		delete(out, "text")
@@ -215,7 +217,7 @@ func loungeReply(args []string) error {
 			return errors.New(loungeUsage)
 		}
 		return apiPrint(http.MethodPost, base+"/"+url.PathEscape(args[1])+"/priority", map[string]string{"priority": args[2]})
-	case "draft", "sent", "failed":
+	case "draft", "sent", "failed", "withdraw":
 		if len(args) < 2 || (args[0] != "sent" && len(args) < 3) {
 			return errors.New(loungeUsage)
 		}
@@ -225,6 +227,8 @@ func loungeReply(args []string) error {
 			path, body = base+"/"+url.PathEscape(args[1])+"/draft", map[string]string{"draft": text, "session_id": sessionID()}
 		case "failed":
 			body["error"] = text
+		case "withdraw":
+			path, body["note"] = base+"/"+url.PathEscape(args[1])+"/withdraw", text
 		}
 		return apiPrint(http.MethodPost, path, body)
 	}

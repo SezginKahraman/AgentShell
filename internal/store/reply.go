@@ -71,7 +71,7 @@ func (s *Store) Reply(ctx context.Context, id int64) (domain.LoungeReply, error)
 
 // Replies açık kartları ve since'ten sonra kapananları yeniden eskiye verir.
 func (s *Store) Replies(ctx context.Context, since time.Time) ([]domain.LoungeReply, error) {
-	return s.replies(ctx, `WHERE status NOT IN ('sent','rejected') OR updated_at>=? ORDER BY id DESC LIMIT 100`, agentTS(since))
+	return s.replies(ctx, `WHERE status NOT IN ('sent','rejected','withdrawn') OR updated_at>=? ORDER BY id DESC LIMIT 100`, agentTS(since))
 }
 
 func (s *Store) replies(ctx context.Context, where string, args ...any) ([]domain.LoungeReply, error) {

@@ -23,11 +23,12 @@ export function replyStateText(reply: LoungeReply, now = Date.now()): string {
     case 'sending': return age(reply, now) > STUCK_MS ? "Slack ajanı aldı ama sonucu bildirmedi. Slack'e bak; gitmediyse yeniden gönder." : 'Slack ajanı gönderiyor'
     case 'sent': return 'Gönderildi'
     case 'failed': return `Gönderilemedi: ${reply.note}`
+    case 'withdrawn': return `Vazgeçildi, gönderilmedi: ${reply.note}`
     default: return 'Reddettin, gönderilmeyecek'
   }
 }
 
-export const isOpenReply = (reply: LoungeReply) => reply.status !== 'sent' && reply.status !== 'rejected'
+export const isOpenReply = (reply: LoungeReply) => reply.status !== 'sent' && reply.status !== 'rejected' && reply.status !== 'withdrawn'
 // needsUser kartta sıranın kullanıcıda olduğunu söyler.
 export const needsUser = (reply: LoungeReply, now = Date.now()) => reply.status === 'ready' || reply.status === 'failed' || (reply.status === 'sending' && age(reply, now) > STUCK_MS) || (reply.status === 'approved' && age(reply, now) > UNCOLLECTED_MS)
 
@@ -149,7 +150,7 @@ export function ReplyInbox({ replies, now, onOpen }: { replies: LoungeReply[]; n
 const DONE_TEXT: Record<Decision, string> = { approve: 'onaylandı, gönderiliyor', revise: 'düzeltme ajana gitti', reject: 'cevap verilmeyecek' }
 
 // doneText karar verilen kartın son hâlidir: onaylanan cevap gidince ya da gidemeyince değişir.
-const doneText = (action: Decision, reply?: LoungeReply) => action !== 'approve' || !reply ? DONE_TEXT[action] : reply.status === 'sent' ? "Slack'e gönderildi" : reply.status === 'failed' ? 'gönderilemedi' : DONE_TEXT.approve
+const doneText = (action: Decision, reply?: LoungeReply) => action !== 'approve' || !reply ? DONE_TEXT[action] : reply.status === 'sent' ? "Slack'e gönderildi" : reply.status === 'failed' ? 'gönderilemedi' : reply.status === 'withdrawn' ? `gönderilmedi, ${reply.note}` : DONE_TEXT.approve
 
 export function RepliesDialog({ view, replies, api, nameOf, now, onOpenItem, onRefresh, onView }: { view: RepliesView; replies: LoungeReply[]; now: number; api: ReplyApi; nameOf: (id?: string) => string | undefined; onOpenItem: (key: string) => void; onRefresh?: () => void; onView: (view: RepliesView) => void }) {
   const dialog = useRef<HTMLDivElement>(null)
@@ -186,7 +187,7 @@ export function RepliesDialog({ view, replies, api, nameOf, now, onOpenItem, onR
   }
   const done = arrived && arrived.id === view ? arrived : null
   const before = done ? replies.find(reply => reply.id === done.from) : undefined
-  const failed = done?.action === 'approve' && before?.status === 'failed'
+  const failed = done?.action === 'approve' && (before?.status === 'failed' || before?.status === 'withdrawn')
   return <>
     {visible && <button type="button" className={modalScrim} aria-label="Pencereyi kapat" onClick={() => onView(null)} />}
     <div ref={dialog} tabIndex={-1} className={cn(modalShell, 'w-[min(820px,calc(100vw-28px))] outline-none', !visible && 'hidden')} role="dialog" aria-modal="true" aria-labelledby="slack-replies-title" data-testid="lounge-replies">

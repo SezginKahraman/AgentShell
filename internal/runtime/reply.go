@@ -69,7 +69,7 @@ func (m *Manager) DraftReply(ctx context.Context, id int64, draft, sessionID str
 		author = &sessionID
 	}
 	empty := ""
-	reply, err := m.store.MoveReply(ctx, id, []string{domain.ReplyDrafting, domain.ReplyReady, domain.ReplyRevise}, domain.ReplyReady, &draft, &empty, author, nil, time.Now())
+	reply, err := m.store.MoveReply(ctx, id, []string{domain.ReplyDrafting, domain.ReplyReady, domain.ReplyRevise, domain.ReplyWithdrawn}, domain.ReplyReady, &draft, &empty, author, nil, time.Now())
 	if err == nil {
 		m.replyChanged(reply)
 	}
@@ -159,6 +159,30 @@ func (m *Manager) FinishReply(ctx context.Context, id int64, problem string) (do
 		m.replyChanged(reply)
 	}
 	return reply, err
+}
+
+// WithdrawReply ajanın bilerek göndermediği kartı kapatır: metin geçersiz kalmış ya da cevap gereksizleşmiştir. Gönderilemedi'den farkı, kullanıcının aynı metni
+// yeniden onaylayamamasıdır. Kullanıcı kartı onaylamışsa gittiğini sanmasın diye bildirilir.
+func (m *Manager) WithdrawReply(ctx context.Context, id int64, reason string) (domain.LoungeReply, error) {
+	runes := []rune(strings.TrimSpace(reason))
+	if len(runes) == 0 {
+		return domain.LoungeReply{}, errors.Join(ErrLoungeInvalid, errors.New("neden gönderilmediğini bir cümleyle yaz"))
+	}
+	note := string(runes[:min(len(runes), 500)])
+	before, err := m.store.Reply(ctx, id)
+	if err != nil {
+		return before, err
+	}
+	open := []string{domain.ReplyDrafting, domain.ReplyReady, domain.ReplyRevise, domain.ReplyApproved, domain.ReplySending, domain.ReplyFailed}
+	reply, err := m.store.MoveReply(ctx, id, open, domain.ReplyWithdrawn, nil, &note, nil, nil, time.Now())
+	if err != nil {
+		return reply, err
+	}
+	m.replyChanged(reply)
+	if before.Status == domain.ReplyApproved || before.Status == domain.ReplySending {
+		m.notifyUser("Onayladığın cevap gönderilmedi: "+firstOf(reply.Person, reply.Channel, "Slack"), note, fmt.Sprintf("/lounge?reply=%d", id))
+	}
+	return reply, nil
 }
 
 // Replies panelde gösterilecek kartlardır: açık olanlar ve yeni kapananlar.

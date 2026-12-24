@@ -430,7 +430,7 @@ export interface LoungeMember {
   approval?: { tool?: string; detail?: string; place?: 'web' | 'vscode' }
   color: number
 }
-export type LoungeReplyStatus = 'drafting' | 'ready' | 'revise' | 'approved' | 'sending' | 'sent' | 'failed' | 'rejected'
+export type LoungeReplyStatus = 'drafting' | 'ready' | 'revise' | 'approved' | 'sending' | 'sent' | 'failed' | 'rejected' | 'withdrawn'
 // LoungeReply Slack'ten kullanıcıya gelen mesaj ve onay bekleyen cevabıdır.
 export interface LoungeReply {
   id: number
