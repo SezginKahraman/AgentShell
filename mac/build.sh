@@ -7,7 +7,7 @@ trap 'rm -rf "$work"' EXIT
 app="$work/AgentShell.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$work/AgentShell.iconset"
 cp mac/Info.plist "$app/Contents/Info.plist"
-swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos13.3" mac/main.swift -o "$app/Contents/MacOS/AgentShell"
+swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos13.3" mac/*.swift -o "$app/Contents/MacOS/AgentShell"
 for size in 16 32 128 256; do
   sips -z $size $size web/public/agent_shell_logo.png --out "$work/AgentShell.iconset/icon_${size}x${size}.png" >/dev/null
   sips -z $((size * 2)) $((size * 2)) web/public/agent_shell_logo.png --out "$work/AgentShell.iconset/icon_${size}x${size}@2x.png" >/dev/null

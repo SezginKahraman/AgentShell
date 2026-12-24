@@ -366,3 +366,19 @@ func TestReplyPriorityOfTheUserWins(t *testing.T) {
 		t.Fatalf("yeni taslak önceliği sildi: %+v", after)
 	}
 }
+
+func TestTryNoticePointsToTheLastTalk(t *testing.T) {
+	var sent Notice
+	m, s, _ := agentTestManager(t, Config{Notify: func(n Notice) { sent = n }})
+	ctx := context.Background()
+	if _, err := m.TryNotice(ctx); !errors.Is(err, ErrNoticesOff) {
+		t.Fatalf("ayar kapalıyken = %v", err)
+	}
+	_ = s.SetMacNotifications(ctx, true)
+	id, _ := m.PostLounge(ctx, domain.LoungeMessage{Kind: domain.LoungeKindUser, Text: "ne durumda?"})
+	// Madde güncellemesi sohbette satır olarak görünmez: vurgulanamaz.
+	_ = s.AddLoungeMessage(ctx, &domain.LoungeMessage{At: time.Now(), Kind: domain.LoungeKindEvent, EventKind: domain.EventKindItemUpdate, Text: "Durum: x"})
+	if _, err := m.TryNotice(ctx); err != nil || sent.URL != fmt.Sprintf("/lounge?message=%d", id) {
+		t.Fatalf("adres = %q %v", sent.URL, err)
+	}
+}

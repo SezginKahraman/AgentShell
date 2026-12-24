@@ -97,14 +97,19 @@ func cutNotice(text string, limit int) string {
 // ErrNoticesOff bildirim ayarının kapalı olduğunu söyler.
 var ErrNoticesOff = errors.New("bildirimler kapalı: Meydan'da Bildirim kutusunu işaretle")
 
-// TryNotice deneme bildirimi gönderir ve kimin gösterdiğini döner: app, web ya da system. Tıklanınca Meydan'ın son mesajı açılır.
+// TryNotice deneme bildirimi gönderir ve kimin gösterdiğini döner: app, web ya da system. Tıklanınca Meydan'daki son konuşma açılır; otomatik
+// satırlar seçilmez, çoğu sohbette görünmez.
 func (m *Manager) TryNotice(ctx context.Context) (string, error) {
 	if !m.store.MacNotifications(ctx) {
 		return "", errors.Join(ErrLoungeInvalid, ErrNoticesOff)
 	}
 	path := "/lounge"
-	if last, err := m.store.LoungeMessages(ctx, 0, 1); err == nil && len(last) == 1 {
-		path = fmt.Sprintf("/lounge?message=%d", last[0].ID)
+	if last, err := m.store.LoungeMessages(ctx, 0, 100); err == nil {
+		for _, msg := range last {
+			if msg.Kind != domain.LoungeKindEvent {
+				path = fmt.Sprintf("/lounge?message=%d", msg.ID)
+			}
+		}
 	}
 	return m.notifyUser("Deneme bildirimi", "Tıklayınca Meydan'daki son mesaj açılmalı.", path), nil
 }

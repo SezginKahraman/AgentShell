@@ -12,7 +12,7 @@ The app shows the dashboard in its own window and sends the notifications of Age
 
 1. Run `mac/build.sh`. It needs the Xcode command line tools and writes `bin/AgentShell.app`.
 2. Move the app to **Applications** and open it.
-3. Allow notifications when macOS asks. If you missed it: **System Settings > Notifications > AgentShell**.
+3. Click **Bildirimleri Aç** and allow notifications when macOS asks. An arrow shows where. If you missed the question, choose **AgentShell > Bildirim Ayarları**: it opens System Settings and points at the switch. A notification confirms it.
 
 - Closing the window keeps the app running, so notifications still arrive. **Cmd+Q** ends it.
 - While the server is down the window says so and loads the dashboard when it is back.

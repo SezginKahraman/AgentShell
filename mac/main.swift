@@ -67,6 +67,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private var pending: String?
     private var loaded = false
     private var listening = false
+    private let guide = Guide()
+    // guiding izin için yol gösterildiğini, asked macOS sorusunun bu açılışta sorulduğunu söyler.
+    private var guiding = false
+    private var asked = false
+    private var permissionTimer: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenu()
@@ -90,7 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         stream = NoticeStream { [weak self] in self?.show($0) }
-        center.requestAuthorization(options: [.alert, .sound]) { _, _ in self.listenIfAllowed() }
+        listenIfAllowed()
     }
 
     // İzin Sistem Ayarları'ndan sonradan verilmiş olabilir: uygulamaya her dönüşte yeniden bakılır.
@@ -99,13 +104,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     // İzin yoksa akışa bağlanılmaz: yoksa sunucu bildirimi buraya verir ve kimse görmez.
     private func listenIfAllowed() {
         UNUserNotificationCenter.current().getNotificationSettings { settings in
-            if settings.authorizationStatus == .denied { DispatchQueue.main.async { self.explainDenied() } }
-            guard settings.authorizationStatus == .authorized else { return }
-            DispatchQueue.main.async {
-                guard let stream = self.stream, !self.listening else { return }
-                self.listening = true
-                stream.connect()
+            DispatchQueue.main.async { self.allowed(settings.authorizationStatus) }
+        }
+    }
+
+    private func allowed(_ status: UNAuthorizationStatus) {
+        switch status {
+        case .authorized, .provisional:
+            permissionTimer?.invalidate()
+            permissionTimer = nil
+            if guiding {
+                guiding = false
+                guide.hide()
+                show(Notice(title: "Bildirimler açık", text: "Slack cevapları ve ajan soruları buradan gelecek.", url: "/lounge"))
             }
+            guard let stream, !listening else { return }
+            listening = true
+            stream.connect()
+        case .notDetermined: askPermission()
+        case .denied: explainDenied()
+        default: break
         }
     }
 
@@ -124,20 +142,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     // MARK: Bildirim
 
-    // explainDenied izin kapalıyken bir kez sorar: macOS soruyu yalnız ilk açılışta gösterir, kaçırılırsa reddedilmiş sayar.
+    // askPermission macOS sorusundan önce ne olacağını anlatır: soru sağ üstte kısa süre durur, kaçırılırsa macOS reddedilmiş sayar ve bir daha sormaz.
+    private func askPermission() {
+        guard !asked else { return }
+        asked = true
+        ask(title: "Ajanlar sana haber verebilsin", text: "Bir cevap onayını beklediğinde ya da bir ajan takıldığında bildirim gelir, tıklayınca ilgili kart açılır. Birazdan macOS sağ üstte izin soracak.", button: "Bildirimleri Aç") {
+            self.startGuide(.systemQuestion, "İzin Ver'i seç", "Yukarıdaki sorunun üzerine gel, Seçenekler'e bas ve İzin Ver'i seç.")
+            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in
+                DispatchQueue.main.async {
+                    self.guide.hide()
+                    self.asked = granted // soru kapandıysa sonraki adım ayarlar
+                    self.listenIfAllowed()
+                }
+            }
+        }
+    }
+
+    // explainDenied izin kapalıyken bir kez sorar; sonrası menüdeki Bildirim Ayarları'ndadır.
     private func explainDenied() {
-        guard !UserDefaults.standard.bool(forKey: "explainedDenied") else { return }
+        guard !guiding, !UserDefaults.standard.bool(forKey: "explainedDenied") else { return }
         UserDefaults.standard.set(true, forKey: "explainedDenied")
+        ask(title: "Bildirim izni kapalı", text: "Sistem Ayarları'nı açıp hangi düğmeye basacağını göstereyim.", button: "Göster") { self.openNotificationSettings() }
+    }
+
+    private func ask(title: String, text: String, button: String, then: @escaping () -> Void) {
         let alert = NSAlert()
-        alert.messageText = "Bildirim izni kapalı"
-        alert.informativeText = "Slack cevapları ve ajan soruları için Sistem Ayarları'nda AgentShell bildirimlerini aç, sonra uygulamaya dön."
-        alert.addButton(withTitle: "Ayarları Aç")
+        alert.messageText = title
+        alert.informativeText = text
+        alert.addButton(withTitle: button)
         alert.addButton(withTitle: "Şimdi Değil")
-        alert.beginSheetModal(for: window) { if $0 == .alertFirstButtonReturn { self.openNotificationSettings() } }
+        alert.beginSheetModal(for: window) { if $0 == .alertFirstButtonReturn { then() } }
     }
 
     @objc private func openNotificationSettings() {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(Bundle.main.bundleIdentifier ?? "")")!)
+        if listening {
+            guide.show(.settings, "Bildirimler zaten açık", "AgentShell bildirimlerini bu satırdaki düğmeyle açıp kapatırsın.")
+        } else {
+            startGuide(.settings, "Bu düğmeyi aç", "“Bildirimlere izin ver” açılınca bu balon kapanır ve bir deneme bildirimi gelir.")
+        }
+    }
+
+    // startGuide balonu gösterir ve izin verilene dek saniyede bir bakar: kullanıcının uygulamaya dönmesi gerekmez.
+    private func startGuide(_ place: Guide.Place, _ title: String, _ text: String) {
+        guiding = true
+        guide.show(place, title, text)
+        permissionTimer?.invalidate()
+        let until = Date().addingTimeInterval(5 * 60)
+        permissionTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { timer in
+            if Date() > until { timer.invalidate() }
+            UNUserNotificationCenter.current().getNotificationSettings { settings in
+                if settings.authorizationStatus == .authorized { DispatchQueue.main.async { self.allowed(.authorized) } }
+            }
+        }
     }
 
     private func show(_ notice: Notice) {

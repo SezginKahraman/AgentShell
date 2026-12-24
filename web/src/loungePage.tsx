@@ -211,7 +211,7 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
   }, [target, snapshot, messages, onRefresh, onTargetShown])
   useEffect(() => {
     if (!marked) return
-    const timer = window.setTimeout(() => setMarked(0), 4000)
+    const timer = window.setTimeout(() => setMarked(0), 8000)
     return () => window.clearTimeout(timer)
   }, [marked])
   const act = async (call: () => Promise<void>, fallback: string) => { setError(''); try { await call() } catch (cause) { setError(cause instanceof Error ? cause.message : fallback) } }
