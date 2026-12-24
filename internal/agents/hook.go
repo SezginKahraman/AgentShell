@@ -129,10 +129,11 @@ func (h HookInput) Validate() error {
 	return nil
 }
 
-// NextState olaydan sonraki oturum durumunu döner. Tanımsız olaylar mevcut durumu korur.
+// NextState olaydan sonraki oturum durumunu döner. Tanımsız olaylar mevcut durumu korur. SubagentStop da korur: Claude Code tur bittikten
+// sonra kendi arka plan yardımcısını kapatırken de yollar, çalışıyor sayılırsa boştaki sohbet çalışıyor görünür.
 func NextState(current string, h HookInput) string {
 	switch h.HookEventName {
-	case "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "SubagentStart", "SubagentStop":
+	case "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "SubagentStart":
 		return domain.AgentWorking
 	case "Notification":
 		if h.NotificationType == "permission_prompt" || strings.HasPrefix(h.NotificationType, "elicitation") {

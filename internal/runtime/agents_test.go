@@ -2585,3 +2585,21 @@ func TestJiraSearchTeachesIssueTypesWithoutOpeningItems(t *testing.T) {
 		t.Fatalf("türsüz yanıt bilineni sildi: %v", got)
 	}
 }
+
+// Claude Code tur bittikten sonra kendi yardımcısını kapatır; sohbet yine de boşta kalmalı ve alt ajan listesi şişmemelidir.
+func TestHelperStopAfterTurnKeepsSessionIdle(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{})
+	stop := hook("s1", "SubagentStop")
+	stop.AgentID = "helper"
+	// s2 sıradaki son olaydır: o yazıldıysa yardımcının olayı da işlenmiştir.
+	for _, h := range []agents.HookInput{hook("s1", "UserPromptSubmit"), hook("s1", "Stop"), stop, hook("s2", "Stop")} {
+		if _, err := m.IngestAgentEvent("claude", h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	eventually(t, "son olay", func() bool { _, err := s.AgentSession(context.Background(), "s2"); return err == nil })
+	got, _ := s.AgentSession(context.Background(), "s1")
+	if got.State != domain.AgentYourTurn || len(got.Subagents) != 0 {
+		t.Fatalf("durum = %q, alt ajanlar = %+v", got.State, got.Subagents)
+	}
+}

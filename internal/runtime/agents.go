@@ -734,16 +734,18 @@ func (a *agentIngest) trackSubagent(session domain.AgentSession, h agents.HookIn
 	if h.AgentID == "" {
 		return
 	}
-	sub := domain.AgentSubagent{AgentID: h.AgentID, AgentType: h.AgentType, StartedAt: at}
+	sub, known := domain.AgentSubagent{AgentID: h.AgentID, AgentType: h.AgentType, StartedAt: at}, false
 	for _, existing := range session.Subagents {
 		if existing.AgentID == h.AgentID {
-			sub = existing
+			sub, known = existing, true
 			if sub.AgentType == "" {
 				sub.AgentType = h.AgentType
 			}
 		}
 	}
 	switch {
+	case h.HookEventName == "SubagentStop" && !known && h.AgentType == "":
+		return // Claude Code'un kendi yardımcısı: başlangıcı ve türü bildirilmez
 	case h.HookEventName == "SubagentStop":
 		sub.StoppedAt = &at
 	case isToolEvent(h):
