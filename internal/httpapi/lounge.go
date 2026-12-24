@@ -76,6 +76,9 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 			views[i] = loungeMessageView{LoungeMessage: m, Color: agentColor(loungeColorKey(m))}
 		}
 		for i, m := range members {
+			if !panel {
+				m.Approval = nil // komut metni başka ajanlara gitmez
+			}
 			memberViews[i] = loungeMemberView{LoungeMember: m, Color: agentColor(m.SessionID)}
 		}
 		out := map[string]any{"messages": views, "members": memberViews}

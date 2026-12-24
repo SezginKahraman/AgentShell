@@ -4,10 +4,10 @@ test('Meydan shows the stream and members, sends a message and clears the unread
   const problems: string[] = []
   page.on('console', entry => { if (entry.type() === 'error') problems.push(entry.text()) })
   await page.goto('/')
-  await expect(page.getByTestId('lounge-count')).toHaveText('9')
+  await expect(page.getByTestId('lounge-count')).toHaveText('10')
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Meydan', exact: true }).click()
   await expect(page).toHaveURL(/\/lounge$/)
-  await expect(page.getByTestId('lounge-count')).toHaveText('2') // onay bekleyen Slack cevabı ve soru kartı
+  await expect(page.getByTestId('lounge-count')).toHaveText('3') // Slack cevabı, soru kartı ve izin
   await expect(page.getByTestId('lounge-member')).toHaveCount(3)
   await page.getByTestId('lounge-member').first().getByTitle('@Yatak tipi seçimi yaz').click()
   await page.getByLabel('Meydana yaz').pressSequentially('eline sağlık')
@@ -23,7 +23,7 @@ test('Meydan shows the stream and members, sends a message and clears the unread
   await expect(row).toContainText('Kabuk işleri')
   await expect(page.getByTestId('lounge-stream')).toContainText('Kabuk işleri')
   await page.reload()
-  await expect(page.getByTestId('lounge-count')).toHaveText('2') // onay bekleyen Slack cevabı ve soru kartı
+  await expect(page.getByTestId('lounge-count')).toHaveText('3') // Slack cevabı, soru kartı ve izin
   expect(problems).toEqual([])
 })
 
@@ -67,7 +67,7 @@ test('a Slack answer is edited and approved in Meydan, and the waiting strip fol
   await expect(card).toContainText('Yarın öğlen canlıda.')
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('lounge-waiting')).not.toContainText('Slack cevabı')
-  await expect(page.getByTestId('lounge-count')).toHaveText('1') // kalan soru kartı
+  await expect(page.getByTestId('lounge-count')).toHaveText('2') // kalan soru kartı ve izin
 })
 
 test('a page opens from its card with the diagram drawn, and from the item page', async ({ page }) => {

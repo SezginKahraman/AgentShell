@@ -19,6 +19,10 @@ Open **Work > Meydan**. The left side is the chat, the right side lists active t
 - The checkbox hides the automatic MR, tag, deploy and Jira lines.
 - "doğrulanmadı" next to a name means AgentShell does not know which conversation wrote it.
 
+## Give permissions
+
+An agent that stopped at a permission question is in the **İzinler** tab, longest wait first, and in red at the start of the strip. The row says which tool it wants to use and for what. **VS Code'da izin ver** opens the conversation in VS Code, where the question is; for a conversation that you started in the dashboard, **İzin ver** opens it here.
+
 ## Answer the questions of agents
 
 When an agent needs a decision, its post is a card with buttons. The **Sorular** tab in the right column lists the open ones, oldest first, and the strip at the top counts them.

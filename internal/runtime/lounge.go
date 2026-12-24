@@ -47,6 +47,29 @@ type LoungeMember struct {
 	// SharesRepo son iki saatte aynı klasöre yazan diğer etkin ajanlardır: birbirlerinin değişikliğini ezebilirler.
 	SharesRepo  []string  `json:"shares_repo,omitempty"`
 	LastEventAt time.Time `json:"last_event_at"`
+	// Approval yalnız izin bekleyen sohbette doludur.
+	Approval *ApprovalAsk `json:"approval,omitempty"`
+}
+
+// ApprovalAsk sohbetin hangi araç için izin beklediği ve iznin nerede verileceğidir.
+type ApprovalAsk struct {
+	Tool   string `json:"tool,omitempty"`
+	Detail string `json:"detail,omitempty"`
+	// Place web (panelden açılan sohbet), vscode ya da boştur (başka bir pencere).
+	Place string `json:"place,omitempty"`
+}
+
+const approvalDetailMax = 200
+
+func (m *Manager) approvalAsk(ctx context.Context, session domain.AgentSession) *ApprovalAsk {
+	tool, detail := agents.PendingTool(session.TranscriptPath)
+	ask := &ApprovalAsk{Tool: tool, Detail: cutNotice(agents.RedactText(detail, m.librarySecrets(ctx)), approvalDetailMax)}
+	if session.WebRun {
+		ask.Place = "web"
+	} else if agents.ReadEntrypoint(session.TranscriptPath) == "claude-vscode" {
+		ask.Place = "vscode"
+	}
+	return ask
 }
 
 func (m *Manager) publishLounge(id int64) {
@@ -286,6 +309,9 @@ func (m *Manager) LoungeMembers(ctx context.Context) ([]LoungeMember, error) {
 		}
 		out = append(out, LoungeMember{SessionID: session.ID, Nickname: names[session.ID], Title: session.Title, WorkItem: session.WorkItem,
 			Repo: repoName(session.RepoRoot), Branch: session.Branch, State: state, StateSince: session.StateSince, LastEventAt: session.LastEventAt})
+		if state == domain.AgentNeedsApproval {
+			out[len(out)-1].Approval = m.approvalAsk(ctx, session)
+		}
 		full, loadErr := m.store.AgentSession(ctx, session.ID)
 		if loadErr != nil {
 			continue

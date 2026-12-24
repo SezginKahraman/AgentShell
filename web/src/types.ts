@@ -417,6 +417,8 @@ export interface LoungeMember {
   // status_note ve next_step ajanın maddesinin kaydındaki Durum ve Sıradaki alanlarıdır (Markdown olabilir).
   status_note?: string
   next_step?: string
+  // approval yalnız izin bekleyen ajanda doludur; place iznin verileceği yerdir (web: bu panel).
+  approval?: { tool?: string; detail?: string; place?: 'web' | 'vscode' }
   color: number
 }
 export type LoungeReplyStatus = 'drafting' | 'ready' | 'revise' | 'approved' | 'sending' | 'sent' | 'failed' | 'rejected'

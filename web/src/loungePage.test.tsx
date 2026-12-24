@@ -184,6 +184,33 @@ describe('Meydan', () => {
     expect(to({ seen_by: ['A', 'B', 'C'] })).toBe('Bütün ajanlara (3) · hepsi gördü')
   })
 
+  it('lists who waits for a permission, for what, and where to give it', () => {
+    const base = { ...demoLoungeMembers()[0], state: 'needs_approval' as const, state_since: new Date().toISOString() }
+    const { props } = renderPage({ snapshot: { messages: [message(1)], members: [
+      { ...base, session_id: 'kod', nickname: 'Kod', approval: { tool: 'Bash', detail: 'Servisi başlat', place: 'vscode' } },
+      { ...base, session_id: 'panel', nickname: 'Panel', approval: { tool: 'mcp__weg-jira__jira_search', place: 'web' } },
+      { ...base, session_id: 'diger', nickname: 'Diğer', approval: {} },
+    ] } })
+    fireEvent.click(screen.getByRole('button', { name: /3 izin: Kod \+2/ }))
+    expect(screen.getByRole('tab', { name: /İzinler/ })).toHaveAttribute('aria-selected', 'true')
+    const row = (id: string) => within(screen.getByTestId(`approval-${id}`))
+    expect(screen.getByTestId('approval-kod')).toHaveTextContent('Bash için izin istiyor')
+    expect(row('kod').getByText('Servisi başlat')).toBeInTheDocument()
+    expect(row('kod').getByRole('button', { name: "VS Code'da izin ver" })).toBeInTheDocument()
+    expect(screen.getByTestId('approval-panel')).toHaveTextContent('jira_search için izin istiyor')
+    fireEvent.click(row('panel').getByRole('button', { name: 'İzin ver' }))
+    expect(props.onOpenChat).toHaveBeenCalledWith('panel')
+    expect(row('diger').queryByRole('button', { name: /izin ver/i })).toBeNull()
+  })
+
+  it('shows @all as its own label while writing and in the chat', () => {
+    renderPage({ snapshot: { messages: [message(1, { text: '@all toplanalım, @allah değil, a@all.com değil' })], members: demoLoungeMembers() } })
+    expect(screen.getAllByTestId('tag-all').map(tag => tag.textContent)).toEqual(['@all'])
+    fireEvent.change(screen.getByLabelText('Meydana yaz'), { target: { value: 'selam @herkes ve @AgentShell' } })
+    expect([...document.querySelectorAll('mark')].map(mark => mark.textContent)).toEqual(['@herkes', '@AgentShell'])
+    expect(screen.getByText('3 ajana gidecek, boştakiler uyanacak.')).toBeInTheDocument()
+  })
+
   it('does not list an agent that only finished its turn as waiting for the user', () => {
     renderPage({ snapshot: { messages: [message(1)], members: demoLoungeMembers().map(member => ({ ...member, state: 'your_turn' })) } })
     expect(screen.queryByTestId('lounge-waiting')).toBeNull()
@@ -339,8 +366,8 @@ describe('Meydan', () => {
   it('collects everything that waits for the user in one row, Slack as a count', () => {
     const { props } = renderPage({ snapshot: { messages: demoLounge(), members: demoLoungeMembers(), replies: demoLoungeReplies() }, waitingItems: [{ key: 'HOT-9', title: 'Başlık', reason: 'İki onay gerekiyor' }] })
     const rows = within(screen.getByTestId('lounge-waiting')).getAllByRole('listitem').map(row => row.textContent)
-    expect(rows[0]).toBe('1 Slack cevabı')
-    expect(rows[1]).toContain('OTS migration')
+    expect(rows[0]).toContain('1 izin: OTS migration')
+    expect(rows[1]).toBe('1 Slack cevabı')
     expect(rows[2]).toBe('HOT-9İki onay gerekiyor')
     fireEvent.click(screen.getByText('HOT-9'))
     expect(props.onOpenItem).toHaveBeenCalledWith('HOT-9')
