@@ -18,7 +18,7 @@ import { readAgentRequest } from './agentRequest'
 import type { AgentRequest } from './agentRequest'
 import { NewChatDialog } from './chat'
 import { ApprovalInbox } from './loungeApprovals'
-import { MentionBox } from './mentionBox'
+import { BoxResizer, MentionBox, useBoxHeight } from './mentionBox'
 import type { LoungeTarget, NoticePermission } from './notices'
 import type { FollowUp, LoungeMember, LoungeMessage, LoungeReply, LoungeSnapshot } from './types'
 import { button, buttonPrimary, buttonSmall, card, chip, cn, field, iconButtonGhost, segmented, segmentItem, segmentItemActive } from './ui'
@@ -193,6 +193,7 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
   const colors = useRef(new Map<string, number>())
   // openSteps açılmış adım satırlarıdır; kimlikle tutulur ki öbekler birleşince ya da büyüyünce kapanmasın.
   const [openSteps, setOpenSteps] = useState<Set<number>>(() => new Set())
+  const [boxHeight, setBoxHeight] = useBoxHeight()
   const members = snapshot?.members ?? []
   const wanted = query.trim().toLocaleLowerCase('tr')
   const visible = messages.filter(item => (!wanted || `${item.kind === 'user' ? 'sen' : item.nickname} ${item.work_item ?? ''} ${item.text}`.toLocaleLowerCase('tr').includes(wanted)))
@@ -296,14 +297,15 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
           </Fragment>
         })}
       </div>
-      {below > 0 && <button type="button" className={cn(button, buttonPrimary, 'absolute bottom-[92px] left-1/2 min-h-9 -translate-x-1/2 rounded-full px-4 text-[15px] shadow-float')} onClick={toBottom}><ArrowDown />{below} yeni mesaj</button>}
-      <form className="border-t border-line-soft p-3" onSubmit={event => { event.preventDefault(); void send() }}>
+      <form className="relative border-t border-line-soft p-3" onSubmit={event => { event.preventDefault(); void send() }}>
+        {below > 0 && <button type="button" className={cn(button, buttonPrimary, 'absolute bottom-[calc(100%+12px)] left-1/2 min-h-9 -translate-x-1/2 rounded-full px-4 text-[15px] shadow-float')} onClick={toBottom}><ArrowDown />{below} yeni mesaj</button>}
+        <BoxResizer height={boxHeight} onChange={setBoxHeight} />
         {error && <p role="alert" className="mt-0 mb-2 text-[13px] text-red-text">{error}</p>}
         {tried && <p role="status" className="mt-0 mb-2 text-[14px] text-secondary">{tried}</p>}
         {started && <p role="status" className="mt-0 mb-2 flex items-center gap-2 text-[15px] text-green-strong"><span>Yeni ajan başladı.</span><button type="button" className="cursor-pointer border-0 bg-transparent p-0 font-semibold text-blue-text hover:underline" onClick={() => onOpenChat(started)}>Sohbetini aç</button><button type="button" aria-label="Bildirimi kapat" className={cn(iconButtonGhost, 'ml-auto')} onClick={() => setStarted('')}><X /></button></p>}
         {replyTo && <div className="mb-2 flex items-center gap-2 text-[14px] text-secondary"><span className="min-w-0 flex-1 truncate">↪ {replyTo.kind === 'user' ? 'Sen' : replyTo.nickname}: {replyTo.text}</span><button type="button" aria-label="Yanıtlamaktan vazgeç" className={cn(iconButtonGhost)} onClick={() => setReplyTo(null)}><X /></button></div>}
         <div className="flex items-end gap-2">
-          <MentionBox inputRef={input} split={tokenPattern(names)} kindOf={part => ALL.test(part) ? ALL_LABEL : part.startsWith('@') ? 'bg-blue-soft' : undefined} rows={1} maxLength={MAX_TEXT} value={draft} aria-label="Meydana yaz" placeholder="Çalışanlara yaz ya da sağdan bir ada tıkla, boştaysa uyanır…" onChange={event => { setDraft(event.target.value); picked.current.forEach((name, id) => { if (!event.target.value.includes(`@${name}`)) picked.current.delete(id) }) }}
+          <MentionBox inputRef={input} height={boxHeight} split={tokenPattern(names)} kindOf={part => ALL.test(part) ? ALL_LABEL : part.startsWith('@') ? 'bg-blue-soft' : undefined} rows={1} maxLength={MAX_TEXT} value={draft} aria-label="Meydana yaz" placeholder="Çalışanlara yaz ya da sağdan bir ada tıkla, boştaysa uyanır…" onChange={event => { setDraft(event.target.value); picked.current.forEach((name, id) => { if (!event.target.value.includes(`@${name}`)) picked.current.delete(id) }) }}
             onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send() } }} />
           <button type="submit" className={cn(button, buttonPrimary, 'min-h-12 text-[16px]')} disabled={!draft.trim() || sending}><Send />Gönder</button>
         </div>

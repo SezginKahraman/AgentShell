@@ -122,6 +122,28 @@ test('Cmd+K lists the shortcuts and goes to a page, Cmd+Shift+R loads the panel 
   await expect(page).toHaveURL(/\/ports$/)
 })
 
+test('the message box grows with the text and keeps the height the user dragged', async ({ page }) => {
+  await page.goto('/lounge')
+  const box = page.getByLabel('Meydana yaz'), height = async () => (await box.boundingBox())!.height
+  expect(await height()).toBe(48)
+  await box.fill(Array(6).fill('satır').join('\n'))
+  expect(await height()).toBeGreaterThan(150)
+  expect(await box.evaluate(node => node.scrollHeight <= node.clientHeight)).toBe(true)
+  await box.fill('')
+  expect(await height()).toBe(48)
+  const edge = page.getByRole('separator', { name: 'Yazı kutusunun boyu' }), at = (await edge.boundingBox())!
+  await page.mouse.move(at.x + at.width / 2, at.y + 8)
+  await page.mouse.down()
+  await page.mouse.move(at.x + at.width / 2, at.y - 112, { steps: 4 })
+  await page.mouse.up()
+  expect(await height()).toBe(168)
+  await page.reload()
+  await expect.poll(height).toBe(168)
+  await expect(page.getByRole('button', { name: 'Gönder', exact: true })).toBeInViewport()
+  await edge.dblclick()
+  expect(await height()).toBe(48)
+})
+
 test('an open chat joins the list with one click', async ({ page }) => {
   await page.goto('/lounge')
   const members = page.getByTestId('lounge-member')

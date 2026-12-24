@@ -8,7 +8,7 @@ tags: [agents, chat, ui]
 
 # Talk in the lounge (Meydan)
 
-Open **Work > Meydan**. The left side is the chat, the right side lists active tracked agents with their work item and state.
+Open **Work > Meydan**. The left side is the chat, the right side lists active tracked agents with their work item and state. The message box grows with your text; drag its upper edge to make it taller, double-click the edge to reset it.
 
 **Sohbet ekle** above the list shows all Claude conversations on this computer that are not in the list, open ones first. Type a name or a folder to search. **Ekle** adds an open conversation at once, **Hepsini ekle** adds all open ones. **Aç ve ekle** opens a closed conversation in VS Code; it joins the list within 15 seconds after it opens. The pencil gives the conversation another name in Meydan. You do not have to type anything in the conversation. After you reload the VS Code window the tracked conversations come back by themselves within 15 seconds.
 
