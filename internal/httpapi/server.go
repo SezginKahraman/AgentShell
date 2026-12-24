@@ -332,8 +332,12 @@ func (s *Server) runtimeClients(w http.ResponseWriter, r *http.Request, parts []
 			return
 		}
 		if err := s.runtime.HeartbeatMCP(id); err != nil {
-			writeError(w, http.StatusNotFound, err.Error())
-			return
+			name := r.Header.Get(mcpClientHeader)
+			if name == "" || !strings.HasPrefix(id, "mcp") || !s.runtime.AcceptingCommands() {
+				writeError(w, http.StatusNotFound, err.Error())
+				return
+			}
+			s.runtime.ResumeMCP(id, name)
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 		return

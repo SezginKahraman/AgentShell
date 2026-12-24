@@ -105,6 +105,13 @@ func (c *Controller) Snapshot(managedRuns int) Snapshot {
 }
 
 func (c *Controller) RegisterMCP(name string, pid int) MCPClient {
+	return c.addMCP(newID("mcp"), name, pid)
+}
+
+// ResumeMCP yeniden başlatmadan önce bağlanmış istemciyi eski kimliğiyle geri alır: köprü yaşar ama yeni sunucu onu tanımaz. PID bilinmez.
+func (c *Controller) ResumeMCP(id, name string) { c.addMCP(id, name, 0) }
+
+func (c *Controller) addMCP(id, name string, pid int) MCPClient {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		name = "MCP Bridge"
@@ -113,7 +120,7 @@ func (c *Controller) RegisterMCP(name string, pid int) MCPClient {
 		name = name[:120]
 	}
 	now := time.Now().UTC()
-	client := MCPClient{ID: newID("mcp"), Name: name, PID: pid, ConnectedAt: now, LastSeenAt: now}
+	client := MCPClient{ID: id, Name: name, PID: pid, ConnectedAt: now, LastSeenAt: now}
 	c.mu.Lock()
 	c.clients[client.ID] = client
 	c.mu.Unlock()

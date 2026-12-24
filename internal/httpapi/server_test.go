@@ -636,6 +636,29 @@ func TestRuntimeStatusMCPLeasesAndConfirmedShutdown(t *testing.T) {
 	if status := request(t, srv.Client(), http.MethodPost, srv.URL+"/api/runtime/clients/"+registration.Client.ID+"/heartbeat", nil, &map[string]any{}); status != http.StatusOK {
 		t.Fatalf("heartbeat status=%d", status)
 	}
+	// Sunucu yeniden başlayınca kaydı kaybolan köprü ilk sinyaliyle geri gelir; adını söylemeyen istek gelmez.
+	resume := func(name string) int {
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/runtime/clients/mcp_before-restart/heartbeat", nil)
+		if name != "" {
+			req.Header.Set("X-AgentShell-MCP-Client", name)
+		}
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if status := resume(""); status != http.StatusNotFound {
+		t.Fatalf("adsız sinyal=%d", status)
+	}
+	if status := resume("Claude Code"); status != http.StatusOK {
+		t.Fatalf("yeniden bağlanma=%d", status)
+	}
+	if request(t, srv.Client(), http.MethodGet, srv.URL+"/api/runtime", nil, &snapshot); snapshot.MCP.Count != 2 {
+		t.Fatalf("köprü geri gelmedi: %+v", snapshot.MCP)
+	}
+	controller.UnregisterMCP("mcp_before-restart")
 	if status := request(t, srv.Client(), http.MethodGet, srv.URL+"/api/runtime", nil, &snapshot); status != http.StatusOK || snapshot.MCP.Count != 1 || snapshot.MCP.Clients[0].Name != "Codex" {
 		t.Fatalf("status=%d snapshot=%+v", status, snapshot)
 	}
