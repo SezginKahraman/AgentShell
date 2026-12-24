@@ -79,6 +79,14 @@ describe('Meydan', () => {
     expect(props.api.postLounge).toHaveBeenCalledWith('@AgentShell selam', [demoLoungeMembers()[1].session_id], undefined)
   })
 
+  it('reads the chat again right after sending', async () => {
+    const onRefresh = vi.fn()
+    renderPage({ onRefresh })
+    fireEvent.change(screen.getByLabelText('Meydana yaz'), { target: { value: 'selam' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Gönder' }))
+    await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1))
+  })
+
   it('keeps the text and shows the reason when sending fails', async () => {
     renderPage({ api: { lounge: vi.fn(), postLounge: vi.fn(async () => { throw new Error('sunucu kapalı') }), renameLounge: vi.fn(), ...rest() } })
     const box = screen.getByLabelText('Meydana yaz') as HTMLTextAreaElement

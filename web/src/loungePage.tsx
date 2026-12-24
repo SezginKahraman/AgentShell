@@ -81,7 +81,7 @@ export interface LoungePageProps {
   waitingItems?: WaitingItem[]
   onOpenItem: (key: string) => void
   onOpenChat: (sessionID: string) => void
-  // onRefresh Meydan'ı sunucudan yeniden okur (reddedilen kararda kartın son hâli görünsün).
+  // onRefresh Meydan'ı sunucudan yeniden okur: gönderilen mesaj olay beklemeden görünür, reddedilen kararda kartın son hâli gelir.
   onRefresh?: () => void
   // onSeen son görülen mesajın kimliğini bildirir (kenar çubuğundaki sayı sıfırlanır).
   onSeen: (id: number) => void
@@ -154,7 +154,7 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
     const text = draft.trim()
     if (!text || sending) return
     setSending(true); setError('')
-    try { await api.postLounge(text, [...picked.current].filter(([, name]) => text.includes(`@${name}`)).map(([id]) => id), replyTo?.id); picked.current.clear(); setDraft(''); setReplyTo(null); toBottom() } catch (cause) { setError(cause instanceof Error ? cause.message : 'Mesaj gönderilemedi') } finally { setSending(false) }
+    try { await api.postLounge(text, [...picked.current].filter(([, name]) => text.includes(`@${name}`)).map(([id]) => id), replyTo?.id); picked.current.clear(); setDraft(''); setReplyTo(null); toBottom(); onRefresh?.() } catch (cause) { setError(cause instanceof Error ? cause.message : 'Mesaj gönderilemedi') } finally { setSending(false) }
   }
   // picked adına tıklanan sohbetlerdir: aynı adlı iki ajandan hangisinin istendiğini sunucuya söyler.
   const picked = useRef(new Map<string, string>())

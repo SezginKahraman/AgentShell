@@ -1706,8 +1706,8 @@ func observationSignature(procs []domain.Process, listeners []domain.Listener) (
 }
 
 // persistObservation gözlemi yalnız PID kümesi, listener'lar ya da hazır olma durumu değiştiyse
-// ya da son yazımdan beri persistEvery geçtiyse diske yazar (CPU ve bellek bu aralıkla tazelenir).
-func (m *Manager) persistObservation(ctx context.Context, r *domain.Run) {
+// ya da son yazımdan beri persistEvery geçtiyse diske yazar (CPU ve bellek bu aralıkla tazelenir). Yazdıysa true döner.
+func (m *Manager) persistObservation(ctx context.Context, r *domain.Run) bool {
 	pids, listens := observationSignature(r.Processes, r.Listeners)
 	now := time.Now()
 	m.observedMu.Lock()
@@ -1718,10 +1718,11 @@ func (m *Manager) persistObservation(ctx context.Context, r *domain.Run) {
 	}
 	m.observedMu.Unlock()
 	if unchanged {
-		return
+		return false
 	}
 	m.observationWrites.Add(1)
 	_ = m.store.UpdateRunObservation(ctx, r)
+	return true
 }
 
 // forgetObservations artık aktif olmayan Run'ların önbellek kayıtlarını siler.
@@ -1799,8 +1800,10 @@ func (m *Manager) observe() {
 				r.Readiness = domain.ReadinessWaiting
 			}
 		}
-		m.persistObservation(ctx, r)
-		m.publish(*r)
+		// Panel her "run" olayında bütün listeleri yeniden okur: değişmeyen gözlem yayımlanmaz.
+		if m.persistObservation(ctx, r) {
+			m.publish(*r)
+		}
 	}
 	m.observeExternalPortHealth(runs)
 }

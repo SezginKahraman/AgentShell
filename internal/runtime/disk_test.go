@@ -215,3 +215,39 @@ func TestObservationIsRefreshedAfterPersistInterval(t *testing.T) {
 		t.Fatalf("CPU/memory refresh wrote %d times, want 2", got)
 	}
 }
+
+func TestUnchangedObservationIsNotPublished(t *testing.T) {
+	var free atomic.Uint64
+	free.Store(20 * gib)
+	m, s, bus := quietManager(t, &free, time.Hour)
+	run, err := m.Start(context.Background(), domain.StartSpec{Command: "sleep 30", Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond) // kabuk süreçleri yerleşsin
+	m.observe()
+	updates, cancel := bus.SubscribeTypes("run")
+	defer cancel()
+	m.observe()
+	m.observe()
+	select {
+	case e := <-updates:
+		t.Fatalf("değişmeyen gözlem yayımlandı: %+v", e)
+	case <-time.After(200 * time.Millisecond):
+	}
+	m.observedMu.Lock()
+	last := m.observed[run.ID]
+	last.pids = "başka"
+	m.observed[run.ID] = last
+	m.observedMu.Unlock()
+	m.observe()
+	select {
+	case <-updates:
+	case <-time.After(5 * time.Second):
+		t.Fatal("değişen gözlem yayımlanmalı")
+	}
+	if _, err := m.Stop(context.Background(), run.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitInactive(t, s, run.ID)
+}
