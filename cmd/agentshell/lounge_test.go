@@ -53,3 +53,14 @@ func TestOnlyAnApprovedReplySaysSend(t *testing.T) {
 		}
 	}
 }
+
+func TestNoticePostKeepsTheWholeText(t *testing.T) {
+	if text, page := noticePost("Başlık", "kısa"); text != "Başlık\nkısa" || page != nil {
+		t.Fatalf("%q %+v", text, page)
+	}
+	long := strings.Repeat("ş", 600)
+	text, page := noticePost("Başlık", long)
+	if len([]rune(text)) > domain.LoungeMaxText || page == nil || page.Content != long || page.Clean() != nil {
+		t.Fatalf("uzun metin sayfaya konmalı: %d %+v", len([]rune(text)), page)
+	}
+}

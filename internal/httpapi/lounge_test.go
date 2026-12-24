@@ -244,6 +244,16 @@ func TestNoticeStreamIsOnlyForThePanel(t *testing.T) {
 		return lines
 	}
 	agent, panel := listen(false), listen(true)
+	// Ajanın bildirimli mesajı: panele düşer, adresi mesajın kendisidir.
+	resp, err := http.Post(srv.URL+"/api/lounge/messages", "application/json", strings.NewReader(`{"text":"onay tamam","notify":"hot-review"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.Contains(string(raw), `"shown_by":"web"`) {
+		t.Fatalf("bildirimli mesaj = %s", raw)
+	}
 	card := `{"channel_id":"C1","message_ts":"1.1","message":"ne zaman?","person":"Ekip","draft":"gizli taslak"}`
 	if code := postRaw(t, srv.URL+"/api/lounge/replies", card); code != http.StatusOK {
 		t.Fatalf("kart = %d", code)

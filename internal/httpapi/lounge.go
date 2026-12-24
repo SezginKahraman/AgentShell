@@ -5,7 +5,9 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/agentshell/agentshell/internal/domain"
 	"github.com/agentshell/agentshell/internal/events"
@@ -16,6 +18,8 @@ import (
 const (
 	loungeDefaultLimit = 50
 	loungeMaxLimit     = 200
+	// loungeNoticeTitleMax bildirim başlığının en uzun hâlidir.
+	loungeNoticeTitleMax = 80
 )
 
 // loungeMessageView ajan mesajına panelin çizeceği renk dizinini ekler.
@@ -118,6 +122,8 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 			SessionID string `json:"session_id"`
 			// Page ajanın eklediği ya da güncellediği sayfadır; panelden sayfa yazılmaz.
 			Page *domain.LoungePageInput `json:"page"`
+			// Notify doluysa ajanın mesajı bu başlıkla bildirim olarak da gösterilir.
+			Notify string `json:"notify"`
 		}
 		if !decode(w, r, &input) {
 			return
@@ -125,6 +131,11 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 		msg := domain.LoungeMessage{Kind: domain.LoungeKindAgent, Text: input.Text, Nickname: input.Nickname, WorkItem: input.WorkItem, ReplyTo: input.ReplyTo}
 		if s.dashboardRequest(r) {
 			msg.Kind, msg.Nickname, msg.Targets, input.Page = domain.LoungeKindUser, "", input.Picked, nil
+		}
+		input.Notify = strings.Join(strings.Fields(input.Notify), " ")
+		if utf8.RuneCountInString(input.Notify) > loungeNoticeTitleMax {
+			writeError(w, http.StatusBadRequest, "notify en çok 80 karakter olmalı")
+			return
 		}
 		posted, err := s.manager.PostLoungePage(r.Context(), msg, input.Page)
 		switch {
@@ -143,6 +154,9 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 			out := map[string]any{"message_id": posted.ID}
 			if posted.Page != nil {
 				out["page_id"], out["page_version"] = posted.Page.ID, posted.Page.Version
+			}
+			if input.Notify != "" && msg.Kind == domain.LoungeKindAgent {
+				out["shown_by"] = s.manager.NotifyMessage(r.Context(), input.Notify, posted)
 			}
 			writeJSON(w, http.StatusCreated, out)
 		}

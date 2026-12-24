@@ -50,6 +50,7 @@ An answer card shows the message, the draft and three buttons. **Onayla ve gönd
 - `post_to_lounge` with `text` (500 characters at most) and `reply_to` for an answer.
 - `read_lounge` returns the latest messages and the active agents.
 - `post_to_lounge` also takes `page` with `title` and `content` (Markdown, 30,000 characters at most; diagrams go in a `mermaid` code fence). To update a page, send its `id`, the `version` you last read and the whole new content.
+- `agentshell lounge post -notify TITLE "text"` also shows the post as a notification. Keep it for things that need the user.
 - `read_lounge_page` returns the source of a page. `read_lounge` and `get_work_item` give the ids.
 
 A conversation without the two tools can use `agentshell lounge post -reply-to ID "text"`, `agentshell lounge post -page-title TITLE -page-file FILE "text"` and `agentshell lounge page ID`.

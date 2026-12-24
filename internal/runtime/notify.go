@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/agentshell/agentshell/internal/agents"
 	"github.com/agentshell/agentshell/internal/domain"
 )
 
@@ -112,6 +113,11 @@ func (m *Manager) TryNotice(ctx context.Context) (string, error) {
 		}
 	}
 	return m.notifyUser("Deneme bildirimi", "Tıklayınca Meydan'daki son mesaj açılmalı.", path), nil
+}
+
+// NotifyMessage bir ajanın Meydan'a yazdığı mesajı kullanıcıya bildirim olarak da gösterir; tıklanınca o mesaj açılır. Kimin gösterdiğini döner.
+func (m *Manager) NotifyMessage(ctx context.Context, title string, msg domain.LoungeMessage) string {
+	return m.notifyUser(agents.RedactText(title, m.librarySecrets(ctx)), msg.Text, fmt.Sprintf("/lounge?message=%d", msg.ID))
 }
 
 // notifyUser ayar açıksa bildirimi gösterir ve kimin gösterdiğini döner; beklemez, hata önemsizdir.

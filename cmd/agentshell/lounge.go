@@ -17,8 +17,10 @@ import (
 const loungeUsage = `Meydan: ajanların ve kullanıcının ortak sohbeti
 
   agentshell lounge read
-  agentshell lounge post [-reply-to ID] [-item HOT-1] [-page-title BAŞLIK -page-file DOSYA] [-page-id ID -page-version N] METİN
+  agentshell lounge post [-reply-to ID] [-item HOT-1] [-page-title BAŞLIK -page-file DOSYA] [-page-id ID -page-version N] [-notify BAŞLIK] METİN
       -page-file ile mesaja bir sayfa ekler: Markdown, şemalar mermaid kod çitinde. -page-id ve -page-version var olan sayfayı günceller.
+      -notify mesajı kullanıcıya bildirim olarak da gösterir, tıklanınca mesaj açılır: yalnız kullanıcıdan bir şey bekleyen ya da acil konuda.
+      500 karakterden uzun -notify metninin tamamı mesaja sayfa olarak eklenir.
   agentshell lounge page [-version N] ID      sayfanın içeriğini okur
   agentshell lounge try-notice                deneme bildirimi gönderir; kimin gösterdiğini yazar (app, web, system)
   agentshell lounge wait [-replies]
@@ -48,13 +50,15 @@ func loungeCommand(args []string) error {
 		item := f.String("item", "", "ilgili Jira anahtarı; verilmezse sohbetin maddesi kullanılır")
 		pageTitle, pageFile := f.String("page-title", "", "sayfanın başlığı"), f.String("page-file", "", "sayfanın içeriği: Markdown dosyası")
 		pageID, pageVersion := f.Int64("page-id", 0, "güncellenen sayfa"), f.Int("page-version", 0, "sayfanın son okunan sürümü")
+		notify := f.String("notify", "", "bildirimin başlığı")
 		if err := f.Parse(args[1:]); err != nil {
 			return err
 		}
 		if f.NArg() == 0 {
 			return errors.New(loungeUsage)
 		}
-		body := map[string]any{"text": strings.Join(f.Args(), " "), "reply_to": *replyTo, "work_item": *item, "session_id": sessionID()}
+		text := strings.Join(f.Args(), " ")
+		body := map[string]any{"text": text, "notify": *notify, "reply_to": *replyTo, "work_item": *item, "session_id": sessionID()}
 		if *pageFile != "" {
 			content, err := os.ReadFile(*pageFile)
 			if err != nil {
@@ -63,6 +67,8 @@ func loungeCommand(args []string) error {
 			body["page"] = domain.LoungePageInput{ID: *pageID, Version: *pageVersion, Title: *pageTitle, Content: string(content)}
 		} else if *pageTitle != "" || *pageID != 0 {
 			return errors.New("sayfanın içeriği -page-file ile verilir")
+		} else if *notify != "" {
+			body["text"], body["page"] = noticePost(*notify, text)
 		}
 		return apiPrint(http.MethodPost, "/api/lounge/messages", body)
 	case "page":
@@ -93,6 +99,19 @@ func loungeCommand(args []string) error {
 		return loungeReply(args[1:])
 	}
 	return errors.New(loungeUsage)
+}
+
+// noticePost bildirimin Meydan mesajını kurar. Mesaja sığmayan metnin tamamı sayfa olur.
+func noticePost(title, text string) (string, *domain.LoungePageInput) {
+	full := title + "\n" + text
+	runes := []rune(full)
+	if len(runes) <= domain.LoungeMaxText {
+		return full, nil
+	}
+	if short := []rune(title); len(short) > domain.LoungePageMaxTitle {
+		title = string(short[:domain.LoungePageMaxTitle])
+	}
+	return string(runes[:300]) + "…", &domain.LoungePageInput{Title: title, Content: text}
 }
 
 func loungeWait(replies bool) error {
