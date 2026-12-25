@@ -1,9 +1,9 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { activeElsewhere, applyChatEvent, buildRows, ChatPage, emptyLive, NewChatDialog, resumeCommand } from './chat'
-import { ClaudeCLISetting } from './agents'
+import { ClaudeAppSetting, ClaudeCLISetting } from './agents'
 import { buildPath, parseLocation } from './workspace'
-import type { AgentSession, ChatApproval, ChatEvent, ChatMessage, ChatState } from './types'
+import type { AgentSession, ChatApproval, ChatEvent, ChatMessage, ChatState, WorkspaceSettings } from './types'
 
 afterEach(cleanup)
 
@@ -200,11 +200,11 @@ describe('ChatPage', () => {
     expect(screen.getByTestId('chat-input')).toHaveValue('')
   })
 
-  it('disables the composer for a conversation that looks open in VS Code until "Yine de buradan yaz"', async () => {
+  it('disables the composer for a conversation that looks open in Claude Desktop until "Yine de buradan yaz"', async () => {
     const { api, state } = fakeApi()
-    render(<ChatPage api={api} agent={agent({ web_run: false, effective_state: 'working', state: 'working' })} onBack={() => undefined} now={now} />)
+    render(<ChatPage api={api} agent={agent({ web_run: false, app: 'desktop', effective_state: 'working', state: 'working' })} onBack={() => undefined} now={now} />)
     await state({ running: false })
-    expect(await screen.findByTestId('chat-elsewhere')).toHaveTextContent("Bu sohbet VS Code'da açık görünüyor")
+    expect(await screen.findByTestId('chat-elsewhere')).toHaveTextContent("Bu sohbet Claude Desktop'ta açık görünüyor")
     expect(screen.getByTestId('chat-input')).toBeDisabled()
     expect(screen.getByTestId('chat-send')).toBeDisabled()
     fireEvent.click(screen.getByTestId('chat-write-anyway'))
@@ -235,7 +235,7 @@ describe('ChatPage', () => {
     expect(screen.getByTestId('chat-input')).toBeEnabled()
   })
 
-  it('copies the resume command and shows the folder for "VS Code\'da aç"', async () => {
+  it('copies the resume command and shows the folder when the chat has no window to open', async () => {
     const writeText = vi.fn(async () => undefined)
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
     const { api } = fakeApi()
@@ -305,6 +305,17 @@ describe('NewChatDialog', () => {
     fireEvent.click(screen.getByTestId('new-chat-submit'))
     expect(await screen.findByTestId('new-chat-error')).toHaveTextContent('claude bulunamadı')
     expect(screen.getByTestId('new-chat-submit')).toBeEnabled()
+  })
+})
+
+describe('ClaudeAppSetting', () => {
+  it('saves where closed chats open', async () => {
+    const updateSettings = vi.fn(async (input: Partial<WorkspaceSettings>) => ({ http_history_limit: 5, ...input }))
+    render(<ClaudeAppSetting api={{ getSettings: async () => ({ http_history_limit: 5 }), updateSettings }} />)
+    expect(await screen.findByRole('radio', { name: 'Kendiliğinden' })).toHaveAttribute('aria-checked', 'true')
+    fireEvent.click(screen.getByRole('radio', { name: 'Claude Desktop' }))
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Claude Desktop' })).toHaveAttribute('aria-checked', 'true'))
+    expect(updateSettings).toHaveBeenCalledWith({ claude_app: 'desktop' })
   })
 })
 

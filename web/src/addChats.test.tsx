@@ -1,16 +1,16 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { AddChats } from './addChats'
-import { openVSCode } from './loungeApprovals'
+import { openedApps } from './test/openedApps'
 import type { OpenChat } from './types'
 
-vi.mock('./loungeApprovals', () => ({ openVSCode: vi.fn() }))
-beforeEach(() => vi.mocked(openVSCode).mockClear())
-afterEach(cleanup)
+let opened: () => string[]
+beforeEach(() => { opened = openedApps() })
+afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
 const chat = (id: string, name: string, patch: Partial<OpenChat> = {}): OpenChat => ({ id, name, cwd: '/Users/x/projects/hotel', busy: false, started_at: '', ...patch })
 const show = async () => {
-  let list = [chat('a', 'VCC'), chat('b', 'Işık işi'), chat('c', 'Eski iş', { closed: true, last_at: new Date().toISOString() })]
+  let list = [chat('a', 'VCC'), chat('b', 'Işık işi'), chat('c', 'Eski iş', { closed: true, app: 'desktop', last_at: new Date().toISOString() })]
   const api = {
     loungeChats: vi.fn(async () => list), renameLounge: vi.fn(async () => undefined),
     addLoungeMember: vi.fn(async (id: string) => { const opened = !list.find(item => item.id === id)?.closed; list = list.filter(item => item.id !== id); return { opened } }),
@@ -30,7 +30,7 @@ it('replaces the list, finds a chat by name and adds it', async () => {
   await waitFor(() => expect(screen.getByText('Bu ada uyan sohbet yok.')).toBeInTheDocument())
   expect(api.addLoungeMember.mock.calls).toEqual([['b']])
   expect(api.renameLounge).not.toHaveBeenCalled()
-  expect(openVSCode).not.toHaveBeenCalled()
+  expect(opened()).toEqual([])
   fireEvent.click(screen.getByRole('button', { name: 'Listeye dön' }))
   expect(screen.getByText('ajanlar')).toBeInTheDocument()
 })
@@ -44,12 +44,12 @@ it('adds a chat under the name the user typed', async () => {
   await waitFor(() => expect(api.renameLounge).toHaveBeenCalledWith('a', 'Sanal kart'))
 })
 
-it('opens a closed chat in VS Code and leaves it out of "add all"', async () => {
+it('opens a closed chat in its app and leaves it out of "add all"', async () => {
   const api = await show()
   fireEvent.click(screen.getByRole('button', { name: 'Hepsini ekle' }))
   await waitFor(() => expect(screen.getAllByTestId('chat-choice')).toHaveLength(1))
   expect(api.addLoungeMember.mock.calls).toEqual([['a'], ['b']])
   fireEvent.click(await screen.findByRole('button', { name: 'Eski iş aç ve ekle' }))
-  await waitFor(() => expect(openVSCode).toHaveBeenCalledWith('c'))
-  expect(await screen.findByRole('status')).toHaveTextContent("Eski iş VS Code'da açılıyor, açılınca listeye gelir.")
+  await waitFor(() => expect(opened()).toEqual(['claude://resume?session=c']))
+  expect(await screen.findByRole('status')).toHaveTextContent("Eski iş Claude Desktop'ta açılıyor, açılınca listeye gelir.")
 })

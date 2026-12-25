@@ -1,9 +1,9 @@
 import { useState } from 'react'
-import { SquareArrowOutUpRight, X } from 'lucide-react'
+import { X } from 'lucide-react'
 import { shortDuration } from './agents'
 import type { AgentShellApi } from './api/client'
+import { OpenInAppButton } from './chatApp'
 import { ChatLink, MentionButton } from './chatLink'
-import { openVSCode } from './loungeApprovals'
 import type { LoungeMember } from './types'
 import { cn } from './ui'
 
@@ -28,7 +28,7 @@ export function ClosedChats({ chats, now, api, onMention, onOpenChat, onOpenItem
         <div className="flex gap-x-2 text-[13px] leading-[18px] text-muted"><span>{shortDuration(now - Date.parse(chat.last_event_at), true)} önce</span>{chat.work_item && <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-blue-text hover:underline" onClick={() => onOpenItem(chat.work_item!)}>{chat.work_item}</button>}</div>
       </div>
       <MentionButton name={chat.nickname} onClick={() => onMention(chat.nickname, chat.session_id)} />
-      <button type="button" aria-label={`${chat.nickname} sohbetini VS Code'da aç`} title="VS Code'da aç" className={action} onClick={() => openVSCode(chat.session_id)}><SquareArrowOutUpRight /></button>
+      <OpenInAppButton id={chat.session_id} name={chat.nickname} app={chat.app} className={action} />
       <button type="button" aria-label={`${chat.nickname} sohbetini listeden çıkar`} title="Listeden çıkar; konuşma silinmez" className={cn(action, 'hover:text-red-text')} onClick={() => void remove(chat.session_id)}><X /></button>
     </li>)}</ul>
     {chats.length > SHOWN && <button type="button" className="min-h-8 w-full cursor-pointer border-0 bg-transparent px-2 text-left text-[14px] font-semibold text-blue-text hover:underline" onClick={() => setAll(!all)}>{all ? 'Daha az göster' : `Hepsini göster (${chats.length})`}</button>}

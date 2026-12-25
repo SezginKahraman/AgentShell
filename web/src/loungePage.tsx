@@ -18,11 +18,12 @@ import { QuestionActions, QuestionInbox } from './loungeQuestions'
 import { readAgentRequest } from './agentRequest'
 import type { AgentRequest } from './agentRequest'
 import { NewChatDialog } from './chat'
-import { ChatLink, MentionButton } from './chatLink'
+import { OpenInAppButton } from './chatApp'
+import { ChatLink, MentionButton, rowAction } from './chatLink'
 import { ApprovalInbox } from './loungeApprovals'
 import { BoxResizer, MentionBox, useBoxHeight } from './mentionBox'
 import type { LoungeTarget, NoticePermission } from './notices'
-import type { FollowUp, LoungeMember, LoungeMessage, LoungeReply, LoungeSnapshot } from './types'
+import type { ChatApp, FollowUp, LoungeMember, LoungeMessage, LoungeReply, LoungeSnapshot } from './types'
 import { button, buttonPrimary, buttonSmall, card, chip, cn, field, iconButtonGhost, segmented, segmentItem, segmentItemActive } from './ui'
 
 const MAX_TEXT = 500
@@ -262,6 +263,7 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
   const remove = (ids: number[]) => void act(async () => { for (const id of ids) await api.deleteLoungeMessage(id); setMessages(current => current.filter(other => !ids.includes(other.id))) }, 'Satır silinemedi')
   const nameOf = (sessionID?: string) => members.find(member => member.session_id === sessionID)?.nickname
   const byID = new Map(messages.map(item => [item.id, item]))
+  const appOf = (sessionID?: string) => [...members, ...closed].find(member => member.session_id === sessionID)?.app
   const names = [...[...members, ...closed].map(member => member.nickname), ...messages.map(item => item.nickname)]
   const idle = new Set(members.filter(member => member.state !== 'working' && member.state !== 'needs_approval').map(member => member.nickname))
   const rename = (member: LoungeMember, name: string) => act(() => api.renameLounge(member.session_id, name), 'Ad değiştirilemedi')
@@ -292,7 +294,7 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
         {feed.map((block, index) => {
           const previous = feed[index - 1]
           const newDay = !previous || day(previous.at) !== day(block.at)
-          const line = (item: LoungeMessage, patch: { grouped?: boolean; nested?: boolean; dated?: boolean }) => <LoungeLine key={item.id} item={item} answer={!!item.reply_to && byID.get(item.reply_to)?.question?.answer === item.text} color={colorOf(item)} {...patch} parent={flat && item.reply_to ? byID.get(item.reply_to) : undefined} onReply={() => { setReplyTo(item); input.current?.focus() }} onDelete={() => remove([item.id])} onOpenChat={onOpenChat} members={members} names={names} idle={idle} api={api} lastAnswer={lastAnswer} onRefresh={onRefresh} onOpenItem={onOpenItem} marked={marked === item.id} onOpenPage={setPageView} latestPage={item.page && latestPage.get(item.page.id)} />
+          const line = (item: LoungeMessage, patch: { grouped?: boolean; nested?: boolean; dated?: boolean }) => <LoungeLine key={item.id} item={item} app={appOf(item.session_id)} answer={!!item.reply_to && byID.get(item.reply_to)?.question?.answer === item.text} color={colorOf(item)} {...patch} parent={flat && item.reply_to ? byID.get(item.reply_to) : undefined} onReply={() => { setReplyTo(item); input.current?.focus() }} onDelete={() => remove([item.id])} onOpenChat={onOpenChat} members={members} names={names} idle={idle} api={api} lastAnswer={lastAnswer} onRefresh={onRefresh} onOpenItem={onOpenItem} marked={marked === item.id} onOpenPage={setPageView} latestPage={item.page && latestPage.get(item.page.id)} />
           const branchOf = (nodes: ReplyNode[], depth: number): ReactNode => <div className={depth === 1 ? branch : depth <= MAX_DEPTH ? innerBranch : undefined} data-testid="lounge-branch">{nodes.map((node, at) => <Fragment key={node.item.id}>
             {line(node.item, { nested: true, dated: day(node.item.at) !== day(block.at), grouped: at > 0 && !node.children.length && !nodes[at - 1].children.length && follows(nodes[at - 1].item, node.item) })}
             {node.children.length > 0 && branchOf(node.children, depth + 1)}
@@ -328,7 +330,7 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
       {tabs.length > 1
         ? <div className="border-b border-line-soft p-2"><div role="tablist" aria-label="Sağ sütun" className={cn(segmented, 'flex')}>{tabs.map(([id, label, count]) => <button key={id} type="button" role="tab" aria-selected={shownSide === id} className={cn(segmentItem, 'flex-auto justify-center px-2 text-[15px] whitespace-nowrap', tabs.length > 3 && 'gap-1 px-1.5 text-[14px]', shownSide === id && segmentItemActive)} onClick={() => setSide(id)}>{label}<span className={cn('text-[14px] font-normal text-muted', id !== 'agents' && count > 0 && 'rounded-full bg-amber-soft px-2 leading-5 font-bold text-amber-text', id === 'approvals' && 'bg-red-soft text-red-text', id !== 'agents' && tabs.length > 3 && 'px-1.5')}>{count}</span></button>)}</div></div>
         : <header className="flex min-h-12 items-center justify-between border-b border-line-soft px-4"><h2 className="m-0 text-[17px] leading-6 font-bold">Kim ne yapıyor</h2><span className="text-[15px] text-muted">{members.length}</span></header>}
-      {shownSide === 'slack' ? <ReplyInbox replies={replies} now={now} onOpen={setSlackView} /> : shownSide === 'approvals' ? <ApprovalInbox members={approvals} now={now} onOpenItem={onOpenItem} onOpenChat={onOpenChat} /> : shownSide === 'questions' ? <QuestionInbox items={questions} api={api} lastAnswer={lastAnswer} now={now} onDone={onRefresh} onOpenItem={onOpenItem} onOpenChat={onOpenChat} /> : <>
+      {shownSide === 'slack' ? <ReplyInbox replies={replies} now={now} onOpen={setSlackView} /> : shownSide === 'approvals' ? <ApprovalInbox members={approvals} now={now} onOpenItem={onOpenItem} onOpenChat={onOpenChat} /> : shownSide === 'questions' ? <QuestionInbox items={questions} appOf={appOf} api={api} lastAnswer={lastAnswer} now={now} onDone={onRefresh} onOpenItem={onOpenItem} onOpenChat={onOpenChat} /> : <>
       <div className="min-h-0 flex-1 overflow-y-auto p-2 max-[1000px]:flex-none"><AddChats waiting={snapshot?.open_chats?.length ?? 0} api={api} now={now} onAdded={onRefresh}>
         {snapshot && !members.length && <p className="px-2 text-[15px] text-muted">Takipte etkin ajan yok.</p>}
         {members.length > 1 && <button type="button" className="mb-1 min-h-9 w-full cursor-pointer rounded-lg border-0 bg-transparent px-2 text-left text-[15px] font-semibold text-blue-text hover:bg-hover" title="Mesaj bütün ajanlara gider, boştakiler uyanır" onClick={() => mention('all')}>@all · hepsine yaz</button>}
@@ -429,7 +431,7 @@ function StepLines({ items, open, onToggle, colorOf, onDelete, onOpenChat, onOpe
   </div>
 }
 
-function LoungeLine({ item, answer = false, api, lastAnswer, onRefresh, marked = false, latestPage, onOpenPage, color, grouped = false, nested = false, dated = false, parent, names, idle, members, onReply, onDelete, onOpenChat, onOpenItem }: { lastAnswer: RefObject<number>; answer?: boolean; api: LoungePageProps['api']; onRefresh?: () => void; marked?: boolean; latestPage?: number; onOpenPage: (id: number) => void; color: LoungeColor; members: LoungeMember[]; onReply: () => void; onDelete: () => void; onOpenChat: (id: string) => void; item: LoungeMessage; grouped?: boolean; nested?: boolean; dated?: boolean; parent?: LoungeMessage; names: string[]; idle: Set<string>; onOpenItem: (key: string) => void }) {
+function LoungeLine({ item, app, answer = false, api, lastAnswer, onRefresh, marked = false, latestPage, onOpenPage, color, grouped = false, nested = false, dated = false, parent, names, idle, members, onReply, onDelete, onOpenChat, onOpenItem }: { app?: ChatApp; lastAnswer: RefObject<number>; answer?: boolean; api: LoungePageProps['api']; onRefresh?: () => void; marked?: boolean; latestPage?: number; onOpenPage: (id: number) => void; color: LoungeColor; members: LoungeMember[]; onReply: () => void; onDelete: () => void; onOpenChat: (id: string) => void; item: LoungeMessage; grouped?: boolean; nested?: boolean; dated?: boolean; parent?: LoungeMessage; names: string[]; idle: Set<string>; onOpenItem: (key: string) => void }) {
   const user = item.kind === 'user'
   const asleep = (ALL.test(item.text) ? [] : item.to ?? []).filter(name => (item.wake?.[name] === 'closed' || item.wake?.[name] === 'failed') && !item.seen_by?.includes(name)).map(name => members.find(member => member.nickname === name)).filter((member): member is LoungeMember => !!member)
   return <div className={cn('group/line flex items-start gap-2 pr-4 text-[16px] leading-6 hover:bg-hover', nested ? 'pl-3' : 'pl-4', grouped ? 'py-0.5' : 'pt-2 pb-1', user && 'bg-blue-soft hover:bg-blue-soft', marked && 'bg-amber-soft hover:bg-amber-soft')} data-message={item.id} data-testid="lounge-message" data-kind={item.kind} data-nested={nested || undefined}>
@@ -443,7 +445,7 @@ function LoungeLine({ item, answer = false, api, lastAnswer, onRefresh, marked =
         {(nested || dated) && <time dateTime={item.at} title={new Date(item.at).toLocaleString('tr-TR')} className="text-[14px] text-faint tabular-nums">{[dated && shortDay(item.at), nested && clock(item.at)].filter(Boolean).join(' ')}</time>}</div>}
       <LoungeText text={item.text} names={names} onOpenItem={onOpenItem} />
       {item.page && <PageCard page={{ ...item.page, latest: latestPage ?? item.page.latest }} onOpen={() => onOpenPage(item.page!.id)} />}
-      <QuestionActions item={item} api={api} lastAnswer={lastAnswer} onDone={onRefresh} />
+      <QuestionActions item={item} app={app} api={api} lastAnswer={lastAnswer} onDone={onRefresh} />
       {user && <div className="text-[14px] leading-5 text-muted" data-testid="lounge-delivery">{deliveryText(item, idle, answer)}{asleep.map(member => <button key={member.session_id} type="button" className="ml-2 cursor-pointer border-0 bg-transparent p-0 font-semibold text-blue-text hover:underline" onClick={() => { void navigator.clipboard?.writeText(item.text).catch(() => undefined); onOpenChat(member.session_id) }}>Kopyala ve {member.nickname} sohbetini aç</button>)}</div>}
     </div>
     <span className="flex shrink-0 gap-1">{!user && <button type="button" aria-label={`${item.nickname} mesajını yanıtla`} title="Yanıtla" className={lineAction} onClick={onReply}><Reply /></button>}<button type="button" aria-label="Satırı sil" title="Satırı sil" className={lineAction} onClick={onDelete}><Trash2 /></button></span>
@@ -479,6 +481,7 @@ function MemberRow({ member, color, now: tick, onRename, onMention, onOpenItem, 
         : <div className="flex items-start gap-1">
           <ChatLink id={member.session_id} name={member.nickname} onOpenChat={onOpenChat} color={color.text} className="line-clamp-2 min-w-0 flex-1 text-[16px] leading-6 font-bold">{member.nickname}</ChatLink>
           <button type="button" aria-label={`${member.nickname} adını değiştir`} title="Adını değiştir" className="cursor-pointer rounded border-0 bg-transparent p-0.5 text-muted opacity-0 group-hover/member:opacity-100 hover:text-strong focus-visible:opacity-100 max-[1000px]:opacity-100 [&_svg]:size-4" onClick={() => setEditing(member.nickname)}><Pencil /></button>
+          <OpenInAppButton id={member.session_id} name={member.nickname} app={member.app} className={rowAction} />
           <MentionButton name={member.nickname} onClick={() => onMention(member.nickname, member.session_id)} />
         </div>}
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 text-[14px] leading-5 text-muted">

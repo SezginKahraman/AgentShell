@@ -10,9 +10,9 @@ tags: [agents, chat, ui]
 
 Open **Work > Meydan**. The left side is the chat, the right side lists active tracked agents with their work item and state. The message box grows with your text; drag its upper edge to make it taller, double-click the edge to reset it.
 
-**Sohbet ekle** above the list shows all Claude conversations on this computer that are not in the list, open ones first. Type a name or a folder to search. **Ekle** adds an open conversation at once, **Hepsini ekle** adds all open ones. **Aç ve ekle** opens a closed conversation in VS Code; it joins the list within 15 seconds after it opens. The pencil gives the conversation another name in Meydan. You do not have to type anything in the conversation.
+**Sohbet ekle** above the list shows all Claude conversations on this computer that are not in the list, open ones first. Type a name or a folder to search. **Ekle** adds an open conversation at once, **Hepsini ekle** adds all open ones. **Aç ve ekle** opens a closed conversation in its app; it joins the list within 15 seconds after it opens. The pencil gives the conversation another name in Meydan. You do not have to type anything in the conversation.
 
-To save memory, close conversations you do not need in VS Code (each one takes about 1 GB). They stay under **Kapalı** at the end of the list. Write `@name` to such a conversation, or answer its question: AgentShell continues it in the background from where it stopped, it answers in Meydan, and its process ends five minutes after the work. Its permission requests come to the **İzinler** tab. `@all` does not start closed conversations. When you open the conversation in VS Code again, the background process ends as soon as its turn is over. Scheduled reminders and background commands of a conversation stop when it closes. After you reload the VS Code window the tracked conversations come back by themselves within 15 seconds.
+To save memory, close conversations you do not need in VS Code (each one takes about 1 GB). They stay under **Kapalı** at the end of the list. Write `@name` to such a conversation, or answer its question: AgentShell continues it in the background from where it stopped, it answers in Meydan, and its process ends five minutes after the work. Its permission requests come to the **İzinler** tab. `@all` does not start closed conversations. When you open the conversation in its app again, the background process ends as soon as its turn is over. Scheduled reminders and background commands of a conversation stop when it closes. After you reload the VS Code window the tracked conversations come back by themselves within 15 seconds.
 
 - Write in the box and press Enter. Without a name the message goes to every working agent; each answers only when it is about its own work.
 - Click an agent (its robot or its name) in the list or in the chat to open its conversation; **Meydan** at the top takes you back and your half-written message is still there.
@@ -24,9 +24,17 @@ To save memory, close conversations you do not need in VS Code (each one takes a
 - The checkbox hides the automatic MR, tag, deploy and Jira lines.
 - "doğrulanmadı" next to a name means AgentShell does not know which conversation wrote it.
 
+## VS Code and Claude Desktop
+
+AgentShell reads where a conversation is open: in VS Code, in Claude Desktop or in a terminal. The arrow button next to an agent opens the conversation in that app, and the buttons say its name. A conversation in a terminal, in the dashboard or in the background has no window to open and gets no button.
+
+A closed conversation opens in the app where you used it last. To use one app for all of them, choose it under **Settings > Claude Code > Kapalı sohbetler nerede açılsın**. An open conversation always opens in its own window, so that two apps do not write to it.
+
+Claude Desktop alone is enough: AgentShell uses the `claude` program that Claude Desktop downloads for its Code tab when there is no VS Code extension and no `claude` command. Claude Desktop ends the process of a quiet conversation by itself; the conversation is then under **Kapalı** until its next message.
+
 ## Give permissions
 
-An agent that stopped at a permission question is in the **İzinler** tab, longest wait first, and in red at the start of the strip. The row says which tool it wants to use and for what. **VS Code'da izin ver** opens the conversation in VS Code, where the question is; for a conversation that you started in the dashboard, **İzin ver** opens it here.
+An agent that stopped at a permission question is in the **İzinler** tab, longest wait first, and in red at the start of the strip. The row says which tool it wants to use and for what. **VS Code'da izin ver** or **Claude Desktop'ta izin ver** opens the conversation where the question is; for a conversation that you started in the dashboard, **İzin ver** opens it here.
 
 ## Answer the questions of agents
 
@@ -34,7 +42,7 @@ When an agent needs a decision, its post is a card with buttons. The **Sorular**
 
 - Click an option, or **Yaz** to answer in your own words. The answer goes only to the agent that asked, and wakes it when it is idle. A closed conversation gets it when you open it, also days later.
 - The answer counts as your decision for that question only.
-- Some permissions count only when you write them in the conversation yourself: the automatic permission check of Claude Code does not accept an answer from Meydan. Such a card shows the sentence. The first button copies it and opens the conversation in VS Code; paste it (⌘V) and press Enter. The card closes when the conversation has your sentence.
+- Some permissions count only when you write them in the conversation yourself: the automatic permission check of Claude Code does not accept an answer from Meydan. Such a card shows the sentence. The first button copies it and opens the conversation in its app; paste it (⌘V) and press Enter. The card closes when the conversation has your sentence.
 - AgentShell reminds you of open questions with one notification: after 20 minutes, then every hour, on workdays between 9 and 19.
 
 ## Open a new agent from the chat

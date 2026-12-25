@@ -1,15 +1,9 @@
 import { ShieldQuestion } from 'lucide-react'
 import { shortDuration } from './agents'
+import { inApp, openInApp } from './chatApp'
 import { ChatLink } from './chatLink'
-import type { LoungeMember } from './types'
+import type { ChatApp, LoungeMember } from './types'
 import { button, buttonPrimary, buttonSmall, chip, cn } from './ui'
-
-// openVSCode sohbeti VS Code'da açar; sohbet orada zaten açıksa eklenti o sekmeye gider. Mac uygulaması dış adresleri yalnız yeni pencere isteğinde açar.
-export function openVSCode(sessionID: string) {
-  const url = `vscode://anthropic.claude-code/open?session=${encodeURIComponent(sessionID)}`
-  if (navigator.userAgent.includes('AgentShellMac')) window.open(url, '_blank')
-  else window.location.assign(url)
-}
 
 const toolName = (tool: string) => tool.startsWith('mcp__') ? tool.split('__').slice(2).join('__') || tool : tool
 
@@ -25,7 +19,7 @@ export function ApprovalInbox({ members, now, onOpenItem, onOpenChat }: { member
       <p className="m-0 flex items-start gap-1.5 text-[15px] leading-6 text-strong [&_svg]:mt-1 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-red-text"><ShieldQuestion aria-hidden="true" /><span className="min-w-0 [overflow-wrap:anywhere]">{approval?.tool ? <><strong>{toolName(approval.tool)}</strong> için izin istiyor</> : 'İzin istiyor'}</span></p>
       {approval?.detail && <p className="mt-1 mb-0 line-clamp-3 rounded-md bg-inset px-2 py-1 text-[14px] leading-5 text-secondary [overflow-wrap:anywhere]" title={approval.detail}>{approval.detail}</p>}
       <div className="mt-2 flex flex-wrap gap-2">
-        {approval?.place === 'vscode' && <button type="button" className={cn(button, buttonSmall, buttonPrimary, 'text-[15px]')} onClick={() => openVSCode(id)}>VS Code'da izin ver</button>}
+        {approval?.place && approval.place !== 'web' && <button type="button" className={cn(button, buttonSmall, buttonPrimary, 'text-[15px]')} onClick={() => openInApp(id, approval.place as ChatApp)}>{inApp(approval.place)} izin ver</button>}
         {approval?.place === 'web' && <button type="button" className={cn(button, buttonSmall, buttonPrimary, 'text-[15px]')} onClick={() => onOpenChat(id)}>İzin ver</button>}
         {approval?.place !== 'web' && <button type="button" className={cn(button, buttonSmall, 'text-[15px]')} title="Konuşmayı burada okursun; izin sohbetin kendi penceresinde verilir" onClick={() => onOpenChat(id)}>Sohbeti oku</button>}
       </div>

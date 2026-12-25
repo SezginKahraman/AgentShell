@@ -179,13 +179,21 @@ func serverCommand(args []string) error {
 		}
 	}
 	apiOptions := []httpapi.Option{httpapi.WithRuntime(runtimeLifecycle), httpapi.WithListenAddr(listenAddress)}
+	homeDir, _ := os.UserHomeDir()
+	resolveCLI := func(ctx context.Context) (string, string, error) {
+		return chat.ResolveCLI(st.ClaudeCLIPath(ctx), homeDir, nil)
+	}
+	findCLI := func(ctx context.Context) string {
+		path, _, _ := resolveCLI(ctx)
+		return path
+	}
 	// Claude Code eklentisi: komutlar görünür görev Run'ları olarak çalışır; onarım ayarı açıksa settings.json
 	// yeniden yazılıp eklenti girdisi silindiğinde eklenti yeniden etkinleştirilir (varsayılan kapalı).
 	// Uçlar ve onarım döngüsü aynı Service ve Repair örneklerini kullanır.
 	if home, homeErr := os.UserHomeDir(); homeErr == nil {
 		apiOptions = append(apiOptions, httpapi.WithClaudeSettingsPath(filepath.Join(home, ".claude", "settings.json")))
 		if hookURL, urlErr := agents.HookURLFor(listenAddress); urlErr == nil {
-			plugin := &claudeplugin.Service{Home: home, Version: version, HookURL: hookURL, CLI: claudeplugin.ExecCLI{Tasks: manager}, Probe: claudeplugin.ProbeCLI}
+			plugin := &claudeplugin.Service{Home: home, Version: version, HookURL: hookURL, CLI: claudeplugin.ExecCLI{Tasks: manager, Find: findCLI}, Probe: func(ctx context.Context) (string, bool) { return claudeplugin.ProbeCLI(ctx, findCLI) }}
 			repair := &claudeplugin.Repair{Service: plugin, Enabled: func() bool { return st.ClaudePluginRepair(context.Background()) }}
 			repairCtx, stopRepair := context.WithCancel(context.Background())
 			defer stopRepair()
@@ -193,19 +201,15 @@ func serverCommand(args []string) error {
 			apiOptions = append(apiOptions, httpapi.WithClaudePlugin(plugin, repair))
 		}
 	}
-	// Web sohbetleri: sohbet başına bir claude süreci. İkili ayardan, VS Code eklentisinden ya da PATH'ten her süreç başlarken çözülür.
+	// Web sohbetleri: sohbet başına bir claude süreci. İkili ayardan, VS Code eklentisinden, PATH'ten ya da Claude Desktop'tan her süreç başlarken çözülür.
 	// Kapanışta süreçler durdurulur; tur ortasında kalanlar açılışta Recover ile yarım kalmış işaretlenir.
-	homeDir, _ := os.UserHomeDir()
-	resolveCLI := func(ctx context.Context) (string, string, error) {
-		return chat.ResolveCLI(st.ClaudeCLIPath(ctx), homeDir, nil)
-	}
 	chatRunner := chat.NewRunner(chat.Config{Sessions: manager, CLI: resolveCLI})
 	defer chatRunner.Close()
 	chatRunner.Recover(context.Background())
 	manager.SetBell(sessionBell{Bell: &chat.Bell{CLI: resolveCLI, Home: homeDir, Dir: *dataDir}, runner: chatRunner, manager: manager})
 	manager.SetChatSources(runtimepkg.ChatSources{Open: func() []domain.OpenChat {
 		return slices.DeleteFunc(chat.OpenChats(homeDir), func(c domain.OpenChat) bool { return chatRunner.Owns(c.ID, c.PID) })
-	}, Past: func() []domain.OpenChat { return chat.PastChats(homeDir) }, Running: chatRunner.Running, Release: chatRunner.Release})
+	}, Past: func() []domain.OpenChat { return chat.PastChats(homeDir) }, Running: chatRunner.Running, Release: chatRunner.Release, DefaultApp: func() string { return chat.DefaultApp(homeDir) }})
 	manager.ResumeWakes()
 	if self, selfErr := os.Executable(); selfErr == nil {
 		manager.StartFollowUps(&chat.Checker{CLI: resolveCLI, Self: self})

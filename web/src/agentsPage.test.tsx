@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AgentBot, BOT_COLORS, botColors, botLabel, botStateOf, SLEEP_AFTER_MS } from './agentBot'
 import { accusative, AgentsPage, pickHero, waitingRank } from './agentsPage'
 import { DemoApi } from './api/demo'
+import { openedApps } from './test/openedApps'
 import type { AgentSession } from './types'
 
 afterEach(() => { cleanup(); Reflect.deleteProperty(window, 'matchMedia') })
@@ -238,11 +239,16 @@ describe('AgentsPage', () => {
     expect(onOpen).not.toHaveBeenCalled()
   })
 
-  it('copies the resume command for "VS Code\'da aç" and tells so', async () => {
+  it('opens the chat in its app, or copies the resume command when it has no window', async () => {
     const writeText = vi.fn(async () => undefined)
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    const opened = openedApps()
+    const { unmount } = renderPage(fleet().map(item => ({ ...item, app: 'desktop' as const })))
+    fireEvent.click(screen.getByRole('button', { name: "Claude Desktop'ta aç" }))
+    expect(opened()).toEqual([`claude://resume?session=${fleet()[1].id}`])
+    unmount()
     renderPage(fleet())
-    fireEvent.click(screen.getByTestId('agents-hero-vscode'))
+    fireEvent.click(screen.getByRole('button', { name: 'Devam komutunu kopyala' }))
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(`claude --resume ${fleet()[1].id}`))
     expect(await screen.findByTestId('agents-notice')).toHaveTextContent('Panoya kopyalandı')
   })

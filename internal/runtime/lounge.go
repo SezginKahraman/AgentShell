@@ -47,8 +47,10 @@ type LoungeMember struct {
 	// SharesRepo son iki saatte aynı klasöre yazan diğer etkin ajanlardır: birbirlerinin değişikliğini ezebilirler.
 	SharesRepo  []string  `json:"shares_repo,omitempty"`
 	LastEventAt time.Time `json:"last_event_at"`
-	// Background sohbetin VS Code'da değil, AgentShell'de arka planda çalıştığını söyler.
+	// Background sohbetin bir pencerede değil, AgentShell'de arka planda çalıştığını söyler.
 	Background bool `json:"background,omitempty"`
+	// App sohbetin açık olduğu, kapalıysa açılacağı uygulamadır; panelde ya da arka planda çalışanda boştur.
+	App string `json:"app,omitempty"`
 	// Approval yalnız izin bekleyen sohbette doludur.
 	Approval *ApprovalAsk `json:"approval,omitempty"`
 }
@@ -57,19 +59,19 @@ type LoungeMember struct {
 type ApprovalAsk struct {
 	Tool   string `json:"tool,omitempty"`
 	Detail string `json:"detail,omitempty"`
-	// Place web (panelden açılan sohbet), vscode ya da boştur (başka bir pencere).
+	// Place web (panelden açılan sohbet), vscode, desktop ya da boştur (terminal).
 	Place string `json:"place,omitempty"`
 }
 
 const approvalDetailMax = 200
 
-func (m *Manager) approvalAsk(ctx context.Context, session domain.AgentSession) *ApprovalAsk {
+func (m *Manager) approvalAsk(ctx context.Context, session domain.AgentSession, app string) *ApprovalAsk {
 	tool, detail := agents.PendingTool(session.TranscriptPath)
 	ask := &ApprovalAsk{Tool: tool, Detail: cutNotice(agents.RedactText(detail, m.librarySecrets(ctx)), approvalDetailMax)}
 	if session.WebRun {
 		ask.Place = "web"
-	} else if agents.ReadEntrypoint(session.TranscriptPath) == "claude-vscode" {
-		ask.Place = "vscode"
+	} else if app != domain.AppTerminal {
+		ask.Place = app
 	}
 	return ask
 }
@@ -296,7 +298,7 @@ func (m *Manager) LoungeMembers(ctx context.Context) ([]LoungeMember, error) {
 	if err != nil {
 		return nil, err
 	}
-	now, out := time.Now(), []LoungeMember{}
+	appOf, now, out := m.ChatApps(ctx), time.Now(), []LoungeMember{}
 	writers := map[string][]int{}
 	for _, session := range sessions {
 		state := domain.EffectiveAgentState(session, now)
@@ -314,12 +316,12 @@ func (m *Manager) LoungeMembers(ctx context.Context) ([]LoungeMember, error) {
 			return nil, nameErr
 		}
 		out = append(out, LoungeMember{SessionID: session.ID, Nickname: names[session.ID], Title: session.Title, WorkItem: session.WorkItem,
-			Repo: repoName(session.RepoRoot), Branch: session.Branch, State: state, StateSince: session.StateSince, LastEventAt: session.LastEventAt})
+			Repo: repoName(session.RepoRoot), Branch: session.Branch, State: state, StateSince: session.StateSince, LastEventAt: session.LastEventAt, App: appOf(session)})
 		if sources := m.chatSources.Load(); sources != nil && sources.Running != nil {
 			out[len(out)-1].Background = sources.Running(session.ID)
 		}
 		if state == domain.AgentNeedsApproval {
-			out[len(out)-1].Approval = m.approvalAsk(ctx, session)
+			out[len(out)-1].Approval = m.approvalAsk(ctx, session, out[len(out)-1].App)
 		}
 		full, loadErr := m.store.AgentSession(ctx, session.ID)
 		if loadErr != nil {

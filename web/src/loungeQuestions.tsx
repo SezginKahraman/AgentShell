@@ -3,9 +3,9 @@ import type { RefObject } from 'react'
 import { Check, Send } from 'lucide-react'
 import type { AgentShellApi } from './api/client'
 import { shortDuration } from './agents'
+import { inApp, openInApp } from './chatApp'
 import { ChatLink } from './chatLink'
-import { openVSCode } from './loungeApprovals'
-import type { LoungeMessage } from './types'
+import type { ChatApp, LoungeMessage } from './types'
 import { button, buttonPrimary, buttonSmall, chip, cn, field } from './ui'
 
 type QuestionApi = Pick<AgentShellApi, 'answerQuestion'>
@@ -14,7 +14,7 @@ type QuestionApi = Pick<AgentShellApi, 'answerQuestion'>
 const GUARD_MS = 1000
 
 // QuestionActions sorunun düğmeleridir; cevaplanınca cevabı gösterir. Cevap doğrudan soran ajana gider ve geri alınamaz, bu yüzden çift tık tek cevaptır.
-export function QuestionActions({ item, api, lastAnswer, onDone }: { lastAnswer: RefObject<number>; item: LoungeMessage; api: QuestionApi; onDone?: () => void }) {
+export function QuestionActions({ item, app, api, lastAnswer, onDone }: { app?: ChatApp; lastAnswer: RefObject<number>; item: LoungeMessage; api: QuestionApi; onDone?: () => void }) {
   const [writing, setWriting] = useState(false)
   const [text, setText] = useState('')
   const [sent, setSent] = useState('')
@@ -30,7 +30,7 @@ export function QuestionActions({ item, api, lastAnswer, onDone }: { lastAnswer:
     let copied = true
     try { await navigator.clipboard.writeText(say!) } catch { copied = false }
     setTold(copied ? 'copied' : 'manual')
-    openVSCode(item.session_id!)
+    if (inApp(app)) openInApp(item.session_id!, app)
   }
   const answer = question.status === 'answered' ? question.answer : sent
   if (answer) return <p className="mt-1 mb-0 flex items-start gap-1.5 text-[15px] leading-6 font-semibold text-green-strong [&_svg]:mt-1 [&_svg]:size-4 [&_svg]:shrink-0"><Check /><span className="min-w-0 [overflow-wrap:anywhere]">Cevabın: {answer}</span></p>
@@ -47,7 +47,7 @@ export function QuestionActions({ item, api, lastAnswer, onDone }: { lastAnswer:
       <div><dt>Durdurulan mesaj</dt><dd>{item.block.now}</dd></div>
     </dl>}
     {say && <div className="mb-2 rounded-lg bg-inset px-3 py-2 text-[14px] leading-5"><span className="font-semibold text-muted">Sohbete göndereceğin cümle</span><p className="m-0 select-all text-strong [overflow-wrap:anywhere]">{say}</p></div>}
-    {told && <p role="status" className="mt-0 mb-2 text-[14px] leading-5 font-semibold text-green-strong">{told === 'copied' ? "Kopyalandı. Açılan sohbette ⌘V yap, Enter'a bas." : "Kopyalanamadı. Cümleyi seçip kopyala, sohbete yapıştır, Enter'a bas."} İzin o zaman geçerli olur.</p>}
+    {told && <p role="status" className="mt-0 mb-2 text-[14px] leading-5 font-semibold text-green-strong">{told === 'copied' ? `Kopyalandı. ${inApp(app) ? 'Açılan sohbette' : 'Sohbetin penceresinde'} ⌘V yap, Enter'a bas.` : "Kopyalanamadı. Cümleyi seçip kopyala, sohbete yapıştır, Enter'a bas."} İzin o zaman geçerli olur.</p>}
     {writing
       ? <form className="flex gap-2" onSubmit={event => { event.preventDefault(); void send(text) }}>
         <input autoFocus aria-label="Cevabın" maxLength={500} value={text} placeholder="Cevabını yaz" className={cn(field, 'h-9 min-w-0 flex-1 px-2.5 text-[15px]')} onChange={event => setText(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setWriting(false) } }} />
@@ -62,7 +62,7 @@ export function QuestionActions({ item, api, lastAnswer, onDone }: { lastAnswer:
 }
 
 // QuestionInbox cevap bekleyen sorulardır; en eski üstte durur.
-export function QuestionInbox({ items, api, lastAnswer, now, onDone, onOpenItem, onOpenChat }: { lastAnswer: RefObject<number>; items: LoungeMessage[]; api: QuestionApi; now: number; onDone?: () => void; onOpenItem: (key: string) => void; onOpenChat: (id: string) => void }) {
+export function QuestionInbox({ items, appOf, api, lastAnswer, now, onDone, onOpenItem, onOpenChat }: { appOf: (sessionID?: string) => ChatApp | undefined; lastAnswer: RefObject<number>; items: LoungeMessage[]; api: QuestionApi; now: number; onDone?: () => void; onOpenItem: (key: string) => void; onOpenChat: (id: string) => void }) {
   return <ul className="m-0 min-h-0 flex-1 list-none overflow-y-auto p-0 max-[1000px]:flex-none" data-testid="question-inbox">
     {!items.length && <li className="px-4 py-3 text-[15px] text-muted">Cevap bekleyen soru yok.</li>}
     {items.map(item => <li key={item.id} className="border-0 border-b border-solid border-line-soft px-4 py-3 last:border-b-0" data-testid={`question-${item.id}`}>
@@ -72,7 +72,7 @@ export function QuestionInbox({ items, api, lastAnswer, now, onDone, onOpenItem,
         <time dateTime={item.at} className="shrink-0 text-[13px] text-muted tabular-nums">{shortDuration(now - Date.parse(item.at), true)}</time>
       </div>
       <p className="m-0 text-[15px] leading-6 whitespace-pre-wrap text-strong [overflow-wrap:anywhere]">{item.text}</p>
-      <QuestionActions item={item} api={api} lastAnswer={lastAnswer} onDone={onDone} />
+      <QuestionActions item={item} app={appOf(item.session_id)} api={api} lastAnswer={lastAnswer} onDone={onDone} />
     </li>)}
   </ul>
 }

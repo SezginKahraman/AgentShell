@@ -38,7 +38,7 @@ func OpenChats(home string) []domain.OpenChat {
 		if syscall.Kill(file.PID, 0) != nil {
 			continue // süreç kapanmış, kaydı kalmış
 		}
-		out = append(out, domain.OpenChat{ID: file.SessionID, PID: file.PID, Transcript: transcriptOf(home, file.SessionID), Name: strings.TrimSpace(file.Name), Cwd: file.Cwd, Busy: file.Status == "busy", StartedAt: time.UnixMilli(file.StartedAt).UTC()})
+		out = append(out, domain.OpenChat{ID: file.SessionID, PID: file.PID, Transcript: transcriptOf(home, file.SessionID), Name: strings.TrimSpace(file.Name), App: agents.AppOf(file.Entrypoint), Cwd: file.Cwd, Busy: file.Status == "busy", StartedAt: time.UnixMilli(file.StartedAt).UTC()})
 	}
 	return out
 }
@@ -63,7 +63,7 @@ func PastChats(home string) []domain.OpenChat {
 			continue
 		}
 		title, _, _ := agents.ReadTranscriptFacts(path)
-		out = append(out, domain.OpenChat{ID: strings.TrimSuffix(filepath.Base(path), ".jsonl"), Name: title, Cwd: agents.ReadStartDir(path), Closed: true, LastAt: info.ModTime().UTC(), Transcript: path})
+		out = append(out, domain.OpenChat{ID: strings.TrimSuffix(filepath.Base(path), ".jsonl"), Name: title, App: agents.ReadApp(path), Cwd: agents.ReadStartDir(path), Closed: true, LastAt: info.ModTime().UTC(), Transcript: path})
 	}
 	return out
 }

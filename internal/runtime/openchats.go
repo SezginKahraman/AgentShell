@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/agentshell/agentshell/internal/agents"
 	"github.com/agentshell/agentshell/internal/domain"
 	"github.com/agentshell/agentshell/internal/events"
 	"github.com/agentshell/agentshell/internal/store"
@@ -18,6 +19,8 @@ type ChatSources struct {
 	Open, Past func() []domain.OpenChat
 	Running    func(sessionID string) bool
 	Release    func(sessionID string) bool
+	// DefaultApp nereden açıldığı bilinmeyen sohbetin açılacağı uygulamadır.
+	DefaultApp func() string
 }
 
 // SetChatSources verilmezse yalnız hook olaylarıyla tanınan sohbetler bilinir.
@@ -28,6 +31,40 @@ func (m *Manager) listOpenChats() []domain.OpenChat {
 		return sources.Open()
 	}
 	return nil
+}
+
+// ChatApps sohbetin uygulamasını söyleyen işlevi döner. Açık sohbette bu, penceresinin bulunduğu uygulamadır (panelin ve arka planın sohbetinde boş); ayar onu
+// değiştirmez, yoksa aynı sohbet iki uygulamada birden açılırdı. Kapalı sohbette önce ayar, sonra son açıldığı uygulama geçerlidir.
+func (m *Manager) ChatApps(ctx context.Context) func(session domain.AgentSession) string {
+	open, closedApp, now := m.listOpenChats(), m.closedApp(ctx), time.Now()
+	return func(session domain.AgentSession) string {
+		if i := slices.IndexFunc(open, func(c domain.OpenChat) bool { return c.ID == session.ID }); i >= 0 {
+			return open[i].App
+		}
+		if state := domain.EffectiveAgentState(session, now); state == domain.AgentEnded || state == domain.AgentDormant {
+			return closedApp(agents.ReadApp(session.TranscriptPath))
+		}
+		if sources := m.chatSources.Load(); session.WebRun || sources != nil && sources.Running != nil && sources.Running(session.ID) {
+			return ""
+		}
+		return agents.ReadApp(session.TranscriptPath)
+	}
+}
+
+func (m *Manager) closedApp(ctx context.Context) func(last string) string {
+	setting := m.store.ClaudeApp(ctx)
+	return func(last string) string {
+		if setting != "" {
+			return setting
+		}
+		if last == domain.AppVSCode || last == domain.AppDesktop {
+			return last
+		}
+		if sources := m.chatSources.Load(); sources != nil && sources.DefaultApp != nil {
+			return sources.DefaultApp()
+		}
+		return domain.AppVSCode
+	}
 }
 
 func openChatState(c domain.OpenChat) string {
@@ -67,7 +104,9 @@ func (m *Manager) ChatChoices(ctx context.Context) ([]domain.OpenChat, error) {
 	past := slices.DeleteFunc(sources.Past(), func(c domain.OpenChat) bool {
 		return listed(members, c.ID) || slices.ContainsFunc(out, func(open domain.OpenChat) bool { return open.ID == c.ID })
 	})
+	closedApp := m.closedApp(ctx)
 	for i := range past {
+		past[i].App = closedApp(past[i].App)
 		if session, loadErr := m.store.AgentSession(ctx, past[i].ID); loadErr == nil && session.Title != "" {
 			past[i].Name = session.Title // kullanıcının verdiği ad dosyanın sonunda olmayabilir
 		}
@@ -76,7 +115,7 @@ func (m *Manager) ChatChoices(ctx context.Context) ([]domain.OpenChat, error) {
 	return append(out, past...), nil
 }
 
-// AddChat sohbeti takibe alır; sohbete /agentshell:track yazmak gerekmez. Açık sohbet hemen listeye girer. Kapalı sohbet bitmiş olarak yazılır ve VS Code'da
+// AddChat sohbeti takibe alır; sohbete /agentshell:track yazmak gerekmez. Açık sohbet hemen listeye girer. Kapalı sohbet bitmiş olarak yazılır ve uygulamasında
 // açılınca listeye gelir (reviveOpenChats); opened hangisi olduğunu söyler.
 func (m *Manager) AddChat(ctx context.Context, id string) (opened bool, err error) {
 	same := func(c domain.OpenChat) bool { return c.ID == id }
@@ -147,7 +186,7 @@ func (m *Manager) ClosedChats(ctx context.Context) ([]LoungeMember, error) {
 	if err != nil {
 		return nil, err
 	}
-	open, now, out := m.listOpenChats(), time.Now(), []LoungeMember{}
+	open, closedApp, now, out := m.listOpenChats(), m.closedApp(ctx), time.Now(), []LoungeMember{}
 	for _, session := range sessions {
 		state := domain.EffectiveAgentState(session, now)
 		if (state != domain.AgentEnded && state != domain.AgentDormant) || now.Sub(session.LastEventAt) > closedChatAge || !canResume(session) ||
@@ -162,7 +201,7 @@ func (m *Manager) ClosedChats(ctx context.Context) ([]LoungeMember, error) {
 		if names[session.ID] == "" {
 			continue // adı olmayana seslenilemez
 		}
-		out = append(out, LoungeMember{SessionID: session.ID, Nickname: names[session.ID], Title: session.Title, WorkItem: session.WorkItem, State: domain.AgentEnded, StateSince: session.LastEventAt, LastEventAt: session.LastEventAt})
+		out = append(out, LoungeMember{SessionID: session.ID, Nickname: names[session.ID], Title: session.Title, WorkItem: session.WorkItem, State: domain.AgentEnded, StateSince: session.LastEventAt, LastEventAt: session.LastEventAt, App: closedApp(agents.ReadApp(session.TranscriptPath))})
 	}
 	return out, nil
 }

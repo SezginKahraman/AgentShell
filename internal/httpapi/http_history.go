@@ -58,6 +58,7 @@ type settingsPatch struct {
 	HTTPHistoryLimit    *int    `json:"http_history_limit"`
 	WorkItemURLTemplate *string `json:"work_item_url_template"`
 	ClaudeCLIPath       *string `json:"claude_cli_path"`
+	ClaudeApp           *string `json:"claude_app"`
 	// WorkItemPhaseMap Jira durum adı -> faz eşlemesini tümüyle değiştirir; yalnız panelden yazılabilir (konuşmalar tahtanın fazlarını kendiliğinden değiştirmesin).
 	WorkItemPhaseMap *map[string]string `json:"work_item_phase_map"`
 	// WorkSprints sprint değişikliklerini tümüyle değiştirir (boş nesne hepsini varsayılana döndürür); yalnız panelden yazılabilir.
@@ -144,6 +145,20 @@ func (s *Server) settingsAPI(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			s.catalog("settings.updated", map[string]string{"claude_cli_path": path})
+		}
+		if patch.ClaudeApp != nil {
+			if !s.dashboardOnly(w, r) {
+				return
+			}
+			if err := s.store.SetClaudeApp(ctx, *patch.ClaudeApp); err != nil {
+				if errors.Is(err, domain.ErrClaudeApp) {
+					writeError(w, http.StatusBadRequest, err.Error())
+					return
+				}
+				fail(w, err)
+				return
+			}
+			s.catalog("settings.updated", map[string]string{"claude_app": *patch.ClaudeApp})
 		}
 	default:
 		method(w)

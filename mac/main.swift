@@ -261,7 +261,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if let url = action.request.url, ["http", "https", "vscode"].contains(url.scheme ?? "") { NSWorkspace.shared.open(url) }
+        if let url = action.request.url, ["http", "https", "vscode", "claude"].contains(url.scheme ?? "") { NSWorkspace.shared.open(url) }
         return nil
     }
 

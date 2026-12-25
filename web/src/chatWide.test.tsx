@@ -227,7 +227,7 @@ describe('tool summary', () => {
 describe('composer lock', () => {
   it('locks the textarea with the placeholder and warning until "Yine de buradan yaz"', async () => {
     const { api, state } = fakeApi()
-    render(<ChatPage api={api} agent={agent('a1', { web_run: false, effective_state: 'working', state: 'working' })} onBack={() => undefined} now={now} />)
+    render(<ChatPage api={api} agent={agent('a1', { web_run: false, app: 'vscode', effective_state: 'working', state: 'working' })} onBack={() => undefined} now={now} />)
     await state({ running: false })
     const input = screen.getByTestId('chat-input')
     expect(input).toBeDisabled()

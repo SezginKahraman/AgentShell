@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -321,6 +322,43 @@ func TestExecCLIRunsAVisibleTaskThroughTheLoginShell(t *testing.T) {
 	tasks.err = errors.New("exit 1")
 	if _, err = cli.Run(context.Background(), "plugin", "list"); err == nil {
 		t.Fatal("hata iletilmeli")
+	}
+}
+
+// Yalnız Claude Desktop kuruluysa PATH'te claude yoktur: hem yoklama hem kurulum bulunan ikiliyi çalıştırır, PATH'teki varsa o kazanır.
+func TestCLIFallsBackToTheFoundBinary(t *testing.T) {
+	ctx, dir := context.Background(), t.TempDir()
+	fake := func(name, version string) string {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("#!/bin/sh\necho "+version+" \"$@\"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	desktop := fake("Application Support/desk-claude", "desktop")
+	find := func(context.Context) string { return desktop }
+	run := func(path, command string) string {
+		cmd := exec.Command("/bin/sh", "-c", command)
+		cmd.Env = []string{"PATH=" + path}
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	tasks := &fakeTasks{}
+	if _, err := (ExecCLI{Tasks: tasks, Find: find}).Run(ctx, "plugin", "list"); err != nil || tasks.label != "claude plugin list" {
+		t.Fatalf("%v %q", err, tasks.label)
+	}
+	if got := run("/usr/bin:/bin", tasks.command); got != "desktop plugin list" {
+		t.Errorf("yedek ikili: %q", got)
+	}
+	fake("bin/claude", "path")
+	if got := run(filepath.Join(dir, "bin")+":/usr/bin:/bin", tasks.command); got != "path plugin list" {
+		t.Errorf("PATH önce gelmeli: %q", got)
 	}
 }
 

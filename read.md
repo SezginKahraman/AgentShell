@@ -169,6 +169,8 @@ MCP kaydı tek başına `/agentshell:track` komutunu eklemez. Komut ve kancalar 
 2. Çalışacak `claude plugin` komutlarını okuyup onaylayın.
 3. Claude Code'da yeni bir oturum açın ve `/agentshell:track` yazın.
 
+Yalnız Claude Desktop kullanıyorsanız ayrıca `claude` komutunu kurmanız gerekmez: Desktop'ta Code sekmesini bir kez açın, AgentShell oradaki programı kullanır.
+
 Claude Code `/agentshell:track` komutunu tanımıyorsa eklenti kurulu ya da etkin değildir; aynı bölüm durumunu gösterir.
 
 ### 4.4. Claude Code için önerilen talimat

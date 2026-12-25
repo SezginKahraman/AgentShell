@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { ArrowLeft, Pencil, Plus } from 'lucide-react'
 import { shortDuration } from './agents'
 import type { AgentShellApi } from './api/client'
-import { openVSCode } from './loungeApprovals'
+import { inApp, openInApp } from './chatApp'
 import type { OpenChat } from './types'
 import { button, buttonSmall, cn, field, iconButtonGhost } from './ui'
 
@@ -43,7 +43,7 @@ function ChatPicker({ api, now, onAdded, onClose }: { api: ChatApi; now: number;
         const { opened } = await api.addLoungeMember(chat.id)
         const name = names[chat.id]?.trim()
         if (name && name !== chat.name) await api.renameLounge(chat.id, name)
-        if (!opened) { openVSCode(chat.id); setNote(`${name || nameOf(chat)} VS Code'da açılıyor, açılınca listeye gelir.`) }
+        if (!opened) { openInApp(chat.id, chat.app); setNote(`${name || nameOf(chat)} ${inApp(chat.app)} açılıyor, açılınca listeye gelir.`) }
       }
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Sohbet eklenemedi') }
     await load()
@@ -70,7 +70,7 @@ function ChatPicker({ api, now, onAdded, onClose }: { api: ChatApi; now: number;
             : <div className="flex items-start gap-1"><strong title={chat.name} className="line-clamp-2 min-w-0 text-[15px] leading-5 text-strong [overflow-wrap:anywhere]">{names[chat.id]?.trim() || nameOf(chat)}</strong><button type="button" aria-label={`${nameOf(chat)} için ad yaz`} title="Ad yaz" className="cursor-pointer rounded border-0 bg-transparent p-0.5 text-muted opacity-0 group-hover/choice:opacity-100 hover:text-strong focus-visible:opacity-100 max-[1000px]:opacity-100 [&_svg]:size-3.5" onClick={() => setEditing(chat.id)}><Pencil /></button></div>}
           <div className="truncate text-[13px] leading-[18px] text-muted" title={chat.cwd}>{folder(chat.cwd)}{chat.closed && chat.last_at && ` · ${shortDuration(now - Date.parse(chat.last_at), true)} önce`}</div>
         </div>
-        <button type="button" aria-label={`${nameOf(chat)} ${chat.closed ? 'aç ve ekle' : 'ekle'}`} title={chat.closed ? "VS Code'da açar ve listeye ekler" : undefined} className={cn(button, buttonSmall, 'shrink-0')} disabled={busy} onClick={() => void add([chat])}>{chat.closed ? 'Aç ve ekle' : 'Ekle'}</button>
+        <button type="button" aria-label={`${nameOf(chat)} ${chat.closed ? 'aç ve ekle' : 'ekle'}`} title={chat.closed ? `${inApp(chat.app)} açar ve listeye ekler` : undefined} className={cn(button, buttonSmall, 'shrink-0')} disabled={busy} onClick={() => void add([chat])}>{chat.closed ? 'Aç ve ekle' : 'Ekle'}</button>
       </li>)}</ul>
     </section>)}
   </div>

@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/agentshell/agentshell/internal/domain"
 )
 
 // CLI kaynakları (CLIInfo.Source).
@@ -18,6 +20,7 @@ const (
 	SourceSetting = "setting"
 	SourceVSCode  = "vscode"
 	SourcePath    = "path"
+	SourceDesktop = "desktop"
 )
 
 // CLIInfo çözülen claude ikilisidir: yol, nereden geldiği, `--version` çıktısı ve çözülemediyse hata. Ayarlar sayfası bunu gösterir.
@@ -34,7 +37,7 @@ var ErrCLINotFound = errors.New("claude bulunamadı")
 var vscodeExtension = regexp.MustCompile(`^anthropic\.claude-code-(\d+(?:\.\d+)*)-`)
 
 // ResolveCLI claude ikilisini çözer. Sıra: claude_cli_path ayarı (verilmişse tek başına geçerlidir, çalıştırılabilir olmalı), ~/.vscode/extensions altındaki en yeni
-// anthropic.claude-code-<sürüm>-<platform>/resources/native-binary/claude, sonra PATH'teki `claude`. lookPath testler içindir (nil ise exec.LookPath).
+// anthropic.claude-code-<sürüm>-<platform>/resources/native-binary/claude, sonra PATH'teki `claude`, en son Claude Desktop'ın kendi indirdiği ikili. lookPath testler içindir (nil ise exec.LookPath).
 func ResolveCLI(setting, home string, lookPath func(string) (string, error)) (path, source string, err error) {
 	if setting = strings.TrimSpace(setting); setting != "" {
 		if !filepath.IsAbs(setting) || !executableFile(setting) {
@@ -52,6 +55,9 @@ func ResolveCLI(setting, home string, lookPath func(string) (string, error)) (pa
 	}
 	if found, lookErr := lookPath("claude"); lookErr == nil && found != "" {
 		return found, SourcePath, nil
+	}
+	if best := newestDesktopBinary(home); best != "" {
+		return best, SourceDesktop, nil
 	}
 	return "", SourcePath, ErrCLINotFound
 }
@@ -83,6 +89,35 @@ func newestVSCodeBinary(extensions string) string {
 		}
 	}
 	return best
+}
+
+// newestDesktopBinary Claude Desktop'ın ~/Library/Application Support/Claude/claude-code/<sürüm>/ altına indirdiği en yeni claude ikilisidir; yoksa boş.
+// Yeni sürümler araya bir özet klasörü koyar.
+func newestDesktopBinary(home string) string {
+	if home == "" {
+		return ""
+	}
+	root := filepath.Join(home, "Library", "Application Support", "Claude", "claude-code")
+	best, bestVersion := "", []int(nil)
+	for _, middle := range []string{"*", filepath.Join("*", "*")} {
+		found, _ := filepath.Glob(filepath.Join(root, middle, "claude.app", "Contents", "MacOS", "claude"))
+		for _, binary := range found {
+			relative, _ := filepath.Rel(root, binary)
+			name, _, _ := strings.Cut(relative, string(filepath.Separator))
+			if version := parseVersion(name); executableFile(binary) && (best == "" || compareVersions(version, bestVersion) > 0) {
+				best, bestVersion = binary, version
+			}
+		}
+	}
+	return best
+}
+
+// DefaultApp nereden açıldığı bilinmeyen sohbetin açılacağı uygulamadır: VS Code eklentisi yoksa ve Claude Desktop varsa Desktop, yoksa VS Code.
+func DefaultApp(home string) string {
+	if newestVSCodeBinary(filepath.Join(home, ".vscode", "extensions")) == "" && newestDesktopBinary(home) != "" {
+		return domain.AppDesktop
+	}
+	return domain.AppVSCode
 }
 
 func parseVersion(text string) []int {

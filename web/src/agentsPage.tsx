@@ -6,6 +6,7 @@ import type { AgentFilter } from './agents'
 import { AgentBot, botColors, botLabel, botStateOf } from './agentBot'
 import type { BotState } from './agentBot'
 import { resumeCommand } from './chat'
+import { inApp, openInApp, openLabel } from './chatApp'
 import { requesterLabel } from './marketplaceKit'
 import type { AgentSession, MarketplaceInstall, PendingApproval } from './types'
 import { card, cn } from './ui'
@@ -70,7 +71,7 @@ export interface AgentActions {
   onUntrack?: (agent: AgentSession) => void
 }
 
-// AgentMenu kartın küçük "⋯" menüsüdür: önceki Agents sayfasındaki eylemler (chat'i aç, VS Code'da aç, maddeye bağla, ayrıntılar, takibi bırak) burada kalır.
+// AgentMenu kartın küçük "⋯" menüsüdür: önceki Agents sayfasındaki eylemler (chat'i aç, uygulamasında aç, maddeye bağla, ayrıntılar, takibi bırak) burada kalır.
 function AgentMenu({ agent, actions, className, dark }: { agent: AgentSession; actions: AgentActions; className?: string; dark?: boolean }) {
   const [open, setOpen] = useState(false)
   const ref = useDismiss(open, () => setOpen(false))
@@ -81,7 +82,7 @@ function AgentMenu({ agent, actions, className, dark }: { agent: AgentSession; a
       className={cn('inline-flex size-8 cursor-pointer items-center justify-center rounded-full border-0 [&_svg]:size-4', dark ? 'bg-white/10 text-white hover:bg-white/20' : 'bg-surface/85 text-secondary hover:bg-surface hover:text-strong')} onClick={() => setOpen(value => !value)}><Ellipsis /></button>
     {open && <div role="menu" className="absolute top-9 right-0 w-52 rounded-xl border border-line bg-surface p-1 shadow-card" data-testid={`agent-menu-list-${agent.id}`}>
       <button type="button" role="menuitem" className={item} onClick={run(actions.onOpen)}>Chat'i aç</button>
-      {actions.onResume && <button type="button" role="menuitem" className={item} onClick={run(actions.onResume)}>VS Code'da aç</button>}
+      {actions.onResume && <button type="button" role="menuitem" className={item} onClick={run(actions.onResume)}>{openLabel(agent.app)}</button>}
       {actions.onLink && <button type="button" role="menuitem" className={item} data-testid="agent-menu-link" onClick={run(actions.onLink)}>Maddeye bağla</button>}
       {actions.onDetails && <button type="button" role="menuitem" className={item} data-testid="agent-menu-details" onClick={run(actions.onDetails)}>Ayrıntılar ve etkinlik</button>}
       {actions.onUntrack && <button type="button" role="menuitem" className={cn(item, 'text-red-text')} data-testid="agent-menu-untrack" onClick={run(actions.onUntrack)}>Takibi bırak</button>}
@@ -133,7 +134,7 @@ function HeroCard({ agent, text, extra, onMore, actions, selection, leaving, now
       {text && <div className="relative max-w-[560px] self-start rounded-[4px_18px_18px_18px] bg-white px-[18px] py-3.5 text-[16px] leading-[25px] text-[#131717] [overflow-wrap:anywhere]" data-testid="agents-hero-bubble">{text}</div>}
       <div className="flex flex-wrap items-center gap-2.5">
         <a href={`/agents/${agent.id}`} className="inline-flex h-[42px] items-center gap-2 rounded-xl bg-[#0087ff] px-[18px] text-[14px] font-bold text-white no-underline hover:bg-[#0070d3] [&_svg]:size-3.5" data-testid="agents-hero-reply" onClick={event => plainClick(event, () => actions.onOpen(agent))}>Yanıtla<ArrowRight /></a>
-        {actions.onResume && <button type="button" className="inline-flex h-[42px] cursor-pointer items-center rounded-xl border border-[#424846] bg-transparent px-4 text-[14px] font-semibold text-[#dee1e0] hover:bg-white/10" data-testid="agents-hero-vscode" onClick={() => actions.onResume?.(agent)}>VS Code'da aç</button>}
+        {actions.onResume && <button type="button" className="inline-flex h-[42px] cursor-pointer items-center rounded-xl border border-[#424846] bg-transparent px-4 text-[14px] font-semibold text-[#dee1e0] hover:bg-white/10" data-testid="agents-hero-vscode" onClick={() => actions.onResume?.(agent)}>{openLabel(agent.app)}</button>}
         {extra > 0 && <button type="button" className="cursor-pointer border-0 bg-transparent px-1 text-[13px] font-semibold text-[#8cc8ff] underline-offset-2 hover:underline" data-testid="agents-more-waiting" onClick={onMore}>+{extra} daha seni bekliyor</button>}
       </div>
     </div>
@@ -214,7 +215,9 @@ export function AgentsPage({ agents, onOpen, onNewChat, onResume, onDetails, onL
     return () => { cancelled = true }
   }, [empty, pluginUsable])
 
+  // Penceresi açılamayan (terminaldeki, paneldeki) sohbette devam komutu kopyalanır.
   const resume = onResume ?? (async (agent: AgentSession) => {
+    if (inApp(agent.app)) return openInApp(agent.id, agent.app)
     try { await navigator.clipboard.writeText(resumeCommand(agent)) } catch { /* pano yoksa komut yine de bildirilir */ }
     setNotice(`Panoya kopyalandı: ${resumeCommand(agent)}`)
     window.setTimeout(() => setNotice(''), 4000)

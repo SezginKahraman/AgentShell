@@ -35,6 +35,8 @@ type agentView struct {
 	domain.AgentSession
 	EffectiveState string `json:"effective_state"`
 	Color          int    `json:"color"`
+	// App sohbetin açık olduğu, kapalıysa açılacağı uygulamadır (yalnız liste doldurur).
+	App string `json:"app,omitempty"`
 }
 
 func newAgentView(session domain.AgentSession, now time.Time) agentView {
@@ -223,7 +225,7 @@ func (s *Server) agentList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now()
-	out := make([]agentView, 0, len(sessions))
+	out, appOf := make([]agentView, 0, len(sessions)), s.manager.ChatApps(ctx)
 	for _, listed := range sessions {
 		if limit > 0 && len(out) >= limit {
 			break
@@ -235,7 +237,9 @@ func (s *Server) agentList(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Has("project_id") && !agentInProject(session, projectRoot) {
 			continue
 		}
-		out = append(out, newAgentView(session, now))
+		view := newAgentView(session, now)
+		view.App = appOf(session)
+		out = append(out, view)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"agents": out})
 }

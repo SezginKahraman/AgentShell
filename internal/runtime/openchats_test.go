@@ -159,3 +159,32 @@ func TestClosedChatWakesByNameButNotWithAll(t *testing.T) {
 		t.Fatalf("%v %v", session.WebRun, released)
 	}
 }
+
+func TestChatAppFollowsTheWindowAndTheSettingOnlyMovesClosedChats(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{})
+	ctx := context.Background()
+	desktop := transcriptFrom(t, "claude-desktop")
+	m.SetChatSources(ChatSources{Open: func() []domain.OpenChat { return []domain.OpenChat{{ID: "acik", App: domain.AppVSCode}} }, Running: func(id string) bool { return id == "arka" }, DefaultApp: func() string { return domain.AppVSCode }})
+	check := func(id, transcript string, live bool, want string) {
+		t.Helper()
+		session := domain.AgentSession{ID: id, TranscriptPath: transcript, State: domain.AgentEnded, LastEventAt: time.Now()}
+		if live {
+			session.State = domain.AgentYourTurn
+		}
+		if got := m.ChatApps(ctx)(session); got != want {
+			t.Errorf("%s: %q, beklenen %q", id, got, want)
+		}
+	}
+	check("acik", desktop, true, domain.AppVSCode) // pencere, dosyadaki eski kayıttan önce gelir
+	check("arka", desktop, true, "")
+	check("kapali", desktop, false, domain.AppDesktop)
+	check("terminalde", transcriptFrom(t, "cli"), false, domain.AppVSCode)
+	if err := s.SetClaudeApp(ctx, "cursor"); !errors.Is(err, domain.ErrClaudeApp) {
+		t.Fatalf("%v", err)
+	}
+	if err := s.SetClaudeApp(ctx, domain.AppDesktop); err != nil {
+		t.Fatal(err)
+	}
+	check("acik", desktop, true, domain.AppVSCode)
+	check("kapali", transcriptFrom(t, "claude-vscode"), false, domain.AppDesktop)
+}

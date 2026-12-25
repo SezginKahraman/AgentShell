@@ -270,10 +270,10 @@ const pluginStatusLabel = (info: ClaudeCodeIntegration) => {
 
 type Dialog = { kind: 'install' | 'update' | 'uninstall' | 'enable'; actions: string[] } | { kind: 'old-hooks'; before: string; after: string; sha256: string }
 
-const cliSourceLabel = (source: ClaudeCLIInfo['source']) => source === 'setting' ? 'ayardan' : source === 'vscode' ? 'VS Code eklentisinden' : "PATH'ten"
+const cliSourceLabel = (source: ClaudeCLIInfo['source']) => source === 'setting' ? 'ayardan' : source === 'vscode' ? 'VS Code eklentisinden' : source === 'desktop' ? "Claude Desktop'tan" : "PATH'ten"
 
 // ClaudeCLISetting web sohbetlerinin çalıştırdığı claude ikilisini gösterir (yol, kaynak, sürüm) ve claude_cli_path ayarını düzenletir.
-// Boş bırakılırsa en yeni VS Code eklentisi, o da yoksa PATH'teki claude kullanılır.
+// Boş bırakılırsa en yeni VS Code eklentisi, o da yoksa PATH'teki claude, en son Claude Desktop'ın ikilisi kullanılır.
 export function ClaudeCLISetting({ cli, api, onChanged }: { cli: ClaudeCLIInfo; api: Partial<Pick<AgentShellApi, 'getSettings' | 'updateSettings'>>; onChanged: () => void }) {
   const [value, setValue] = useState('')
   const [saved, setSaved] = useState('')
@@ -297,11 +297,31 @@ export function ClaudeCLISetting({ cli, api, onChanged }: { cli: ClaudeCLIInfo; 
     </dl>
     {cli.error && <div className="mb-3 rounded-lg border border-amber-border bg-amber-soft p-2.5 text-[13px] text-amber-text" role="status" data-testid="claude-cli-error">{cli.error}</div>}
     {api.updateSettings && <form className="mt-1 flex flex-wrap items-center gap-2" onSubmit={event => { event.preventDefault(); void save(value.trim()) }}>
-      <input className={cn(field, 'min-w-60 flex-1 font-mono text-[13px]')} aria-label="claude_cli_path" data-testid="claude-cli-input" placeholder="Boş: VS Code eklentisi ya da PATH" value={value} onChange={event => setValue(event.target.value)} />
+      <input className={cn(field, 'min-w-60 flex-1 font-mono text-[13px]')} aria-label="claude_cli_path" data-testid="claude-cli-input" placeholder="Boş: VS Code eklentisi, PATH ya da Claude Desktop" value={value} onChange={event => setValue(event.target.value)} />
       <button type="submit" className={cn(button, buttonPrimary)} data-testid="claude-cli-save" disabled={busy || value.trim() === saved}>Kaydet</button>
       <button type="button" className={button} data-testid="claude-cli-clear" disabled={busy || !saved} onClick={() => void save('')}>Temizle</button>
     </form>}
     {error && <div className="mt-2 text-[13px] text-red-text" role="alert" data-testid="claude-cli-save-error">{error}</div>}
+  </div>
+}
+
+const CLAUDE_APPS = [['', 'Kendiliğinden'], ['vscode', 'VS Code'], ['desktop', 'Claude Desktop']] as const
+
+// ClaudeAppSetting kapalı sohbetlerin hangi uygulamada açılacağını seçtirir. Açık sohbet her zaman kendi penceresinde açılır.
+export function ClaudeAppSetting({ api }: { api: Partial<Pick<AgentShellApi, 'getSettings' | 'updateSettings'>> }) {
+  const [app, setApp] = useState<string>()
+  const [error, setError] = useState('')
+  useEffect(() => { void api.getSettings?.().then(settings => setApp(settings.claude_app ?? '')).catch(() => undefined) }, [api])
+  if (!api.updateSettings || app === undefined) return null
+  const choose = async (next: '' | 'vscode' | 'desktop') => {
+    setError('')
+    try { setApp((await api.updateSettings!({ claude_app: next })).claude_app ?? '') } catch (e) { setError(e instanceof Error ? e.message : 'Kaydedilemedi') }
+  }
+  return <div className="mt-5 border-t border-line-soft pt-5" data-testid="claude-app">
+    <strong className="text-[14px] text-strong">Kapalı sohbetler nerede açılsın</strong>
+    <p className="mt-1 mb-2 text-[13px] leading-[19px] text-muted">Kendiliğinden: her sohbet en son kullandığın uygulamada açılır. Açık bir sohbet her zaman kendi penceresine gider.</p>
+    <div role="radiogroup" aria-label="Kapalı sohbetler nerede açılsın" className={segmented}>{CLAUDE_APPS.map(([value, label]) => <button key={value} type="button" role="radio" aria-checked={app === value} className={cn(segmentItem, app === value && segmentItemActive)} onClick={() => void choose(value)}>{label}</button>)}</div>
+    {error && <div className="mt-2 text-[13px] text-red-text" role="alert">{error}</div>}
   </div>
 }
 
@@ -390,7 +410,7 @@ export function ClaudeCodeSettings({ api }: { api: SettingsApi }) {
         <div><dt>Alınan olaylar</dt><dd>{info.stats.received}{info.stats.dropped ? ` (${info.stats.dropped} düştü)` : ''}{info.stats.ignored ? ` · ${info.stats.ignored} yok sayıldı` : ''}{last ? ` · son ${agoText(last, new Date())}` : ' · henüz olay yok'}</dd></div>
         <div><dt>Kanca adresi</dt><dd>{info.hook_url}</dd></div>
       </dl>
-      {!plugin.cli_found && <div className="mt-3 rounded-lg border border-amber-border bg-amber-soft p-2.5 text-[13px] text-amber-text" data-testid="claude-code-no-cli">claude komutu bulunamadı. Claude Code kurulu ve oturum açılan kabukta `claude` çalışıyor olmalı; o zamana kadar bu panel başka bir işlem sunmaz.</div>}
+      {!plugin.cli_found && <div className="mt-3 rounded-lg border border-amber-border bg-amber-soft p-2.5 text-[13px] text-amber-text" data-testid="claude-code-no-cli">claude komutu bulunamadı. VS Code eklentisi, Claude Desktop ya da terminal için Claude Code kurulu olmalı; Claude Desktop'ta Code sekmesini bir kez aç. O zamana kadar bu panel başka bir işlem sunmaz.</div>}
       <div className="mt-1 mb-4 border-t border-line-soft pt-4">
         <label className="flex cursor-pointer items-start justify-between gap-4"><span className="flex flex-col gap-1"><strong className="text-[14px] leading-5 font-bold text-strong">Yeni sohbetleri kendiliğinden takibe al</strong><span className="text-[13px] leading-[19px] text-muted">Claude Code'da açtığın sohbet ilk mesajında takibe girer. İstemediğinde sohbette <code className="rounded bg-inset px-1 font-mono text-[12px]">/agentshell:untrack</code>, geri almak için <code className="rounded bg-inset px-1 font-mono text-[12px]">/agentshell:track</code> yaz. Tek seferlik <code className="rounded bg-inset px-1 font-mono text-[12px]">claude -p</code> çağrıları takibe girmez.</span></span><input type="checkbox" data-testid="claude-code-auto-track" className={switchInput} checked={!!info.auto_track} onChange={() => void toggleAutoTrack()} disabled={busy} /></label>
       </div>
@@ -407,6 +427,7 @@ export function ClaudeCodeSettings({ api }: { api: SettingsApi }) {
         <p className="mt-1 mb-3 text-[13px] leading-5 text-secondary">Ayar dosyanda önceki kurulumdan kalan AgentShell kancaları var; eklentiyle birlikte olaylar ikilenir. Önce farkı göster, onaylarsan kaldırılır.</p>
         <button className={button} data-testid="claude-code-remove-old" onClick={() => void previewOldHooks()} disabled={busy}><FileDiff /> Eski kancaları kaldır</button>
       </div>}
+      <ClaudeAppSetting api={api} />
       {info.cli && <ClaudeCLISetting cli={info.cli} api={api} onChanged={() => void load()} />}
       {result && <div className="mt-3 rounded-lg border border-green-border bg-green-soft p-2.5 text-[13px] text-green-strong" data-testid="claude-code-result"><span data-testid="claude-code-backup">{result}</span></div>}
     </>}

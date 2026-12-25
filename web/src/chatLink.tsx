@@ -9,7 +9,10 @@ export function ChatLink({ id, name, onOpenChat, color, className, hidden, child
   return <button type="button" title={`${name} sohbetini aç`} aria-hidden={hidden || undefined} tabIndex={hidden ? -1 : undefined} style={{ color }} className={cn('cursor-pointer border-0 bg-transparent p-0 text-left hover:underline', className)} onClick={() => onOpenChat(id)}>{children}</button>
 }
 
+// rowAction ajan satırındaki küçük simge düğmelerinin görünümüdür.
+export const rowAction = 'cursor-pointer rounded border-0 bg-transparent p-0.5 text-muted hover:text-strong [&_svg]:size-4'
+
 // MentionButton ajanın adını yazı kutusuna koyar.
 export function MentionButton({ name, onClick }: { name: string; onClick: () => void }) {
-  return <button type="button" aria-label={`@${name} yaz`} title={`@${name} yaz`} className="cursor-pointer rounded border-0 bg-transparent p-0.5 text-muted hover:text-strong [&_svg]:size-4" onClick={onClick}><AtSign /></button>
+  return <button type="button" aria-label={`@${name} yaz`} title={`@${name} yaz`} className={rowAction} onClick={onClick}><AtSign /></button>
 }

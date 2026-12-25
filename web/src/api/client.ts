@@ -101,7 +101,7 @@ export interface AgentShellApi {
   postLounge(text: string, picked?: string[], replyTo?: number): Promise<void>
   // loungeChats listeye eklenebilecek açık ve kapalı bütün sohbetlerdir.
   loungeChats(): Promise<OpenChat[]>
-  // addLoungeMember sohbeti takibe alır; opened false ise sohbet kapalıdır, VS Code'da açılınca listeye gelir.
+  // addLoungeMember sohbeti takibe alır; opened false ise sohbet kapalıdır, uygulamasında açılınca listeye gelir.
   addLoungeMember(id: string): Promise<{ opened: boolean }>
   // answerQuestion cevabı yalnız soruyu soran sohbete iletir.
   answerQuestion(id: number, text: string): Promise<void>

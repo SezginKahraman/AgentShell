@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Check, ChevronLeft, ChevronRight, Copy, MessageSquarePlus, Monitor, Moon, Send, ShieldQuestion, Square, Sun, X } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, Copy, MessageSquarePlus, Monitor, Moon, Send, ShieldQuestion, Square, SquareArrowOutUpRight, Sun, X } from 'lucide-react'
 import { agentTitle, clientLabel, stateText } from './agents'
+import { inApp, openInApp, openLabel } from './chatApp'
 import type { AgentShellApi } from './api/client'
 import { pickFolder } from './agentRequest'
 import type { AgentRequest } from './agentRequest'
@@ -18,13 +19,13 @@ import { button, buttonDanger, buttonPrimary, buttonSmall, card, cn, field, fiel
 
 export const EMPTY_CHAT_STATE: ChatState = { running: false, turn: false, pending_approvals: [] }
 
-// resumeCommand VS Code'da (ya da terminalde) aynı konuşmayı açmak için yazılacak komuttur.
+// resumeCommand terminalde aynı konuşmayı açmak için yazılacak komuttur.
 export const resumeCommand = (agent: Pick<AgentSession, 'id'>) => `claude --resume ${agent.id}`
 
 
-// activeElsewhere konuşmanın AgentShell dışında (ör. VS Code) sürdüğünü söyler (tek yazıcı kuralı). Yazma alanı AgentShell konuşmayı çalıştırıyorsa (bizim süreç açık)
+// activeElsewhere konuşmanın AgentShell dışında (VS Code, Claude Desktop, terminal) sürdüğünü söyler (tek yazıcı kuralı). Yazma alanı AgentShell konuşmayı çalıştırıyorsa (bizim süreç açık)
 // ya da konuşma bittiyse / uykuya daldıysa açıktır. Panelden başlatılmış (web_run) konuşmada, süreci AgentShell'in kapattığı (boşta) hâl de yazılabilirdir: yalnız
-// çalışıyor ya da onay bekliyor görünen konuşma başka yerde sayılır. Panelden başlatılmamış konuşmada VS Code'da bekleyen (sırada sende) hâl de "başka yerde açık"tır.
+// çalışıyor ya da onay bekliyor görünen konuşma başka yerde sayılır. Panelden başlatılmamış konuşmada kendi penceresinde bekleyen (sırada sende) hâl de "başka yerde açık"tır.
 // stateKnown false iken (sunucudan henüz durum gelmedi) uyarı gösterilmez.
 export function activeElsewhere(agent: Pick<AgentSession, 'effective_state' | 'web_run'>, state: ChatState | null, stateKnown = true): boolean {
   if (!stateKnown || state?.running) return false
@@ -427,6 +428,7 @@ function ChatView({ api, agent, backLabel = 'Agents', onBack, onDetails, onOpenI
     try { await navigator.clipboard.writeText(resumeCommand(agent)) } catch { /* pano kullanılamıyorsa komut yine de gösterilir */ }
     setCopied(true)
   }
+  const place = inApp(agent.app)
   const cwd = agent.cwd || agent.repo_root || agent.repos?.[0]?.repo_root || ''
   // İzin kipi: akıştan gelen durum (canlı) önce, yoksa oturumda saklı kip; seçim sunucuya gider (açık süreçte CLI'ye bildirilir) ve dönen kip yazılır.
   const mode: ChatMode = isChatMode(state.mode) ? state.mode : isChatMode(agent.permission_mode) ? agent.permission_mode : 'default'
@@ -465,7 +467,7 @@ function ChatView({ api, agent, backLabel = 'Agents', onBack, onDetails, onOpenI
         <div className="ml-auto flex items-center gap-1">
           {state.turn && <button type="button" className={cn(headerButton, 'text-red-text hover:bg-red-soft hover:text-red-text')} data-testid="chat-stop" onClick={() => void api.interruptChat(id).catch(() => undefined)}><Square /> Durdur</button>}
           {onToggleTheme && <button type="button" className={cn(headerButton, 'w-8 justify-center px-0')} aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`} title={theme === 'dark' ? 'Açık tema' : 'Koyu tema'} aria-pressed={theme === 'dark'} data-testid="chat-theme-toggle" onClick={onToggleTheme}>{theme === 'dark' ? <Sun /> : <Moon />}</button>}
-          <button type="button" className={headerButton} data-testid="chat-open-vscode" onClick={() => void copyResume()} title="Komutu panoya kopyalar"><Copy /> VS Code'da aç</button>
+          <button type="button" className={headerButton} data-testid="chat-open-vscode" onClick={() => place ? openInApp(id, agent.app) : void copyResume()} title={place ? undefined : 'Komutu panoya kopyalar'}>{place ? <SquareArrowOutUpRight /> : <Copy />} {openLabel(agent.app)}</button>
           <button type="button" className={cn(headerButton, panelOpen && 'bg-hover text-strong')} aria-pressed={panelOpen} data-testid="chat-details" onClick={togglePanel}>Ayrıntılar</button>
         </div>
       </header>
@@ -486,7 +488,7 @@ function ChatView({ api, agent, backLabel = 'Agents', onBack, onDetails, onOpenI
             <div className="mx-auto flex w-full max-w-[760px] flex-col gap-2">
               {elsewhere && <div className="flex items-center gap-2 text-[12px] leading-[18px] text-muted" role="status" data-testid="chat-elsewhere">
                 <Monitor className="size-4 shrink-0 text-amber-text" aria-hidden="true" />
-                <span className="flex-1">Bu sohbet VS Code'da açık görünüyor. İki yerden yazmak çakışma yaratabilir.</span>
+                <span className="flex-1">Bu sohbet {place || 'başka bir pencerede'} açık görünüyor. İki yerden yazmak çakışma yaratabilir.</span>
                 <button type="button" className="h-7 shrink-0 cursor-pointer rounded-md border-0 bg-transparent px-2.5 text-[12px] font-bold text-blue-text hover:bg-hover" data-testid="chat-write-anyway" onClick={() => setForced(true)}>Yine de buradan yaz</button>
               </div>}
               <div className={cn('flex flex-col gap-2 rounded-2xl px-4 py-3', elsewhere ? 'border border-line-soft bg-inset' : 'border border-line bg-surface shadow-[0_1px_2px_rgba(0,0,0,.04)] focus-within:border-blue focus-within:shadow-[0_0_0_3px_var(--blue-soft)]')}>

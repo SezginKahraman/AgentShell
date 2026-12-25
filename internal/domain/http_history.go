@@ -45,8 +45,10 @@ type Settings struct {
 	HTTPHistoryLimit int `json:"http_history_limit"`
 	// WorkItemURLTemplate iş maddesi bağlantı şablonudur (ör. https://jira.example.com/browse/{key}); boşsa maddeler bağlantısızdır.
 	WorkItemURLTemplate string `json:"work_item_url_template"`
-	// ClaudeCLIPath web sohbetlerinin kullandığı claude ikilisinin yoludur; boşsa VS Code eklentisinden ya da PATH'ten çözülür.
+	// ClaudeCLIPath web sohbetlerinin kullandığı claude ikilisinin yoludur; boşsa VS Code eklentisinden, PATH'ten ya da Claude Desktop'tan çözülür.
 	ClaudeCLIPath string `json:"claude_cli_path"`
+	// ClaudeApp kapalı sohbetlerin açılacağı uygulamadır (vscode, desktop); boşsa her sohbet son açıldığı uygulamada açılır.
+	ClaudeApp string `json:"claude_app"`
 	// WorkItemPhaseMap Jira durum adı -> faz eşlemesidir (todo, development, review, testing, uat, live); yazılmamışsa yerleşik adlarla tohumlanmış hâli gelir.
 	WorkItemPhaseMap map[string]string `json:"work_item_phase_map"`
 	// WorkSprints sprint değişiklikleridir (kimlik 2026-12 -> ad, başlangıç, bitiş); yazılmamış ay varsayılan takvim ayıdır.

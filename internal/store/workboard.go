@@ -280,7 +280,7 @@ func (s *Store) ClaudeCLIPath(ctx context.Context) string {
 	return strings.TrimSpace(raw)
 }
 
-// SetClaudeCLIPath claude_cli_path ayarını yazar; boş değer ayarı kaldırır (çözümleme VS Code eklentisine ve PATH'e döner).
+// SetClaudeCLIPath claude_cli_path ayarını yazar; boş değer ayarı kaldırır (çözümleme VS Code eklentisine, PATH'e ve Claude Desktop'a döner).
 // Dolu değer mutlak bir yol olmalıdır; dosyanın çalıştırılabilirliği çağıran katmanda denetlenir.
 func (s *Store) SetClaudeCLIPath(ctx context.Context, path string) error {
 	path = strings.TrimSpace(path)
@@ -289,6 +289,20 @@ func (s *Store) SetClaudeCLIPath(ctx context.Context, path string) error {
 	}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, claudeCLIPathKey, path)
 	return err
+}
+
+const claudeAppKey = "claude_app"
+
+// ClaudeApp kapalı sohbetlerin açılacağı uygulamadır; seçilmemişse boştur.
+func (s *Store) ClaudeApp(ctx context.Context) string {
+	return s.setting(ctx, claudeAppKey)
+}
+
+func (s *Store) SetClaudeApp(ctx context.Context, app string) error {
+	if err := domain.ValidateClaudeApp(app); err != nil {
+		return err
+	}
+	return s.setSetting(ctx, claudeAppKey, app)
 }
 
 // WorkItemJourneyEvents maddenin ve çocuklarının MR, pipeline ve deploy olaylarından en yenileri yeniden eskiye (en çok limit); Yolculuk paneli bunlardan

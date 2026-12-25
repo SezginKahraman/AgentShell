@@ -631,7 +631,7 @@ export class DemoApi implements AgentShellApi {
   async listAgents(includeEnded: boolean, projectID?: string): Promise<AgentSession[]> {
     const project = projectID ? projects.find(item => item.id === projectID) : undefined
     const inProject = (agent: Omit<AgentSession, 'effective_state'>) => !projectID || !!project && (agent.repos ?? []).some(repo => repo.repo_root === project.root_path || repo.repo_root.startsWith(`${project.root_path}/`))
-    return structuredClone([...demoAgentSessions, ...this.chats.sessions].filter(agent => !this.untrackedAgents.has(agent.id) && (includeEnded || agent.state !== 'ended') && inProject(agent)).map(agent => ({ ...agent, work_item: this.workLinks.get(agent.id), effective_state: effectiveAgentState(agent, new Date()) })))
+    return structuredClone([...demoAgentSessions, ...this.chats.sessions].filter(agent => !this.untrackedAgents.has(agent.id) && (includeEnded || agent.state !== 'ended') && inProject(agent)).map(agent => ({ ...agent, app: agent.web_run ? undefined : 'vscode' as const, work_item: this.workLinks.get(agent.id), effective_state: effectiveAgentState(agent, new Date()) })))
   }
   async agentEvents(id: string, cursor?: string, limit = 50) {
     const all = demoAgentEvents[id]
@@ -817,7 +817,8 @@ export class DemoApi implements AgentShellApi {
   readonly openedFolders: { id: string; which: 'cwd' | 'repo'; with?: 'code' }[] = []
   decideChat(id: string, requestID: string, decision: ChatDecision) { return this.chats.decide(id, requestID, decision) }
   subscribeChat(id: string, onEvent: (event: ChatEvent) => void) { return this.chats.subscribe(id, onEvent) }
-	async getSettings(): Promise<WorkspaceSettings> { return { http_history_limit: httpHistoryLimit, claude_cli_path: this.claudeCLIPath, work_item_phase_map: { ...this.phaseMap }, work_sprints: { ...this.sprintOverrides } } }
+	private claudeApp: NonNullable<WorkspaceSettings['claude_app']> = ''
+	async getSettings(): Promise<WorkspaceSettings> { return { http_history_limit: httpHistoryLimit, claude_cli_path: this.claudeCLIPath, claude_app: this.claudeApp, work_item_phase_map: { ...this.phaseMap }, work_sprints: { ...this.sprintOverrides } } }
 	async updateSettings(input: Partial<WorkspaceSettings>): Promise<WorkspaceSettings> {
 		if (input.http_history_limit !== undefined) {
 			if (!Number.isInteger(input.http_history_limit) || input.http_history_limit < 1 || input.http_history_limit > 50) throw demoError('http_history_limit must be between 1 and 50', 400)
@@ -827,6 +828,7 @@ export class DemoApi implements AgentShellApi {
 			if (input.claude_cli_path !== '' && !input.claude_cli_path.startsWith('/')) throw demoError('claude_cli_path must be an absolute path to an executable file', 400)
 			this.claudeCLIPath = input.claude_cli_path
 		}
+		if (input.claude_app !== undefined) this.claudeApp = input.claude_app
 		if (input.work_item_phase_map !== undefined) {
 			const seen = new Set<string>()
 			for (const [name, phase] of Object.entries(input.work_item_phase_map)) {
@@ -844,7 +846,7 @@ export class DemoApi implements AgentShellApi {
 			this.sprintOverrides = { ...input.work_sprints }
 			this.emit()
 		}
-		return { http_history_limit: httpHistoryLimit, claude_cli_path: this.claudeCLIPath, work_item_phase_map: { ...this.phaseMap }, work_sprints: { ...this.sprintOverrides } }
+		return { http_history_limit: httpHistoryLimit, claude_cli_path: this.claudeCLIPath, claude_app: this.claudeApp, work_item_phase_map: { ...this.phaseMap }, work_sprints: { ...this.sprintOverrides } }
 	}
   async importHTTPRequest(collectionID: string, curl: string) {
 		const collection = httpCollections.find(value => value.id === collectionID)
@@ -965,7 +967,7 @@ export class DemoApi implements AgentShellApi {
   async lounge(before?: number): Promise<LoungeSnapshot> {
     const list = before ? this.loungeMessages.filter(item => item.id < before) : this.loungeMessages
     const named = <T extends { session_id?: string; nickname: string }>(item: T): T => ({ ...item, nickname: this.loungeNames.get(item.session_id ?? '') ?? item.nickname })
-    return { messages: list.slice(-100).map(named), members: [...demoLoungeMembers(), ...this.addedChats.map(item => ({ session_id: item.id, nickname: item.name, title: item.name, state: 'your_turn' as const, last_event_at: new Date().toISOString(), color: 3 }))].map(named), open_chats: this.openChats, closed: [{ session_id: 'closed-1', nickname: 'Nexo', title: 'Nexo', work_item: 'HOT-39734', state: 'ended' as const, last_event_at: iso(200), color: 2 }].filter(item => !this.untrackedAgents.has(item.session_id)), questions: this.loungeMessages.filter(item => item.question?.status === 'open').map(named), replies: this.loungeReplies, mac_notifications: this.loungeNotify, page_count: this.loungePageGone ? 0 : 1 }
+    return { messages: list.slice(-100).map(named), members: [...demoLoungeMembers(), ...this.addedChats.map(item => ({ session_id: item.id, nickname: item.name, title: item.name, state: 'your_turn' as const, last_event_at: new Date().toISOString(), color: 3 }))].map(named), open_chats: this.openChats, closed: [{ session_id: 'closed-1', app: 'desktop' as const, nickname: 'Nexo', title: 'Nexo', work_item: 'HOT-39734', state: 'ended' as const, last_event_at: iso(200), color: 2 }].filter(item => !this.untrackedAgents.has(item.session_id)), questions: this.loungeMessages.filter(item => item.question?.status === 'open').map(named), replies: this.loungeReplies, mac_notifications: this.loungeNotify, page_count: this.loungePageGone ? 0 : 1 }
   }
   private loungeNames = new Map<string, string>()
   async addFollowUp() { /* deneme verisi değişmez */ }
@@ -1003,7 +1005,7 @@ export class DemoApi implements AgentShellApi {
     this.listeners.forEach(listener => listener('lounge'))
     return { opened: true }
   }
-  async loungeChats() { return [...this.openChats, { id: 'past-1', name: 'Kupon hatası', cwd: '/Users/demo/projects/hotel', busy: false, started_at: iso(9000), closed: true, last_at: iso(4000) }] }
+  async loungeChats() { return [...this.openChats, { id: 'past-1', name: 'Kupon hatası', cwd: '/Users/demo/projects/hotel', busy: false, started_at: iso(9000), closed: true, app: 'vscode' as const, last_at: iso(4000) }] }
   async answerQuestion(id: number, text: string) {
     this.loungeMessages = this.loungeMessages.map(item => item.id === id && item.question ? { ...item, question: { ...item.question, status: 'answered' as const, answer: text } } : item)
     await this.postLounge(text, [], id)

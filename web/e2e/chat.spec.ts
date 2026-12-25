@@ -20,8 +20,7 @@ test('an Agents row opens the chat page at /agents/{id} with the transcript, a p
   const before = await page.getByTestId('chat-messages').locator('[data-testid^="chat-"]').count()
   await page.getByTestId('chat-older').click({ timeout: 1000 }).catch(() => undefined) // kaydırınca kendiliğinden yüklenip kaybolabilir
   await expect.poll(() => page.getByTestId('chat-messages').locator('[data-testid^="chat-"]').count()).toBeGreaterThan(before)
-  await page.getByTestId('chat-open-vscode').click()
-  await expect(page.getByTestId('chat-resume-note')).toContainText('claude --resume 3f9c21ab')
+  await expect(page.getByTestId('chat-open-vscode')).toHaveText("VS Code'da aç")
   await page.getByTestId('chat-back').click()
   await expect(page.getByTestId('agents-page')).toBeVisible()
 })

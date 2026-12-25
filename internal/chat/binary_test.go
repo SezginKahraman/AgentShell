@@ -41,6 +41,18 @@ func TestResolveCLIPrecedence(t *testing.T) {
 	if path, source, err := ResolveCLI("", t.TempDir(), lookPath); err != nil || path != onPath || source != SourcePath {
 		t.Errorf("path: %q %q %v", path, source, err)
 	}
+	// PATH'te de yoksa Claude Desktop'ın indirdiği en yeni ikili (araya özet klasörü giren ve girmeyen düzen).
+	desktopHome := t.TempDir()
+	root := filepath.Join(desktopHome, "Library", "Application Support", "Claude", "claude-code")
+	writeBinary(t, filepath.Join(root, "2.1.99", "claude.app", "Contents", "MacOS", "claude"))
+	desktop := writeBinary(t, filepath.Join(root, "2.1.358", "2e91923ba1d1", "claude.app", "Contents", "MacOS", "claude"))
+	missing := func(string) (string, error) { return "", errors.New("yok") }
+	if path, source, err := ResolveCLI("", desktopHome, missing); err != nil || path != desktop || source != SourceDesktop {
+		t.Errorf("desktop: %q %q %v", path, source, err)
+	}
+	if DefaultApp(desktopHome) != "desktop" || DefaultApp(home) != "vscode" || DefaultApp(t.TempDir()) != "vscode" {
+		t.Error("varsayılan uygulama yanlış")
+	}
 	// Hiçbiri yoksa hata.
 	none := func(string) (string, error) { return "", errors.New("yok") }
 	if _, _, err := ResolveCLI("", t.TempDir(), none); !errors.Is(err, ErrCLINotFound) {

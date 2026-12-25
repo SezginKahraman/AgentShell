@@ -294,7 +294,7 @@ export interface HTTPHistoryEntry {
 	truncated?: boolean
 	error?: string
 }
-export interface WorkspaceSettings { http_history_limit: number; claude_cli_path?: string; work_item_url_template?: string; work_item_phase_map?: Record<string, string>; work_sprints?: Record<string, SprintOverride> }
+export interface WorkspaceSettings { http_history_limit: number; claude_cli_path?: string; claude_app?: '' | 'vscode' | 'desktop'; work_item_url_template?: string; work_item_phase_map?: Record<string, string>; work_sprints?: Record<string, SprintOverride> }
 export interface HTTPCompareResult {
 	request_id: string
 	method: string
@@ -332,6 +332,8 @@ export interface Snapshot {
 export type AgentState = 'working' | 'needs_approval' | 'your_turn' | 'ended' | 'stale' | 'dormant'
 export interface AgentRepo { repo_root: string; branch?: string; worktree: boolean; last_seen_at: string }
 export interface AgentSubagent { agent_id: string; agent_type?: string; started_at: string; stopped_at?: string; tool_count: number }
+// ChatApp Claude Code sohbetinin çalıştığı uygulamadır.
+export type ChatApp = 'vscode' | 'desktop' | 'terminal'
 export interface AgentSession {
   id: string
   client: string
@@ -355,6 +357,7 @@ export interface AgentSession {
   // Sunucunun sessizliğe göre düzelttiği durum ve kimlikten türetilen palet dizini (0..7).
   effective_state: AgentState
   color: number
+  app?: ChatApp
   // Panelden başlatılmış ya da devam ettirilmiş sohbet (konuşma dosyası bu yüzden okunabilir).
   web_run?: boolean
   // permission_mode panelden seçilen izin kipidir; boşsa varsayılan.
@@ -424,10 +427,12 @@ export interface LoungeMember {
   // status_note ve next_step ajanın maddesinin kaydındaki Durum ve Sıradaki alanlarıdır (Markdown olabilir).
   status_note?: string
   next_step?: string
-  // background sohbetin VS Code'da değil, AgentShell'de arka planda çalıştığını söyler.
+  // app sohbetin açık olduğu, kapalıysa açılacağı uygulamadır; panelde ya da arka planda çalışanda boştur.
+  app?: ChatApp
+  // background sohbetin bir pencerede değil, AgentShell'de arka planda çalıştığını söyler.
   background?: boolean
   // approval yalnız izin bekleyen ajanda doludur; place iznin verileceği yerdir (web: bu panel).
-  approval?: { tool?: string; detail?: string; place?: 'web' | 'vscode' }
+  approval?: { tool?: string; detail?: string; place?: 'web' | 'vscode' | 'desktop' }
   color: number
 }
 export type LoungeReplyStatus = 'drafting' | 'ready' | 'revise' | 'approved' | 'sending' | 'sent' | 'failed' | 'rejected' | 'withdrawn'
@@ -471,8 +476,8 @@ export interface FollowUp {
   replaced?: string
   run_session?: string
 }
-// OpenChat bu makinede olup listede olmayan bir Claude Code sohbetidir; closed ise VS Code'da açılınca listeye gelir.
-export interface OpenChat { id: string; name: string; cwd: string; busy: boolean; started_at: string; closed?: boolean; last_at?: string }
+// OpenChat bu makinede olup listede olmayan bir Claude Code sohbetidir; closed ise uygulamasında açılınca listeye gelir.
+export interface OpenChat { id: string; name: string; cwd: string; app?: ChatApp; busy: boolean; started_at: string; closed?: boolean; last_at?: string }
 export interface LoungeSnapshot { messages: LoungeMessage[]; members: LoungeMember[]; closed?: LoungeMember[]; open_chats?: OpenChat[]; questions?: LoungeMessage[]; replies?: LoungeReply[]; mac_notifications?: boolean; follow_ups?: FollowUp[]; follow_ups_paused?: boolean; page_count?: number }
 // before_start: geçmeden yığın başlamaz; after_ready: yığın hazır olunca koşar.
 export type CheckTrigger = 'manual' | 'before_start' | 'after_ready'
@@ -515,10 +520,10 @@ export interface ClaudeCodeIntegration {
   settings_path?: string
   hook_url: string
   plugin_dir?: string
-  // Web sohbetlerinin çalıştırdığı claude ikilisi (ayar, VS Code eklentisi ya da PATH).
+  // Web sohbetlerinin çalıştırdığı claude ikilisi (ayar, VS Code eklentisi, PATH ya da Claude Desktop).
   cli?: ClaudeCLIInfo
 }
-export interface ClaudeCLIInfo { path: string; source: 'setting' | 'vscode' | 'path'; version?: string; error?: string }
+export interface ClaudeCLIInfo { path: string; source: 'setting' | 'vscode' | 'path' | 'desktop'; version?: string; error?: string }
 
 // Web sohbetleri (bkz. /api/chats ve /api/agents/{id}/messages).
 export interface ChatToolCall { id: string; name: string; input_summary: string; input?: unknown; input_truncated?: boolean }

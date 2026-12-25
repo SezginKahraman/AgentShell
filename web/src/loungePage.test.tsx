@@ -235,13 +235,15 @@ describe('Meydan', () => {
       { ...base, session_id: 'kod', nickname: 'Kod', approval: { tool: 'Bash', detail: 'Servisi başlat', place: 'vscode' } },
       { ...base, session_id: 'panel', nickname: 'Panel', approval: { tool: 'mcp__weg-jira__jira_search', place: 'web' } },
       { ...base, session_id: 'diger', nickname: 'Diğer', approval: {} },
+      { ...base, session_id: 'masaustu', nickname: 'Masaüstü', approval: { tool: 'Edit', place: 'desktop' } },
     ] } })
-    fireEvent.click(screen.getByRole('button', { name: /3 izin: Kod \+2/ }))
+    fireEvent.click(screen.getByRole('button', { name: /4 izin: Kod \+3/ }))
     expect(screen.getByRole('tab', { name: /İzinler/ })).toHaveAttribute('aria-selected', 'true')
     const row = (id: string) => within(screen.getByTestId(`approval-${id}`))
     expect(screen.getByTestId('approval-kod')).toHaveTextContent('Bash için izin istiyor')
     expect(row('kod').getByText('Servisi başlat')).toBeInTheDocument()
     expect(row('kod').getByRole('button', { name: "VS Code'da izin ver" })).toBeInTheDocument()
+    expect(row('masaustu').getByRole('button', { name: "Claude Desktop'ta izin ver" })).toBeInTheDocument()
     expect(screen.getByTestId('approval-panel')).toHaveTextContent('jira_search için izin istiyor')
     fireEvent.click(row('panel').getByRole('button', { name: 'İzin ver' }))
     expect(props.onOpenChat).toHaveBeenCalledWith('panel')
