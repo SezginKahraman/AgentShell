@@ -46,7 +46,15 @@ Claude Desktop alone is enough: AgentShell uses the `claude` program that Claude
 
 ## Give permissions
 
-An agent that stopped at a permission question is in the **İzinler** tab, longest wait first, and in red at the start of the strip. The row says which tool it wants to use and for what. **VS Code'da izin ver** or **Claude Desktop'ta izin ver** opens the conversation where the question is; for a conversation that you started in the dashboard, **İzin ver** opens it here.
+An agent that stopped at a permission question is in the **İzinler** tab, longest wait first, and in red at the start of the strip. The row says which tool it wants to use and for what. The row shows the exact command; a long one has to be opened to its end before **İzin ver** appears.
+
+- **İzin ver** and **Reddet** answer the question. The dialog in VS Code or Claude Desktop closes by itself and the agent goes on. Each click is for that one command. The dialog stays open until then, so you can also answer there.
+- When you write to an agent that waits for a permission, the same buttons are under your message. The text of a message is never a permission.
+- The first click in a browser opens one question on your Mac: "Bu tarayıcı ajanlara izin verebilsin mi?". Answer **Evet** if you clicked the button yourself and both show the same code. AgentShell then remembers this browser, because a program on your computer can imitate the dashboard but does not have the key of your browser. This is no protection against a program that can already run commands on your computer without a permission.
+- **VS Code'da izin ver** or **Claude Desktop'ta izin ver** is there when the question cannot be answered here: the command is too long to show or has a secret that is masked, the conversation does not have the new plugin yet, or AgentShell started again while the question was open.
+- For a conversation that you started in the dashboard, **İzin ver** opens it here.
+
+This needs plugin 0.2.3: update it in Settings and reload the VS Code window once. Questions with options and plans are still answered in the conversation. Commands that your settings forbid stay forbidden.
 
 ## Answer the questions of agents
 

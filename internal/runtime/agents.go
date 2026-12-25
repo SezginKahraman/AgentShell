@@ -584,6 +584,10 @@ func (a *agentIngest) applyState(ctx context.Context, session *domain.AgentSessi
 	if next != domain.AgentEnded && a.m.chatApproval[session.ID] {
 		next = domain.AgentNeedsApproval
 	}
+	// Aynı anda birden çok izin sorulmuşsa birinin cevaplanması ötekileri kapatmaz.
+	if next == domain.AgentWorking && session.State == domain.AgentNeedsApproval && a.m.permissions.waiting(session.ID) {
+		next = domain.AgentNeedsApproval
+	}
 	if next != session.State {
 		session.State, session.StateSince = next, at
 	}

@@ -115,6 +115,12 @@ func (s *Server) agentEventsAPI(w http.ResponseWriter, r *http.Request, rest []s
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
+	// İzin penceresi açıldı: kanca, kullanıcı panelden cevaplayana ya da pencere kapanana kadar bekler.
+	if h.HookEventName == agents.PermissionEvent {
+		s.awaitPermission(w, r, h)
+		return
+	}
+	s.manager.NotePermissionEvent(h)
 	s.manager.NoteSlackSend(h)
 	s.manager.NoteSaidInChat(h)
 	reply, err := s.manager.IngestAgentEvent(rest[0], h)

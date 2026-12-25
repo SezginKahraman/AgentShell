@@ -28,6 +28,8 @@ const (
 	PluginKey = PluginName + "@" + MarketplaceName
 
 	hookTimeoutSeconds = 2
+	// permissionTimeoutSeconds izin kancasının kullanıcıyı bekleyeceği süredir. Pencere bu sırada açık kalır, süre dolunca yalnız orada cevaplanır.
+	permissionTimeoutSeconds = 12 * 60 * 60
 )
 
 //go:embed template/track.md template/untrack.md
@@ -79,7 +81,7 @@ func marshalIndent(v any) ([]byte, error) {
 const guardEvent = "PreToolUse"
 
 // WritePlugin yerel pazar yerini ve eklentiyi dir altına yazar: .claude-plugin/marketplace.json,
-// agentshell/.claude-plugin/plugin.json, agentshell/hooks/hooks.json (dokuz olay matcher'sız, Slack gönderiminin öncesi matcher'lı, hookURL'ye http kancası)
+// agentshell/.claude-plugin/plugin.json, agentshell/hooks/hooks.json (dokuz olay ve izin penceresi matcher'sız, Slack gönderiminin öncesi matcher'lı, hookURL'ye http kancası)
 // ve agentshell/commands/track.md, untrack.md. Aynı girdiyle yeniden yazmak aynı baytları üretir.
 func WritePlugin(dir, hookURL, version string) error {
 	entries := []hookEntry{{Type: "http", URL: hookURL, Timeout: hookTimeoutSeconds}}
@@ -87,7 +89,8 @@ func WritePlugin(dir, hookURL, version string) error {
 	for _, event := range agents.HookEvents {
 		hooks[event] = []hookGroup{{Hooks: entries}}
 	}
-	order := append([]string{guardEvent}, agents.HookEvents...)
+	hooks[agents.PermissionEvent] = []hookGroup{{Hooks: []hookEntry{{Type: "http", URL: hookURL, Timeout: permissionTimeoutSeconds}}}}
+	order := append([]string{guardEvent, agents.PermissionEvent}, agents.HookEvents...)
 	// Olay sırası sabit kalsın diye hooks.json elle sıralı yazılır (map anahtarları alfabetik olurdu).
 	var hooksJSON bytes.Buffer
 	hooksJSON.WriteString("{\n  \"hooks\": {\n")

@@ -44,11 +44,17 @@ func (m *Manager) ChatApps(ctx context.Context) func(session domain.AgentSession
 		if state := domain.EffectiveAgentState(session, now); state == domain.AgentEnded || state == domain.AgentDormant {
 			return closedApp(agents.ReadApp(session.TranscriptPath))
 		}
-		if sources := m.chatSources.Load(); session.WebRun || sources != nil && sources.Running != nil && sources.Running(session.ID) {
+		if m.runsInPanel(session) {
 			return ""
 		}
 		return agents.ReadApp(session.TranscriptPath)
 	}
+}
+
+// runsInPanel sohbetin bir pencerede değil, panelde ya da AgentShell'in arka planında sürdüğünü söyler.
+func (m *Manager) runsInPanel(session domain.AgentSession) bool {
+	sources := m.chatSources.Load()
+	return session.WebRun || sources != nil && sources.Running != nil && sources.Running(session.ID)
 }
 
 func (m *Manager) closedApp(ctx context.Context) func(last string) string {

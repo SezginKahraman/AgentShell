@@ -62,7 +62,7 @@ export const demoLounge = (): LoungeMessage[] => [
 export const demoLoungeMembers = (): LoungeMember[] => [
   { session_id: YATAK, app: 'vscode', activity: { tool: 'Bash', detail: 'Booking testlerini koşar' }, nickname: 'Yatak tipi seçimi', title: 'HOT-38017 yatak tipi ve adedi', work_item: 'HOT-38017', repo: 'hotel-wt-38017', branch: 'feature/HOT-38017', state: 'working', last_event_at: ago(1), color: 0, status_note: '**Stage** testinde. MR !7840 birleşti, yatak tipi ve adedi rezervasyona yazılıyor; mobil ekran görüntüleri alındı.', next_step: 'Stage sonucu temizse prod tag için onay iste.' },
   { session_id: SHELL, app: 'desktop', nickname: 'AgentShell', title: 'AgentShell', repo: 'agentshell', branch: 'main', state: 'working', last_event_at: ago(2), color: 3 },
-  { session_id: OTS, app: 'vscode', nickname: 'OTS migration', title: 'OTS booking_room migration', work_item: 'HOT-38017', repo: 'hotel-admin', branch: 'feature/HOT-38017-ots', state: 'needs_approval', last_event_at: ago(8), color: 1, approval: { tool: 'Write', detail: 'migrations/Version20261224.php', place: 'vscode' } },
+  { session_id: OTS, app: 'vscode', nickname: 'OTS migration', title: 'OTS booking_room migration', work_item: 'HOT-38017', repo: 'hotel-admin', branch: 'feature/HOT-38017-ots', state: 'needs_approval', last_event_at: ago(8), color: 1, approval: { tool: 'Write', detail: 'Migration dosyasını denetler', place: 'vscode', requests: [{ id: 'perm-1', tool: 'Bash', note: 'Migration dosyasını denetler', text: 'php -l src/Migrations/Version20261224.php' }] } },
 ]
 
 export const demoLoungeReplies = (): LoungeReply[] => [

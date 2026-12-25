@@ -196,6 +196,7 @@ CREATE TABLE IF NOT EXISTS follow_ups (
 CREATE INDEX IF NOT EXISTS follow_ups_due ON follow_ups(status, next_at);
 CREATE TABLE IF NOT EXISTS reminders (id INTEGER PRIMARY KEY AUTOINCREMENT, text TEXT NOT NULL, at TEXT NOT NULL, work_item TEXT NOT NULL DEFAULT '', status TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS reminders_due ON reminders(status, at);
+CREATE TABLE IF NOT EXISTS trusted_browsers (key TEXT PRIMARY KEY, at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS lounge_wakes (message_id INTEGER NOT NULL, session_id TEXT NOT NULL, state TEXT NOT NULL, PRIMARY KEY(message_id, session_id));
 CREATE TABLE IF NOT EXISTS lounge_messages (
  id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, kind TEXT NOT NULL, session_id TEXT NOT NULL DEFAULT '', nickname TEXT NOT NULL DEFAULT '',

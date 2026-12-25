@@ -1,0 +1,280 @@
+package runtime
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os/exec"
+	"reflect"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+	"unicode"
+
+	"github.com/agentshell/agentshell/internal/agents"
+	"github.com/agentshell/agentshell/internal/domain"
+)
+
+const (
+	// permissionTextMax panelde gösterilen komutun ya da girdinin sınırıdır.
+	permissionTextMax = 20000
+	// permissionSettle konuşma dosyasının yeni isteği yazması için tanınan süredir; ancak ondan sonra dosyaya bakıp istek düşmüş denir.
+	permissionSettle  = 10 * time.Second
+	browserAskTimeout = 2 * time.Minute
+)
+
+var (
+	// ErrPermissionGone isteğin kapandığını söyler: başka yerden cevaplandı, süresi doldu ya da AgentShell yeniden başladı.
+	ErrPermissionGone = errors.New("bu izin isteği kapanmış")
+	// ErrBrowserRefused kullanıcının tarayıcıyı tanıtmadığını söyler.
+	ErrBrowserRefused = errors.New("bu tarayıcı izin veremez: Mac'teki soruya Evet denmedi")
+	// ErrBrowserAsking tanıtma sorusunun hâlâ ekranda olduğunu söyler.
+	ErrBrowserAsking = errors.New("Mac'te başka bir tanıtma sorusu açık. Onu sen başlatmadıysan Hayır de, sonra yeniden dene")
+)
+
+// PermissionAsk bir sohbetin izin penceresinde bekleyen araç çağrısıdır.
+type PermissionAsk struct {
+	ID   string `json:"id"`
+	Tool string `json:"tool"`
+	Note string `json:"note,omitempty"`
+	Text string `json:"text"`
+	// Hidden doluysa metnin tamamı gösterilemiyordur ve sebebini söyler: böyle istek panelden reddedilir ama onaylanmaz, kullanıcı görmediğine izin vermesin.
+	Hidden string `json:"hidden,omitempty"`
+
+	sessionID, agentID, transcript string
+	input                          any
+	at                             time.Time
+	answer                         chan bool
+}
+
+// permissions panelden cevaplanabilen izin istekleridir; yalnız bellekte durur, çünkü bekleyen kanca bağlantısı da süreçle birlikte gider.
+type permissions struct {
+	mu     sync.Mutex
+	asks   []*PermissionAsk
+	asking atomic.Bool
+}
+
+// waiting sohbetin bekleyen isteği olup olmadığını söyler; dosya okumaz.
+func (p *permissions) waiting(sessionID string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.ContainsFunc(p.asks, func(ask *PermissionAsk) bool { return ask.sessionID == sessionID })
+}
+
+// take koşula uyan istekleri listeden çıkarır ve döner.
+func (p *permissions) take(match func(*PermissionAsk) bool) []*PermissionAsk {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var taken, left []*PermissionAsk
+	for _, ask := range p.asks {
+		if match(ask) {
+			taken = append(taken, ask)
+		} else {
+			left = append(left, ask)
+		}
+	}
+	p.asks = left
+	return taken
+}
+
+// AwaitPermission isteği panele koyar ve kullanıcının cevabını bekler. answered false ise cevap panelden gelmedi: karar sohbetin kendi penceresinindir.
+func (m *Manager) AwaitPermission(ctx context.Context, h agents.HookInput) (allow, answered bool) {
+	// Soru ve plan pencereleri evet/hayır değildir; panelden açılan sohbetin izni kendi akışında verilir.
+	if h.ToolName == "AskUserQuestion" || h.ToolName == "ExitPlanMode" {
+		return false, false
+	}
+	if session, err := m.store.AgentSession(ctx, h.SessionID); err != nil || m.runsInPanel(session) {
+		return false, false
+	}
+	ask := &PermissionAsk{ID: NewID("perm"), Tool: h.ToolName, sessionID: h.SessionID, agentID: h.AgentID, transcript: h.TranscriptPath, at: time.Now(), answer: make(chan bool, 1)}
+	ask.input = toolInput(h.ToolInput)
+	note, text := permissionText(ask.input)
+	secrets := m.librarySecrets(ctx)
+	ask.Note, ask.Text = visible(agents.RedactText(note, secrets)), agents.RedactText(text, secrets)
+	if ask.Text != text {
+		// Maske, sırrın yanındaki komutu da örtebilir.
+		ask.Hidden = "İçindeki gizli değer burada maskelendi."
+	}
+	ask.Text = visible(ask.Text)
+	if runes := []rune(ask.Text); len(runes) > permissionTextMax {
+		ask.Text, ask.Hidden = string(runes[:permissionTextMax]), "Tamamı buraya sığmadı."
+	}
+	m.permissions.mu.Lock()
+	m.permissions.asks = append(m.permissions.asks, ask)
+	m.permissions.mu.Unlock()
+	m.publishLounge(0)
+	select {
+	case allow, answered = <-ask.answer:
+		return allow, answered
+	case <-ctx.Done():
+	case <-m.ctx.Done():
+	}
+	m.dropPermissions(func(other *PermissionAsk) bool { return other == ask })
+	return false, false
+}
+
+// toolInput girdiyi çözer; sayılar yazıldığı gibi kalır, büyük kimlikler yuvarlanmaz.
+func toolInput(raw json.RawMessage) (input any) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	_ = dec.Decode(&input)
+	return input
+}
+
+// visible yazının yönünü değiştiren ya da görünmeyen karakterleri kodlarıyla gösterir: ekranda okunan, çalışacak olanla aynı olsun.
+func visible(text string) string {
+	var b strings.Builder
+	for _, r := range text {
+		if r != '\n' && r != '\t' && (unicode.IsControl(r) || unicode.Is(unicode.Cf, r)) {
+			fmt.Fprintf(&b, "\\u%04x", r)
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// permissionText aracın girdisini kullanıcının okuyacağı hâle getirir: komutsa komutun kendisi, değilse girdinin tamamı.
+func permissionText(input any) (note, text string) {
+	fields, _ := input.(map[string]any)
+	rest := maps.Clone(fields)
+	if note, _ = fields["description"].(string); note != "" {
+		delete(rest, "description")
+	}
+	if command, _ := fields["command"].(string); command != "" && len(rest) == 1 {
+		return note, command
+	}
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(rest)
+	return note, strings.TrimSpace(b.String())
+}
+
+// dropPermissions cevabı başka yerden gelmiş istekleri düşürür; bekleyen kancalar kararsız döner.
+func (m *Manager) dropPermissions(match func(*PermissionAsk) bool) {
+	taken := m.permissions.take(match)
+	for _, ask := range taken {
+		close(ask.answer)
+	}
+	if len(taken) > 0 {
+		m.publishLounge(0)
+	}
+}
+
+// NotePermissionEvent sohbetin olayından hangi isteğin kapandığını çıkarır: aracı çalışan ya da turu biten istek artık beklemiyordur.
+func (m *Manager) NotePermissionEvent(h agents.HookInput) {
+	switch h.HookEventName {
+	case "PostToolUse", "PostToolUseFailure":
+		if !m.permissions.waiting(h.SessionID) {
+			return
+		}
+		input, found := toolInput(h.ToolInput), false
+		m.dropPermissions(func(ask *PermissionAsk) bool {
+			if found || ask.sessionID != h.SessionID || ask.agentID != h.AgentID || ask.Tool != h.ToolName || !reflect.DeepEqual(ask.input, input) {
+				return false
+			}
+			found = true
+			return true
+		})
+	case "Stop", "UserPromptSubmit", "SessionStart", "SessionEnd":
+		m.dropPermissions(func(ask *PermissionAsk) bool { return ask.sessionID == h.SessionID })
+	}
+}
+
+// permissionAsks sohbetin hâlâ bekleyen istekleridir. Kendi penceresinde reddedilen istek olay üretmez; konuşma dosyasında sonucu yazılınca düşer.
+func (m *Manager) permissionAsks(sessionID string) []PermissionAsk {
+	m.permissions.mu.Lock()
+	var mine []*PermissionAsk
+	for _, ask := range m.permissions.asks {
+		if ask.sessionID == sessionID {
+			mine = append(mine, ask)
+		}
+	}
+	m.permissions.mu.Unlock()
+	var out []PermissionAsk
+	open := map[string][]string{}
+	for _, ask := range mine {
+		if time.Since(ask.at) > permissionSettle {
+			names, read := open[ask.agentID]
+			if !read {
+				var err error
+				if names, err = agents.UnfinishedTools(ask.transcript, ask.agentID); err != nil {
+					names = []string{ask.Tool} // dosya okunamıyor: istek durur
+				} else {
+					open[ask.agentID] = names
+				}
+			}
+			if !slices.Contains(names, ask.Tool) {
+				m.dropPermissions(func(other *PermissionAsk) bool { return other == ask })
+				continue
+			}
+		}
+		out = append(out, *ask)
+	}
+	return out
+}
+
+// DecidePermission kullanıcının paneldeki cevabını bekleyen kancaya iletir.
+func (m *Manager) DecidePermission(ctx context.Context, id string, allow bool) error {
+	taken := m.permissions.take(func(ask *PermissionAsk) bool { return ask.ID == id && !(allow && ask.Hidden != "") })
+	if len(taken) == 0 {
+		return ErrPermissionGone
+	}
+	ask := taken[0]
+	ask.answer <- allow
+	if !m.permissions.waiting(ask.sessionID) {
+		m.SetChatState(ctx, ask.sessionID, domain.AgentWorking)
+	}
+	m.publishLounge(0)
+	return nil
+}
+
+// BrowserCode anahtarın kullanıcıya gösterilen kısa kodudur; panel aynı kodu gösterir (web/src/api/browserKey.ts), kullanıcı ikisini karşılaştırır.
+func BrowserCode(key string) string {
+	sum := sha256.Sum256([]byte(key))
+	return strings.ToUpper(hex.EncodeToString(sum[:3]))
+}
+
+const browserAskText = "Bu tarayıcı ajanlara izin verebilsin mi?\n\nKod: %s\n\nAgentShell panelinde az önce izin düğmesine bastıysan ve orada aynı kod yazıyorsa Evet de. Değilse bir program senin yerine izin vermeye çalışıyor olabilir, Hayır de."
+
+const browserAskScript = `on run argv
+tell current application to activate
+return button returned of (display dialog (item 1 of argv) with title "AgentShell" buttons {"Hayır", "Evet"} default button "Hayır" with icon caution giving up after 90)
+end run`
+
+// TrustBrowser tarayıcının anahtarını, kullanıcı Mac'te açılan pencerede Evet derse kaydeder. Soru HTTP'den değil ekrandan cevaplanır: panele istek
+// atabilen bir program kendini tanıtamaz.
+func (m *Manager) TrustBrowser(ctx context.Context, key string) error {
+	if !m.permissions.asking.CompareAndSwap(false, true) {
+		return ErrBrowserAsking
+	}
+	defer m.permissions.asking.Store(false)
+	confirm := m.cfg.Confirm
+	if confirm == nil {
+		confirm = askOnMac
+	}
+	ctx, cancel := context.WithTimeout(ctx, browserAskTimeout)
+	defer cancel()
+	if !confirm(ctx, fmt.Sprintf(browserAskText, BrowserCode(key))) {
+		return ErrBrowserRefused
+	}
+	return m.store.TrustBrowser(ctx, key)
+}
+
+func askOnMac(ctx context.Context, text string) bool {
+	if runtime.GOOS != "darwin" {
+		return false
+	}
+	out, err := exec.CommandContext(ctx, "/usr/bin/osascript", "-e", browserAskScript, "--", text).Output()
+	return err == nil && strings.TrimSpace(string(out)) == "Evet"
+}

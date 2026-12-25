@@ -436,9 +436,12 @@ export interface LoungeMember {
   // activity çalışan ajanın o an koşturduğu araçtır; yoksa düşünüyor ya da yazıyordur.
   activity?: ToolUse
   // approval yalnız izin bekleyen ajanda doludur; place iznin verileceği yerdir (web: bu panel).
-  approval?: ToolUse & { place?: 'web' | 'vscode' | 'desktop' }
+  // requests panelden cevaplanabilen isteklerdir; yoksa izin yalnız place'te verilir.
+  approval?: ToolUse & { place?: 'web' | 'vscode' | 'desktop'; requests?: PermissionAsk[] }
   color: number
 }
+// PermissionAsk sohbetin izin penceresinde bekleyen araç çağrısıdır; hidden doluysa metnin tamamı gösterilemiyordur, sebebini söyler ve izin yalnız sohbetin kendi penceresinde verilir.
+export interface PermissionAsk { id: string; tool: string; note?: string; text: string; hidden?: string }
 export type LoungeReplyStatus = 'drafting' | 'ready' | 'revise' | 'approved' | 'sending' | 'sent' | 'failed' | 'rejected' | 'withdrawn'
 // LoungeReply Slack'ten kullanıcıya gelen mesaj ve onay bekleyen cevabıdır.
 export interface LoungeReply {

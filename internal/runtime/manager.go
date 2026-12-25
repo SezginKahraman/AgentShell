@@ -56,6 +56,8 @@ type Config struct {
 	// DockerSocket ve DockerBinary testler içindir: doluysa Docker soketi keşfedilmez / docker ikilisi aranmaz.
 	DockerSocket string
 	DockerBinary string
+	// Confirm tarayıcı tanıtma sorusunu Mac'te sormak yerine çağrılır (testler).
+	Confirm func(ctx context.Context, text string) bool
 	// AgentSelfAddr AgentShell'in kendi dinleme adresidir (host:port); kendi paneline giden tarayıcı çağrıları faaliyet sayılır.
 	AgentSelfAddr string
 	// AgentGit testler için git çağrısını değiştirir; boşsa gerçek git çalışır.
@@ -105,6 +107,7 @@ type Manager struct {
 	alarms        *agents.AlarmReader
 	stopFollowUps context.CancelFunc
 	notifiers     notifiers
+	permissions   permissions
 	checking      sync.Map
 	store         *store.Store
 	bus           *events.Bus

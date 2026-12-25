@@ -21,6 +21,9 @@ import (
 // HookEvents AgentShell'in Claude Code'dan dinlediği hook olaylarıdır.
 var HookEvents = []string{"SessionStart", "UserPromptSubmit", "PostToolUse", "PostToolUseFailure", "Notification", "Stop", "SubagentStart", "SubagentStop", "SessionEnd"}
 
+// PermissionEvent Claude Code izin penceresini açarken gelen kancadır; yanıtı pencerenin yerine geçer.
+const PermissionEvent = "PermissionRequest"
+
 const (
 	// HookPath AgentShell hook girdilerini tanıyan URL yoludur.
 	HookPath = "/api/agent-events/claude-code"

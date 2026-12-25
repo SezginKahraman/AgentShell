@@ -202,6 +202,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 	case "reminders":
 		s.remindersAPI(w, r, parts[2:])
 		return
+	case "permissions":
+		s.permissionsAPI(w, r, parts[2:])
+		return
 	case "files":
 		s.filesAPI(w, r, parts[2:])
 		return

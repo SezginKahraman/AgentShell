@@ -980,7 +980,7 @@ export class DemoApi implements AgentShellApi {
   async lounge(before?: number): Promise<LoungeSnapshot> {
     const list = before ? this.loungeMessages.filter(item => item.id < before) : this.loungeMessages
     const named = <T extends { session_id?: string; nickname: string }>(item: T): T => ({ ...item, nickname: this.loungeNames.get(item.session_id ?? '') ?? item.nickname })
-    return { messages: list.slice(-100).map(named), members: [...demoLoungeMembers(), ...this.addedChats.map(item => ({ session_id: item.id, nickname: item.name, title: item.name, state: 'your_turn' as const, last_event_at: new Date().toISOString(), color: 3 }))].map(named), open_chats: this.openChats, closed: [{ session_id: 'closed-1', app: 'desktop' as const, nickname: 'Nexo', title: 'Nexo', work_item: 'HOT-39734', state: 'ended' as const, last_event_at: iso(200), color: 2 }].filter(item => !this.untrackedAgents.has(item.session_id)), questions: this.loungeMessages.filter(item => item.question?.status === 'open').map(named), replies: this.loungeReplies, reminders: this.reminders, mac_notifications: this.loungeNotify, page_count: this.loungePageGone ? 0 : 1 }
+    return { messages: list.slice(-100).map(named), members: [...demoLoungeMembers().map(item => item.approval?.requests?.some(ask => this.answeredPermissions.has(ask.id)) ? { ...item, state: 'working' as const, approval: undefined } : item), ...this.addedChats.map(item => ({ session_id: item.id, nickname: item.name, title: item.name, state: 'your_turn' as const, last_event_at: new Date().toISOString(), color: 3 }))].map(named), open_chats: this.openChats, closed: [{ session_id: 'closed-1', app: 'desktop' as const, nickname: 'Nexo', title: 'Nexo', work_item: 'HOT-39734', state: 'ended' as const, last_event_at: iso(200), color: 2 }].filter(item => !this.untrackedAgents.has(item.session_id)), questions: this.loungeMessages.filter(item => item.question?.status === 'open').map(named), replies: this.loungeReplies, reminders: this.reminders, mac_notifications: this.loungeNotify, page_count: this.loungePageGone ? 0 : 1 }
   }
   private loungeNames = new Map<string, string>()
   async addFollowUp() { /* deneme verisi değişmez */ }
@@ -999,6 +999,8 @@ export class DemoApi implements AgentShellApi {
     this.loungeMessages = this.loungeMessages.map(item => ({ ...item, page: undefined }))
     this.listeners.forEach(listener => listener('lounge'))
   }
+  private answeredPermissions = new Set<string>()
+  async decidePermission(id: string) { this.answeredPermissions.add(id); this.listeners.forEach(listener => listener('lounge')) }
   private loungeReplies = demoLoungeReplies()
   private loungeNotify = false
   async setReplyPriority(id: number, priority: 'high' | 'medium' | 'low') { this.loungeReplies = this.loungeReplies.map(item => item.id === id ? { ...item, priority } : item); this.listeners.forEach(listener => listener('lounge')) }

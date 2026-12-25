@@ -183,6 +183,10 @@ func (m *Manager) notifyApprovals(told map[string]time.Time, now time.Time) {
 			continue
 		}
 		told[member.SessionID] = member.StateSince
-		m.notifyUser(member.Nickname+" onayını bekliyor", firstOf(member.WorkItem, member.Repo, "Sohbetini aç"), "/agents/"+url.PathEscape(member.SessionID))
+		path := "/agents/" + url.PathEscape(member.SessionID)
+		if member.Approval != nil && len(member.Approval.Requests) > 0 {
+			path = "/lounge" // izin orada verilir
+		}
+		m.notifyUser(member.Nickname+" onayını bekliyor", firstOf(member.WorkItem, member.Repo, "Sohbetini aç"), path)
 	}
 }

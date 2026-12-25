@@ -69,6 +69,8 @@ type ApprovalAsk struct {
 	ToolUse
 	// Place web (panelden açılan sohbet), vscode, desktop ya da boştur (terminal).
 	Place string `json:"place,omitempty"`
+	// Requests panelden cevaplanabilen isteklerdir; boşsa izin yalnız Place'te verilir.
+	Requests []PermissionAsk `json:"requests,omitempty"`
 }
 
 const toolDetailMax = 200
@@ -349,6 +351,7 @@ func (m *Manager) LoungeMembers(ctx context.Context) ([]LoungeMember, error) {
 		}
 		if state == domain.AgentNeedsApproval {
 			out[len(out)-1].Approval = approvalAsk(session, out[len(out)-1].App, secrets())
+			out[len(out)-1].Approval.Requests = m.permissionAsks(session.ID)
 		}
 		full, loadErr := m.store.AgentSession(ctx, session.ID)
 		if loadErr != nil {

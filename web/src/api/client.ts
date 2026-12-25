@@ -1,3 +1,4 @@
+import { browserCode, signRequest } from './browserKey'
 import type { WorkDay, FailedGate, ReplyPriority, LoungePage, LoungeSnapshot, OpenChat, AuthoringApproval, MarketplaceExternalSource, MarketplaceLocalRoots, MarketplaceManifest, MarketplaceRecipeResult, MarketplaceUpdateInput, MarketplaceUpdatePlan, MarketplaceRegistry, MarketplaceRegistryInput, MarketplaceSources, Connector, ConnectorApproval, ConnectorApprovalView, ConnectorCall, ConnectorCallPage, ConnectorTool, MarketplaceApproveInput, MarketplaceDetail, MarketplaceErrorBody, MarketplaceInstall, MarketplaceInstance, MarketplaceObject, MarketplaceRequestInput, MarketplaceSearch, MarketplaceSheet, MarketplaceSource, ChatCapabilities, ChatMode, ChatDecision, ChatEvent, ChatFolders, ChatMessagePage, ChatStartInput, ChatState, AgentEventPage, AgentSession, CheckDefinition, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckInput, Collection, CollectionInput, CommandInput, CommandSource, ComposeInspectInput, ComposeProject, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPFolder, HTTPCompareResult, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, LogResponse, NeededStack, Project, ProjectInput, PromoteRunInput, PromoteRunResult, Run, RuntimeInfo, SavedCommand, ShutdownResult, Snapshot, Stack, StackInput, Summary, Listener, TimelinePage, WorktreeInfo, WorktreeStartInput, WorkAgent, WorkBoard, WorkItemDetail, WorkItemPatch, WorkSprint, WorkspaceSettings } from '../types'
 import type { Notice } from '../notices'
 import type { PostmanCollectionDocument } from '../httpCollectionTransfer'
@@ -102,6 +103,8 @@ export interface AgentShellApi {
   actFollowUp(id: number, action: 'run' | 'done' | 'cancel'): Promise<void>
   pauseFollowUps(paused: boolean): Promise<void>
   addReminder(text: string, at: Date): Promise<void>
+  // onAsk tarayıcı ilk kez tanıtılırken, Mac'te açılan soruda da yazan kodla çağrılır.
+  decidePermission(id: string, allow: boolean, onAsk?: (code: string) => void): Promise<void>
   closeReminder(id: number): Promise<void>
   snoozeReminder(id: number, at: Date): Promise<void>
   lounge(before?: number): Promise<LoungeSnapshot>
@@ -428,6 +431,18 @@ export class HttpApi implements AgentShellApi {
   async addFollowUp(input: { key: string; question: string; due_at?: string; condition?: string }) { await request('/api/follow-ups', { method: 'POST', body: JSON.stringify(input) }) }
   async actFollowUp(id: number, action: 'run' | 'done' | 'cancel') { await request(`/api/follow-ups/${id}/${action}`, { method: 'POST' }) }
   async pauseFollowUps(paused: boolean) { await request('/api/follow-ups/settings', { method: 'PUT', body: JSON.stringify({ paused }) }) }
+  // decidePermission imzalı gider. Tarayıcı tanınmıyorsa AgentShell Mac'te bir kez sorar; Evet denince cevap yeniden gönderilir.
+  async decidePermission(id: string, allow: boolean, onAsk?: (code: string) => void) {
+    const path = `/api/permissions/${encodeURIComponent(id)}`, body = JSON.stringify({ allow })
+    const { key, signature } = await signRequest(path, body)
+    const send = () => request(path, { method: 'POST', body, headers: { 'X-AgentShell-Browser': key, 'X-AgentShell-Signature': signature } })
+    try { await send() } catch (error) {
+      if ((error as { status?: number }).status !== 401) throw error
+      onAsk?.(await browserCode(key))
+      await request('/api/permissions/browser', { method: 'POST', body: JSON.stringify({ key }) })
+      await send()
+    }
+  }
   async addReminder(text: string, at: Date) { await request('/api/reminders', { method: 'POST', body: JSON.stringify({ text, at }) }) }
   async closeReminder(id: number) { await request(`/api/reminders/${id}/done`, { method: 'POST' }) }
   async snoozeReminder(id: number, at: Date) { await request(`/api/reminders/${id}/snooze`, { method: 'POST', body: JSON.stringify({ at }) }) }
