@@ -53,3 +53,4 @@ timestamp: 2026-08-17T17:20:00Z
 - 2026-12-25: Pictures and files can be pasted, dropped or picked in Meydan and in agent conversations; the dashboard says when a click on a notification cannot open it ([how-to](how-to/lounge.md)).
 - 2026-12-25: Work items opens on a calendar: the day of every agent, the reminders agents set for themselves and what waits for the user ([how-to](how-to/work-calendar.md)). A picture in the message box opens large on a click.
 - 2026-12-25: The follow-up list in Meydan became a strip with the next reminder and an agenda with all of them ([how-to](how-to/work-calendar.md)).
+- 2026-12-25: Own reminders are written in one sentence on the calendar or in Meydan ([how-to](how-to/work-calendar.md)); a message to an agent that waits for a permission says that it does not count as one.

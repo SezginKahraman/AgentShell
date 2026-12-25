@@ -21,6 +21,15 @@ Open **Work items**. The **Takvim** view is the first one; **Liste** and **Kart*
 
 The strip under the agents shows the next reminder and the rest of the day as dots. Click it to see all reminders by hour in place of the agents; click a line for its text and actions. **Takvimi aç** opens the calendar, the cross brings the agents back.
 
+## Remind yourself
+
+Write one sentence in **Bana hatırlat**, on the calendar or in the reminders of Meydan, and press Enter:
+
+- `15:00 ekibe dön`, `yarın 10:00 HOT-123 tag çıktı mı`, `pazartesi raporu gönder`, `28 aralık 14:00 toplantı`, `30 dk sonra çaya bak`.
+- The time that was understood is shown before you save. A day without a time means 09:30; a time that has passed today means tomorrow. Without any time, pick one of the buttons.
+
+When it is time you get a notification, and the reminder stays under **Senden beklenen** until you press **Tamam** or put it off. One that was missed because the Mac was off rings when AgentShell is back. With notifications turned off it shows only in the lists.
+
 ## Where reminders come from
 
 - An agent sets one for itself (the `CronCreate` tool of Claude Code) when you say "look at this at 15:00" or "check every hour". AgentShell reads them from the conversation files of tracked conversations.

@@ -5,6 +5,7 @@ import { agoText, clock } from './agents'
 import type { AgentShellApi } from './api/client'
 import { dateKey } from './sprints'
 import type { FollowUp } from './types'
+import { tomorrowMorning } from './when'
 import { button, buttonPrimary, card, cn, field } from './ui'
 
 export type FollowUpApi = Pick<AgentShellApi, 'addFollowUp' | 'actFollowUp'>
@@ -66,7 +67,7 @@ export function FollowUpRow({ item, api, now, onOpenChat, onChanged }: { item: F
   </li>
 }
 
-const tomorrow = (now: Date) => { const at = new Date(now); at.setDate(at.getDate() + 1); return `${dateKey(at)}T09:30` }
+const tomorrow = (now: Date) => { const at = tomorrowMorning(now); return `${dateKey(at)}T${clock(at.getTime())}` }
 
 // FollowUpSection madde sayfasındaki "Takip saati" kutusudur: açık takipler, son kapananlar ve yeni takip formu.
 export function FollowUpSection({ itemKey, items, api, now, chats, onOpenChat, onChanged }: { chats: string[]; itemKey: string; items: FollowUp[]; api: FollowUpApi; now: Date; onOpenChat?: (id: string) => void; onChanged: () => void }) {

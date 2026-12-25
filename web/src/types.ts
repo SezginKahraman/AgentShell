@@ -480,6 +480,8 @@ export interface FollowUp {
   replaced?: string
   run_session?: string
 }
+// MyReminder kullanıcının kendi hatırlatmasıdır; due çalmış ama kapatılmamış demektir.
+export interface MyReminder { id: number; text: string; at: string; work_item?: string; status: 'waiting' | 'due' | 'done' }
 // WorkDay takvimin bir günüdür: hangi ajan ne zaman hangi maddede çalıştı ve hangi hatırlatma ne zaman çalıyor. week pazartesiden başlar.
 export interface WorkDay { date: string; lanes: DayLane[]; alarms: DayAlarm[]; week: { date: string; alarms: number }[] }
 export interface DayLane { session_id: string; name: string; work_item?: string; state: AgentState; open: boolean; blocks: DayBlock[] }
@@ -500,10 +502,12 @@ export interface DayAlarm {
   recurring?: boolean
   next?: string
   follow_up_id?: number
+  // reminder_id doluysa kullanıcının kendi hatırlatmasıdır.
+  reminder_id?: number
 }
 // OpenChat bu makinede olup listede olmayan bir Claude Code sohbetidir; closed ise uygulamasında açılınca listeye gelir.
 export interface OpenChat { id: string; name: string; cwd: string; app?: ChatApp; busy: boolean; started_at: string; closed?: boolean; last_at?: string }
-export interface LoungeSnapshot { messages: LoungeMessage[]; members: LoungeMember[]; closed?: LoungeMember[]; open_chats?: OpenChat[]; questions?: LoungeMessage[]; replies?: LoungeReply[]; mac_notifications?: boolean; /** Tıklanınca paneli açabilen bir gösterici (Mac uygulaması, izinli sekme) bağlı mı. */ has_notifier?: boolean; follow_ups?: FollowUp[]; follow_ups_paused?: boolean; page_count?: number }
+export interface LoungeSnapshot { messages: LoungeMessage[]; members: LoungeMember[]; closed?: LoungeMember[]; open_chats?: OpenChat[]; questions?: LoungeMessage[]; replies?: LoungeReply[]; mac_notifications?: boolean; /** Tıklanınca paneli açabilen bir gösterici (Mac uygulaması, izinli sekme) bağlı mı. */ has_notifier?: boolean; follow_ups?: FollowUp[]; follow_ups_paused?: boolean; reminders?: MyReminder[]; page_count?: number }
 // before_start: geçmeden yığın başlamaz; after_ready: yığın hazır olunca koşar.
 export type CheckTrigger = 'manual' | 'before_start' | 'after_ready'
 export interface FailedGate { check_id: string; name: string; description?: string; stack_name: string; reason: string; run_id?: string }

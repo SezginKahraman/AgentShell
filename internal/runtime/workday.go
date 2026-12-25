@@ -68,6 +68,8 @@ type DayAlarm struct {
 	Next         *time.Time  `json:"next,omitempty"`
 	// FollowUpID doluysa kayıt bir maddenin takip saatidir.
 	FollowUpID int64 `json:"follow_up_id,omitempty"`
+	// ReminderID doluysa kayıt kullanıcının kendi hatırlatmasıdır.
+	ReminderID int64 `json:"reminder_id,omitempty"`
 }
 
 type DayCount struct {
@@ -188,6 +190,21 @@ func (m *Manager) WorkDay(ctx context.Context, day, now time.Time, include func(
 			out.Alarms, shown[f.SessionID] = append(out.Alarms, entry), f.SessionID != ""
 		}
 	}
+	reminders, err := m.store.Reminders(ctx)
+	if err != nil {
+		return out, err
+	}
+	for _, r := range reminders {
+		once := agents.Alarm{FireAt: r.At}
+		count(once.Between(week, week.AddDate(0, 0, 7)))
+		entry := DayAlarm{ID: fmt.Sprintf("benim-%d", r.ID), Name: "Sen", Open: true, Key: r.WorkItem, ReminderID: r.ID, Title: r.Text, Text: r.Text, Times: once.Between(from, to)}
+		if r.Status == domain.ReminderWaiting {
+			entry.Next = &r.At
+		}
+		if len(entry.Times) > 0 || entry.Next != nil {
+			out.Alarms = append(out.Alarms, entry)
+		}
+	}
 	delete(shown, "")
 	names, err := m.store.LoungeNames(ctx, slices.Collect(maps.Keys(shown)))
 	if err != nil {
@@ -197,7 +214,9 @@ func (m *Manager) WorkDay(ctx context.Context, day, now time.Time, include func(
 		out.Lanes[i].Name = names[out.Lanes[i].SessionID]
 	}
 	for i := range out.Alarms {
-		out.Alarms[i].Name = names[out.Alarms[i].SessionID]
+		if id := out.Alarms[i].SessionID; id != "" {
+			out.Alarms[i].Name = names[id]
+		}
 		if out.Alarms[i].Times == nil {
 			out.Alarms[i].Times = []time.Time{}
 		}

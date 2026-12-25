@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { LoungeReminders } from './reminders'
-import type { DayAlarm, FollowUp } from './types'
+import type { DayAlarm, FollowUp, MyReminder } from './types'
 
 const at = (hour: number, minute = 0, day = 25) => new Date(2026, 11, day, hour, minute).toISOString()
 const now = Date.parse(at(10, 30))
@@ -16,10 +16,10 @@ const alarms = [
 
 const waiting: FollowUp = { ...result, id: 7, key: 'HOT-7', question: 'cron koştu mu', result: undefined, status: 'waiting', next_at: at(9, 30, 26) }
 
-const show = async (open: boolean, list = alarms, paused = false) => {
+const show = async (open: boolean, list = alarms, paused = false, mine: MyReminder[] = []) => {
   vi.useFakeTimers({ now, toFake: ['Date'] })
-  const props = { api: { workDay: vi.fn(async (date: string) => ({ date, lanes: [], week: [], alarms: list })), actFollowUp: vi.fn(async () => undefined) }, onPause: vi.fn(), onOpen: vi.fn(), onOpenCalendar: vi.fn(), onClose: vi.fn(), onOpenItem: vi.fn(), onOpenChat: vi.fn(), onChanged: vi.fn() }
-  render(<LoungeReminders {...props} open={open} followUps={[result, waiting]} paused={paused} />)
+  const props = { api: { workDay: vi.fn(async (date: string) => ({ date, lanes: [], week: [], alarms: list })), actFollowUp: vi.fn(async () => undefined), addReminder: vi.fn(async (_text: string, _at: Date) => undefined), closeReminder: vi.fn(async (_id: number) => undefined), snoozeReminder: vi.fn(async (_id: number, _at: Date) => undefined) }, onPause: vi.fn(), onOpen: vi.fn(), onOpenCalendar: vi.fn(), onClose: vi.fn(), onOpenItem: vi.fn(), onOpenChat: vi.fn(), onChanged: vi.fn() }
+  render(<LoungeReminders {...props} open={open} followUps={[result, waiting]} mine={mine} notices={false} paused={paused} />)
   await act(async () => undefined)
   return props
 }
@@ -30,7 +30,7 @@ describe('reminder strip', () => {
   it('says what rings next and draws the rest of the day', async () => {
     const props = await show(false)
     const strip = screen.getByRole('button', { name: 'Hatırlatmaları aç' })
-    expect(strip).toHaveTextContent('11:07HOT-1 saatlik takip1 sonuç')
+    expect(strip).toHaveTextContent('11:07HOT-1 saatlik takip1 bekliyor')
     expect(screen.getByTestId('rest-of-day').querySelectorAll('.bg-blue')).toHaveLength(3)
     fireEvent.click(strip)
     expect(props.onOpen).toHaveBeenCalled()
@@ -38,7 +38,7 @@ describe('reminder strip', () => {
 
   it('skips a reminder that will not ring', async () => {
     await show(false, [alarm({ open: false })], true)
-    expect(screen.getByTestId('reminder-strip')).toHaveTextContent('Kurulu hatırlatma yok1 sonuçduraklatıldı')
+    expect(screen.getByTestId('reminder-strip')).toHaveTextContent('Kurulu hatırlatma yok1 bekliyorduraklatıldı')
     expect(screen.queryByTestId('rest-of-day')).toBeNull()
   })
 })
@@ -86,5 +86,42 @@ describe('reminder agenda', () => {
     expect(props.onOpenCalendar).toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Ajan listesine dön' }))
     expect(props.onClose).toHaveBeenCalled()
+  })
+})
+
+describe('own reminders', () => {
+  const type = (text: string) => fireEvent.change(screen.getByLabelText('Bana hatırlat'), { target: { value: text } })
+
+  it('reads the time from the sentence, shows it and sets the reminder', async () => {
+    const props = await show(true)
+    type('15:00 ekibe dön')
+    expect(screen.getByRole('status')).toHaveTextContent('15:00 ekibe dön')
+    expect(screen.getByText(/Bildirimler kapalı/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Hatırlatmayı kur' }))
+    await waitFor(() => expect(props.api.addReminder).toHaveBeenCalledWith('ekibe dön', new Date(at(15))))
+    expect(props.onChanged).toHaveBeenCalled()
+    expect(screen.getByLabelText('Bana hatırlat')).toHaveValue('')
+  })
+
+  it('offers times when the sentence has none and keeps the text when saving fails', async () => {
+    const props = await show(true)
+    props.api.addReminder.mockRejectedValueOnce(new Error('bağlantı yok'))
+    type('faturayı sor')
+    expect(screen.getByRole('button', { name: 'Hatırlatmayı kur' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: '1 saat' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('bağlantı yok')
+    expect(props.api.addReminder).toHaveBeenCalledWith('faturayı sor', new Date(at(11, 30)))
+    expect(screen.getByLabelText('Bana hatırlat')).toHaveValue('faturayı sor')
+  })
+
+  it('keeps a rung reminder on top until it is closed or moved', async () => {
+    const props = await show(true, [], false, [{ id: 3, text: 'ekibe dön', at: at(10), status: 'due' }, { id: 4, text: 'sonra', at: at(18), status: 'waiting' }])
+    const card = within(screen.getByTestId('agenda-due-3'))
+    fireEvent.click(card.getByRole('button', { name: '30 dk' }))
+    await waitFor(() => expect(props.api.snoozeReminder).toHaveBeenCalledWith(3, new Date(at(11))))
+    await waitFor(() => expect(card.getByRole('button', { name: 'Tamam' })).toBeEnabled())
+    fireEvent.click(card.getByRole('button', { name: 'Tamam' }))
+    await waitFor(() => expect(props.api.closeReminder).toHaveBeenCalledWith(3))
+    expect(screen.queryByTestId('agenda-due-4')).toBeNull()
   })
 })

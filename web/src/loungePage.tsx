@@ -23,7 +23,7 @@ import type { AgentRequest } from './agentRequest'
 import { NewChatDialog } from './chat'
 import { OpenInAppButton } from './chatApp'
 import { ChatLink, MentionButton, rowAction } from './chatLink'
-import { ApprovalInbox } from './loungeApprovals'
+import { ApprovalInbox, BlockedNote } from './loungeApprovals'
 import { BoxResizer, MentionBox, useBoxHeight } from './mentionBox'
 import type { LoungeTarget } from './notices'
 import { WorkingTag } from './workingTag'
@@ -105,7 +105,7 @@ export const silentText = (member: Pick<LoungeMember, 'state' | 'last_event_at'>
 }
 
 export interface LoungePageProps {
-  api: Pick<AgentShellApi, 'chatFolders' | 'startChat' | 'addLoungeMember' | 'loungeChats' | 'untrackAgent' | 'answerQuestion' | 'lounge' | 'postLounge' | 'renameLounge' | 'deleteLoungeMessage' | 'decideLoungeReply' | 'setReplyPriority' | 'tryNotice' | 'setLoungeNotifications' | 'workDay' | 'actFollowUp' | 'pauseFollowUps' | 'loungePage' | 'loungePages' | 'deleteLoungePage' | 'uploadFile'>
+  api: Pick<AgentShellApi, 'chatFolders' | 'startChat' | 'addLoungeMember' | 'loungeChats' | 'untrackAgent' | 'answerQuestion' | 'lounge' | 'postLounge' | 'renameLounge' | 'deleteLoungeMessage' | 'decideLoungeReply' | 'setReplyPriority' | 'tryNotice' | 'setLoungeNotifications' | 'workDay' | 'actFollowUp' | 'pauseFollowUps' | 'addReminder' | 'closeReminder' | 'snoozeReminder' | 'loungePage' | 'loungePages' | 'deleteLoungePage' | 'uploadFile'>
   snapshot: LoungeSnapshot | null
   // waitingItems tahtada kullanıcıdan bir şey bekleyen ya da engelli maddelerdir.
   waitingItems?: WaitingItem[]
@@ -396,7 +396,7 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
       </AddChats></div>
       </>}
       </>}
-      <LoungeReminders open={agenda} onOpen={() => setAgenda(true)} onClose={() => setAgenda(false)} followUps={snapshot?.follow_ups ?? []} paused={snapshot?.follow_ups_paused ?? false} api={api} onPause={paused => void act(async () => { await api.pauseFollowUps(paused); onRefresh?.() }, 'Ayar kaydedilemedi')} onOpenCalendar={onOpenCalendar} onOpenItem={onOpenItem} onOpenChat={onOpenChat} onChanged={onRefresh} />
+      <LoungeReminders open={agenda} onOpen={() => setAgenda(true)} onClose={() => setAgenda(false)} followUps={snapshot?.follow_ups ?? []} mine={snapshot?.reminders ?? []} notices={snapshot?.mac_notifications ?? true} paused={snapshot?.follow_ups_paused ?? false} api={api} onPause={paused => void act(async () => { await api.pauseFollowUps(paused); onRefresh?.() }, 'Ayar kaydedilemedi')} onOpenCalendar={onOpenCalendar} onOpenItem={onOpenItem} onOpenChat={onOpenChat} onChanged={onRefresh} />
     </aside>
     </div>
   </div>
@@ -491,7 +491,9 @@ function StepLines({ items, open, onToggle, colorOf, onDelete, onOpenChat, onOpe
 
 function LoungeLine({ item, app, waitingOn, answer = false, api, lastAnswer, onRefresh, marked = false, latestPage, onOpenPage, color, grouped = false, nested = false, dated = false, parent, names, idle, members, onReply, onDelete, onOpenChat, onOpenItem }: { app?: ChatApp; waitingOn?: LoungeMember[]; lastAnswer: RefObject<number>; answer?: boolean; api: LoungePageProps['api']; onRefresh?: () => void; marked?: boolean; latestPage?: number; onOpenPage: (id: number) => void; color: LoungeColor; members: LoungeMember[]; onReply: () => void; onDelete: () => void; onOpenChat: (id: string) => void; item: LoungeMessage; grouped?: boolean; nested?: boolean; dated?: boolean; parent?: LoungeMessage; names: string[]; idle: Set<string>; onOpenItem: (key: string) => void }) {
   const user = item.kind === 'user', body = splitFiles(item.text)
-  const asleep = (ALL.test(item.text) ? [] : item.to ?? []).filter(name => (item.wake?.[name] === 'closed' || item.wake?.[name] === 'failed') && !item.seen_by?.includes(name)).map(name => members.find(member => member.nickname === name)).filter((member): member is LoungeMember => !!member)
+  // unread adıyla seslenilip mesajı henüz okumamış ajanlardır. blocked olanlar izin penceresinde durur: pencere kapanana kadar okuyamazlar, yazılan "evet" de izin sayılmaz.
+  const unread = !user || ALL.test(item.text) ? [] : members.filter(member => item.to?.includes(member.nickname) && !item.seen_by?.includes(member.nickname))
+  const blocked = unread.filter(member => member.state === 'needs_approval'), asleep = unread.filter(member => ['closed', 'failed'].includes(item.wake?.[member.nickname] ?? ''))
   return <div className={cn('group/line flex items-start gap-2 pr-4 text-[16px] leading-6 hover:bg-hover', nested ? 'pl-3' : 'pl-4', grouped ? 'py-0.5' : 'pt-2 pb-1', user && 'bg-blue-soft hover:bg-blue-soft', marked && 'bg-amber-soft hover:bg-amber-soft')} data-message={item.id} data-testid="lounge-message" data-kind={item.kind} data-nested={nested || undefined}>
     {!nested && <Clock at={item.at} />}
     <span className="flex w-7 shrink-0 justify-center">{!grouped && !user && <ChatLink id={item.session_id} name={item.nickname} onOpenChat={onOpenChat} hidden><AgentBot color={item.color} colors={color.bot} state="idle" size={nested ? 20 : 24} animate={false} label="" /></ChatLink>}</span>
@@ -506,6 +508,7 @@ function LoungeLine({ item, app, waitingOn, answer = false, api, lastAnswer, onR
       {item.page && <PageCard page={{ ...item.page, latest: latestPage ?? item.page.latest }} onOpen={() => onOpenPage(item.page!.id)} />}
       <QuestionActions item={item} app={app} api={api} lastAnswer={lastAnswer} onDone={onRefresh} />
       {user && <div className="text-[14px] leading-5 text-muted" data-testid="lounge-delivery">{deliveryText(item, idle, answer)}{asleep.map(member => <button key={member.session_id} type="button" className="ml-2 cursor-pointer border-0 bg-transparent p-0 font-semibold text-blue-text hover:underline" onClick={() => { void navigator.clipboard?.writeText(item.text).catch(() => undefined); onOpenChat(member.session_id) }}>Kopyala ve {member.nickname} sohbetini aç</button>)}</div>}
+      {blocked.map(member => <BlockedNote key={member.session_id} member={member} onOpenChat={onOpenChat} />)}
       {waitingOn?.map(member => <WorkingTag key={member.session_id} member={member} since={item.at} onOpenChat={onOpenChat} />)}
     </div>
     <span className="flex shrink-0 gap-1">{!user && <button type="button" aria-label={`${item.nickname} mesajını yanıtla`} title="Yanıtla" className={lineAction} onClick={onReply}><Reply /></button>}<button type="button" aria-label="Satırı sil" title="Satırı sil" className={lineAction} onClick={onDelete}><Trash2 /></button></span>

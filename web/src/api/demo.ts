@@ -1,5 +1,6 @@
 import type { AgentShellApi } from './client'
-import type { WorkDay, LoungeSnapshot, AuthoringApproval, ChatCapabilities, ChatMode, ChatDecision, ChatEvent, ChatStartInput, AgentEvent, AgentEventKind, AgentSession, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, ComposeInspectInput, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, MarketplaceApproveInput, MarketplaceUpdateInput, MarketplaceRegistryInput, MarketplaceRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, SprintOverride, WorkItemPatch, WorktreeInfo, WorktreeStartInput, WorkPhase, WorkSprint, WorkStep, WorkspaceSettings } from '../types'
+import { dateKey } from '../sprints'
+import type { DayAlarm, MyReminder, WorkDay, LoungeSnapshot, AuthoringApproval, ChatCapabilities, ChatMode, ChatDecision, ChatEvent, ChatStartInput, AgentEvent, AgentEventKind, AgentSession, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, ComposeInspectInput, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, MarketplaceApproveInput, MarketplaceUpdateInput, MarketplaceRegistryInput, MarketplaceRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, SprintOverride, WorkItemPatch, WorktreeInfo, WorktreeStartInput, WorkPhase, WorkSprint, WorkStep, WorkspaceSettings } from '../types'
 import { httpCollectionVars, interpolateTemplate } from '../httpInterpolate'
 import { exportPostmanCollectionDocument, parseHTTPCollectionDocument } from '../httpCollectionTransfer'
 import { importPostmanEnvironmentDocument, postmanEnvironmentDocument } from '../environmentTransfer'
@@ -708,7 +709,16 @@ export class DemoApi implements AgentShellApi {
   private workSessions() { return [...demoAgentSessions.filter(agent => !this.untrackedAgents.has(agent.id)), ...this.chats.sessions, ...demoWorkSessions] }
   private sprintOverrides: Record<string, SprintOverride> = {}
   async workSprints(): Promise<WorkSprint[]> { return sprintsAround(new Date(), this.sprintOverrides, 6, 3) }
-  async workDay(date: string): Promise<WorkDay> { return demoDay(date, this.workSessions(), new Date()) }
+  async workDay(date: string): Promise<WorkDay> {
+    const day = demoDay(date, this.workSessions(), new Date())
+    const mine = this.reminders.filter(item => item.status !== 'done').map((item): DayAlarm => ({ id: `benim-${item.id}`, reminder_id: item.id, name: 'Sen', open: true, title: item.text, text: item.text, times: dateKey(new Date(item.at)) === date ? [item.at] : [], ...(item.status === 'waiting' ? { next: item.at } : {}) }))
+    return { ...day, alarms: [...mine, ...day.alarms].sort((a, b) => (a.next ?? '').localeCompare(b.next ?? '')) }
+  }
+  private reminders: MyReminder[] = []
+  private setReminder(id: number, patch: Partial<MyReminder>) { this.reminders = this.reminders.map(item => item.id === id ? { ...item, ...patch } : item); this.listeners.forEach(listener => listener('lounge')) }
+  async addReminder(text: string, at: Date) { const id = this.reminders.length + 1; this.reminders.push({ id, text, at: at.toISOString(), status: 'waiting' }); this.setReminder(id, {}) }
+  async closeReminder(id: number) { this.setReminder(id, { status: 'done' }) }
+  async snoozeReminder(id: number, at: Date) { this.setReminder(id, { status: 'waiting', at: at.toISOString() }) }
   async listWorkItems(projectID?: string, sprintRef?: string): Promise<WorkBoard> {
     const now = new Date()
     const sprint = sprintRef && sprintRef !== 'all' ? sprintsAround(now, this.sprintOverrides, 12, 3).find(entry => (sprintRef === 'current' ? entry.current : entry.id === sprintRef)) : undefined
@@ -970,7 +980,7 @@ export class DemoApi implements AgentShellApi {
   async lounge(before?: number): Promise<LoungeSnapshot> {
     const list = before ? this.loungeMessages.filter(item => item.id < before) : this.loungeMessages
     const named = <T extends { session_id?: string; nickname: string }>(item: T): T => ({ ...item, nickname: this.loungeNames.get(item.session_id ?? '') ?? item.nickname })
-    return { messages: list.slice(-100).map(named), members: [...demoLoungeMembers(), ...this.addedChats.map(item => ({ session_id: item.id, nickname: item.name, title: item.name, state: 'your_turn' as const, last_event_at: new Date().toISOString(), color: 3 }))].map(named), open_chats: this.openChats, closed: [{ session_id: 'closed-1', app: 'desktop' as const, nickname: 'Nexo', title: 'Nexo', work_item: 'HOT-39734', state: 'ended' as const, last_event_at: iso(200), color: 2 }].filter(item => !this.untrackedAgents.has(item.session_id)), questions: this.loungeMessages.filter(item => item.question?.status === 'open').map(named), replies: this.loungeReplies, mac_notifications: this.loungeNotify, page_count: this.loungePageGone ? 0 : 1 }
+    return { messages: list.slice(-100).map(named), members: [...demoLoungeMembers(), ...this.addedChats.map(item => ({ session_id: item.id, nickname: item.name, title: item.name, state: 'your_turn' as const, last_event_at: new Date().toISOString(), color: 3 }))].map(named), open_chats: this.openChats, closed: [{ session_id: 'closed-1', app: 'desktop' as const, nickname: 'Nexo', title: 'Nexo', work_item: 'HOT-39734', state: 'ended' as const, last_event_at: iso(200), color: 2 }].filter(item => !this.untrackedAgents.has(item.session_id)), questions: this.loungeMessages.filter(item => item.question?.status === 'open').map(named), replies: this.loungeReplies, reminders: this.reminders, mac_notifications: this.loungeNotify, page_count: this.loungePageGone ? 0 : 1 }
   }
   private loungeNames = new Map<string, string>()
   async addFollowUp() { /* deneme verisi değişmez */ }

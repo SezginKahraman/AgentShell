@@ -8,7 +8,7 @@ import { ReplyCard, replyStateText } from './loungeReplies'
 import type { LoungeMessage } from './types'
 
 const message = (id: number, patch: Partial<LoungeMessage> = {}): LoungeMessage => ({ id, at: new Date(2026, 11, 22, 10, id % 60).toISOString(), kind: 'agent', session_id: 's1', nickname: 'HızlıMartı', verified: true, text: `mesaj ${id}`, color: 1, ...patch })
-const rest = () => ({ workDay: vi.fn(async (date: string) => ({ date, lanes: [], alarms: [], week: [] })), uploadFile: vi.fn(async (file: File) => `/data/files/0a1b2c3d/${file.name}`), addLoungeMember: vi.fn(async () => ({ opened: true })), loungeChats: vi.fn(async () => []), untrackAgent: vi.fn(async () => ({}) as never), answerQuestion: vi.fn(async () => undefined), chatFolders: vi.fn(async () => ({ recent: [{ name: 'hotel', path: '/p/hotel' }], projects: [{ name: 'hotel', path: '/p/hotel' }, { name: 'hotel-admin', path: '/p/hotel-admin' }], root: '/p' })), startChat: vi.fn(async () => ({ id: 'yeni-1', session: {} as never })), loungePages: vi.fn(async () => [demoPage()]), loungePage: vi.fn(async (_id: number, version?: number) => demoPage(version)), deleteLoungePage: vi.fn(async () => undefined), deleteLoungeMessage: vi.fn(async () => undefined), decideLoungeReply: vi.fn(async () => undefined), setReplyPriority: vi.fn(async () => undefined), tryNotice: vi.fn(async () => 'system' as const), setLoungeNotifications: vi.fn(async () => undefined), actFollowUp: vi.fn(async () => undefined), pauseFollowUps: vi.fn(async () => undefined) })
+const rest = () => ({ addReminder: vi.fn(async () => undefined), closeReminder: vi.fn(async () => undefined), snoozeReminder: vi.fn(async () => undefined), workDay: vi.fn(async (date: string) => ({ date, lanes: [], alarms: [], week: [] })), uploadFile: vi.fn(async (file: File) => `/data/files/0a1b2c3d/${file.name}`), addLoungeMember: vi.fn(async () => ({ opened: true })), loungeChats: vi.fn(async () => []), untrackAgent: vi.fn(async () => ({}) as never), answerQuestion: vi.fn(async () => undefined), chatFolders: vi.fn(async () => ({ recent: [{ name: 'hotel', path: '/p/hotel' }], projects: [{ name: 'hotel', path: '/p/hotel' }, { name: 'hotel-admin', path: '/p/hotel-admin' }], root: '/p' })), startChat: vi.fn(async () => ({ id: 'yeni-1', session: {} as never })), loungePages: vi.fn(async () => [demoPage()]), loungePage: vi.fn(async (_id: number, version?: number) => demoPage(version)), deleteLoungePage: vi.fn(async () => undefined), deleteLoungeMessage: vi.fn(async () => undefined), decideLoungeReply: vi.fn(async () => undefined), setReplyPriority: vi.fn(async () => undefined), tryNotice: vi.fn(async () => 'system' as const), setLoungeNotifications: vi.fn(async () => undefined), actFollowUp: vi.fn(async () => undefined), pauseFollowUps: vi.fn(async () => undefined) })
 const renderPage = (patch: Partial<LoungePageProps> = {}) => {
   const props: LoungePageProps = { api: { lounge: vi.fn(async () => ({ messages: [], members: [] })), postLounge: vi.fn(async () => undefined), renameLounge: vi.fn(async () => undefined), ...rest() }, snapshot: { messages: demoLounge(), members: demoLoungeMembers() }, onOpenItem: vi.fn(), onOpenChat: vi.fn(), onOpenCalendar: vi.fn(), onSeen: vi.fn(), ...patch }
   return { props, ...render(<LoungePage {...props} />) }
@@ -120,6 +120,15 @@ describe('Meydan', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Gönder' }))
     expect((await screen.findByRole('alert')).textContent).toBe('sunucu kapalı')
     expect(box.value).toBe('selam')
+  })
+
+  it('says that a message is not a permission while the agent waits in its permission dialog', () => {
+    const members = [{ ...demoLoungeMembers()[0], session_id: 's9', nickname: 'Freya', state: 'needs_approval' as const, approval: { tool: 'Bash', place: 'web' as const } }]
+    const { props } = renderPage({ snapshot: { messages: [message(1, { kind: 'user', text: '@Freya evet', to: ['Freya'], seen_by: [] }), message(2, { kind: 'user', text: '@Freya gördün', to: ['Freya'], seen_by: ['Freya'] })], members } })
+    expect(screen.getAllByTestId('blocked-note')).toHaveLength(1)
+    expect(screen.getByTestId('blocked-note')).toHaveTextContent('Buraya yazdığın izin sayılmaz')
+    fireEvent.click(within(screen.getByTestId('blocked-note')).getByRole('button', { name: 'İzin ver' }))
+    expect(props.onOpenChat).toHaveBeenCalledWith('s9')
   })
 
   it('loads older messages before the first one', async () => {

@@ -169,6 +169,7 @@ func NewManager(s *store.Store, b *events.Bus, cfg Config) *Manager {
 	go m.poll()
 	go m.agent.run()
 	go m.watchApprovals()
+	go m.watchReminders()
 	if !cfg.dockerNoWatcher {
 		m.docker.watchStopped = make(chan struct{})
 		go m.watchDocker()

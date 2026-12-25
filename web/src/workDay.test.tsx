@@ -19,7 +19,7 @@ const lounge = (patch: Partial<LoungeSnapshot> = {}): LoungeSnapshot => ({ messa
 const question = { id: 7, at: at(9), kind: 'agent' as const, session_id: 's1', nickname: 'Freya', verified: true, text: 'Tag alayım mı?', color: 0, question: { options: ['Evet', 'Hayır'], status: 'open' as const } }
 
 const show = (value: WorkDay = day(), snapshot: LoungeSnapshot = lounge()) => {
-  const props = { api: { workDay: vi.fn(async (date: string) => date === value.date ? value : { ...value, date, lanes: [], alarms: [] }), answerQuestion: vi.fn(async () => undefined), actFollowUp: vi.fn(async () => undefined) }, onShowBlocked: vi.fn(), onOpenItem: vi.fn(), onOpenChat: vi.fn(), onOpenLounge: vi.fn(), onRefresh: vi.fn() }
+  const props = { api: { workDay: vi.fn(async (date: string) => date === value.date ? value : { ...value, date, lanes: [], alarms: [] }), answerQuestion: vi.fn(async () => undefined), actFollowUp: vi.fn(async () => undefined), addReminder: vi.fn(async (_text: string, _at: Date) => undefined), closeReminder: vi.fn(async (_id: number) => undefined), snoozeReminder: vi.fn(async (_id: number, _at: Date) => undefined) }, onShowBlocked: vi.fn(), onOpenItem: vi.fn(), onOpenChat: vi.fn(), onOpenLounge: vi.fn(), onRefresh: vi.fn() }
   const clockNow = () => now
   render(<WorkDayView {...props} lounge={snapshot} agents={[]} titleOf={key => key === 'HOT-1' ? 'Yatak tipi' : undefined} blocked={2} clockNow={clockNow} />)
   return props
@@ -73,6 +73,15 @@ describe('day calendar', () => {
     expect(dialog.getByText('HOT-1 saatlik takip: onaylara bak')).toBeInTheDocument()
     fireEvent.click(dialog.getByRole('button', { name: 'Sohbeti aç' }))
     expect(props.onOpenChat).toHaveBeenCalledWith('s1')
+  })
+
+  it('shows own reminders in their own row and a rung one among what waits', async () => {
+    const props = show(day({ lanes: [], alarms: [alarm({ id: 'benim-2', session_id: undefined, name: 'Sen', reminder_id: 2, title: 'ekibe dön', times: [at(15)], next: at(15) })] }), lounge({ reminders: [{ id: 1, text: 'faturayı sor', at: at(10), status: 'due' }] }))
+    expect(await screen.findByTestId('lane-me')).toHaveTextContent('15:00ekibe dön')
+    fireEvent.click(within(screen.getByTestId('ask-reminder-1')).getByRole('button', { name: 'Tamam' }))
+    await waitFor(() => expect(props.api.closeReminder).toHaveBeenCalledWith(1))
+    fireEvent.click(screen.getByTestId('alarm-benim-2'))
+    expect(within(screen.getByRole('dialog', { name: 'ekibe dön' })).getByRole('button', { name: 'Vazgeç' })).toBeInTheDocument()
   })
 
   it('moves to another day and back to today', async () => {

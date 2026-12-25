@@ -4,8 +4,8 @@ import { needsUser } from './loungeReplies'
 import type { LoungeTarget } from './notices'
 import type { LoungeSnapshot } from './types'
 
-// Ask kullanıcının sırasıdır: izin, soru, onaylanacak Slack cevabı ya da sonucu ona kalan takip.
-export interface Ask { id: string; kind: 'approval' | 'question' | 'reply' | 'follow_up'; text: string; who?: string; sessionID?: string; key?: string; at: string; target?: LoungeTarget; followUp?: number; question?: NonNullable<LoungeSnapshot['questions']>[number] }
+// Ask kullanıcının sırasıdır: izin, soru, onaylanacak Slack cevabı sonucu ona kalan takip ya da çalmış kendi hatırlatması.
+export interface Ask { id: string; kind: 'approval' | 'question' | 'reply' | 'follow_up' | 'reminder'; text: string; who?: string; sessionID?: string; key?: string; at: string; target?: LoungeTarget; followUp?: number; reminder?: number; question?: NonNullable<LoungeSnapshot['questions']>[number] }
 
 // asksOf bekleyen her şeyi tek listede toplar; en uzun bekleyen üstte, işi durduran izinler en önde.
 export function asksOf(lounge: LoungeSnapshot | null, now: number): Ask[] {
@@ -15,5 +15,6 @@ export function asksOf(lounge: LoungeSnapshot | null, now: number): Ask[] {
   const questions = (lounge.questions ?? []).filter(item => item.question?.status === 'open').map((item): Ask => ({ id: `question-${item.id}`, kind: 'question', text: quoteText(item.text), who: item.nickname, sessionID: item.session_id, key: item.work_item, at: item.at, target: { kind: 'message', id: item.id }, question: item }))
   const replies = (lounge.replies ?? []).filter(reply => needsUser(reply, now)).map((reply): Ask => ({ id: `reply-${reply.id}`, kind: 'reply', text: reply.message, who: reply.person || 'Slack', key: reply.work_item, at: reply.created_at, target: { kind: 'reply', id: reply.id } }))
   const followUps = needsLook(lounge.follow_ups ?? []).map((item): Ask => ({ id: `follow-up-${item.id}`, kind: 'follow_up', text: item.result || item.question, who: 'Takip saati', key: item.key, at: item.checked_at ?? item.next_at, followUp: item.id }))
-  return [...approvals.sort(byAge), ...[...questions, ...replies, ...followUps].sort(byAge)]
+  const reminders = (lounge.reminders ?? []).filter(item => item.status === 'due').map((item): Ask => ({ id: `reminder-${item.id}`, kind: 'reminder', text: item.text, who: 'Kendi hatırlatman', key: item.work_item, at: item.at, reminder: item.id }))
+  return [...approvals.sort(byAge), ...[...questions, ...replies, ...followUps, ...reminders].sort(byAge)]
 }

@@ -101,6 +101,9 @@ export interface AgentShellApi {
   addFollowUp(input: { key: string; question: string; due_at?: string; condition?: string }): Promise<void>
   actFollowUp(id: number, action: 'run' | 'done' | 'cancel'): Promise<void>
   pauseFollowUps(paused: boolean): Promise<void>
+  addReminder(text: string, at: Date): Promise<void>
+  closeReminder(id: number): Promise<void>
+  snoozeReminder(id: number, at: Date): Promise<void>
   lounge(before?: number): Promise<LoungeSnapshot>
   postLounge(text: string, picked?: string[], replyTo?: number): Promise<void>
   // loungeChats listeye eklenebilecek açık ve kapalı bütün sohbetlerdir.
@@ -420,11 +423,14 @@ export class HttpApi implements AgentShellApi {
   connectorDeny(id: string) { return request<ConnectorApproval>(`/api/connector-approvals/${encodeURIComponent(id)}/deny`, { method: 'POST' }) }
   async lounge(before?: number) {
     const page = await request<Partial<LoungeSnapshot> | null>(`/api/lounge?limit=100${before ? `&before=${before}` : ''}`)
-    return { messages: page?.messages ?? [], members: page?.members ?? [], closed: page?.closed ?? [], open_chats: page?.open_chats ?? [], questions: page?.questions ?? [], replies: page?.replies ?? [], mac_notifications: page?.mac_notifications ?? false, has_notifier: page?.has_notifier, follow_ups: page?.follow_ups ?? [], follow_ups_paused: page?.follow_ups_paused ?? false, page_count: page?.page_count ?? 0 }
+    return { messages: page?.messages ?? [], members: page?.members ?? [], closed: page?.closed ?? [], open_chats: page?.open_chats ?? [], questions: page?.questions ?? [], replies: page?.replies ?? [], mac_notifications: page?.mac_notifications ?? false, has_notifier: page?.has_notifier, follow_ups: page?.follow_ups ?? [], follow_ups_paused: page?.follow_ups_paused ?? false, reminders: page?.reminders ?? [], page_count: page?.page_count ?? 0 }
   }
   async addFollowUp(input: { key: string; question: string; due_at?: string; condition?: string }) { await request('/api/follow-ups', { method: 'POST', body: JSON.stringify(input) }) }
   async actFollowUp(id: number, action: 'run' | 'done' | 'cancel') { await request(`/api/follow-ups/${id}/${action}`, { method: 'POST' }) }
   async pauseFollowUps(paused: boolean) { await request('/api/follow-ups/settings', { method: 'PUT', body: JSON.stringify({ paused }) }) }
+  async addReminder(text: string, at: Date) { await request('/api/reminders', { method: 'POST', body: JSON.stringify({ text, at }) }) }
+  async closeReminder(id: number) { await request(`/api/reminders/${id}/done`, { method: 'POST' }) }
+  async snoozeReminder(id: number, at: Date) { await request(`/api/reminders/${id}/snooze`, { method: 'POST', body: JSON.stringify({ at }) }) }
   async renameLounge(sessionID: string, name: string) { await request(`/api/lounge/names/${encodeURIComponent(sessionID)}`, { method: 'PUT', body: JSON.stringify({ name }) }) }
   async loungeChats() { return (await request<{ chats?: OpenChat[] } | null>('/api/lounge/chats'))?.chats ?? [] }
   addLoungeMember(id: string) { return request<{ opened: boolean }>(`/api/lounge/members/${encodeURIComponent(id)}`, { method: 'POST' }) }

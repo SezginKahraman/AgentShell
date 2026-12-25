@@ -151,6 +151,10 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 				return
 			}
 			out["follow_ups"], out["follow_ups_paused"] = followUps, s.store.FollowUpsPaused(r.Context())
+			if out["reminders"], err = s.store.Reminders(r.Context()); err != nil {
+				fail(w, err)
+				return
+			}
 			if out["page_count"], err = s.store.LoungePageCount(r.Context()); err != nil {
 				fail(w, err)
 				return

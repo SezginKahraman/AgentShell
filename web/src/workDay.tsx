@@ -1,16 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { AlarmClock, ChevronLeft, ChevronRight, MessageCircleQuestion, MessageSquareReply, ShieldQuestion } from 'lucide-react'
+import { AlarmClock, BellRing, ChevronLeft, ChevronRight, MessageCircleQuestion, MessageSquareReply, ShieldQuestion } from 'lucide-react'
 import { AgentBot, botStateOf } from './agentBot'
 import { clock, shortDuration } from './agents'
 import type { AgentShellApi } from './api/client'
 import { ChatLink } from './chatLink'
 import { QuestionActions } from './loungeQuestions'
+import { ReminderActions, ReminderForm } from './myReminders'
+import type { MyReminderApi } from './myReminders'
 import type { LoungeTarget } from './notices'
-import { alarmNote, comingAlarms, DAY_END, dayOf, HOUR, isToday, longDay, mutedText, ReminderDialog, reminderOf, repeatText, shiftDay, useWorkDay, watchAlarms, whenLabel } from './reminders'
+import { alarmNote, comingAlarms, DAY_END, HOUR, mutedText, ReminderDialog, reminderOf, repeatText, useWorkDay, watchAlarms } from './reminders'
 import { dateKey } from './sprints'
 import type { AgentSession, DayAlarm, DayBlock, DayLane, LoungeSnapshot, WorkDay } from './types'
 import { asksOf } from './waiting'
+import { dayOf, isToday, longDay, shiftDay, whenLabel } from './when'
 import type { Ask } from './waiting'
 import { button, buttonSmall, card, cn, iconButtonGhost } from './ui'
 
@@ -63,7 +66,7 @@ function useWidth(fallback: number) {
 }
 
 export interface WorkDayProps {
-  api: Pick<AgentShellApi, 'workDay' | 'answerQuestion' | 'actFollowUp'>
+  api: Pick<AgentShellApi, 'workDay' | 'answerQuestion' | 'actFollowUp'> & MyReminderApi
   projectID?: string
   lounge: LoungeSnapshot | null
   agents: AgentSession[]
@@ -85,6 +88,7 @@ export function WorkDayView({ api, projectID, lounge, agents, titleOf, blocked, 
   const { now, date, loaded, error, reload } = useWorkDay(api, { projectID, picked, clockNow })
   const [opened, setOpened] = useState<DayAlarm | null>(null)
   const today = isToday(date, now)
+  const refresh = () => { reload(); onRefresh?.() }
   // Başka güne geçince o gün gelene dek eski günün işi yeni tarihin altında görünmez.
   const day = loaded?.date === date ? loaded : null
   const asks = useMemo(() => asksOf(lounge, now), [lounge, now])
@@ -104,12 +108,12 @@ export function WorkDayView({ api, projectID, lounge, agents, titleOf, blocked, 
       : <div className={cn(card, 'h-64')} aria-busy="true" aria-label="Takvim yükleniyor" />}
     <div className={cn('grid items-start gap-5', today && '@[900px]:grid-cols-2')}>
       {today && <Section title="Senden beklenen" count={asks.length} testId="day-asks">
-        {asks.length ? <Rows items={asks} render={ask => <AskRow key={ask.id} ask={ask} api={api} now={now} onOpenItem={onOpenItem} onOpenChat={onOpenChat} onOpenLounge={onOpenLounge} onDone={onRefresh} />} /> : <Empty>Cevap, izin ya da onay bekleyen yok.</Empty>}
+        {asks.length ? <Rows items={asks} render={ask => <AskRow key={ask.id} ask={ask} api={api} now={now} onOpenItem={onOpenItem} onOpenChat={onOpenChat} onOpenLounge={onOpenLounge} onDone={refresh} />} /> : <Empty>Cevap, izin ya da onay bekleyen yok.</Empty>}
         {blocked > 0 && <button type="button" className="w-full cursor-pointer border-0 border-t border-solid border-line-soft bg-transparent px-5 py-3 text-left text-[14px] leading-5 text-secondary hover:bg-hover" onClick={onShowBlocked}><strong className="text-red-text">{blocked} madde bloklu</strong>, başkasını bekliyor</button>}
       </Section>}
-      {day && <AlarmList alarms={today ? upcoming : day.alarms.filter(alarm => alarm.times.length)} watches={watchAlarms(day.alarms)} today={today} now={now} title={today ? 'Sıradaki hatırlatmalar' : dayOf(date).getTime() > now ? 'O gün çalacaklar' : 'O günün hatırlatmaları'} onOpen={setOpened} />}
+      {day && <AlarmList alarms={today ? upcoming : day.alarms.filter(alarm => alarm.times.length)} watches={watchAlarms(day.alarms)} today={today} now={now} title={today ? 'Sıradaki hatırlatmalar' : dayOf(date).getTime() > now ? 'O gün çalacaklar' : 'O günün hatırlatmaları'} form={today && <ReminderForm api={api} now={now} muted={lounge?.mac_notifications === false} className="px-5 pb-3" onAdded={refresh} />} onOpen={setOpened} />}
     </div>
-    {opened && <ReminderDialog reminder={reminderOf(opened, lounge?.follow_ups ?? [])} api={api} now={now} onClose={() => setOpened(null)} onOpenItem={onOpenItem} onOpenChat={onOpenChat} onChanged={() => { reload(); onRefresh?.() }} />}
+    {opened && <ReminderDialog reminder={reminderOf(opened, lounge?.follow_ups ?? [])} api={api} now={now} onClose={() => setOpened(null)} onOpenItem={onOpenItem} onOpenChat={onOpenChat} onChanged={refresh} />}
   </div>
 }
 
@@ -147,9 +151,11 @@ function Timetable({ day, today, now, asks, agents, titleOf, onOpenItem, onOpenC
   // Sırası kullanıcıda olan en üstte, sonra çalışan, sonra bugün hatırlatması çalacak olan.
   const rings = new Set(day.alarms.filter(alarm => alarm.times.some(time => Date.parse(time) >= now)).map(alarm => alarm.session_id))
   const rank = (lane: DayLane) => today && waits.has(lane.session_id) ? 0 : today && lane.state === 'working' ? 1 : rings.has(lane.session_id) ? 2 : lane.open ? 3 : 4
+  // Kullanıcının kendi hatırlatmaları en üstte kendi satırındadır.
+  const mine = day.alarms.filter(alarm => alarm.reminder_id && alarm.times.length)
   const lanes = [...day.lanes].sort((a, b) => rank(a) - rank(b) || lastWork(b) - lastWork(a))
   const shown = all ? lanes : lanes.slice(0, LANES)
-  if (!lanes.length) return <section className={cn(card, 'px-5 py-10 text-center text-[15px] text-muted')} data-testid="day-empty">{start > now ? 'Bu gün için kurulmuş hatırlatma yok.' : 'Bu gün çalışan ajan yok.'}</section>
+  if (!lanes.length && !mine.length) return <section className={cn(card, 'px-5 py-10 text-center text-[15px] text-muted')} data-testid="day-empty">{start > now ? 'Bu gün için kurulmuş hatırlatma yok.' : 'Bu gün çalışan ajan yok.'}</section>
   return <section className={cn(card, 'overflow-hidden')} aria-label="Ajanların günü" data-testid="day-timetable">
     <div className="overflow-x-auto"><div className="grid min-w-[720px] grid-cols-[176px_minmax(0,1fr)] @[900px]:grid-cols-[304px_minmax(0,1fr)]">
       <div className="flex items-center border-0 border-b border-solid border-line px-3 @[900px]:px-5">{(hidden || night) && <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-[13px] font-semibold text-blue-text hover:underline" onClick={() => setNight(value => !value)}>{night ? 'Geceyi gizle' : 'Gece çalışması da var'}</button>}</div>
@@ -157,16 +163,24 @@ function Timetable({ day, today, now, asks, agents, titleOf, onOpenItem, onOpenC
         {hours.map((hour, index) => index % hourStep === 0 && !(today && Math.abs(index * hourWidth + 14 - position(now)) < 38) && <span key={hour} className="absolute top-2.5 pl-1.5 leading-5" style={{ left: index * hourWidth }}>{two(hour)}</span>)}
         {today && <span className="absolute top-2 z-10 -translate-x-1/2 rounded-md bg-strong px-1.5 text-[13px] leading-6 font-bold text-surface" style={{ left: Math.min(width - 24, Math.max(24, position(now))) }} data-testid="day-now">{clock(now)}</span>}
       </div>
+      {mine.length > 0 && <div className="contents" role="group" aria-label="Sen" data-testid="lane-me">
+        <div className="flex min-w-0 items-center gap-3 border-0 border-r border-b border-solid border-line-soft px-3 @[900px]:px-5"><span className="flex w-[26px] shrink-0 justify-center text-blue-text [&_svg]:size-5"><BellRing aria-hidden="true" /></span><div className="min-w-0"><strong className="block text-[15px] leading-5 text-strong">Sen</strong><span className="block truncate text-[13px] leading-5 text-secondary">Kendi hatırlatmaların</span></div></div>
+        <div className="relative h-[54px] overflow-hidden border-0 border-b border-solid border-line-soft">
+          <HourLines hours={hours} width={hourWidth} />
+          {today && <NowLine left={position(now)} />}
+          {placeAlarms(mine, position, width, now).map(mark => <AlarmMark key={`${mark.alarm.id}-${mark.at}`} mark={mark} open onOpen={onOpenAlarm} />)}
+        </div>
+      </div>}
       {shown.map(lane => {
         const alarms = day.alarms.filter(alarm => alarm.session_id === lane.session_id && !alarm.follow_up_id)
         const watch = lane.open && start + 24 * HOUR > now ? watchAlarms(alarms) : []
         return <div key={lane.session_id} className="group contents" role="group" aria-label={lane.name} data-testid={`lane-${lane.session_id}`}>
           <LaneName lane={lane} today={today} waiting={waits.has(lane.session_id)} agent={agents.find(item => item.id === lane.session_id)} now={now} titleOf={titleOf} onOpenItem={onOpenItem} onOpenChat={onOpenChat} />
           <div className="relative h-[54px] overflow-hidden border-0 border-b border-solid border-line-soft group-last:border-b-0">
-            {hours.slice(1).map((hour, index) => <i key={hour} className="absolute inset-y-0 w-px bg-line-soft" style={{ left: (index + 1) * hourWidth }} aria-hidden="true" />)}
+            <HourLines hours={hours} width={hourWidth} />
             {watch.length > 0 && <div className="absolute top-1/2 flex items-center" style={{ left: today ? position(now) : 0, right: 0 }} data-testid="lane-watch"><i className="h-0 min-w-0 flex-1 border-0 border-t-2 border-dashed border-blue-border" aria-hidden="true" /></div>}
             {lane.blocks.map(block => <Block key={block.from} block={block} live={today && lane.state === 'working' && now - Date.parse(block.to) < 5 * MINUTE} now={now} position={position} title={titleOf(block.key ?? '')} onOpenItem={onOpenItem} />)}
-            {today && <i className="absolute inset-y-0 z-10 w-0.5 -translate-x-1/2 bg-strong" style={{ left: position(now) }} aria-hidden="true" />}
+            {today && <NowLine left={position(now)} />}
             {placeAlarms(alarms, position, width, now).map(mark => <AlarmMark key={`${mark.alarm.id}-${mark.at}`} mark={mark} open={lane.open} onOpen={onOpenAlarm} />)}
             {watch.length > 0 && <button type="button" className="absolute top-1/2 right-3 z-10 -translate-y-1/2 cursor-pointer rounded-md border-0 bg-surface px-2 text-[13px] leading-6 font-semibold text-blue-text hover:underline" title={watch.map(alarm => `${repeatText(alarm)}: ${alarm.title}`).join('\n')} onClick={() => onOpenAlarm(watch[0])}>{watch.map(alarm => alarm.every_minutes).join(' ve ')} dk&apos;da bir nöbet</button>}
           </div>
@@ -176,6 +190,9 @@ function Timetable({ day, today, now, asks, agents, titleOf, onOpenItem, onOpenC
     {lanes.length > LANES && <button type="button" className="w-full cursor-pointer border-0 border-t border-solid border-line-soft bg-transparent px-5 py-3 text-left text-[14px] font-semibold text-blue-text hover:bg-hover" aria-expanded={all} onClick={() => setAll(value => !value)}>{all ? 'Daha az göster' : `${lanes.length - LANES} ajan daha`}</button>}
   </section>
 }
+
+const HourLines = ({ hours, width }: { hours: number[]; width: number }) => <>{hours.slice(1).map((hour, index) => <i key={hour} className="absolute inset-y-0 w-px bg-line-soft" style={{ left: (index + 1) * width }} aria-hidden="true" />)}</>
+const NowLine = ({ left }: { left: number }) => <i className="absolute inset-y-0 z-10 w-0.5 -translate-x-1/2 bg-strong" style={{ left }} aria-hidden="true" />
 
 function LaneName({ lane, today, waiting, agent, now, titleOf, onOpenItem, onOpenChat }: { lane: DayLane; today: boolean; waiting: boolean; agent?: AgentSession; now: number; titleOf: (key: string) => string | undefined; onOpenItem: (key: string) => void; onOpenChat: (id: string) => void }) {
   const key = (today && lane.work_item) || lane.blocks.at(-1)?.key || lane.work_item
@@ -207,7 +224,7 @@ function AlarmMark({ mark, open, onOpen }: { mark: Mark; open: boolean; onOpen: 
   const text = `${clock(at)} ${alarm.title}${!past && !open ? ' (sohbet kapalı, çalmaz)' : ''}`
   if (!label) return <button type="button" title={text} aria-label={text} data-testid="day-alarm" data-past={past || undefined} className={cn('absolute z-10 flex size-4 -translate-x-1/2 cursor-pointer items-center justify-center border-0 bg-transparent p-0', past ? 'top-[1px]' : 'top-1/2 -translate-y-1/2')} style={{ left }} onClick={() => onOpen(alarm)}><i className={cn('size-2 rounded-full', past ? 'bg-line-strong' : open ? 'bg-blue' : 'bg-line-strong')} /></button>
   return <button type="button" title={text} aria-label={text} data-testid="day-alarm" className={cn('absolute top-1/2 z-10 flex h-7 -translate-y-1/2 cursor-pointer items-center gap-1 overflow-hidden rounded-full border border-solid border-blue-border bg-blue-soft px-2 text-[13px] font-bold whitespace-nowrap text-blue-text tabular-nums hover:border-blue [&_svg]:size-3.5 [&_svg]:shrink-0', !open && 'border-line bg-inset text-muted line-through')} style={{ left: left + 2 }} onClick={() => onOpen(alarm)}>
-    <AlarmClock aria-hidden="true" />{clock(at)}{label === 'full' && alarm.key && <span className="font-semibold">{alarm.key}</span>}
+    <AlarmClock aria-hidden="true" />{clock(at)}{label === 'full' && (alarm.reminder_id ? <span className="max-w-[220px] truncate font-semibold">{alarm.title}</span> : alarm.key && <span className="font-semibold">{alarm.key}</span>)}
   </button>
 }
 
@@ -228,9 +245,9 @@ function Rows<T>({ items, render }: { items: T[]; render: (item: T) => ReactNode
   </>
 }
 
-const ASK_ICONS = { approval: <ShieldQuestion />, question: <MessageCircleQuestion />, reply: <MessageSquareReply />, follow_up: <AlarmClock /> }
+const ASK_ICONS = { approval: <ShieldQuestion />, question: <MessageCircleQuestion />, reply: <MessageSquareReply />, follow_up: <AlarmClock />, reminder: <BellRing /> }
 
-function AskRow({ ask, api, now, onOpenItem, onOpenChat, onOpenLounge, onDone }: { ask: Ask; api: Pick<AgentShellApi, 'answerQuestion' | 'actFollowUp'>; now: number; onOpenItem: (key: string) => void; onOpenChat: (id: string) => void; onOpenLounge: (target: LoungeTarget) => void; onDone?: () => void }) {
+function AskRow({ ask, api, now, onOpenItem, onOpenChat, onOpenLounge, onDone }: { ask: Ask; api: Pick<AgentShellApi, 'answerQuestion' | 'actFollowUp'> & MyReminderApi; now: number; onOpenItem: (key: string) => void; onOpenChat: (id: string) => void; onOpenLounge: (target: LoungeTarget) => void; onDone?: () => void }) {
   const lastAnswer = useRef(0)
   const [error, setError] = useState('')
   // Uzun açıklaması ya da sohbete yazılacak cümlesi olan soru Meydan'da okunup cevaplanır; kısa soru burada.
@@ -248,12 +265,13 @@ function AskRow({ ask, api, now, onOpenItem, onOpenChat, onOpenLounge, onDone }:
         {ask.followUp && <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-blue-text hover:underline" onClick={() => { setError(''); api.actFollowUp(ask.followUp!, 'done').then(onDone, cause => setError(cause instanceof Error ? cause.message : 'Kapatılamadı')) }}>Gördüm, kapat</button>}
       </p>
       {error && <p role="alert" className="m-0 text-[14px] text-red-text">{error}</p>}
+      {ask.reminder && <ReminderActions id={ask.reminder} due api={api} now={now} onChanged={onDone} />}
       {quick && <QuestionActions item={ask.question!} api={api} lastAnswer={lastAnswer} onDone={onDone} />}
     </div>
   </li>
 }
 
-function AlarmList({ alarms, watches, today, now, title, onOpen }: { alarms: DayAlarm[]; watches: DayAlarm[]; today: boolean; now: number; title: string; onOpen: (alarm: DayAlarm) => void }) {
+function AlarmList({ alarms, watches, today, now, title, form, onOpen }: { form: ReactNode; alarms: DayAlarm[]; watches: DayAlarm[]; today: boolean; now: number; title: string; onOpen: (alarm: DayAlarm) => void }) {
   const row = (alarm: DayAlarm, when: string) => <li key={alarm.id} className="border-0 border-t border-solid border-line-soft first:border-t-0">
     <button type="button" className="flex w-full cursor-pointer items-baseline gap-4 border-0 bg-transparent px-5 py-3 text-left hover:bg-hover" data-testid={`alarm-${alarm.id}`} onClick={() => onOpen(alarm)}>
       <span className={cn('w-[124px] shrink-0 text-[15px] leading-6 font-bold tabular-nums', alarm.next && alarm.open ? 'text-blue-text' : 'text-muted')}>{when}</span>
@@ -261,6 +279,7 @@ function AlarmList({ alarms, watches, today, now, title, onOpen }: { alarms: Day
     </button>
   </li>
   return <Section title={title} count={alarms.length} testId="day-alarms">
+    {form}
     {alarms.length ? <Rows items={alarms} render={alarm => row(alarm, today ? whenLabel(alarm.next!, now) : clock(alarm.times[0]))} /> : <Empty>{today ? 'Kurulmuş hatırlatma yok. Bir ajana "15:00\'te şuna bak" dersen burada görünür.' : 'Hatırlatma yok.'}</Empty>}
     {today && watches.length > 0 && <ul className="m-0 list-none border-0 border-t border-solid border-line p-0" aria-label="Sürekli nöbetler">{watches.map(alarm => row(alarm, repeatText(alarm)))}</ul>}
   </Section>

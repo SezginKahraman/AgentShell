@@ -199,6 +199,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 	case "follow-ups":
 		s.followUpsAPI(w, r, parts[2:])
 		return
+	case "reminders":
+		s.remindersAPI(w, r, parts[2:])
+		return
 	case "files":
 		s.filesAPI(w, r, parts[2:])
 		return
@@ -2103,7 +2106,7 @@ func fail(w http.ResponseWriter, e error) {
 		status = http.StatusConflict
 	} else if errors.Is(e, runtimepkg.ErrDiskCritical) {
 		status = http.StatusInsufficientStorage
-	} else if errors.Is(e, domain.ErrInvalidCommandParameters) || errors.Is(e, domain.ErrInvalidEnvironment) || errors.Is(e, domain.ErrHTTPRequest) || errors.Is(e, domain.ErrWorkItemRef) || errors.Is(e, domain.ErrWorkItemPhase) || errors.Is(e, domain.ErrWorkItemDate) || errors.Is(e, domain.ErrWorkItemStep) || errors.Is(e, domain.ErrWorkItemRefDependency) || errors.Is(e, domain.ErrWorkItemRefParent) || errors.Is(e, domain.ErrWorkSprints) {
+	} else if errors.Is(e, domain.ErrInvalidCommandParameters) || errors.Is(e, domain.ErrInvalidEnvironment) || errors.Is(e, domain.ErrHTTPRequest) || errors.Is(e, domain.ErrWorkItemRef) || errors.Is(e, domain.ErrWorkItemPhase) || errors.Is(e, domain.ErrWorkItemDate) || errors.Is(e, domain.ErrWorkItemStep) || errors.Is(e, domain.ErrWorkItemRefDependency) || errors.Is(e, domain.ErrWorkItemRefParent) || errors.Is(e, domain.ErrWorkSprints) || errors.Is(e, domain.ErrReminder) {
 		status = http.StatusBadRequest
 	}
 	writeError(w, status, e.Error())

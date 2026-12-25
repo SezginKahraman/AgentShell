@@ -4,9 +4,12 @@ import type { ReactNode } from 'react'
 import { clock } from './agents'
 import type { AgentShellApi } from './api/client'
 import { FollowUpRow, needsLook } from './followUps'
+import { ReminderActions, ReminderForm } from './myReminders'
+import type { MyReminderApi } from './myReminders'
 import { ModalClose } from './modalClose'
 import { dateKey } from './sprints'
-import type { DayAlarm, FollowUp, WorkDay } from './types'
+import type { DayAlarm, FollowUp, MyReminder, WorkDay } from './types'
+import { dayOf, isTomorrow, longDay, whenLabel } from './when'
 import { button, buttonPrimary, cn, iconButtonGhost, modalFoot, modalScrim, modalShell, modalTitle } from './ui'
 
 // Hatırlatmaların iki sayfada ortak parçaları: takvimin verisi, zaman yazıları ve ayrıntı penceresi; Meydan'ın dar sütunundaki şerit ve ajanda.
@@ -16,11 +19,6 @@ export const HOUR = 3600_000
 export const DAY_END = 19
 const REFRESH_MS = 15_000
 
-export const dayOf = (key: string) => new Date(`${key}T00:00:00`)
-export const shiftDay = (key: string, days: number) => { const day = dayOf(key); day.setDate(day.getDate() + days); return dateKey(day) }
-export const longDay = (key: string) => dayOf(key).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', weekday: 'long' })
-export const isToday = (key: string, now: number) => key === dateKey(new Date(now))
-const isTomorrow = (key: string, now: number) => key === shiftDay(dateKey(new Date(now)), 1)
 
 export const repeatText = (alarm: DayAlarm) => alarm.every_minutes ? `${alarm.every_minutes} dk'da bir`
   : alarm.recurring ? (alarm.times.length > 1 && Date.parse(alarm.times[1]) - Date.parse(alarm.times[0]) === HOUR ? 'her saat' : 'tekrarlar') : alarm.follow_up_id ? 'takip saati' : ''
@@ -28,13 +26,6 @@ export const repeatText = (alarm: DayAlarm) => alarm.every_minutes ? `${alarm.ev
 // alarmNote kimin kurduğunu ve ne sıklıkla çaldığını, mutedText neden çalmayacağını söyler.
 export const alarmNote = (alarm: DayAlarm) => [alarm.name, repeatText(alarm)].filter(Boolean).join(', ')
 export const mutedText = (alarm: DayAlarm) => alarm.open || !alarm.next ? '' : alarm.follow_up_id ? 'Takip saatleri duraklatıldı, çalmaz' : 'Sohbet kapalı, çalmaz'
-
-// whenLabel bugünse saati, değilse günüyle saati söyler.
-export function whenLabel(at: string, now: number): string {
-  const key = dateKey(new Date(at))
-  if (isToday(key, now)) return clock(at)
-  return `${isTomorrow(key, now) ? 'yarın' : dayOf(key).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short', weekday: 'short' })} ${clock(at)}`
-}
 
 // useWorkDay takvimin bir gününü okur ve taze tutar. picked boşsa gün bugündür ve gece yarısı kendiliğinden yeni güne geçer.
 export function useWorkDay(api: Pick<AgentShellApi, 'workDay'>, { projectID, picked = '', clockNow = Date.now }: { projectID?: string; picked?: string; clockNow?: () => number } = {}) {
@@ -62,6 +53,8 @@ export function useWorkDay(api: Pick<AgentShellApi, 'workDay'>, { projectID, pic
 export const comingAlarms = (alarms: DayAlarm[]) => alarms.filter(alarm => alarm.next && !alarm.every_minutes)
 export const watchAlarms = (alarms: DayAlarm[]) => alarms.filter(alarm => alarm.next && alarm.every_minutes)
 
+const dueReminders = (mine: MyReminder[]) => mine.filter(item => item.status === 'due')
+
 interface Reminder { alarm?: DayAlarm; followUp?: FollowUp }
 
 // reminderOf takvimdeki kaydın ayrıntısıdır: takip saatinde sonucu ve işlemleri taşıyan takip.
@@ -70,7 +63,7 @@ export const reminderOf = (alarm: DayAlarm, followUps: FollowUp[]): Reminder => 
 interface ReminderDialogProps {
   // Takip saatinde followUp, ajanın kendi hatırlatmasında alarm doludur.
   reminder: Reminder
-  api: Pick<AgentShellApi, 'actFollowUp'>
+  api: Pick<AgentShellApi, 'actFollowUp'> & MyReminderApi
   now: number
   onClose: () => void
   onOpenItem: (key: string) => void
@@ -89,7 +82,9 @@ export function ReminderDialog({ reminder: { alarm, followUp }, api, now, onClos
   return <Dialog title={alarm.title} onClose={onClose}>
     <p className="m-0 text-[15px] leading-6 text-secondary">{[when, alarm.name].filter(Boolean).join(', ')}</p>
     {mutedText(alarm) && <p className="mt-1 mb-0 text-[15px] leading-6 font-semibold text-amber-text">{mutedText(alarm)}</p>}
-    <p className="mt-4 mb-0 max-h-[46vh] overflow-y-auto rounded-lg bg-inset px-4 py-3 text-[14px] leading-6 whitespace-pre-wrap text-secondary [overflow-wrap:anywhere]">{alarm.text}</p>
+    {alarm.reminder_id
+      ? <ReminderActions id={alarm.reminder_id} due={!alarm.next} api={api} now={now} onChanged={() => { onClose(); onChanged?.() }} />
+      : <p className="mt-4 mb-0 max-h-[46vh] overflow-y-auto rounded-lg bg-inset px-4 py-3 text-[14px] leading-6 whitespace-pre-wrap text-secondary [overflow-wrap:anywhere]">{alarm.text}</p>}
     <div className={modalFoot}>
       {alarm.key && <button type="button" className={button} onClick={() => onOpenItem(alarm.key!)}>{alarm.key} maddesini aç</button>}
       {alarm.session_id && <button type="button" className={cn(button, buttonPrimary)} onClick={() => onOpenChat(alarm.session_id!)}>Sohbeti aç</button>}
@@ -109,13 +104,13 @@ function Dialog({ title, onClose, children }: { title: string; onClose: () => vo
 }
 
 // ReminderStrip Meydan'ın sağ sütununun altındaki ince şerittir: sıradaki hatırlatma ve günün kalan saatleri. Tıklayınca ajanda açılır.
-function ReminderStrip({ alarms, followUps, paused, now, onOpen }: { alarms: DayAlarm[]; followUps: FollowUp[]; paused: boolean; now: number; onOpen: () => void }) {
-  const next = comingAlarms(alarms).find(alarm => alarm.open), waiting = needsLook(followUps).length
+function ReminderStrip({ alarms, waiting, paused, now, onOpen }: { alarms: DayAlarm[]; waiting: number; paused: boolean; now: number; onOpen: () => void }) {
+  const next = comingAlarms(alarms).find(alarm => alarm.open)
   return <button type="button" className="block w-full shrink-0 cursor-pointer border-0 border-t border-solid border-line-soft bg-transparent px-4 pt-3 pb-2.5 text-left hover:bg-hover" aria-expanded={false} aria-label="Hatırlatmaları aç" data-testid="reminder-strip" onClick={onOpen}>
     <span className="flex items-center gap-2 text-[15px] leading-6">
       <AlarmClock className="size-[18px] shrink-0 text-muted" aria-hidden="true" />
       {next ? <><strong className="shrink-0 text-blue-text tabular-nums">{whenLabel(next.next!, now)}</strong><span className="min-w-0 truncate text-strong">{next.title}</span></> : <span className="text-muted">Kurulu hatırlatma yok</span>}
-      <span className="ml-auto flex shrink-0 items-center gap-1.5 text-muted">{waiting > 0 && <span className="rounded-full bg-amber-soft px-2 text-[13px] leading-5 font-bold text-amber-text">{waiting} sonuç</span>}{paused && <span className="text-[13px] text-amber-text">duraklatıldı</span>}<ChevronUp className="size-4" aria-hidden="true" /></span>
+      <span className="ml-auto flex shrink-0 items-center gap-1.5 text-muted">{waiting > 0 && <span className="rounded-full bg-amber-soft px-2 text-[13px] leading-5 font-bold text-amber-text">{waiting} bekliyor</span>}{paused && <span className="text-[13px] text-amber-text">duraklatıldı</span>}<ChevronUp className="size-4" aria-hidden="true" /></span>
     </span>
     <RestOfDay alarms={alarms} now={now} />
   </button>
@@ -142,13 +137,16 @@ interface ReminderAgendaProps extends Omit<ReminderDialogProps, 'reminder'> {
   alarms: DayAlarm[]
   error: string
   followUps: FollowUp[]
+  // mine kullanıcının kendi hatırlatmalarıdır; notices bildirimlerin açık olduğunu söyler.
+  mine: MyReminder[]
+  notices: boolean
   paused: boolean
   onPause: (paused: boolean) => void
   onOpenCalendar: () => void
 }
 
 // ReminderAgenda sütunun tamamını kaplayan ajandadır: önce kullanıcıyı bekleyen sonuçlar, sonra şimdiden ileriye saat saat hatırlatmalar, en altta sürekli nöbetler.
-function ReminderAgenda({ alarms, followUps, api, now, error, paused, onPause, onOpenCalendar, onClose, onOpenItem, onOpenChat, onChanged }: ReminderAgendaProps) {
+function ReminderAgenda({ alarms, followUps, mine, notices, api, now, error, paused, onPause, onOpenCalendar, onClose, onOpenItem, onOpenChat, onChanged }: ReminderAgendaProps) {
   const [opened, setOpened] = useState<Reminder | null>(null)
   const coming = comingAlarms(alarms), watches = watchAlarms(alarms), waiting = needsLook(followUps)
   const row = (alarm: DayAlarm) => ({ id: alarm.id, title: alarm.title, note: alarmNote(alarm), muted: mutedText(alarm), onOpen: () => setOpened(reminderOf(alarm, followUps)) })
@@ -161,6 +159,11 @@ function ReminderAgenda({ alarms, followUps, api, now, error, paused, onPause, o
     </header>
     <div className="min-h-0 flex-1 overflow-y-auto pb-3 max-[1000px]:flex-none">
       {error && <p role="alert" className="mx-4 mt-3 mb-0 text-[14px] text-red-text">{error}</p>}
+      <ReminderForm api={api} now={now} muted={!notices} className="px-3 pt-3" onAdded={onChanged} />
+      {dueReminders(mine).map(item => <div key={item.id} className="mx-3 mt-3 rounded-lg border border-solid border-amber-border bg-amber-soft px-3 py-2.5" data-testid={`agenda-due-${item.id}`}>
+        <span className="block text-[15px] leading-6 text-strong [overflow-wrap:anywhere]"><strong className="tabular-nums">{whenLabel(item.at, now)}</strong> {item.text}</span>
+        <ReminderActions id={item.id} due api={api} now={now} onChanged={onChanged} />
+      </div>)}
       {waiting.map(item => <button key={item.id} type="button" className="mx-3 mt-3 block w-[calc(100%-24px)] cursor-pointer rounded-lg border border-solid border-amber-border bg-amber-soft px-3 py-2.5 text-left hover:border-amber" data-testid={`agenda-result-${item.id}`} onClick={() => setOpened({ followUp: item })}>
         <span className="flex items-baseline justify-between gap-2 text-[14px] leading-5"><strong className="text-strong">{item.key}</strong><span className="font-semibold text-amber-text">seni bekliyor</span></span>
         <span className="mt-0.5 line-clamp-3 text-[14px] leading-5 text-secondary [overflow-wrap:anywhere]">{item.result || item.question}</span>
@@ -183,12 +186,12 @@ function ReminderAgenda({ alarms, followUps, api, now, error, paused, onPause, o
 }
 
 // LoungeReminders Meydan'ın hatırlatma bölümüdür: kapalıyken sütunun altındaki şerit, açıkken sütunun tamamı. Takvimi kendisi yeniler, sayfa yeniden çizilmez.
-export function LoungeReminders({ open, api, onOpen, onChanged, ...rest }: Omit<ReminderAgendaProps, 'alarms' | 'error' | 'now' | 'api'> & { open: boolean; api: Pick<AgentShellApi, 'workDay' | 'actFollowUp'>; onOpen: () => void }) {
+export function LoungeReminders({ open, api, onOpen, onChanged, ...rest }: Omit<ReminderAgendaProps, 'alarms' | 'error' | 'now' | 'api'> & { open: boolean; api: Pick<AgentShellApi, 'workDay' | 'actFollowUp'> & MyReminderApi; onOpen: () => void }) {
   const { loaded, now, error, reload } = useWorkDay(api)
   const alarms = loaded?.alarms ?? []
   return open
     ? <ReminderAgenda {...rest} api={api} alarms={alarms} now={now} error={error} onChanged={() => { reload(); onChanged?.() }} />
-    : <ReminderStrip alarms={alarms} followUps={rest.followUps} paused={rest.paused} now={now} onOpen={onOpen} />
+    : <ReminderStrip alarms={alarms} waiting={needsLook(rest.followUps).length + dueReminders(rest.mine).length} paused={rest.paused} now={now} onOpen={onOpen} />
 }
 
 // RailRow saat çizgisindeki tek satırdır: solda saat, ortada çizgi ve nokta, sağda ne olacağı. plain çizgisizdir.
