@@ -2056,7 +2056,7 @@ export default function App() {
   const dropTarget = useCallback(() => { setTarget(null); window.history.replaceState(window.history.state, '', window.location.pathname) }, [])
   const markLoungeSeen = useCallback((id: number) => setLoungeSeen(current => { if (id <= current) return current; writeLoungeSeen(id); return id }), [])
   // Okunamayan Meydan paneli bozmaz: eldeki mesajlar kalır, sonraki olay yeniden dener.
-  const reloadLounge = useCallback(async () => { if (api) try { setLounge(await api.lounge()) } catch { /* sonraki olay */ } }, [api])
+  const reloadLounge = useMemo(() => createSingleFlight(async () => { if (api) try { setLounge(await api.lounge()) } catch { /* sonraki olay */ } }), [api])
   useEffect(() => { if (!api || runtime?.status === 'stopped') return; reload(); void reloadLounge(); const soonPending = createDebounced(() => void reloadPending(), EVENT_DEBOUNCE_MS); const soonLounge = createDebounced(() => void reloadLounge(), EVENT_DEBOUNCE_MS); const off = api.subscribe(event => {
     if (event === 'lounge' || event === 'agent' || event === 'reconnect') soonLounge.call()
     if (event === 'reconnect') setServerConnects(count => count + 1)

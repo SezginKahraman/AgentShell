@@ -29,7 +29,35 @@ export type FeedBlock = Talk | Steps
 
 const dayKey = (at: string) => new Date(at).toDateString()
 
-// buildFeed akışı konuşmalara ve adım özetlerine ayırır. Konuşma son cevabının yerinde durur: eski bir soruya gelen yeni cevap da en altta görünür.
+// rootOf mesajın bağlı olduğu konuşmanın ilk mesajıdır; cevap değilse ya da sorusu yüklü değilse kendisidir.
+export function rootOf(item: LoungeMessage, byID: Map<number, LoungeMessage>): LoungeMessage {
+  let root = item
+  for (let up = item.reply_to; up && up < root.id;) { // yanıt hep kendinden eskisine verilir: döngü kurulamaz
+    const parent = byID.get(up)
+    if (!parent || parent.kind === 'event') break
+    root = parent
+    up = parent.reply_to
+  }
+  return root
+}
+
+// AWAIT_MS mesajın altında ajanın durumunun izlendiği süredir; daha eskisinde ajan çoktan başka işe geçmiştir.
+const AWAIT_MS = 3600_000
+
+// awaited adıyla seslenilen ajanların cevap beklenen son mesajlarıdır: mesajı almış ama o konuşmaya henüz yazmamış ajanlar, mesajın kimliğiyle.
+export function awaited(messages: LoungeMessage[], members: LoungeMember[], now = Date.now()): Map<number, LoungeMember[]> {
+  const byID = new Map(messages.map(item => [item.id, item])), out = new Map<number, LoungeMember[]>()
+  for (const member of members) {
+    const asked = messages.filter(item => item.kind === 'user' && item.to?.includes(member.nickname) && item.seen_by?.includes(member.nickname)).at(-1)
+    if (!asked || now - Date.parse(asked.at) > AWAIT_MS) continue
+    const talk = rootOf(asked, byID)
+    if (messages.some(item => item.id > asked.id && item.kind === 'agent' && item.session_id === member.session_id && rootOf(item, byID) === talk)) continue
+    out.set(asked.id, [...out.get(asked.id) ?? [], member])
+  }
+  return out
+}
+
+// buildFeed akışı konuşmalara ve adım özetlerine ayırır. Konuşma başladığı yerde durur: yeni cevap onu taşımaz, kullanıcı okuduğu yeri kaybetmez.
 // flat (arama) her satırı olduğu yerde tek başına bırakır ve madde kaydı satırlarını da gösterir; normalde onlar ajanın kartındadır.
 export function buildFeed(messages: LoungeMessage[], { steps = true, flat = false }: { steps?: boolean; flat?: boolean } = {}): FeedBlock[] {
   const byID = new Map(messages.map(item => [item.id, item]))
@@ -39,21 +67,14 @@ export function buildFeed(messages: LoungeMessage[], { steps = true, flat = fals
       if (steps && (flat || item.event_kind !== 'item_update')) out.push({ kind: 'steps', id: item.id, at: item.at, items: [item] })
       continue
     }
-    let root = item
-    for (let up = item.reply_to; !flat && up && up < root.id;) { // yanıt hep kendinden eskisine verilir: döngü kurulamaz
-      const parent = byID.get(up)
-      if (!parent || parent.kind === 'event') break
-      root = parent
-      up = parent.reply_to
-    }
+    const root = flat ? item : rootOf(item, byID)
     const talk = talks.get(root.id)
-    if (talk && root !== item) { talk.replies.push(item); talk.id = item.id; talk.at = item.at } else {
+    if (talk && root !== item) talk.replies.push(item); else {
       const fresh: Talk = { kind: 'talk', id: item.id, at: item.at, root: item, replies: [] }
       talks.set(item.id, fresh)
       out.push(fresh)
     }
   }
-  out.sort((a, b) => a.id - b.id)
   if (flat) return out
   return out.reduce<FeedBlock[]>((merged, block) => {
     const last = merged.at(-1)

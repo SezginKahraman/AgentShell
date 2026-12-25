@@ -26,6 +26,9 @@ func TestPendingToolIsTheLastCallWithoutAResult(t *testing.T) {
 	if name, detail := PendingTool(path); name != "Bash" || detail != "Servisi başlat" {
 		t.Fatalf("%q %q", name, detail)
 	}
+	if name, detail := RunningTool(path); name != "Bash" || detail != "Servisi başlat" {
+		t.Fatalf("çalışan araç %q %q", name, detail)
+	}
 	write(use("a", "Bash", `{"command":"ls"}`), result("a"))
 	if name, detail := PendingTool(path); name != "" || detail != "" {
 		t.Fatalf("bekleyen yokken %q %q", name, detail)

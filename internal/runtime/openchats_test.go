@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -187,4 +188,36 @@ func TestChatAppFollowsTheWindowAndTheSettingOnlyMovesClosedChats(t *testing.T) 
 	}
 	check("acik", desktop, true, domain.AppVSCode)
 	check("kapali", transcriptFrom(t, "claude-vscode"), false, domain.AppDesktop)
+}
+
+func TestWorkingMemberTellsWhatItRunsWithoutSecrets(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{})
+	ctx, now := context.Background(), time.Now().UTC()
+	<-m.AgentReady()
+	transcript := filepath.Join(t.TempDir(), "x.jsonl")
+	if err := os.WriteFile(transcript, []byte(`{"message":{"content":[{"type":"tool_use","id":"a","name":"Bash","input":{"command":"deploy password=cokgizli123"}}]}}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for id, state := range map[string]string{"calisan": domain.AgentWorking, "bekleyen": domain.AgentYourTurn} {
+		v := domain.AgentSession{ID: id, Title: id, StartedAt: now, LastEventAt: now, State: state, StateSince: now, TranscriptPath: transcript}
+		if err := s.UpsertAgentSession(ctx, &v); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.SetAgentTracked(ctx, id, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	members, err := m.LoungeMembers(ctx)
+	if err != nil || len(members) != 2 {
+		t.Fatalf("%+v %v", members, err)
+	}
+	for _, member := range members {
+		if member.SessionID == "bekleyen" {
+			if member.Activity != nil {
+				t.Errorf("çalışmayan sohbet: %+v", member.Activity)
+			}
+		} else if member.Activity == nil || member.Activity.Tool != "Bash" || strings.Contains(member.Activity.Detail, "cokgizli") || !strings.Contains(member.Activity.Detail, "deploy") {
+			t.Errorf("çalışan sohbet: %+v", member.Activity)
+		}
+	}
 }

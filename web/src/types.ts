@@ -412,6 +412,8 @@ export interface LoungePage {
   content?: string
   versions?: { version: number; at: string; author?: string }[]
 }
+// ToolUse bir araç çağrısının adı ve maskelenmiş kısa anlatımıdır.
+export interface ToolUse { tool?: string; detail?: string }
 export interface LoungeMember {
   session_id: string
   nickname: string
@@ -431,8 +433,10 @@ export interface LoungeMember {
   app?: ChatApp
   // background sohbetin bir pencerede değil, AgentShell'de arka planda çalıştığını söyler.
   background?: boolean
+  // activity çalışan ajanın o an koşturduğu araçtır; yoksa düşünüyor ya da yazıyordur.
+  activity?: ToolUse
   // approval yalnız izin bekleyen ajanda doludur; place iznin verileceği yerdir (web: bu panel).
-  approval?: { tool?: string; detail?: string; place?: 'web' | 'vscode' | 'desktop' }
+  approval?: ToolUse & { place?: 'web' | 'vscode' | 'desktop' }
   color: number
 }
 export type LoungeReplyStatus = 'drafting' | 'ready' | 'revise' | 'approved' | 'sending' | 'sent' | 'failed' | 'rejected' | 'withdrawn'

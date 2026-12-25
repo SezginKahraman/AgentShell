@@ -9,11 +9,23 @@ import (
 	"strings"
 )
 
-const pendingTailBytes = 512 << 10
+const (
+	pendingTailBytes = 512 << 10
+	runningTailBytes = 64 << 10
+)
 
 // PendingTool konuşmada sonucu henüz yazılmamış son araç çağrısıdır: izin bekleyen sohbette kullanıcıya neyin sorulduğunu söyler.
 // detail aracın açıklaması, komutu ya da dosyasıdır; maskelenmemiştir. Bulunamazsa ikisi de boştur.
 func PendingTool(transcriptPath string) (name, detail string) {
+	return unfinishedTool(transcriptPath, pendingTailBytes)
+}
+
+// RunningTool çalışan sohbetin o an koşturduğu araçtır. Listede sık sorulduğu için dosyanın yalnız son parçası okunur; araç koşmuyorsa boştur.
+func RunningTool(transcriptPath string) (name, detail string) {
+	return unfinishedTool(transcriptPath, runningTailBytes)
+}
+
+func unfinishedTool(transcriptPath string, tail int64) (name, detail string) {
 	info, err := os.Stat(transcriptPath)
 	if err != nil || !info.Mode().IsRegular() {
 		return "", ""
@@ -23,8 +35,8 @@ func PendingTool(transcriptPath string) (name, detail string) {
 		return "", ""
 	}
 	defer f.Close()
-	if info.Size() > pendingTailBytes {
-		if _, err = f.Seek(-pendingTailBytes, io.SeekEnd); err != nil {
+	if info.Size() > tail {
+		if _, err = f.Seek(-tail, io.SeekEnd); err != nil {
 			return "", ""
 		}
 	}
@@ -37,7 +49,7 @@ func PendingTool(transcriptPath string) (name, detail string) {
 	}
 	var calls []block
 	done := map[string]bool{}
-	reader := bufio.NewReader(io.LimitReader(f, pendingTailBytes))
+	reader := bufio.NewReader(io.LimitReader(f, tail))
 	for {
 		line, readErr := reader.ReadBytes('\n')
 		var row struct {

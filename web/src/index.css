@@ -314,7 +314,15 @@ select:not([multiple]):not([size]) {
 .agcard:hover .agbot-hop { animation: agbot-hop .6s ease-out }
 @keyframes reply-arrive { from { transform: translateX(48px); opacity: 0 } }
 .reply-arrive { animation: reply-arrive .28s ease-out }
+@keyframes working-dot { 0%, 100% { transform: scale(.45); opacity: .45 } 40% { transform: scale(1); opacity: 1 } }
+@keyframes working-text { 0%, 100% { opacity: 1 } 50% { opacity: .55 } }
+.working-dots { display: inline-flex; flex-shrink: 0; align-items: center; gap: 2px }
+.working-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--orange); animation: working-dot 1.2s ease-in-out infinite }
+.working-dots i:nth-child(2) { animation-delay: .18s }
+.working-dots i:nth-child(3) { animation-delay: .36s }
+.working-text { animation: working-text 1.8s ease-in-out infinite }
 @media (prefers-reduced-motion: reduce) {
+  .working-dots i, .working-text { animation: none }
   .reply-arrive { animation: none }
   .agbot-bob, .agbot-bob-fast, .agbot-blink, .agbot-halo, .agbot-breathe, .agbot-look, .agbot-zz, .agbot-pulse, .agcard:hover .agbot-hop { animation: none }
   .agcard { transition: none }

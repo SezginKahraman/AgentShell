@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -51,23 +52,34 @@ type LoungeMember struct {
 	Background bool `json:"background,omitempty"`
 	// App sohbetin açık olduğu, kapalıysa açılacağı uygulamadır; panelde ya da arka planda çalışanda boştur.
 	App string `json:"app,omitempty"`
+	// Activity çalışan sohbetin o an koşturduğu araçtır; araç koşmuyorsa (düşünüyor, yazıyor) boştur.
+	Activity *ToolUse `json:"activity,omitempty"`
 	// Approval yalnız izin bekleyen sohbette doludur.
 	Approval *ApprovalAsk `json:"approval,omitempty"`
 }
 
-// ApprovalAsk sohbetin hangi araç için izin beklediği ve iznin nerede verileceğidir.
-type ApprovalAsk struct {
+// ToolUse bir araç çağrısının adı ve maskelenmiş kısa anlatımıdır.
+type ToolUse struct {
 	Tool   string `json:"tool,omitempty"`
 	Detail string `json:"detail,omitempty"`
+}
+
+// ApprovalAsk sohbetin hangi araç için izin beklediği ve iznin nerede verileceğidir.
+type ApprovalAsk struct {
+	ToolUse
 	// Place web (panelden açılan sohbet), vscode, desktop ya da boştur (terminal).
 	Place string `json:"place,omitempty"`
 }
 
-const approvalDetailMax = 200
+const toolDetailMax = 200
 
-func (m *Manager) approvalAsk(ctx context.Context, session domain.AgentSession, app string) *ApprovalAsk {
+func toolUse(tool, detail string, secrets []string) ToolUse {
+	return ToolUse{Tool: tool, Detail: cutNotice(agents.RedactText(detail, secrets), toolDetailMax)}
+}
+
+func approvalAsk(session domain.AgentSession, app string, secrets []string) *ApprovalAsk {
 	tool, detail := agents.PendingTool(session.TranscriptPath)
-	ask := &ApprovalAsk{Tool: tool, Detail: cutNotice(agents.RedactText(detail, m.librarySecrets(ctx)), approvalDetailMax)}
+	ask := &ApprovalAsk{ToolUse: toolUse(tool, detail, secrets)}
 	if session.WebRun {
 		ask.Place = "web"
 	} else if app != domain.AppTerminal {
@@ -299,6 +311,7 @@ func (m *Manager) LoungeMembers(ctx context.Context) ([]LoungeMember, error) {
 		return nil, err
 	}
 	appOf, now, out := m.ChatApps(ctx), time.Now(), []LoungeMember{}
+	secrets := sync.OnceValue(func() []string { return m.librarySecrets(ctx) })
 	writers := map[string][]int{}
 	for _, session := range sessions {
 		state := domain.EffectiveAgentState(session, now)
@@ -320,8 +333,14 @@ func (m *Manager) LoungeMembers(ctx context.Context) ([]LoungeMember, error) {
 		if sources := m.chatSources.Load(); sources != nil && sources.Running != nil {
 			out[len(out)-1].Background = sources.Running(session.ID)
 		}
+		if state == domain.AgentWorking {
+			if tool, detail := agents.RunningTool(session.TranscriptPath); tool != "" {
+				use := toolUse(tool, detail, secrets())
+				out[len(out)-1].Activity = &use
+			}
+		}
 		if state == domain.AgentNeedsApproval {
-			out[len(out)-1].Approval = m.approvalAsk(ctx, session, out[len(out)-1].App)
+			out[len(out)-1].Approval = approvalAsk(session, out[len(out)-1].App, secrets())
 		}
 		full, loadErr := m.store.AgentSession(ctx, session.ID)
 		if loadErr != nil {

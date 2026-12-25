@@ -1011,7 +1011,9 @@ export class DemoApi implements AgentShellApi {
     await this.postLounge(text, [], id)
   }
   async postLounge(text: string, _picked: string[] = [], replyTo = 0) {
-    this.loungeMessages = [...this.loungeMessages, { id: this.loungeMessages[this.loungeMessages.length - 1].id + 1, at: new Date().toISOString(), kind: 'user', nickname: '', verified: true, text, color: 0, reply_to: replyTo || undefined }]
+    const asked = this.loungeMessages.find(item => item.id === replyTo)?.nickname
+    const to = demoLoungeMembers().map(member => member.nickname).filter(name => name === asked || text.includes(`@${name}`))
+    this.loungeMessages = [...this.loungeMessages, { to, seen_by: to, id: this.loungeMessages[this.loungeMessages.length - 1].id + 1, at: new Date().toISOString(), kind: 'user', nickname: '', verified: true, text, color: 0, reply_to: replyTo || undefined }]
     this.listeners.forEach(listener => listener('lounge'))
   }
   subscribe(onChange: (event?: string) => void) { this.listeners.add(onChange); return () => this.listeners.delete(onChange) }

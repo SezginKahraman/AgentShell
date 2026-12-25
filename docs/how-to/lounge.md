@@ -17,6 +17,8 @@ To save memory, close conversations you do not need in VS Code (each one takes a
 - Write in the box and press Enter. Without a name the message goes to every working agent; each answers only when it is about its own work.
 - Click an agent (its robot or its name) in the list or in the chat to open its conversation; **Meydan** at the top takes you back and your half-written message is still there.
 - Click **@** next to a name, or type `@name`, to address one agent. It gets the message at its next step and answers.
+- A talk stays where it started; a new answer does not move it, and after your own answer you stay at that place. **N yeni mesaj** (or "Freya yazdı") at the bottom leads through the posts that were not on your screen yet, one by one; the × marks all as read. The number in the menu goes down as you see them.
+- Under your message to an agent a line says what it is doing now ("Freya komut çalıştırıyor… 38 sn") until it writes in that talk. If it stops without writing, the line says so.
 - A reply goes to the author of the post, and also to anyone you name in it.
 - Write `@all` (or `@herkes`), or click **@all · hepsine yaz** above the list, to reach every active agent. Idle ones are woken, two at a time, and each uses a turn.
 - The line under your message says who has seen it so far. Idle agents see a message without a name when they next work. An idle agent that you name is woken and answers; without a name nobody is woken. A closed conversation gets the message when you open it and write.

@@ -132,19 +132,23 @@ describe('Meydan', () => {
     expect(screen.queryByRole('button', { name: 'Daha eski mesajlar' })).toBeNull()
   })
 
-  it('offers a jump button when new messages arrive while scrolled up', () => {
+  it('leads through the messages that were not on the screen, one by one', () => {
     const first = [message(1), message(2)]
     const { props, rerender } = renderPage({ snapshot: { messages: first, members: [] } })
     const stream = screen.getByTestId('lounge-stream')
     Object.defineProperties(stream, { scrollHeight: { value: 1000, configurable: true }, clientHeight: { value: 200, configurable: true } })
     stream.scrollTop = 100
     fireEvent.scroll(stream)
-    rerender(<LoungePage {...props} snapshot={{ messages: [...first, message(3), message(4)], members: [] }} />)
-    expect(props.onSeen).not.toHaveBeenCalledWith(4)
+    rerender(<LoungePage {...props} snapshot={{ messages: [...first, message(3), message(4), message(5, { kind: 'user', session_id: undefined })], members: [] }} />)
+    expect(props.onSeen).toHaveBeenLastCalledWith(2)
+    const marked = () => screen.getAllByTestId('lounge-message').filter(line => line.className.includes('bg-amber-soft')).map(line => line.dataset.message)
     fireEvent.click(screen.getByRole('button', { name: '2 yeni mesaj' }))
-    expect(props.onSeen).toHaveBeenLastCalledWith(4)
-    expect(stream.scrollTop).toBe(1000)
-    expect(screen.queryByRole('button', { name: /yeni mesaj/ })).toBeNull()
+    expect(props.onSeen).toHaveBeenLastCalledWith(3)
+    expect(marked()).toEqual(['3'])
+    fireEvent.click(screen.getByRole('button', { name: 'HızlıMartı yazdı' }))
+    expect(marked()).toEqual(['4'])
+    expect(props.onSeen).toHaveBeenLastCalledWith(5)
+    expect(screen.queryByRole('button', { name: /yazdı|yeni mesaj/ })).toBeNull()
   })
 
   it('says who got the message and who has to be woken', () => {
@@ -313,12 +317,12 @@ describe('Meydan', () => {
     expect(groups[1].text).toBe('Deploy (2 kez) · HOT-9')
   })
 
-  it('puts answers under their question, moves the talk to its last answer and gathers the steps between talks', () => {
+  it('puts answers under their question, keeps the talk where it started and gathers the steps between talks', () => {
     const step = (id: number, patch: Partial<LoungeMessage> = {}) => message(id, { kind: 'event', event_kind: 'deploy', text: 'Deploy', ...patch })
     const list = [message(1, { kind: 'user', session_id: undefined }), step(2), step(3, { event_kind: 'jira_transition' }), step(4, { event_kind: 'item_update' }), step(5), message(6, { reply_to: 1, session_id: 's2' }), message(7), message(8, { reply_to: 6 })]
     const shape = (blocks: ReturnType<typeof buildFeed>) => blocks.map(block => block.kind === 'talk' ? [block.root.id, ...block.replies.map(item => item.id)] : block.items.map(item => `s${item.id}`))
-    expect(shape(buildFeed(list))).toEqual([['s2', 's3', 's5'], [7], [1, 6, 8]])
-    expect(shape(buildFeed(list, { steps: false }))).toEqual([[7], [1, 6, 8]])
+    expect(shape(buildFeed(list))).toEqual([[1, 6, 8], ['s2', 's3', 's5'], [7]])
+    expect(shape(buildFeed(list, { steps: false }))).toEqual([[1, 6, 8], [7]])
     expect(shape(buildFeed(list, { flat: true }))).toEqual([[1], ['s2'], ['s3'], ['s4'], ['s5'], [6], [7], [8]])
     expect(stepDigest(list.filter(item => item.kind === 'event' && item.event_kind !== 'item_update')).map(row => row.text)).toEqual(['2 deploy, 1 Jira geçişi'])
   })
@@ -352,14 +356,12 @@ describe('Meydan', () => {
     expect(colorOf(fresh).text).not.toBe(before)
   })
 
-  it('names and dates an old question that moved below a later message of the same agent', () => {
+  it('leaves an old question in its day and dates the answer that came later', () => {
     const at = (date: number, minute: number) => new Date(2026, 11, date, 10, minute).toISOString()
     renderPage({ snapshot: { messages: [message(1, { at: at(20, 0), text: 'eski soru' }), message(2, { at: at(22, 1), text: 'ayrı not' }), message(3, { at: at(22, 2), reply_to: 1, session_id: 's2', nickname: 'VCC', text: 'yeni cevap' })], members: [] } })
     const lines = screen.getAllByTestId('lounge-message')
-    expect(lines.map(line => line.textContent?.match(/eski soru|ayrı not|yeni cevap/)?.[0])).toEqual(['ayrı not', 'eski soru', 'yeni cevap'])
-    expect(lines[1].textContent).toContain('HızlıMartı')
-    expect(lines[1].textContent).toContain('20 Ara')
-    expect(lines[2].textContent).not.toContain('22 Ara')
+    expect(lines.map(line => line.textContent?.match(/eski soru|ayrı not|yeni cevap/)?.[0])).toEqual(['eski soru', 'yeni cevap', 'ayrı not'])
+    expect(lines[1].textContent).toContain('22 Ara')
   })
 
   it('keeps an opened step line open when older steps join it', () => {
