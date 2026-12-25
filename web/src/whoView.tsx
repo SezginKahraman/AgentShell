@@ -53,6 +53,7 @@ export function WhoView({ api, board, lounge, now = Date.now(), onOpenItem }: Wh
     {gaps.length > 0 && <Block title="Jira ile uyuşmayanlar" count={gaps.length} testId="jira-gaps">
       {gaps.map(gap => <Row key={gapID(gap)} id={gap.key} title={gap.title} note={gap.reason} onOpen={() => onOpenItem(gap.key)}>
         <AskButton label="Ajana sor" done="Soruldu, cevabı Meydan'a gelir" onAsk={askTo(gap.session_id, `${gap.key} maddesinin Jira durumu gerçeğe uymuyor görünüyor. AgentShell kaydını ve Jira'yı oku; hangi duruma geçmesi gerektiğini ve kanıtını yazıp bana sor. Ben evet demeden Jira'yı değiştirme.`)} />
+        {gap.url && <a href={gap.url} target="_blank" rel="noreferrer" className={cn(button, buttonSmall, 'no-underline')}>Jira'da aç</a>}
         <button type="button" className={cn(button, buttonSmall)} title="Bu fark bilerek böyle; değişene kadar gösterme" onClick={() => hide(gap)}>Böyle kalsın</button>
       </Row>)}
     </Block>}

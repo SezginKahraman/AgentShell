@@ -341,7 +341,7 @@ export class HttpApi implements AgentShellApi {
     if (projectID) query.set('project_id', projectID)
     if (sprint) query.set('sprint', sprint)
     const board = await request<Partial<WorkBoard> | null>(`/api/work-items${query.size ? `?${query}` : ''}`)
-    return { groups: board?.groups ?? [], unlinked: board?.unlinked ?? [], waiting_count: board?.waiting_count ?? 0, ...(board?.sprint ? { sprint: board.sprint } : {}), sprints: board?.sprints ?? [] }
+    return { groups: board?.groups ?? [], unlinked: board?.unlinked ?? [], waiting_count: board?.waiting_count ?? 0, jira_gaps: board?.jira_gaps ?? [], ...(board?.sprint ? { sprint: board.sprint } : {}), sprints: board?.sprints ?? [] }
   }
   workDay(date: string, projectID?: string) { return request<WorkDay>(`/api/work-day?${new URLSearchParams({ date, ...(projectID ? { project_id: projectID } : {}) })}`) }
   async workSprints() { return (await request<{ sprints?: WorkSprint[] }>('/api/work-sprints')).sprints ?? [] }

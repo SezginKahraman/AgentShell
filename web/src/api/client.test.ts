@@ -8,3 +8,9 @@ it('passes every part of the lounge on to the page', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(sent), { headers: { 'Content-Type': 'application/json' } })))
   expect(await new HttpApi().lounge()).toEqual(sent)
 })
+
+it('passes every part of the work board on to the page', async () => {
+  const sent = { groups: [{ id: 'uat', label: 'UAT', items: [] }], unlinked: [{ id: 'a' }], waiting_count: 2, jira_gaps: [{ key: 'HOT-1', title: 'A', reason: 'Canlıda ama Jira hâlâ Backlog' }], sprint: { id: '2026-12' }, sprints: [{ id: '2026-12' }] }
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(sent), { headers: { 'Content-Type': 'application/json' } })))
+  expect(await new HttpApi().listWorkItems()).toEqual(sent)
+})
