@@ -167,7 +167,7 @@ function AgentCard({ agent, actions, selection, leaving, now }: { agent: AgentSe
 
 // AgentsPage: başlık ("N agent açık · M'i seni bekliyor"), sekmeler, "Yeni sohbet", hero ve karakter kartları. Hero kullanıcıyı en çok bekleyen agent'tır (yoksa hero yok ve
 // liste "Agent'lar" başlığını taşır); birden çok bekleyen varsa "+N daha seni bekliyor" listeyi bekleyenlere süzer. loadLastMessage hero için son asistan mesajının özetini getirir.
-export function AgentsPage({ agents, onOpen, onNewChat, onResume, onDetails, onLink, onUntrack, loadLastMessage, pendingInstalls = [], onOpenInstall, installHref, pendingApprovals = [], onOpenApproval, approvalHref, now = new Date() }: Omit<AgentActions, 'onUntrack' | 'onQuickUntrack'> & { pendingInstalls?: MarketplaceInstall[]; onOpenInstall?: (install: MarketplaceInstall) => void; installHref?: (install: MarketplaceInstall) => string; pendingApprovals?: PendingApproval[]; onOpenApproval?: (approval: PendingApproval) => void; approvalHref?: (approval: PendingApproval) => string; agents: AgentSession[]; onNewChat?: () => void; onUntrack?: UntrackFn; loadLastMessage?: (id: string) => Promise<string>; now?: Date }) {
+export function AgentsPage({ agents, onOpen, onNewChat, onResume, onDetails, onLink, onUntrack, loadLastMessage, pluginUsable, onOpenPluginSettings, pendingInstalls = [], onOpenInstall, installHref, pendingApprovals = [], onOpenApproval, approvalHref, now = new Date() }: Omit<AgentActions, 'onUntrack' | 'onQuickUntrack'> & { pendingInstalls?: MarketplaceInstall[]; onOpenInstall?: (install: MarketplaceInstall) => void; installHref?: (install: MarketplaceInstall) => string; pendingApprovals?: PendingApproval[]; onOpenApproval?: (approval: PendingApproval) => void; approvalHref?: (approval: PendingApproval) => string; agents: AgentSession[]; onNewChat?: () => void; onUntrack?: UntrackFn; loadLastMessage?: (id: string) => Promise<string>; pluginUsable?: () => Promise<boolean>; onOpenPluginSettings?: () => void; now?: Date }) {
   const [filter, setFilter] = useState<AgentFilter>('active')
   const [onlyWaiting, setOnlyWaiting] = useState(false)
   const [notice, setNotice] = useState('')
@@ -203,6 +203,16 @@ export function AgentsPage({ agents, onOpen, onNewChat, onResume, onDetails, onL
     void loadLastMessage(heroID).then(text => { if (!cancelled) setMessages(current => ({ ...current, [heroID]: text })) }).catch(() => { if (!cancelled) setMessages(current => ({ ...current, [heroID]: '' })) })
     return () => { cancelled = true }
   }, [heroID, loadLastMessage, messages])
+
+  // /agentshell:track eklentiyle gelir: liste boşken eklentinin durumu okunur, okunamazsa genel ipucu kalır.
+  const [pluginMissing, setPluginMissing] = useState(false)
+  const empty = agents.length === 0
+  useEffect(() => {
+    if (!empty || !pluginUsable) return
+    let cancelled = false
+    void pluginUsable().then(usable => { if (!cancelled) setPluginMissing(!usable) }).catch(() => { if (!cancelled) setPluginMissing(false) })
+    return () => { cancelled = true }
+  }, [empty, pluginUsable])
 
   const resume = onResume ?? (async (agent: AgentSession) => {
     try { await navigator.clipboard.writeText(resumeCommand(agent)) } catch { /* pano yoksa komut yine de bildirilir */ }
@@ -266,7 +276,8 @@ export function AgentsPage({ agents, onOpen, onNewChat, onResume, onDetails, onL
         <strong className="text-[13px] text-ink">{agents.length ? 'Bu sekmede sohbet yok' : 'Henüz takip edilen sohbet yok'}</strong>
         {agents.length
           ? <span className="text-[13px]">Başka bir sekme seç.</span>
-          : <span className="text-[13px]" data-testid="agents-empty-hint">Takip etmek istediğin sohbete <code className="rounded bg-inset px-1 py-0.5 font-mono text-ink">/agentshell:track</code> yaz.</span>}
+          : <span className="text-[13px]" data-testid="agents-empty-hint">{pluginMissing ? 'Önce Claude Code eklentisini kur ya da etkinleştir, sonra yeni bir sohbete ' : 'Takip etmek istediğin sohbete '}<code className="rounded bg-inset px-1 py-0.5 font-mono text-ink">/agentshell:track</code> yaz.</span>}
+        {empty && pluginMissing && onOpenPluginSettings && <button type="button" className="mt-1.5 inline-flex h-9 cursor-pointer items-center rounded-lg border border-line bg-surface px-3 text-[13px] font-semibold text-secondary hover:text-strong" data-testid="agents-plugin-settings" onClick={onOpenPluginSettings}>Claude Code ayarlarını aç</button>}
       </div>}
     {flow.dialog}
   </section>
