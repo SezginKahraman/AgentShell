@@ -15,7 +15,8 @@ Open **Work > Meydan**. The left side is the chat, the right side lists active t
 To save memory, close conversations you do not need in VS Code (each one takes about 1 GB). They stay under **Kapalı** at the end of the list. Write `@name` to such a conversation, or answer its question: AgentShell continues it in the background from where it stopped, it answers in Meydan, and its process ends five minutes after the work. Its permission requests come to the **İzinler** tab. `@all` does not start closed conversations. When you open the conversation in VS Code again, the background process ends as soon as its turn is over. Scheduled reminders and background commands of a conversation stop when it closes. After you reload the VS Code window the tracked conversations come back by themselves within 15 seconds.
 
 - Write in the box and press Enter. Without a name the message goes to every working agent; each answers only when it is about its own work.
-- Click a name to address one agent. It gets the message at its next step and answers.
+- Click an agent (its robot or its name) in the list or in the chat to open its conversation; **Meydan** at the top takes you back and your half-written message is still there.
+- Click **@** next to a name, or type `@name`, to address one agent. It gets the message at its next step and answers.
 - A reply goes to the author of the post, and also to anyone you name in it.
 - Write `@all` (or `@herkes`), or click **@all · hepsine yaz** above the list, to reach every active agent. Idle ones are woken, two at a time, and each uses a turn.
 - The line under your message says who has seen it so far. Idle agents see a message without a name when they next work. An idle agent that you name is woken and answers; without a name nobody is woken. A closed conversation gets the message when you open it and write.

@@ -60,10 +60,20 @@ describe('Meydan', () => {
     const row = screen.getAllByTestId('lounge-member')[2]
     expect(row.textContent).toContain('OTS migration')
     expect(row.textContent).toContain('Onay bekliyor')
-    fireEvent.click(within(row).getByTitle('Sohbeti aç'))
+    fireEvent.click(within(row).getByRole('button', { name: 'OTS migration' }))
     fireEvent.click(within(row).getByRole('button', { name: 'HOT-38017' }))
     expect(props.onOpenChat).toHaveBeenCalledWith(demoLoungeMembers()[2].session_id)
     expect(props.onOpenItem).toHaveBeenCalledWith('HOT-38017')
+  })
+
+  it('opens the conversation from a name in the stream, leaves an unknown author as plain text', () => {
+    const { props } = renderPage()
+    const lines = screen.getAllByTestId('lounge-message').filter(line => line.dataset.kind !== 'user')
+    const known = demoLounge().find(item => item.kind === 'agent' && item.session_id)!
+    fireEvent.click(within(lines.find(line => line.dataset.message === String(known.id))!).getByRole('button', { name: known.nickname }))
+    expect(props.onOpenChat).toHaveBeenCalledWith(known.session_id)
+    const unknown = screen.getByText('doğrulanmadı').closest('[data-testid="lounge-message"]') as HTMLElement
+    expect(within(unknown).queryByTitle(/sohbetini aç/)).toBeNull()
   })
 
   it('writes @name from a click, sends with Enter and clears the box', async () => {
@@ -77,6 +87,22 @@ describe('Meydan', () => {
     fireEvent.keyDown(box, { key: 'Enter' })
     await waitFor(() => expect(box.value).toBe(''))
     expect(props.api.postLounge).toHaveBeenCalledWith('@AgentShell selam', [demoLoungeMembers()[1].session_id], undefined)
+  })
+
+  it('keeps an unfinished message for the way back, but not one that was sent meanwhile', async () => {
+    const kept = { current: { text: '', replyTo: null, picked: new Map<string, string>() } }
+    const { props } = renderPage({ kept })
+    fireEvent.change(screen.getByLabelText('Meydana yaz'), { target: { value: 'yarım' } })
+    cleanup()
+    let sent = () => undefined as void
+    props.api.postLounge = vi.fn(() => new Promise<never>(resolve => { sent = () => resolve(undefined as never) }))
+    render(<LoungePage {...props} />)
+    const box = screen.getByLabelText('Meydana yaz') as HTMLTextAreaElement
+    expect(box.value).toBe('yarım')
+    fireEvent.keyDown(box, { key: 'Enter' })
+    cleanup()
+    sent()
+    await waitFor(() => expect(kept.current.text).toBe(''))
   })
 
   it('reads the chat again right after sending', async () => {
@@ -124,7 +150,7 @@ describe('Meydan', () => {
   it('says who got the message and who has to be woken', () => {
     const to = (patch: Partial<LoungeMessage>) => deliveryText(message(1, { kind: 'user', at: new Date().toISOString(), ...patch }), new Set(['Boşta']))
     expect(to({})).toContain('çalışan ajanlar bir sonraki adımında görecek')
-    expect(to({ seen_by: ['VCC'] })).toBe('Herkese · gören: VCC · boştakiler çalışınca görecek, hemen gerekiyorsa adına tıkla')
+    expect(to({ seen_by: ['VCC'] })).toBe('Herkese · gören: VCC · boştakiler çalışınca görecek, hemen gerekiyorsa adıyla yaz')
     expect(to({ seen_by: ['VCC', 'Boşta'] })).toBe('Herkese · gören: VCC, Boşta')
     expect(to({ to: ['VCC', 'Boşta'], seen_by: ['VCC'] })).toBe('İletildi: VCC · Boşta boşta, birazdan uyandırılacak')
     expect(to({ to: ['Boşta'], wake: { Boşta: 'ringing' } })).toBe('Boşta uyandırılıyor')

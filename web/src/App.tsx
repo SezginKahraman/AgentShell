@@ -16,7 +16,7 @@ import { VersionBanner } from './versionBanner'
 import { Keys, modKey, ShortcutsDialog } from './shortcuts'
 import { needsUser } from './loungeReplies'
 import { askNoticePermission, loungeTarget, noticePermission, showNotice } from './notices'
-import { LoungePage, type WaitingItem, loungeUnread, readLoungeSeen, writeLoungeSeen } from './loungePage'
+import { LoungePage, type LoungeDraft, type WaitingItem, loungeUnread, readLoungeSeen, writeLoungeSeen } from './loungePage'
 import { UndoToast } from './untrack'
 import type { UndoState, UntrackFn } from './untrack'
 import { CreateWorkItemDialog, createTrailingThrottle, LinkWorkItemDialog, PhaseMapSetting, readWorkSprint, requestJiraRead, savedBoardQuery, SprintSettings, writeWorkSprint, workItemSuggestions, WorkBoardPage, WorkItemPage } from './workitems'
@@ -1788,6 +1788,7 @@ export default function App() {
   const [selectedAgentID, setSelectedAgentID] = useState('')
   // Sohbet sayfası (/agents/{kimlik}): açık konuşmanın kimliği ve geri dönüş sayfası; Yeni sohbet penceresi ve (madde sayfasından açıldıysa) anahtarı.
   const [chatID, setChatID] = useState(() => parseLocation(window.location.pathname).agentID ?? '')
+  const loungeDraft = useRef<LoungeDraft>({ text: '', replyTo: null, picked: new Map() })
   const [chatFrom, setChatFrom] = useState<Page>('agents')
   // Yığın grafı sayfası (/stacks/{kimlik}/graph).
   const [graphStackID, setGraphStackID] = useState(() => parseLocation(window.location.pathname).stackGraphID ?? '')
@@ -1887,7 +1888,7 @@ export default function App() {
 		setPageState('stacks')
 		setSelectedStackID('')
 	}, [workspaceSlug])
-	const openChat = useCallback((id: string, from: Page = 'agents') => {
+	const openChat = useCallback((id: string, from: Page = page) => {
 		const target = buildPath(workspaceSlug, 'agents', id)
 		if (window.location.pathname !== target) window.history.pushState({ page: 'agents', workspaceSlug, agentID: id }, '', target)
 		setChatFrom(from)
@@ -1895,7 +1896,7 @@ export default function App() {
 		setChatID(id)
 		setWorkItemKey('')
 		setPageState('agents')
-	}, [workspaceSlug, workItemKey])
+	}, [workspaceSlug, workItemKey, page])
 	// Bilinmeyen statü çipi: Ayarlar'ın durum eşlemesi bölümüne gider ve kaydırır.
 	const openStatusMap = useCallback(() => {
 		setPage('settings')
@@ -2409,11 +2410,11 @@ export default function App() {
           : <WorkBoardPage board={board} sprint={workSprint} onSprint={setWorkSprint} onOpen={openWorkItem} onMapStatus={openStatusMap} onReadJira={readJira} onLink={agent => setLinkTarget({ agent, canRemove: false })} onCreate={() => setCreateWorkOpen(true)} onNewChat={() => setNewChat({ from: 'work-items' })} onOpenChat={agent => openChat(agent.id, 'work-items')} />)}
         {page === 'agents' && (chatID
           ? chatAgent
-            ? <ChatPage api={api!} agent={chatAgent} agents={agents} onUntrack={untrackAgents} theme={theme} onToggleTheme={() => setTheme(current => current === 'light' ? 'dark' : 'light')} onSwitch={switchChat} onNewChat={() => setNewChat({ from: 'agents' })} itemStatus={chatAgent.work_item ? (board?.groups.flatMap(group => group.items).find(item => item.key === chatAgent.work_item)?.status || undefined) : undefined} leading={<IconButton className="!hidden !size-9 max-[880px]:!inline-flex" label="Open navigation" onClick={() => setSidebar(true)}><Menu /></IconButton>} backLabel={chatFrom === 'work-items' ? (chatReturnItem || 'Work items') : 'Agents'} onBack={() => chatFrom === 'work-items' && chatReturnItem ? openWorkItem(chatReturnItem) : setPage(chatFrom)} onOpenItem={chatAgent.work_item ? () => openWorkItem(chatAgent.work_item as string) : undefined} onDetails={() => setSelectedAgentID(chatAgent.id)} />
+            ? <ChatPage api={api!} agent={chatAgent} agents={agents} onUntrack={untrackAgents} theme={theme} onToggleTheme={() => setTheme(current => current === 'light' ? 'dark' : 'light')} onSwitch={switchChat} onNewChat={() => setNewChat({ from: 'agents' })} itemStatus={chatAgent.work_item ? (board?.groups.flatMap(group => group.items).find(item => item.key === chatAgent.work_item)?.status || undefined) : undefined} leading={<IconButton className="!hidden !size-9 max-[880px]:!inline-flex" label="Open navigation" onClick={() => setSidebar(true)}><Menu /></IconButton>} backLabel={chatFrom === 'work-items' && chatReturnItem ? chatReturnItem : titles[chatFrom][0]} onBack={() => chatFrom === 'work-items' && chatReturnItem ? openWorkItem(chatReturnItem) : setPage(chatFrom)} onOpenItem={chatAgent.work_item ? () => openWorkItem(chatAgent.work_item as string) : undefined} onDetails={() => setSelectedAgentID(chatAgent.id)} />
             : <section className="rounded-[7px] border border-line bg-glass p-6 text-center text-[12px] text-muted shadow-card" data-testid="chat-missing">{agentsLoaded ? 'Sohbet bulunamadı ya da takipte değil.' : 'Yükleniyor…'}<div className="mt-3"><button type="button" className={button} onClick={() => setPage('agents')}>Agents</button></div></section>
           : <AgentsPage agents={agents} onOpen={agent => openChat(agent.id)} onNewChat={() => setNewChat({ from: 'agents' })} onDetails={agent => setSelectedAgentID(agent.id)} onLink={agent => setLinkTarget({ agent })} onUntrack={untrackAgents} loadLastMessage={id => api!.agentLastMessage(id)} pendingInstalls={pendingInstalls} pendingApprovals={pendingApprovals} onOpenApproval={approval => approval.instance_id && openMarketplace(approvalPath(approval.instance_id, approval.id))} approvalHref={approval => buildPath(workspaceSlug, 'marketplace', undefined, undefined, undefined, approval.instance_id ? approvalPath(approval.instance_id, approval.id) : 'installed')} onOpenInstall={install => openMarketplace(`installs/${encodeURIComponent(install.id)}`)} installHref={install => buildPath(workspaceSlug, 'marketplace', undefined, undefined, undefined, `installs/${encodeURIComponent(install.id)}`)} />)}
         {isRunTab(page) && <div className={cn(segmented, 'mb-4')} role="tablist" aria-label="Runs">{runTabs.map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={page === id} data-testid={`runs-tab-${id}`} className={cn(segmentItem, page === id && segmentItemActive)} onClick={() => setPage(id)}>{label}</button>)}</div>}
-        {page === 'lounge' && api && <LoungePage api={api} snapshot={lounge} waitingItems={loungeWaiting(board)} onOpenItem={openWorkItem} onOpenChat={openChat} onRefresh={reloadLounge} onSeen={markLoungeSeen} target={target} onTargetShown={dropTarget} notices={notices} onAskNotices={() => void askNoticePermission().then(setNotices)} />}
+        {page === 'lounge' && api && <LoungePage api={api} snapshot={lounge} waitingItems={loungeWaiting(board)} onOpenItem={openWorkItem} onOpenChat={openChat} kept={loungeDraft} onRefresh={reloadLounge} onSeen={markLoungeSeen} target={target} onTargetShown={dropTarget} notices={notices} onAskNotices={() => void askNoticePermission().then(setNotices)} />}
         {page === 'runs' && <Panel title={`${filter(view.runs).filter(r => running(r.status)).length} active runs`}><div>{filter(view.runs).filter(r => running(r.status)).map(r => <RunCard key={r.id} run={r} select={tab => select(r, tab)} act={a => runAction(r, a)} busy={busy === r.id} accepting={accepting} />)}</div></Panel>}
         {page === 'ports' && <Panel title={`${view.ports.length} listening ports`}><PortsTable ports={view.ports} full /></Panel>}
         {page === 'logs' && api && <LogsPage data={view} api={api} workspaceLocked={!!workspaceID} />}

@@ -144,9 +144,21 @@ test('the message box grows with the text and keeps the height the user dragged'
   expect(await height()).toBe(48)
 })
 
+test('clicking an agent opens its chat; going back keeps the unfinished message', async ({ page }) => {
+  await page.goto('/lounge')
+  await page.getByLabel('Meydana yaz').fill('yarım kalan mesaj')
+  await page.getByTestId('lounge-member').first().getByTestId('agent-bot').click()
+  await expect(page).toHaveURL(/\/agents\/.+/)
+  await page.getByRole('button', { name: 'Meydan', exact: true }).last().click()
+  await expect(page).toHaveURL(/\/lounge$/)
+  await expect(page.getByLabel('Meydana yaz')).toHaveValue('yarım kalan mesaj')
+  await page.getByTestId('closed-chats').getByRole('button', { name: 'Nexo', exact: true }).click()
+  await expect(page).toHaveURL(/\/agents\/closed-1$/)
+})
+
 test('a closed chat is mentioned from the end of the list', async ({ page }) => {
   await page.goto('/lounge')
-  await page.getByTestId('closed-chats').getByRole('button', { name: 'Nexo', exact: true }).click()
+  await page.getByTestId('closed-chats').getByRole('button', { name: '@Nexo yaz' }).click()
   await expect(page.getByLabel('Meydana yaz')).toHaveValue('@Nexo ')
   await page.getByRole('button', { name: 'Nexo sohbetini listeden çıkar' }).click({ force: true })
   await expect(page.getByTestId('closed-chats')).toHaveCount(0)

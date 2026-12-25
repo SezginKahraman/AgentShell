@@ -167,7 +167,7 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 			Nickname string `json:"nickname"`
 			WorkItem string `json:"work_item"`
 			ReplyTo  int64  `json:"reply_to"`
-			// Picked panelde adına tıklanan sohbetlerdir.
+			// Picked panelde @ ile seçilen sohbetlerdir.
 			Picked []string `json:"picked"`
 			// SessionID komut satırının çalıştığı sohbettir.
 			SessionID string `json:"session_id"`

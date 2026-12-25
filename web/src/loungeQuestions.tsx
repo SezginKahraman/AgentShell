@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import type { RefObject } from 'react'
-import { Check, ExternalLink, Send } from 'lucide-react'
+import { Check, Send } from 'lucide-react'
 import type { AgentShellApi } from './api/client'
 import { shortDuration } from './agents'
+import { ChatLink } from './chatLink'
 import { openVSCode } from './loungeApprovals'
 import type { LoungeMessage } from './types'
-import { button, buttonPrimary, buttonSmall, chip, cn, field, iconButtonGhost } from './ui'
+import { button, buttonPrimary, buttonSmall, chip, cn, field } from './ui'
 
 type QuestionApi = Pick<AgentShellApi, 'answerQuestion'>
 
@@ -66,10 +67,9 @@ export function QuestionInbox({ items, api, lastAnswer, now, onDone, onOpenItem,
     {!items.length && <li className="px-4 py-3 text-[15px] text-muted">Cevap bekleyen soru yok.</li>}
     {items.map(item => <li key={item.id} className="border-0 border-b border-solid border-line-soft px-4 py-3 last:border-b-0" data-testid={`question-${item.id}`}>
       <div className="flex items-center gap-2">
-        <strong className="min-w-0 flex-1 truncate text-[15px] leading-6 text-strong">{item.nickname}</strong>
+        <ChatLink id={item.session_id} name={item.nickname} onOpenChat={onOpenChat} className="min-w-0 flex-1 truncate text-[15px] leading-6 font-bold text-strong">{item.nickname}</ChatLink>
         {item.work_item && <button type="button" className={cn(chip, 'shrink-0 cursor-pointer px-2 py-0 text-[13px]')} onClick={() => onOpenItem(item.work_item!)}>{item.work_item}</button>}
         <time dateTime={item.at} className="shrink-0 text-[13px] text-muted tabular-nums">{shortDuration(now - Date.parse(item.at), true)}</time>
-        {item.session_id && <button type="button" aria-label={`${item.nickname} sohbetini aç`} title="Sohbeti aç" className={iconButtonGhost} onClick={() => onOpenChat(item.session_id!)}><ExternalLink /></button>}
       </div>
       <p className="m-0 text-[15px] leading-6 whitespace-pre-wrap text-strong [overflow-wrap:anywhere]">{item.text}</p>
       <QuestionActions item={item} api={api} lastAnswer={lastAnswer} onDone={onDone} />

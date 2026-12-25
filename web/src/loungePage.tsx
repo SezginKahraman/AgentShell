@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode, RefObject } from 'react'
-import { ArrowDown, ChevronRight, ClipboardPen, ExternalLink, GitPullRequest, Pencil, Reply, Rocket, Trash2, X, Send, SquareKanban, Tag } from 'lucide-react'
+import { ArrowDown, ChevronRight, ClipboardPen, GitPullRequest, Pencil, Reply, Rocket, Trash2, X, Send, SquareKanban, Tag } from 'lucide-react'
 import { AgentBot, botLabel, botStateOf } from './agentBot'
 import type { AgentShellApi } from './api/client'
 import { AddChats } from './addChats'
@@ -18,6 +18,7 @@ import { QuestionActions, QuestionInbox } from './loungeQuestions'
 import { readAgentRequest } from './agentRequest'
 import type { AgentRequest } from './agentRequest'
 import { NewChatDialog } from './chat'
+import { ChatLink, MentionButton } from './chatLink'
 import { ApprovalInbox } from './loungeApprovals'
 import { BoxResizer, MentionBox, useBoxHeight } from './mentionBox'
 import type { LoungeTarget, NoticePermission } from './notices'
@@ -100,6 +101,8 @@ export interface LoungePageProps {
   waitingItems?: WaitingItem[]
   onOpenItem: (key: string) => void
   onOpenChat: (sessionID: string) => void
+  // kept yarım kalan mesajdır: bir ajanın sohbetine gidip dönünce yazı kutusu bıraktığın gibi durur.
+  kept?: RefObject<LoungeDraft>
   // onRefresh Meydan'ı sunucudan yeniden okur: gönderilen mesaj olay beklemeden görünür, reddedilen kararda kartın son hâli gelir.
   onRefresh?: () => void
   // onSeen son görülen mesajın kimliğini bildirir (kenar çubuğundaki sayı sıfırlanır).
@@ -112,14 +115,19 @@ export interface LoungePageProps {
   onAskNotices?: () => void
 }
 
+// LoungeDraft yazı kutusunun hâlidir: metin, yanıtlanan mesaj ve adına seslenilen sohbetler.
+export interface LoungeDraft { text: string; replyTo: LoungeMessage | null; picked: Map<string, string> }
+
 // LoungePage ortak sohbet ekranıdır: solda akış ve yazı kutusu, sağda etkin ajanlar.
-export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpenChat, onRefresh, onSeen, target, onTargetShown, notices = 'unsupported', onAskNotices }: LoungePageProps) {
+export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpenChat, kept, onRefresh, onSeen, target, onTargetShown, notices = 'unsupported', onAskNotices }: LoungePageProps) {
   const [messages, setMessages] = useState<LoungeMessage[]>(snapshot?.messages ?? [])
   const [older, setOlder] = useState<'idle' | 'loading' | 'done'>('idle')
   const [showEvents, setShowEvents] = useState(true)
   const [query, setQuery] = useState('')
-  const [replyTo, setReplyTo] = useState<LoungeMessage | null>(null)
-  const [draft, setDraft] = useState('')
+  const own = useRef<LoungeDraft>({ text: '', replyTo: null, picked: new Map() })
+  const store = kept ?? own
+  const [replyTo, setReplyTo] = useState(store.current.replyTo)
+  const [draft, setDraft] = useState(store.current.text)
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 30_000); return () => window.clearInterval(timer) }, [])
   const [sending, setSending] = useState(false)
@@ -178,14 +186,16 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
     const wanted = asMessage ? null : readAgentRequest(text, replyTo, key => (snapshot?.members ?? []).find(member => member.work_item === key)?.repo)
     if (wanted) { setRequest(wanted); return }
     setSending(true); setError('')
-    try { await api.postLounge(text, [...picked.current].filter(([, name]) => text.includes(`@${name}`)).map(([id]) => id), replyTo?.id); picked.current.clear(); setDraft(''); setReplyTo(null); toBottom(); onRefresh?.() } catch (cause) { setError(cause instanceof Error ? cause.message : 'Mesaj gönderilemedi') } finally { setSending(false) }
+    try { await api.postLounge(text, [...picked].filter(([, name]) => text.includes(`@${name}`)).map(([id]) => id), replyTo?.id); picked.clear(); Object.assign(store.current, { text: '', replyTo: null }); setDraft(''); setReplyTo(null); toBottom(); onRefresh?.() } catch (cause) { setError(cause instanceof Error ? cause.message : 'Mesaj gönderilemedi') } finally { setSending(false) }
   }
-  // picked adına tıklanan sohbetlerdir: aynı adlı iki ajandan hangisinin istendiğini sunucuya söyler.
-  const picked = useRef(new Map<string, string>())
+  // picked listeden seçilen sohbetlerdir: aynı adlı iki ajandan hangisinin istendiğini sunucuya söyler.
+  const picked = store.current.picked
+  // Gönderim sürerken sayfadan çıkılırsa bu etki çalışmaz; send kutuyu kendisi de boşaltır ki giden metin geri gelmesin.
+  useEffect(() => { Object.assign(store.current, { text: draft, replyTo }) }, [store, draft, replyTo])
   const mention = (nickname: string, sessionID?: string) => {
     if (sessionID) {
-      picked.current.forEach((name, id) => { if (name === nickname) picked.current.delete(id) })
-      picked.current.set(sessionID, nickname)
+      picked.forEach((name, id) => { if (name === nickname) picked.delete(id) })
+      picked.set(sessionID, nickname)
     }
     setDraft(current => `${current}${current && !current.endsWith(' ') ? ' ' : ''}@${nickname} `.slice(0, MAX_TEXT))
     input.current?.focus()
@@ -282,7 +292,7 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
         {feed.map((block, index) => {
           const previous = feed[index - 1]
           const newDay = !previous || day(previous.at) !== day(block.at)
-          const line = (item: LoungeMessage, patch: { grouped?: boolean; nested?: boolean; dated?: boolean }) => <LoungeLine key={item.id} item={item} answer={!!item.reply_to && byID.get(item.reply_to)?.question?.answer === item.text} color={colorOf(item)} {...patch} parent={flat && item.reply_to ? byID.get(item.reply_to) : undefined} onReply={() => { setReplyTo(item); input.current?.focus() }} onDelete={() => remove([item.id])} onOpenChat={onOpenChat} members={members} names={names} idle={idle} api={api} lastAnswer={lastAnswer} onRefresh={onRefresh} onMention={mention} onOpenItem={onOpenItem} marked={marked === item.id} onOpenPage={setPageView} latestPage={item.page && latestPage.get(item.page.id)} />
+          const line = (item: LoungeMessage, patch: { grouped?: boolean; nested?: boolean; dated?: boolean }) => <LoungeLine key={item.id} item={item} answer={!!item.reply_to && byID.get(item.reply_to)?.question?.answer === item.text} color={colorOf(item)} {...patch} parent={flat && item.reply_to ? byID.get(item.reply_to) : undefined} onReply={() => { setReplyTo(item); input.current?.focus() }} onDelete={() => remove([item.id])} onOpenChat={onOpenChat} members={members} names={names} idle={idle} api={api} lastAnswer={lastAnswer} onRefresh={onRefresh} onOpenItem={onOpenItem} marked={marked === item.id} onOpenPage={setPageView} latestPage={item.page && latestPage.get(item.page.id)} />
           const branchOf = (nodes: ReplyNode[], depth: number): ReactNode => <div className={depth === 1 ? branch : depth <= MAX_DEPTH ? innerBranch : undefined} data-testid="lounge-branch">{nodes.map((node, at) => <Fragment key={node.item.id}>
             {line(node.item, { nested: true, dated: day(node.item.at) !== day(block.at), grouped: at > 0 && !node.children.length && !nodes[at - 1].children.length && follows(nodes[at - 1].item, node.item) })}
             {node.children.length > 0 && branchOf(node.children, depth + 1)}
@@ -290,7 +300,7 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
           return <Fragment key={block.kind === 'talk' ? block.root.id : `s${block.items[0].id}`}>
             {newDay && <div className="my-2 flex items-center gap-3 px-4 text-[14px] font-semibold text-muted before:h-px before:flex-1 before:bg-line-soft after:h-px after:flex-1 after:bg-line-soft">{day(block.at)}</div>}
             {block.kind === 'steps'
-              ? <StepLines items={block.items} open={block.items.some(item => openSteps.has(item.id))} onToggle={open => setOpenSteps(current => { const next = new Set(current); block.items.forEach(item => open ? next.add(item.id) : next.delete(item.id)); return next })} colorOf={colorOf} onDelete={remove} onOpenItem={onOpenItem} />
+              ? <StepLines onOpenChat={onOpenChat} items={block.items} open={block.items.some(item => openSteps.has(item.id))} onToggle={open => setOpenSteps(current => { const next = new Set(current); block.items.forEach(item => open ? next.add(item.id) : next.delete(item.id)); return next })} colorOf={colorOf} onDelete={remove} onOpenItem={onOpenItem} />
               : <div className={cn('py-0.5', block.replies.length > 0 && 'pb-2')} data-testid="lounge-talk">
                 {line(block.root, { dated: day(block.root.at) !== day(block.at), grouped: !newDay && !block.replies.length && previous.kind === 'talk' && !previous.replies.length && follows(previous.root, block.root) })}
                 {block.replies.length > 0 && branchOf(replyTree(block.root, block.replies), 1)}
@@ -306,7 +316,7 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
         {started && <p role="status" className="mt-0 mb-2 flex items-center gap-2 text-[15px] text-green-strong"><span>Yeni ajan başladı.</span><button type="button" className="cursor-pointer border-0 bg-transparent p-0 font-semibold text-blue-text hover:underline" onClick={() => onOpenChat(started)}>Sohbetini aç</button><button type="button" aria-label="Bildirimi kapat" className={cn(iconButtonGhost, 'ml-auto')} onClick={() => setStarted('')}><X /></button></p>}
         {replyTo && <div className="mb-2 flex items-center gap-2 text-[14px] text-secondary"><span className="min-w-0 flex-1 truncate">↪ {replyTo.kind === 'user' ? 'Sen' : replyTo.nickname}: {replyTo.text}</span><button type="button" aria-label="Yanıtlamaktan vazgeç" className={cn(iconButtonGhost)} onClick={() => setReplyTo(null)}><X /></button></div>}
         <div className="flex items-end gap-2">
-          <MentionBox inputRef={input} height={boxHeight} split={tokenPattern(names)} kindOf={part => ALL.test(part) ? ALL_LABEL : part.startsWith('@') ? 'bg-blue-soft' : undefined} rows={1} maxLength={MAX_TEXT} value={draft} aria-label="Meydana yaz" placeholder="Çalışanlara yaz ya da sağdan bir ada tıkla, boştaysa uyanır…" onChange={event => { setDraft(event.target.value); picked.current.forEach((name, id) => { if (!event.target.value.includes(`@${name}`)) picked.current.delete(id) }) }}
+          <MentionBox inputRef={input} height={boxHeight} split={tokenPattern(names)} kindOf={part => ALL.test(part) ? ALL_LABEL : part.startsWith('@') ? 'bg-blue-soft' : undefined} rows={1} maxLength={MAX_TEXT} value={draft} aria-label="Meydana yaz" placeholder="Çalışanlara yaz ya da sağdan @ ile ajan seç, boştaysa uyanır…" onChange={event => { setDraft(event.target.value); picked.forEach((name, id) => { if (!event.target.value.includes(`@${name}`)) picked.delete(id) }) }}
             onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send() } }} />
           <button type="submit" className={cn(button, buttonPrimary, 'min-h-12 text-[16px]')} disabled={!draft.trim() || sending}><Send />Gönder</button>
         </div>
@@ -323,7 +333,7 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
         {snapshot && !members.length && <p className="px-2 text-[15px] text-muted">Takipte etkin ajan yok.</p>}
         {members.length > 1 && <button type="button" className="mb-1 min-h-9 w-full cursor-pointer rounded-lg border-0 bg-transparent px-2 text-left text-[15px] font-semibold text-blue-text hover:bg-hover" title="Mesaj bütün ajanlara gider, boştakiler uyanır" onClick={() => mention('all')}>@all · hepsine yaz</button>}
         {members.map(member => <MemberRow key={member.session_id} member={member} color={colorOf(member)} now={now} onRename={name => rename(member, name)} onMention={mention} onOpenItem={onOpenItem} onOpenChat={onOpenChat} />)}
-        <ClosedChats chats={closed} now={now} api={api} onMention={mention} onOpenItem={onOpenItem} onChanged={onRefresh} />
+        <ClosedChats chats={closed} now={now} api={api} onMention={mention} onOpenChat={onOpenChat} onOpenItem={onOpenItem} onChanged={onRefresh} />
       </AddChats></div>
       </>}
       {snapshot?.follow_ups && <FollowUpPanel items={snapshot.follow_ups} paused={snapshot.follow_ups_paused ?? false} api={api} now={new Date(now)} onPause={paused => void act(async () => { await api.pauseFollowUps(paused); onRefresh?.() }, 'Ayar kaydedilemedi')} onOpenItem={onOpenItem} onOpenChat={onOpenChat} onChanged={onRefresh} />}
@@ -349,7 +359,7 @@ export function deliveryText(item: LoungeMessage, idle: Set<string>, answer = fa
   }
   waiting.forEach(name => parts.push(`${name} ${item.wake?.[name] ? WAKE_TEXT[item.wake[name]] : idle.has(name) ? 'boşta, birazdan uyandırılacak' : 'bir sonraki adımında görecek'}`))
   if (!parts.length) parts.push('Herkese · çalışan ajanlar bir sonraki adımında görecek')
-  if (everyone && asleep) parts.push('boştakiler çalışınca görecek, hemen gerekiyorsa adına tıkla')
+  if (everyone && asleep) parts.push('boştakiler çalışınca görecek, hemen gerekiyorsa adıyla yaz')
   return parts.join(' · ')
 }
 
@@ -395,10 +405,11 @@ const timeClass = 'w-12 shrink-0 text-[14px] leading-6 text-faint tabular-nums'
 const Clock = ({ at }: { at: string }) => <time dateTime={at} title={new Date(at).toLocaleString('tr-TR')} className={timeClass}>{clock(at)}</time>
 
 // StepLines iki konuşma arasındaki otomatik adımlardır: tek adım olduğu gibi, fazlası ajan başına sayılıp tek satırda durur ve tıklayınca açılır.
-function StepLines({ items, open, onToggle, colorOf, onDelete, onOpenItem }: { items: LoungeMessage[]; open: boolean; onToggle: (open: boolean) => void; colorOf: ColorOf; onDelete: (ids: number[]) => void; onOpenItem: (key: string) => void }) {
+function StepLines({ items, open, onToggle, colorOf, onDelete, onOpenChat, onOpenItem }: { onOpenChat: (id: string) => void; items: LoungeMessage[]; open: boolean; onToggle: (open: boolean) => void; colorOf: ColorOf; onDelete: (ids: number[]) => void; onOpenItem: (key: string) => void }) {
   const icon = (item: LoungeMessage) => <span className="flex w-7 shrink-0 justify-center pt-0.5 [&_svg]:size-[18px]">{EVENT_ICONS[item.event_kind ?? ''] ?? <Tag />}</span>
   const bin = (ids: number[]) => <button type="button" aria-label="Satırı sil" title="Satırı sil" className={cn(lineAction, 'ml-auto')} onClick={() => onDelete(ids)}><Trash2 /></button>
-  const name = (item: LoungeMessage) => <strong className="font-semibold" style={{ color: colorOf(item).text }}>{item.nickname}</strong>
+  // Kapalı özet zaten bir düğmedir; oradaki adlar düz yazı kalır.
+  const name = (item: LoungeMessage, linked = true) => <ChatLink id={linked ? item.session_id : undefined} name={item.nickname} onOpenChat={onOpenChat} color={colorOf(item).text} className="font-semibold">{item.nickname}</ChatLink>
   const groups = groupMessages(items)
   if (groups.length === 1) return <div className="group/line flex items-start gap-2 px-4 py-0.5 text-[15px] leading-6 text-muted" data-testid="lounge-event">
     <Clock at={groups[0].item.at} />{icon(groups[0].item)}<span className="min-w-0 [overflow-wrap:anywhere]">{name(groups[0].item)} · <LoungeText text={groups[0].text} onOpenItem={onOpenItem} /></span>{bin(groups[0].ids)}
@@ -407,10 +418,10 @@ function StepLines({ items, open, onToggle, colorOf, onDelete, onOpenItem }: { i
   return <div data-testid="lounge-steps">
     <button type="button" aria-expanded={open} className="flex w-full cursor-pointer items-start gap-2 border-0 bg-transparent px-4 py-1 text-left text-[15px] leading-6 text-muted hover:bg-hover" onClick={() => onToggle(!open)}>
       <Clock at={items[items.length - 1].at} /><span className="flex w-7 shrink-0 justify-center pt-[3px] [&_svg]:size-[18px]"><ChevronRight className={cn('transition-transform', open && 'rotate-90')} /></span>
-      <span className="flex min-w-0 flex-wrap gap-x-4">{agents.map(({ item, text }) => <span key={item.id}>{name(item)} {text}</span>)}</span>
+      <span className="flex min-w-0 flex-wrap gap-x-4">{agents.map(({ item, text }) => <span key={item.id}>{name(item, false)} {text}</span>)}</span>
     </button>
     {open && <div className={cn(branch, 'mb-2')}>{agents.map(agent => <div key={agent.item.id} className="pt-1.5" data-testid="lounge-step-agent">
-      <div className="flex items-center gap-2 pl-3 text-[15px] leading-6"><span className="flex w-7 shrink-0 justify-center"><AgentBot color={agent.item.color} colors={colorOf(agent.item).bot} state="idle" size={20} animate={false} label="" /></span>{name(agent.item)}</div>
+      <div className="flex items-center gap-2 pl-3 text-[15px] leading-6"><span className="flex w-7 shrink-0 justify-center"><ChatLink id={agent.item.session_id} name={agent.item.nickname} onOpenChat={onOpenChat} hidden><AgentBot color={agent.item.color} colors={colorOf(agent.item).bot} state="idle" size={20} animate={false} label="" /></ChatLink></span>{name(agent.item)}</div>
       <div className={innerBranch}>{groupMessages(agent.items).map(({ item, ids, text }) => <div key={item.id} className="group/line flex items-start gap-2 pr-4 pl-2 text-[15px] leading-6 text-muted hover:bg-hover" data-testid="lounge-event">
         {icon(item)}<span className="min-w-0 [overflow-wrap:anywhere]"><LoungeText text={text} onOpenItem={onOpenItem} /> <time dateTime={item.at} className="ml-1 text-[14px] text-faint tabular-nums">{clock(item.at)}</time></span>{bin(ids)}
       </div>)}</div>
@@ -418,15 +429,15 @@ function StepLines({ items, open, onToggle, colorOf, onDelete, onOpenItem }: { i
   </div>
 }
 
-function LoungeLine({ item, answer = false, api, lastAnswer, onRefresh, marked = false, latestPage, onOpenPage, color, grouped = false, nested = false, dated = false, parent, names, idle, members, onReply, onDelete, onOpenChat, onMention, onOpenItem }: { lastAnswer: RefObject<number>; answer?: boolean; api: LoungePageProps['api']; onRefresh?: () => void; marked?: boolean; latestPage?: number; onOpenPage: (id: number) => void; color: LoungeColor; members: LoungeMember[]; onReply: () => void; onDelete: () => void; onOpenChat: (id: string) => void; item: LoungeMessage; grouped?: boolean; nested?: boolean; dated?: boolean; parent?: LoungeMessage; names: string[]; idle: Set<string>; onMention: (nickname: string, sessionID?: string) => void; onOpenItem: (key: string) => void }) {
+function LoungeLine({ item, answer = false, api, lastAnswer, onRefresh, marked = false, latestPage, onOpenPage, color, grouped = false, nested = false, dated = false, parent, names, idle, members, onReply, onDelete, onOpenChat, onOpenItem }: { lastAnswer: RefObject<number>; answer?: boolean; api: LoungePageProps['api']; onRefresh?: () => void; marked?: boolean; latestPage?: number; onOpenPage: (id: number) => void; color: LoungeColor; members: LoungeMember[]; onReply: () => void; onDelete: () => void; onOpenChat: (id: string) => void; item: LoungeMessage; grouped?: boolean; nested?: boolean; dated?: boolean; parent?: LoungeMessage; names: string[]; idle: Set<string>; onOpenItem: (key: string) => void }) {
   const user = item.kind === 'user'
   const asleep = (ALL.test(item.text) ? [] : item.to ?? []).filter(name => (item.wake?.[name] === 'closed' || item.wake?.[name] === 'failed') && !item.seen_by?.includes(name)).map(name => members.find(member => member.nickname === name)).filter((member): member is LoungeMember => !!member)
   return <div className={cn('group/line flex items-start gap-2 pr-4 text-[16px] leading-6 hover:bg-hover', nested ? 'pl-3' : 'pl-4', grouped ? 'py-0.5' : 'pt-2 pb-1', user && 'bg-blue-soft hover:bg-blue-soft', marked && 'bg-amber-soft hover:bg-amber-soft')} data-message={item.id} data-testid="lounge-message" data-kind={item.kind} data-nested={nested || undefined}>
     {!nested && <Clock at={item.at} />}
-    <span className="flex w-7 shrink-0 justify-center">{!grouped && !user && <AgentBot color={item.color} colors={color.bot} state="idle" size={nested ? 20 : 24} animate={false} label="" />}</span>
+    <span className="flex w-7 shrink-0 justify-center">{!grouped && !user && <ChatLink id={item.session_id} name={item.nickname} onOpenChat={onOpenChat} hidden><AgentBot color={item.color} colors={color.bot} state="idle" size={nested ? 20 : 24} animate={false} label="" /></ChatLink>}</span>
     <div className="min-w-0 flex-1 text-strong [overflow-wrap:anywhere] whitespace-pre-wrap">
       {parent && <div className="truncate text-[14px] whitespace-nowrap text-muted">↪ {parent.kind === 'user' ? 'Sen' : parent.nickname}: {parent.text}</div>}
-      {!grouped && <div className="flex min-w-0 flex-wrap items-center gap-x-2 whitespace-normal">{user ? <strong className="font-bold">Sen</strong> : <button type="button" title={`@${item.nickname} yaz`} style={{ color: color.text }} className="max-w-[min(320px,100%)] cursor-pointer truncate border-0 bg-transparent p-0 text-[16px] leading-6 font-bold hover:underline" onClick={() => onMention(item.nickname, item.session_id)}>{item.nickname || 'Anonim'}</button>}
+      {!grouped && <div className="flex min-w-0 flex-wrap items-center gap-x-2 whitespace-normal">{user ? <strong className="font-bold">Sen</strong> : <ChatLink id={item.session_id} name={item.nickname} onOpenChat={onOpenChat} color={color.text} className="max-w-[min(320px,100%)] truncate text-[16px] leading-6 font-bold">{item.nickname || 'Anonim'}</ChatLink>}
         {item.work_item && <button type="button" className={cn(chip, 'cursor-pointer px-2 py-0 text-[13px] hover:border-line-strong')} onClick={() => onOpenItem(item.work_item!)}>{item.work_item}</button>}
         {!item.verified && <span className="text-[13px] text-muted" title="Bu mesajın hangi sohbetten geldiği bilinmiyor">doğrulanmadı</span>}
         {(nested || dated) && <time dateTime={item.at} title={new Date(item.at).toLocaleString('tr-TR')} className="text-[14px] text-faint tabular-nums">{[dated && shortDay(item.at), nested && clock(item.at)].filter(Boolean).join(' ')}</time>}</div>}
@@ -461,14 +472,14 @@ function MemberRow({ member, color, now: tick, onRename, onMention, onOpenItem, 
   const [editing, setEditing] = useState<string | null>(null)
   const save = () => { if (editing != null) { setEditing(null); if (editing.trim() !== member.nickname) void onRename(editing.trim()) } }
   return <div className="group/member flex gap-3 rounded-lg p-2 hover:bg-hover" data-testid="lounge-member">
-    <AgentBot color={member.color} colors={color.bot} state={state} size={36} />
+    <ChatLink id={member.session_id} name={member.nickname} onOpenChat={onOpenChat} hidden className="self-start"><AgentBot color={member.color} colors={color.bot} state={state} size={36} /></ChatLink>
     <div className="min-w-0 flex-1">
       {editing != null
         ? <form onSubmit={event => { event.preventDefault(); save() }}><input autoFocus aria-label="Ajanın adı" maxLength={60} value={editing} placeholder={member.title || 'Ad'} title="Boş bırakırsan sohbetin başlığı kullanılır" className={cn(field, 'h-9 w-full px-2 text-[15px]')} onFocus={event => event.target.select()} onChange={event => setEditing(event.target.value)} onBlur={save} onKeyDown={event => { if (event.key === 'Escape') setEditing(null) }} /></form>
         : <div className="flex items-start gap-1">
-          <button type="button" title={`@${member.nickname} yaz`} style={{ color: color.text }} className="line-clamp-2 min-w-0 flex-1 cursor-pointer border-0 bg-transparent p-0 text-left text-[16px] leading-6 font-bold hover:underline" onClick={() => onMention(member.nickname, member.session_id)}>{member.nickname}</button>
+          <ChatLink id={member.session_id} name={member.nickname} onOpenChat={onOpenChat} color={color.text} className="line-clamp-2 min-w-0 flex-1 text-[16px] leading-6 font-bold">{member.nickname}</ChatLink>
           <button type="button" aria-label={`${member.nickname} adını değiştir`} title="Adını değiştir" className="cursor-pointer rounded border-0 bg-transparent p-0.5 text-muted opacity-0 group-hover/member:opacity-100 hover:text-strong focus-visible:opacity-100 max-[1000px]:opacity-100 [&_svg]:size-4" onClick={() => setEditing(member.nickname)}><Pencil /></button>
-          <button type="button" aria-label="Sohbeti aç" title="Sohbeti aç" className="cursor-pointer rounded border-0 bg-transparent p-0.5 text-muted opacity-0 group-hover/member:opacity-100 hover:text-strong focus-visible:opacity-100 max-[1000px]:opacity-100 [&_svg]:size-4" onClick={() => onOpenChat(member.session_id)}><ExternalLink /></button>
+          <MentionButton name={member.nickname} onClick={() => onMention(member.nickname, member.session_id)} />
         </div>}
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 text-[14px] leading-5 text-muted">
         <span>{botLabel({ ...bot, state_since: member.state_since ?? member.last_event_at }, now)}{silentText(member, tick)}{member.background && ' · arka planda'}</span>

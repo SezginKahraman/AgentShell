@@ -1,5 +1,6 @@
 import { ShieldQuestion } from 'lucide-react'
 import { shortDuration } from './agents'
+import { ChatLink } from './chatLink'
 import type { LoungeMember } from './types'
 import { button, buttonPrimary, buttonSmall, chip, cn } from './ui'
 
@@ -17,7 +18,7 @@ export function ApprovalInbox({ members, now, onOpenItem, onOpenChat }: { member
   return <ul className="m-0 min-h-0 flex-1 list-none overflow-y-auto p-0 max-[1000px]:flex-none" data-testid="approval-inbox">
     {members.map(({ session_id: id, nickname, work_item: item, state_since: since, last_event_at: last, approval }) => <li key={id} className="border-0 border-b border-solid border-line-soft px-4 py-3 shadow-[inset_3px_0_0_var(--red)] last:border-b-0" data-testid={`approval-${id}`}>
       <div className="flex items-center gap-2">
-        <strong className="min-w-0 flex-1 truncate text-[15px] leading-6 text-strong">{nickname}</strong>
+        <ChatLink id={id} name={nickname} onOpenChat={onOpenChat} className="min-w-0 flex-1 truncate text-[15px] leading-6 font-bold text-strong">{nickname}</ChatLink>
         {item && <button type="button" className={cn(chip, 'shrink-0 cursor-pointer px-2 py-0 text-[13px]')} onClick={() => onOpenItem(item)}>{item}</button>}
         <time dateTime={since ?? last} className="shrink-0 text-[13px] text-muted tabular-nums">{shortDuration(now - Date.parse(since ?? last), true)}</time>
       </div>
