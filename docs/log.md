@@ -50,3 +50,4 @@ timestamp: 2026-08-17T17:20:00Z
 - 2026-12-24: The empty Agents page asks for the Claude Code plugin when `/agentshell:track` is not available, and `read.md` has the install step.
 - 2026-12-25: Clicking an agent in Meydan opens its conversation, and an arrow button opens it in the app that holds it; Claude Desktop works like VS Code ([how-to](how-to/lounge.md)).
 - 2026-12-25: Talks in Meydan keep their place, unseen posts are reached with a button, and a line under your message shows what the agent is doing ([how-to](how-to/lounge.md)).
+- 2026-12-25: Pictures and files can be pasted, dropped or picked in Meydan and in agent conversations; the dashboard says when a click on a notification cannot open it ([how-to](how-to/lounge.md)).

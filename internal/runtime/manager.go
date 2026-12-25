@@ -232,6 +232,9 @@ func (m *Manager) Close() {
 func (m *Manager) Store() *store.Store { return m.store }
 func (m *Manager) Bus() *events.Bus    { return m.bus }
 
+// FilesDir panelden mesajlara eklenen dosyaların klasörüdür.
+func (m *Manager) FilesDir() string { return filepath.Join(m.cfg.DataDir, "files") }
+
 func NewID(prefix string) string {
 	var b [10]byte
 	_, _ = rand.Read(b[:])

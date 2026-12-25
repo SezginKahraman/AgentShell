@@ -119,8 +119,15 @@ func (m *Manager) PostLounge(ctx context.Context, msg domain.LoungeMessage) (int
 // PostLoungePage mesajı, varsa eklediği ya da güncellediği sayfayla birlikte yazar.
 func (m *Manager) PostLoungePage(ctx context.Context, msg domain.LoungeMessage, page *domain.LoungePageInput) (domain.LoungeMessage, error) {
 	msg.Text = strings.TrimSpace(msg.Text)
-	if n := utf8.RuneCountInString(msg.Text); n == 0 || n > domain.LoungeMaxText {
+	written, files := msg.Text, []string(nil)
+	if msg.Kind == domain.LoungeKindUser { // dosyayı yalnız panel ekler
+		written, files = domain.SplitFileLines(msg.Text, m.FilesDir())
+	}
+	if n := utf8.RuneCountInString(written); (n == 0 && len(files) == 0) || n > domain.LoungeMaxText {
 		return msg, errors.Join(ErrLoungeInvalid, errors.New("text 1-500 karakter olmalı"))
+	}
+	if len(files) > domain.MaxFileLines {
+		return msg, errors.Join(ErrLoungeInvalid, fmt.Errorf("bir mesaja en çok %d dosya eklenir", domain.MaxFileLines))
 	}
 	msg.WorkItem = domain.NormalizeWorkItemKey(msg.WorkItem)
 	if msg.WorkItem != "" && !domain.ValidWorkItemKey(msg.WorkItem) {
@@ -151,7 +158,8 @@ func (m *Manager) PostLoungePage(ctx context.Context, msg domain.LoungeMessage, 
 		}
 		msg.Question = &domain.LoungeQuestion{Options: options, Status: domain.QuestionOpen, SayInChat: agents.RedactText(say, secrets)}
 	}
-	msg.Text = agents.RedactText(msg.Text, secrets)
+	// Dosya yolu maskelenmez (uzun bir klasör adı anahtara benzeyebilir); biçimini SplitFileLines denetledi.
+	msg.Text = strings.TrimSpace(strings.Join(append([]string{agents.RedactText(written, secrets)}, files...), "\n"))
 	msg.At = time.Now()
 	if msg.Kind == domain.LoungeKindAgent {
 		minuteAgo := msg.At.Add(-time.Minute)

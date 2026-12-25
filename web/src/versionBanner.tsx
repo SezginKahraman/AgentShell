@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
-import { button, buttonSmall, cn } from './ui'
+import { banner, button, buttonSmall, cn } from './ui'
 
 const ENTRY = /\/assets\/index-[\w-]+\.js/
 const CHECK_MS = 5 * 60_000
@@ -32,5 +32,5 @@ export function useNewVersion(signal: number): boolean {
 
 export function VersionBanner({ signal }: { signal: number }) {
   if (!useNewVersion(signal)) return null
-  return <div role="status" data-testid="version-banner" className="mx-6 mb-4 flex items-center gap-3 rounded-lg border border-blue-border bg-blue-soft px-4 py-2.5 text-[14px] text-blue-text max-[620px]:mx-3.5"><span className="flex-1"><strong>AgentShell güncellendi.</strong> Bu sekme eski sürümü gösteriyor.</span><button type="button" className={cn(button, buttonSmall)} onClick={() => window.location.reload()}><RefreshCw />Yenile</button></div>
+  return <div role="status" data-testid="version-banner" className={cn(banner, 'border-blue-border bg-blue-soft text-blue-text')}><span className="flex-1"><strong>AgentShell güncellendi.</strong> Bu sekme eski sürümü gösteriyor.</span><button type="button" className={cn(button, buttonSmall)} onClick={() => window.location.reload()}><RefreshCw />Yenile</button></div>
 }

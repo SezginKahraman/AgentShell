@@ -206,7 +206,7 @@ describe('chat rail quick untrack', () => {
   const fake = () => ({
     agentMessages: vi.fn(async () => ({ messages: [], next_cursor: '' })),
     subscribeChat: vi.fn((_id: string, _on: (event: ChatEvent) => void) => () => undefined),
-    sendChat: vi.fn(async () => undefined), interruptChat: vi.fn(async () => undefined), decideChat: vi.fn(async () => undefined),
+    sendChat: vi.fn(async () => undefined), uploadFile: vi.fn(async () => '/d/files/0a1b2c3d/a.png'), interruptChat: vi.fn(async () => undefined), decideChat: vi.fn(async () => undefined),
   })
   const list = () => [
     agent('r1', { effective_state: 'stale', last_event_at: minutesAgo(1) }),

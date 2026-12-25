@@ -238,6 +238,15 @@ func (h *harness) start(prompt string) string {
 	return id
 }
 
+func TestStartOpensTheFilesFolder(t *testing.T) {
+	h := newHarness(t, func(cfg *Config) { cfg.FilesDir = "/data/files" })
+	h.start("merhaba")
+	h.waitLog("süreç başladı", "ARGV")
+	if argv := h.logLines()[0]; !strings.Contains(argv, "--add-dir=/data/files") {
+		t.Fatalf("argv = %q", argv)
+	}
+}
+
 func TestStartSpawnsWithSessionIDAndStdinPrompt(t *testing.T) {
 	h := newHarness(t, nil)
 	id := h.start("merhaba dünya SECRETPROMPT")

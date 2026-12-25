@@ -231,3 +231,26 @@ test('a message that asks for a new agent opens a filled window and starts it on
   await page.getByRole('button', { name: 'Sohbetini aç' }).click()
   await expect(page).toHaveURL(/\/agents\//)
 })
+
+// Yapıştırılan görsel gerçek tarayıcının panosundan gelir; sunucunun verdiği dosya burada küçük bir PNG ile taklit edilir.
+test('a copied picture is pasted into Meydan, sent and opened large', async ({ page }) => {
+  const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+  await page.route('**/api/files/**', route => route.fulfill({ contentType: 'image/png', body: Buffer.from(pixel, 'base64') }))
+  await page.goto('/lounge')
+  await page.evaluate(async data => {
+    const blob = await (await fetch(`data:image/png;base64,${data}`)).blob()
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+  }, pixel)
+  await page.getByLabel('Meydana yaz').click()
+  await page.keyboard.press('ControlOrMeta+v')
+  await expect(page.getByTestId('attachment')).toContainText('image.png')
+  await page.getByLabel('Meydana yaz').pressSequentially('bu ekrana bak')
+  await page.keyboard.press('Enter')
+  const last = page.getByTestId('lounge-message').last()
+  await expect(last).toContainText('bu ekrana bak')
+  await expect(last).not.toContainText('Ekli dosya')
+  await last.getByRole('button', { name: 'image.png görselini büyüt' }).click()
+  await expect(page.getByRole('dialog', { name: 'image.png' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog', { name: 'image.png' })).toHaveCount(0)
+})

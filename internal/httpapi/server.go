@@ -199,6 +199,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 	case "follow-ups":
 		s.followUpsAPI(w, r, parts[2:])
 		return
+	case "files":
+		s.filesAPI(w, r, parts[2:])
+		return
 	case "lounge":
 		s.loungeAPI(w, r, parts[2:])
 		return

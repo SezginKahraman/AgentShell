@@ -27,8 +27,8 @@ const (
 	agentProjectScanMax = 1000
 )
 
-// screenshotTypes sunulabilecek görüntü uzantıları ve içerik türleridir.
-var screenshotTypes = map[string]string{".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
+// imageTypes tarayıcıda olduğu gibi açılan görüntü uzantıları ve içerik türleridir. SVG yoktur: panelin adresinde betik çalıştırabilir.
+var imageTypes = map[string]string{".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
 
 // agentView oturumu panelin ihtiyaç duyduğu türetilmiş alanlarla birlikte sunar.
 type agentView struct {
@@ -295,7 +295,7 @@ func (s *Server) agentScreenshot(w http.ResponseWriter, r *http.Request, session
 		return
 	}
 	path, _ := event.Refs["screenshot"].(string)
-	contentType, ok := screenshotTypes[strings.ToLower(filepath.Ext(path))]
+	contentType, ok := imageTypes[strings.ToLower(filepath.Ext(path))]
 	if !ok {
 		writeError(w, http.StatusNotFound, "not found")
 		return
@@ -308,6 +308,11 @@ func (s *Server) agentScreenshot(w http.ResponseWriter, r *http.Request, session
 		}
 		path = filepath.Join(session.Cwd, path)
 	}
+	serveRegularFile(w, r, path, contentType)
+}
+
+// serveRegularFile düz bir dosyayı verilen içerik türüyle sunar; başka her şey 404'tür.
+func serveRegularFile(w http.ResponseWriter, r *http.Request, path, contentType string) {
 	// FIFO ya da aygıt açılırsa istek takılır: açmadan önce düz dosya olduğu denetlenir.
 	if info, statErr := os.Stat(path); statErr != nil || !info.Mode().IsRegular() {
 		writeError(w, http.StatusNotFound, "not found")

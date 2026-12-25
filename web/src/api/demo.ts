@@ -808,6 +808,8 @@ export class DemoApi implements AgentShellApi {
     return started
   }
   chatState(id: string) { return this.chats.state(id) }
+  async uploadFile(file: File) { return `/demo/files/${(++this.fileCount).toString(16).padStart(8, '0')}/${file.name.toLowerCase().replace(/[^a-z0-9.]+/g, '-')}` }
+  private fileCount = 0
   sendChat(id: string, text: string) { return this.chats.send(id, text) }
   interruptChat(id: string) { return this.chats.interrupt(id) }
   setChatMode(id: string, mode: ChatMode) { return this.chats.setMode(id, mode) }

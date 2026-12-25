@@ -102,6 +102,8 @@ type Config struct {
 	MaxProcesses int
 	// Env sürece eklenen ortam değişkenleridir (testler içindir).
 	Env []string
+	// FilesDir panelden eklenen dosyaların klasörüdür: sohbet bu klasörü okurken izin istemez. Boşsa verilmez.
+	FilesDir string
 	// ModeTimeout set_permission_mode yanıtı için bekleme süresidir (varsayılan 10 sn).
 	ModeTimeout time.Duration
 }
@@ -414,7 +416,7 @@ func (r *Runner) Start(ctx context.Context, spec StartSpec) (string, error) {
 	id := newUUID()
 	title := strings.TrimSpace(spec.Title)
 	if title == "" {
-		title = firstLineTitle(prompt)
+		title = firstLineTitle(domain.TextWithFileNames(prompt, r.cfg.FilesDir))
 	}
 	if err = r.cfg.Sessions.RegisterChat(ctx, id, title, cwd, strings.TrimSpace(spec.WorkItem)); err != nil {
 		return "", err
@@ -852,6 +854,9 @@ func (c *conv) spawnLocked(resume bool) error {
 	}
 	if err = c.r.reserve(); err != nil {
 		return err
+	}
+	if c.r.cfg.FilesDir != "" {
+		args = append(args, "--add-dir="+c.r.cfg.FilesDir)
 	}
 	cmd := exec.Command(path, args...)
 	cmd.Dir = c.cwd

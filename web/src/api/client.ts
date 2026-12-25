@@ -81,6 +81,8 @@ export interface AgentShellApi {
   startChat(input: ChatStartInput): Promise<{ id: string; session: AgentSession }>
   chatState(id: string): Promise<ChatState>
   sendChat(id: string, text: string): Promise<void>
+  // uploadFile mesaja eklenecek dosyayı bu makineye kaydeder ve yolunu döner.
+  uploadFile(file: File): Promise<string>
   interruptChat(id: string): Promise<void>
   setChatMode(id: string, mode: ChatMode): Promise<ChatMode>
   chatCapabilities(): Promise<ChatCapabilities>
@@ -312,6 +314,7 @@ export class HttpApi implements AgentShellApi {
   }
   startChat(input: ChatStartInput) { return request<{ id: string; session: AgentSession }>('/api/chats', { method: 'POST', body: JSON.stringify(input) }) }
   async chatState(id: string) { return (await request<{ state: ChatState }>(`/api/chats/${encodeURIComponent(id)}`)).state }
+  async uploadFile(file: File) { return (await request<{ path: string }>(`/api/files?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' } })).path }
   async sendChat(id: string, text: string) { await request(`/api/chats/${encodeURIComponent(id)}/messages`, { method: 'POST', body: JSON.stringify({ text }) }) }
   async interruptChat(id: string) { await request(`/api/chats/${encodeURIComponent(id)}/interrupt`, { method: 'POST' }) }
   async setChatMode(id: string, mode: ChatMode) { return (await request<{ mode: ChatMode }>(`/api/chats/${encodeURIComponent(id)}/mode`, { method: 'POST', body: JSON.stringify({ mode }) })).mode }
@@ -414,7 +417,7 @@ export class HttpApi implements AgentShellApi {
   connectorDeny(id: string) { return request<ConnectorApproval>(`/api/connector-approvals/${encodeURIComponent(id)}/deny`, { method: 'POST' }) }
   async lounge(before?: number) {
     const page = await request<Partial<LoungeSnapshot> | null>(`/api/lounge?limit=100${before ? `&before=${before}` : ''}`)
-    return { messages: page?.messages ?? [], members: page?.members ?? [], closed: page?.closed ?? [], open_chats: page?.open_chats ?? [], questions: page?.questions ?? [], replies: page?.replies ?? [], mac_notifications: page?.mac_notifications ?? false, follow_ups: page?.follow_ups ?? [], follow_ups_paused: page?.follow_ups_paused ?? false, page_count: page?.page_count ?? 0 }
+    return { messages: page?.messages ?? [], members: page?.members ?? [], closed: page?.closed ?? [], open_chats: page?.open_chats ?? [], questions: page?.questions ?? [], replies: page?.replies ?? [], mac_notifications: page?.mac_notifications ?? false, has_notifier: page?.has_notifier, follow_ups: page?.follow_ups ?? [], follow_ups_paused: page?.follow_ups_paused ?? false, page_count: page?.page_count ?? 0 }
   }
   async addFollowUp(input: { key: string; question: string; due_at?: string; condition?: string }) { await request('/api/follow-ups', { method: 'POST', body: JSON.stringify(input) }) }
   async actFollowUp(id: number, action: 'run' | 'done' | 'cancel') { await request(`/api/follow-ups/${id}/${action}`, { method: 'POST' }) }

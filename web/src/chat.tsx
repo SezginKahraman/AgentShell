@@ -4,6 +4,8 @@ import { Check, ChevronLeft, ChevronRight, Copy, MessageSquarePlus, Monitor, Moo
 import { agentTitle, clientLabel, stateText } from './agents'
 import { inApp, openInApp, openLabel } from './chatApp'
 import type { AgentShellApi } from './api/client'
+import { AttachButton, AttachmentTray, DropHint, MessageFiles, splitFiles, useAttachments, withFiles } from './attachments'
+import type { Attachments } from './attachments'
 import { pickFolder } from './agentRequest'
 import type { AgentRequest } from './agentRequest'
 import { isChatMode, ModeMenu } from './chatMode'
@@ -219,8 +221,10 @@ const ARTICLE = 'text-[16px] leading-7 text-strong [&_[role=heading]]:mt-2 [&_[r
 
 function RowView({ row }: { row: DisplayRow }) {
   switch (row.type) {
-    case 'user':
-      return <div className="flex" data-testid="chat-user"><div className="max-w-[86%] rounded-r-xl border-l-[3px] border-blue bg-blue-soft px-4 py-2.5"><Markdown text={row.text} className="text-[15px] leading-6 text-strong" /><span className="mt-1 block text-[11px] text-muted">{clock(row.at)}</span></div></div>
+    case 'user': {
+      const { text, files } = splitFiles(row.text)
+      return <div className="flex" data-testid="chat-user"><div className="max-w-[86%] rounded-r-xl border-l-[3px] border-blue bg-blue-soft px-4 py-2.5">{text && <Markdown text={text} className="text-[15px] leading-6 text-strong" />}<MessageFiles files={files} /><span className="mt-1 block text-[11px] text-muted">{clock(row.at)}</span></div></div>
+    }
     case 'assistant':
       return <article data-testid="chat-assistant"><Markdown text={row.text} className={ARTICLE} /></article>
     case 'tool':
@@ -282,7 +286,7 @@ export function ApprovalCard({ approval, onDecide }: { approval: ChatApproval; o
 }
 
 // setChatMode, chatCapabilities ve openAgentFolder isteğe bağlıdır: yoksa izin kipi seçicisi ve klasör düğmeleri gösterilmez.
-type ChatApi = Pick<AgentShellApi, 'agentMessages' | 'subscribeChat' | 'sendChat' | 'interruptChat' | 'decideChat'> & Partial<Pick<AgentShellApi, 'setChatMode' | 'chatCapabilities' | 'openAgentFolder'>>
+type ChatApi = Pick<AgentShellApi, 'agentMessages' | 'subscribeChat' | 'sendChat' | 'interruptChat' | 'decideChat' | 'uploadFile'> & Partial<Pick<AgentShellApi, 'setChatMode' | 'chatCapabilities' | 'openAgentFolder'>>
 
 const HISTORY_PAGE = 40
 
@@ -409,15 +413,17 @@ function ChatView({ api, agent, backLabel = 'Agents', onBack, onDetails, onOpenI
 
   const state = live.state
   const elsewhere = activeElsewhere(agent, state, stateKnown) && !forced
+  const attachments = useAttachments(file => api.uploadFile(file), { disabled: elsewhere })
+  useEffect(() => { const element = scroller.current; if (element && stick.current) element.scrollTop = element.scrollHeight }, [attachments.files.length])
+  const message = withFiles(text, attachments.files)
   const send = async () => {
-    const message = text.trim()
-    if (!message || sending) return
+    if (!message || attachments.uploading || sending) return
     setSending(true); setSendError('')
     try {
       await api.sendChat(id, message)
       stick.current = true
       setLive(current => ({ ...current, items: [...current.items, { key: liveKey(), at: new Date().toISOString(), kind: 'user', text: message }], state: { ...current.state, running: true, turn: true } }))
-      setText('')
+      setText(''); attachments.clear()
     } catch (e) { setSendError(e instanceof Error ? e.message : 'Mesaj gönderilemedi') } finally { setSending(false) }
   }
   const decide = (approval: ChatApproval) => async (decision: ChatDecision) => {
@@ -473,7 +479,8 @@ function ChatView({ api, agent, backLabel = 'Agents', onBack, onDetails, onOpenI
       </header>
       {copied && <div className="mx-5 mt-3 rounded-lg border border-green-border bg-green-soft px-3 py-2 text-[13px] text-green-strong" role="status" data-testid="chat-resume-note">Panoya kopyalandı: <code className="font-mono">{resumeCommand(agent)}</code>{cwd && <> · klasör <code className="font-mono">{cwd}</code></>}</div>}
       <div className="flex min-h-0 flex-1">
-        <main className="flex min-w-0 flex-1 flex-col">
+        <main {...attachments.zone} className="relative flex min-w-0 flex-1 flex-col">
+          <DropHint attachments={attachments} />
           <div ref={scroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto px-8 pt-8 pb-6 max-[620px]:px-3.5 max-[620px]:pt-5" data-testid="chat-messages">
             <div className="mx-auto flex w-full max-w-[760px] flex-col gap-5">
               {next && <button type="button" className={cn(button, buttonSmall, 'self-center')} data-testid="chat-older" disabled={loadingOlder} onClick={() => void loadOlder()}>{loadingOlder ? 'Yükleniyor…' : 'Daha eski mesajlar'}</button>}
@@ -492,13 +499,15 @@ function ChatView({ api, agent, backLabel = 'Agents', onBack, onDetails, onOpenI
                 <button type="button" className="h-7 shrink-0 cursor-pointer rounded-md border-0 bg-transparent px-2.5 text-[12px] font-bold text-blue-text hover:bg-hover" data-testid="chat-write-anyway" onClick={() => setForced(true)}>Yine de buradan yaz</button>
               </div>}
               <div className={cn('flex flex-col gap-2 rounded-2xl px-4 py-3', elsewhere ? 'border border-line-soft bg-inset' : 'border border-line bg-surface shadow-[0_1px_2px_rgba(0,0,0,.04)] focus-within:border-blue focus-within:shadow-[0_0_0_3px_var(--blue-soft)]')}>
+                <AttachmentTray attachments={attachments} />
                 <textarea className="resize-none border-0 bg-transparent text-[15px] leading-[22px] text-strong outline-none placeholder:text-faint disabled:cursor-not-allowed" rows={2} placeholder={elsewhere ? 'Başka yerde açık olduğu için kapalı' : 'Mesaj yaz (Enter gönderir, Shift+Enter satır ekler)'} aria-label="Mesaj" data-testid="chat-input" value={text} disabled={elsewhere} onChange={event => setText(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send() } }} />
                 <div className="flex items-center justify-between gap-2">
                   <span className="flex min-w-0 items-center gap-3">
+                    <AttachButton attachments={attachments} className="-ml-2" />
                     {api.setChatMode && <ModeMenu mode={mode} busy={modeBusy} onChange={next => void changeMode(next)} />}
                     <span className="truncate text-[11px] leading-4 text-faint max-[620px]:hidden">Enter gönderir · Shift+Enter yeni satır</span>
                   </span>
-                  <button type="button" aria-label="Gönder" className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-[10px] border-0 bg-blue text-white hover:brightness-110 disabled:cursor-not-allowed disabled:bg-line-strong disabled:opacity-60 [&_svg]:size-4" data-testid="chat-send" disabled={elsewhere || sending || !text.trim()} onClick={() => void send()}><Send /></button>
+                  <button type="button" aria-label="Gönder" className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-[10px] border-0 bg-blue text-white hover:brightness-110 disabled:cursor-not-allowed disabled:bg-line-strong disabled:opacity-60 [&_svg]:size-4" data-testid="chat-send" disabled={elsewhere || sending || attachments.uploading || !message} onClick={() => void send()}><Send /></button>
                 </div>
               </div>
               {sendError && <div className="text-[13px] text-red-text" role="alert" data-testid="chat-send-error">{sendError}</div>}
@@ -536,8 +545,8 @@ export const CHAT_MODES: [string, string][] = [['', 'Varsayılan (her işlem iç
 const CUSTOM_FOLDER = '__custom'
 
 // NewChatDialog "Yeni sohbet" penceresidir: klasör, model, izin kipi ve ilk mesaj. workItemKey doluysa anahtar mesaja yazılır ve work_item olarak gönderilir.
-// request doluysa pencere Meydan'daki istekten doldurulur; onMessage aynı metni ajan açmadan mesaj olarak gönderir.
-export function NewChatDialog({ api, workItemKey: givenKey, request, onMessage, onClose, onStarted }: { api: Pick<AgentShellApi, 'chatFolders' | 'startChat'>; workItemKey?: string; request?: AgentRequest; onMessage?: () => void; onClose: () => void; onStarted: (id: string) => void | Promise<void> }) {
+// request doluysa pencere Meydan'daki istekten doldurulur ve oradaki dosyaları (attachments) kullanır; onMessage aynı metni ajan açmadan mesaj olarak gönderir.
+export function NewChatDialog({ api, workItemKey: givenKey, request, attachments: shared, onMessage, onClose, onStarted }: { api: Pick<AgentShellApi, 'chatFolders' | 'startChat' | 'uploadFile'>; workItemKey?: string; request?: AgentRequest; attachments?: Attachments; onMessage?: () => void; onClose: () => void; onStarted: (id: string) => void | Promise<void> }) {
   const workItemKey = request?.workItem ?? givenKey
   const [folders, setFolders] = useState<ChatFolders>({ recent: [], projects: [] })
   const [folder, setFolder] = useState('')
@@ -545,6 +554,7 @@ export function NewChatDialog({ api, workItemKey: givenKey, request, onMessage, 
   const [model, setModel] = useState('')
   const [mode, setMode] = useState('')
   const [prompt, setPrompt] = useState(request?.prompt ?? (workItemKey ? `${workItemKey} ` : ''))
+  const own = useAttachments(file => api.uploadFile(file)), attachments = shared ?? own
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   useEffect(() => {
@@ -559,15 +569,16 @@ export function NewChatDialog({ api, workItemKey: givenKey, request, onMessage, 
   const cwd = (folder === CUSTOM_FOLDER ? custom : folder).trim()
   const submit = async () => {
     if (!cwd.startsWith('/')) { setError('Klasör mutlak bir yol olmalı (ör. /Users/ad/projects/repo).'); return }
-    if (!prompt.trim()) { setError('İlk mesaj boş olamaz.'); return }
+    const message = withFiles(prompt, attachments.files)
+    if (!message) { setError('İlk mesaj boş olamaz.'); return }
     setBusy(true); setError('')
     try {
-      const started = await api.startChat({ cwd, prompt: prompt.trim(), ...(model ? { model } : {}), ...(mode ? { permission_mode: mode } : {}), ...(workItemKey ? { work_item: workItemKey } : {}) })
+      const started = await api.startChat({ cwd, prompt: message, ...(model ? { model } : {}), ...(mode ? { permission_mode: mode } : {}), ...(workItemKey ? { work_item: workItemKey } : {}) })
       await onStarted(started.id)
       onClose()
     } catch (e) { setError(e instanceof Error ? e.message : 'Sohbet başlatılamadı'); setBusy(false) }
   }
-  return <><button className={modalScrim} aria-label="Vazgeç" onClick={onClose} /><form className={cn(modalShell, 'w-[min(560px,calc(100vw-28px))]')} role="dialog" aria-modal="true" aria-labelledby="new-chat-title" data-testid="new-chat-dialog" onSubmit={event => { event.preventDefault(); void submit() }}><ModalClose />
+  return <><button className={modalScrim} aria-label="Vazgeç" onClick={onClose} /><form {...attachments.zone} className={cn(modalShell, 'w-[min(560px,calc(100vw-28px))]')} role="dialog" aria-modal="true" aria-labelledby="new-chat-title" data-testid="new-chat-dialog" onSubmit={event => { event.preventDefault(); void submit() }}><ModalClose /><DropHint attachments={attachments} />
     <span className={cn(modalIcon, modalIconSafe)}><MessageSquarePlus /></span>
     <h2 className={modalTitle} id="new-chat-title">{request ? 'Yeni ajan açılsın mı?' : 'Yeni sohbet'}</h2>
     <p className={modalCopy}>Claude Code bu klasörde AgentShell tarafından çalıştırılır. Sohbet baştan takibe alınır; araç izinlerini bu sayfadan verirsin.</p>
@@ -587,8 +598,9 @@ export function NewChatDialog({ api, workItemKey: givenKey, request, onMessage, 
     <label className={modalLabel}>İlk mesaj
       <textarea className={cn(modalControl, 'h-auto min-h-24 py-2.5')} data-testid="new-chat-prompt" value={prompt} autoFocus={!!workItemKey} onChange={event => { setPrompt(event.target.value); setError('') }} />
     </label>
+    <div className="mt-2 flex items-start gap-2"><AttachButton attachments={attachments} /><AttachmentTray attachments={attachments} className="min-w-0 flex-1" /></div>
     {workItemKey && <p className="m-0 mt-1.5 text-[13px] text-muted">Sohbet <strong className="font-mono text-ink">{workItemKey}</strong> maddesine bağlanır.</p>}
     {error && <div className="mt-3 rounded-lg border border-red-border bg-red-soft p-2.5 text-[13px] text-red-text" role="alert" data-testid="new-chat-error">{error}</div>}
-    <footer className={modalFoot}><button type="button" className={button} onClick={onClose} disabled={busy}>Vazgeç</button>{onMessage && <button type="button" className={button} onClick={onMessage} disabled={busy}>Yalnız mesaj gönder</button>}<button type="submit" className={cn(button, buttonPrimary)} data-testid="new-chat-submit" disabled={busy}><Send /> Başlat</button></footer>
+    <footer className={modalFoot}><button type="button" className={button} onClick={onClose} disabled={busy}>Vazgeç</button>{onMessage && <button type="button" className={button} onClick={onMessage} disabled={busy || attachments.uploading}>Yalnız mesaj gönder</button>}<button type="submit" className={cn(button, buttonPrimary)} data-testid="new-chat-submit" disabled={busy || attachments.uploading}><Send /> Başlat</button></footer>
   </form></>
 }

@@ -1,3 +1,4 @@
+import { splitFiles } from './attachments'
 import type { ChatFolders, LoungeMessage } from './types'
 
 // AgentRequest "yeni ajan lazım" diyen Meydan mesajından doldurulan yeni sohbettir; kullanıcı başlatmadan önce hepsini değiştirebilir.
@@ -12,7 +13,8 @@ export function readAgentRequest(text: string, replyTo?: Pick<LoungeMessage, 'ni
   const lower = text.toLocaleLowerCase('tr') // büyük İ, i bayrağıyla eşleşmez
   if (!WANTS.test(lower) || QUESTION.test(lower) || text.includes('@')) return null
   const workItem = text.match(KEY)?.[0] ?? replyTo?.work_item
-  const about = replyTo && `Bu mesaj üzerine söyledi (${replyTo.kind === 'user' ? 'kullanıcı' : replyTo.nickname}): "${replyTo.text}"`
+  const replied = splitFiles(replyTo?.text ?? '')
+  const about = replyTo && `Bu mesaj üzerine söyledi (${replyTo.kind === 'user' ? 'kullanıcı' : replyTo.nickname}): "${replied.text}"${replied.files.map(file => `\nMesajındaki dosya: ${file.path}`).join('')}`
   const item = workItem && `İlgili madde ${workItem}. Kaydını AgentShell'den (get_work_item) oku.`
   return { text, workItem, repo: workItem && repoOf?.(workItem), prompt: [`Kullanıcı seni Meydan'dan şu iş için açtı: "${text}"`, about, item, 'Önce ne anladığını ve ne yapacağını kısaca yaz.'].filter(Boolean).join('\n\n') }
 }

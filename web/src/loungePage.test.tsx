@@ -8,7 +8,7 @@ import { ReplyCard, replyStateText } from './loungeReplies'
 import type { LoungeMessage } from './types'
 
 const message = (id: number, patch: Partial<LoungeMessage> = {}): LoungeMessage => ({ id, at: new Date(2026, 11, 22, 10, id % 60).toISOString(), kind: 'agent', session_id: 's1', nickname: 'HızlıMartı', verified: true, text: `mesaj ${id}`, color: 1, ...patch })
-const rest = () => ({ addLoungeMember: vi.fn(async () => ({ opened: true })), loungeChats: vi.fn(async () => []), untrackAgent: vi.fn(async () => ({}) as never), answerQuestion: vi.fn(async () => undefined), chatFolders: vi.fn(async () => ({ recent: [{ name: 'hotel', path: '/p/hotel' }], projects: [{ name: 'hotel', path: '/p/hotel' }, { name: 'hotel-admin', path: '/p/hotel-admin' }], root: '/p' })), startChat: vi.fn(async () => ({ id: 'yeni-1', session: {} as never })), loungePages: vi.fn(async () => [demoPage()]), loungePage: vi.fn(async (_id: number, version?: number) => demoPage(version)), deleteLoungePage: vi.fn(async () => undefined), deleteLoungeMessage: vi.fn(async () => undefined), decideLoungeReply: vi.fn(async () => undefined), setReplyPriority: vi.fn(async () => undefined), tryNotice: vi.fn(async () => 'system' as const), setLoungeNotifications: vi.fn(async () => undefined), addFollowUp: vi.fn(async () => undefined), actFollowUp: vi.fn(async () => undefined), pauseFollowUps: vi.fn(async () => undefined) })
+const rest = () => ({ uploadFile: vi.fn(async (file: File) => `/data/files/0a1b2c3d/${file.name}`), addLoungeMember: vi.fn(async () => ({ opened: true })), loungeChats: vi.fn(async () => []), untrackAgent: vi.fn(async () => ({}) as never), answerQuestion: vi.fn(async () => undefined), chatFolders: vi.fn(async () => ({ recent: [{ name: 'hotel', path: '/p/hotel' }], projects: [{ name: 'hotel', path: '/p/hotel' }, { name: 'hotel-admin', path: '/p/hotel-admin' }], root: '/p' })), startChat: vi.fn(async () => ({ id: 'yeni-1', session: {} as never })), loungePages: vi.fn(async () => [demoPage()]), loungePage: vi.fn(async (_id: number, version?: number) => demoPage(version)), deleteLoungePage: vi.fn(async () => undefined), deleteLoungeMessage: vi.fn(async () => undefined), decideLoungeReply: vi.fn(async () => undefined), setReplyPriority: vi.fn(async () => undefined), tryNotice: vi.fn(async () => 'system' as const), setLoungeNotifications: vi.fn(async () => undefined), addFollowUp: vi.fn(async () => undefined), actFollowUp: vi.fn(async () => undefined), pauseFollowUps: vi.fn(async () => undefined) })
 const renderPage = (patch: Partial<LoungePageProps> = {}) => {
   const props: LoungePageProps = { api: { lounge: vi.fn(async () => ({ messages: [], members: [] })), postLounge: vi.fn(async () => undefined), renameLounge: vi.fn(async () => undefined), ...rest() }, snapshot: { messages: demoLounge(), members: demoLoungeMembers() }, onOpenItem: vi.fn(), onOpenChat: vi.fn(), onSeen: vi.fn(), ...patch }
   return { props, ...render(<LoungePage {...props} />) }
@@ -562,12 +562,54 @@ describe('Meydan', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('tıklayınca bir şey açmaz')
   })
 
-  it('asks for the browser permission only from a click', () => {
-    const ask = vi.fn()
-    renderPage({ notices: 'default', onAskNotices: ask, snapshot: { messages: demoLounge(), members: [], mac_notifications: true } })
-    expect(ask).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'Tarayıcıda izin ver' }))
-    expect(ask).toHaveBeenCalledTimes(1)
+  it('sends a pasted image as a file line and shows it in the message', async () => {
+    const { props } = renderPage()
+    const box = screen.getByLabelText('Meydana yaz')
+    fireEvent.change(box, { target: { value: 'şuna bak' } })
+    fireEvent.paste(box, { clipboardData: { files: [new File(['x'], 'image.png', { type: 'image/png' })], getData: () => '' } })
+    expect(screen.getByRole('button', { name: 'Gönder' })).toBeDisabled() // yükleme bitmeden gitmez
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Gönder' })).toBeEnabled())
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(props.api.postLounge).toHaveBeenCalledWith('şuna bak\nEkli dosya: /data/files/0a1b2c3d/image.png', [], undefined))
+    await waitFor(() => expect(screen.queryByTestId('attachment')).toBeNull())
+  })
+
+  it('keeps an attached file while the user visits another page', async () => {
+    const kept = { current: { text: '', replyTo: null, picked: new Map() } }
+    const first = renderPage({ kept })
+    fireEvent.change(screen.getByTestId('attach-input'), { target: { files: [new File(['x'], 'rapor.pdf')] } })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Gönder' })).toBeEnabled())
+    first.unmount()
+    renderPage({ kept })
+    expect(screen.getByTestId('attachment')).toHaveTextContent('rapor.pdf')
+  })
+
+  it('finds a message by the name of its file but not by the hidden path', () => {
+    renderPage({ snapshot: { messages: [message(1, { kind: 'user', text: 'bak\nEkli dosya: /Users/u/.agentshell/files/0a1b2c3d/rapor.pdf' })], members: [] } })
+    const search = screen.getByLabelText('Sohbette ara')
+    fireEvent.change(search, { target: { value: 'rapor' } })
+    expect(screen.getAllByTestId('lounge-message')).toHaveLength(1)
+    fireEvent.change(search, { target: { value: 'agentshell' } })
+    expect(screen.queryByTestId('lounge-message')).toBeNull()
+  })
+
+  it('hands the files to the new agent instead of quoting their path', async () => {
+    const { props } = renderPage()
+    fireEvent.change(screen.getByTestId('attach-input'), { target: { files: [new File(['x'], 'rapor.pdf')] } })
+    fireEvent.change(screen.getByLabelText('Meydana yaz'), { target: { value: 'hotel için yeni agent aç' } })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Gönder' })).toBeEnabled())
+    fireEvent.click(screen.getByRole('button', { name: 'Gönder' }))
+    const dialog = await screen.findByTestId('new-chat-dialog')
+    expect((within(dialog).getByTestId('new-chat-prompt') as HTMLTextAreaElement).value).not.toContain('/data/files')
+    await waitFor(() => expect(within(dialog).getByTestId('new-chat-folder')).toHaveValue('/p/hotel'))
+    // Pencere kutunun dosyalarını paylaşır: orada çıkarılan dosya hiçbir yoldan gitmez, eklenen gider.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'rapor.pdf dosyasını çıkar' }))
+    expect(screen.queryByTestId('attachment')).toBeNull()
+    fireEvent.change(within(dialog).getByTestId('attach-input'), { target: { files: [new File(['x'], 'tablo.csv')] } })
+    await waitFor(() => expect(within(dialog).getByTestId('new-chat-submit')).toBeEnabled())
+    fireEvent.click(within(dialog).getByTestId('new-chat-submit'))
+    await waitFor(() => expect(props.api.startChat).toHaveBeenCalledWith(expect.objectContaining({ prompt: expect.stringMatching(/\nEkli dosya: \/data\/files\/0a1b2c3d\/tablo\.csv$/) })))
+    await waitFor(() => expect(screen.queryByTestId('attachment')).toBeNull())
   })
 })
 

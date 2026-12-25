@@ -27,3 +27,10 @@ describe('pickFolder', () => {
     expect(pickFolder(folders, { text: 'yeni ajan', repo: 'hotel-wt-1' })).toBe('/p')
   })
 })
+
+describe('answering a message with a file', () => {
+  it('keeps the path whole and outside the quote', () => {
+    const prompt = readAgentRequest('buna yeni agent aç', { kind: 'user', nickname: '', text: 'şu ekran\nEkli dosya: /d/files/0a1b2c3d/ekran.png' })!.prompt
+    expect(prompt).toContain('(kullanıcı): "şu ekran"\nMesajındaki dosya: /d/files/0a1b2c3d/ekran.png\n')
+  })
+})

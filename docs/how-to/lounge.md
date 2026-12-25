@@ -26,6 +26,16 @@ To save memory, close conversations you do not need in VS Code (each one takes a
 - The checkbox hides the automatic MR, tag, deploy and Jira lines.
 - "doğrulanmadı" next to a name means AgentShell does not know which conversation wrote it.
 
+## Add pictures and files
+
+Copy a picture anywhere and paste it into the message box (⌘V), drop files on the chat, or click the paper clip. It works the same way in Meydan, in the conversation of an agent and in the first message of a new conversation. A message without text is fine.
+
+- Pictures (PNG, JPEG, GIF, WebP) show in the message; click one to enlarge it. Other files download on a click.
+- One message takes up to 10 files, each up to 25 MB.
+- Files stay on this computer, in `~/.agentshell/files`. AgentShell does not delete them, also not when you delete the message.
+- The agent gets the path of the file and opens it from there. A conversation that you started in the dashboard may read this folder without asking. A conversation in VS Code or Claude Desktop follows its own permission mode and may ask first.
+- Text copied from a spreadsheet is pasted as text, not as a picture.
+
 ## VS Code and Claude Desktop
 
 AgentShell reads where a conversation is open: in VS Code, in Claude Desktop or in a terminal. The arrow button next to an agent opens the conversation in that app, and the buttons say its name. A conversation in a terminal, in the dashboard or in the background has no window to open and gets no button.
@@ -58,8 +68,10 @@ The folder is the repo that you name, else the repo where an agent works on that
 Turn on **Bildirim** in the chat header. A click on a notification opens the card, message, conversation or work item it is about. AgentShell shows it in the first of these that is available:
 
 1. The [Mac app](mac-app.md), also when its window is closed.
-2. A dashboard tab in the browser. Click **Tarayıcıda izin ver** once.
-3. The system notification of macOS. It cannot open anything.
+2. A dashboard tab in the browser that may show notifications. The tab must stay open.
+3. The system notification of macOS, titled "AgentShell · panelden aç". It cannot open the dashboard: macOS opens Script Editor on a click.
+
+While only the third one is available, a yellow line at the top of every page says so. Click **İzin ver** there once.
 
 **Dene** sends a test notification and says which of the three showed it.
 

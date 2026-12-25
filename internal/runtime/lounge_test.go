@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -91,6 +92,23 @@ func TestLoungeLimitsAndRedaction(t *testing.T) {
 	}
 	if text := lounge(t, s)[0].Text; strings.Contains(text, "cokgizli1") || !strings.HasSuffix(text, long) {
 		t.Fatalf("maskeleme: %q", text)
+	}
+	file := "\n" + domain.FileLinePrefix + filepath.Join(m.FilesDir(), "0a1b2c3d", "ekran-goruntusu-2026-12-25.png")
+	withFile := strings.Repeat("ş", domain.LoungeMaxText) + file
+	if _, err := post(domain.LoungeKindUser, "", withFile); err != nil {
+		t.Fatalf("dosya satırı yazının sınırından yer: %v", err)
+	}
+	if text := lounge(t, s)[1].Text; text != withFile {
+		t.Fatalf("dosyanın yolu bozuldu: %q", text)
+	}
+	if _, err := post(domain.LoungeKindUser, "", file); err != nil {
+		t.Fatalf("yalnız dosya: %v", err)
+	}
+	if _, err := post(domain.LoungeKindUser, "", strings.Repeat(file, domain.MaxFileLines+1)); !errors.Is(err, ErrLoungeInvalid) {
+		t.Fatalf("dosya sayısı: %v", err)
+	}
+	if _, err := post(domain.LoungeKindAgent, "", withFile); !errors.Is(err, ErrLoungeInvalid) {
+		t.Fatalf("ajan sınırı dosya satırıyla aşamaz: %v", err)
 	}
 	var err error
 	for i := 0; i < loungePostsPerMinute && err == nil; i++ {

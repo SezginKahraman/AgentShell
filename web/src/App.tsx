@@ -12,6 +12,7 @@ import { activeAgentCount, AgentDetail, AgentHeading, agentTitle, ClaudeCodeSett
 import { AgentsPage } from './agentsPage'
 import { MarketplacePage } from './marketplacePage'
 import { EVENT_DEBOUNCE_MS, approvalPath, createDebounced, pendingOf, sidebarSection } from './marketplaceKit'
+import { NoticeBanner } from './noticeBanner'
 import { VersionBanner } from './versionBanner'
 import { Keys, modKey, ShortcutsDialog } from './shortcuts'
 import { needsUser } from './loungeReplies'
@@ -2052,6 +2053,7 @@ export default function App() {
   const [loungeSeen, setLoungeSeen] = useState(readLoungeSeen)
   const [target, setTarget] = useState(() => loungeTarget(window.location.search))
   const [notices, setNotices] = useState(noticePermission)
+  const askNotices = () => void askNoticePermission().then(setNotices)
   // Hedef bir kez gösterilir: adres sadeleşir, yenileyince pencere yeniden açılmaz.
   const dropTarget = useCallback(() => { setTarget(null); window.history.replaceState(window.history.state, '', window.location.pathname) }, [])
   const markLoungeSeen = useCallback((id: number) => setLoungeSeen(current => { if (id <= current) return current; writeLoungeSeen(id); return id }), [])
@@ -2402,6 +2404,7 @@ export default function App() {
         </div>}
       />}
       {api?.mode === 'live' && <VersionBanner signal={serverConnects} />}
+      <NoticeBanner snapshot={lounge} permission={notices} onAsk={askNotices} />
       <DiskBanner disk={runtime?.disk} />
       {data.commands.some(command => command.driver === 'docker') && <DockerBanner status={dockerStatus} />}
       {runtime?.status === 'stopping' && <div className="mx-6 mb-4 flex items-center gap-2.5 rounded-md border border-amber-border bg-amber-soft px-3 py-[9px] text-[11px] text-amber-text max-[620px]:mx-3.5 max-[620px]:mb-3 [&_svg]:size-[15px] [&_svg]:animate-spin" role="status"><RefreshCw /><span><strong>AgentShell is stopping.</strong> New starts are disabled while managed processes shut down.</span></div>}
@@ -2419,7 +2422,7 @@ export default function App() {
             : <section className="rounded-[7px] border border-line bg-glass p-6 text-center text-[12px] text-muted shadow-card" data-testid="chat-missing">{agentsLoaded ? 'Sohbet bulunamadı ya da takipte değil.' : 'Yükleniyor…'}<div className="mt-3"><button type="button" className={button} onClick={() => setPage('agents')}>Agents</button></div></section>
           : <AgentsPage agents={agents} onOpen={agent => openChat(agent.id)} onNewChat={() => setNewChat({ from: 'agents' })} onDetails={agent => setSelectedAgentID(agent.id)} onLink={agent => setLinkTarget({ agent })} onUntrack={untrackAgents} loadLastMessage={id => api!.agentLastMessage(id)} pluginUsable={pluginUsable} onOpenPluginSettings={openPluginSettings} pendingInstalls={pendingInstalls} pendingApprovals={pendingApprovals} onOpenApproval={approval => approval.instance_id && openMarketplace(approvalPath(approval.instance_id, approval.id))} approvalHref={approval => buildPath(workspaceSlug, 'marketplace', undefined, undefined, undefined, approval.instance_id ? approvalPath(approval.instance_id, approval.id) : 'installed')} onOpenInstall={install => openMarketplace(`installs/${encodeURIComponent(install.id)}`)} installHref={install => buildPath(workspaceSlug, 'marketplace', undefined, undefined, undefined, `installs/${encodeURIComponent(install.id)}`)} />)}
         {isRunTab(page) && <div className={cn(segmented, 'mb-4')} role="tablist" aria-label="Runs">{runTabs.map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={page === id} data-testid={`runs-tab-${id}`} className={cn(segmentItem, page === id && segmentItemActive)} onClick={() => setPage(id)}>{label}</button>)}</div>}
-        {page === 'lounge' && api && <LoungePage api={api} snapshot={lounge} waitingItems={loungeWaiting(board)} onOpenItem={openWorkItem} onOpenChat={openChat} kept={loungeDraft} onRefresh={reloadLounge} onSeen={markLoungeSeen} target={target} onTargetShown={dropTarget} notices={notices} onAskNotices={() => void askNoticePermission().then(setNotices)} />}
+        {page === 'lounge' && api && <LoungePage api={api} snapshot={lounge} waitingItems={loungeWaiting(board)} onOpenItem={openWorkItem} onOpenChat={openChat} kept={loungeDraft} onRefresh={reloadLounge} onSeen={markLoungeSeen} target={target} onTargetShown={dropTarget} onAskNotices={askNotices} />}
         {page === 'runs' && <Panel title={`${filter(view.runs).filter(r => running(r.status)).length} active runs`}><div>{filter(view.runs).filter(r => running(r.status)).map(r => <RunCard key={r.id} run={r} select={tab => select(r, tab)} act={a => runAction(r, a)} busy={busy === r.id} accepting={accepting} />)}</div></Panel>}
         {page === 'ports' && <Panel title={`${view.ports.length} listening ports`}><PortsTable ports={view.ports} full /></Panel>}
         {page === 'logs' && api && <LogsPage data={view} api={api} workspaceLocked={!!workspaceID} />}

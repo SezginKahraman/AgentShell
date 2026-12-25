@@ -20,9 +20,10 @@ const (
 	notifyEvery         = 30 * time.Second
 )
 
-// notifyScript metinleri bağımsız değişken olarak alır: içerik AppleScript koduna karışmaz.
+// notifyScript metinleri bağımsız değişken olarak alır: içerik AppleScript koduna karışmaz. macOS bu bildirimi Script Editor'ın sayar, tıklanınca onu açar ve
+// bu değiştirilemez; başlık bu yüzden nereye bakılacağını söyler.
 const notifyScript = `on run argv
-display notification (item 2 of argv) with title "AgentShell" subtitle (item 1 of argv)
+display notification (item 2 of argv) with title "AgentShell · panelden aç" subtitle (item 1 of argv)
 end run`
 
 // Notice kullanıcıya gösterilecek bildirimdir. URL tıklanınca panelde açılacak yoldur (ör. /lounge?reply=34).
@@ -64,6 +65,13 @@ func (m *Manager) SubscribeNotices(kind string) (<-chan Notice, func()) {
 		defer m.notifiers.mu.Unlock()
 		delete(m.notifiers.subs, ch)
 	}
+}
+
+// HasNotifier bildirime tıklanınca paneli açabilen bir gösterici (Mac uygulaması ya da izinli sekme) bağlı mı.
+func (m *Manager) HasNotifier() bool {
+	m.notifiers.mu.Lock()
+	defer m.notifiers.mu.Unlock()
+	return len(m.notifiers.subs) > 0
 }
 
 // offer bildirimi en öncelikli türdeki bütün göstericilere verir ve o türü döner; alan yoksa boş döner. Aynı bildirimi iki tür birden göstermez.

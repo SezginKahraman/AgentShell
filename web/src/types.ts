@@ -482,7 +482,7 @@ export interface FollowUp {
 }
 // OpenChat bu makinede olup listede olmayan bir Claude Code sohbetidir; closed ise uygulamasında açılınca listeye gelir.
 export interface OpenChat { id: string; name: string; cwd: string; app?: ChatApp; busy: boolean; started_at: string; closed?: boolean; last_at?: string }
-export interface LoungeSnapshot { messages: LoungeMessage[]; members: LoungeMember[]; closed?: LoungeMember[]; open_chats?: OpenChat[]; questions?: LoungeMessage[]; replies?: LoungeReply[]; mac_notifications?: boolean; follow_ups?: FollowUp[]; follow_ups_paused?: boolean; page_count?: number }
+export interface LoungeSnapshot { messages: LoungeMessage[]; members: LoungeMember[]; closed?: LoungeMember[]; open_chats?: OpenChat[]; questions?: LoungeMessage[]; replies?: LoungeReply[]; mac_notifications?: boolean; /** Tıklanınca paneli açabilen bir gösterici (Mac uygulaması, izinli sekme) bağlı mı. */ has_notifier?: boolean; follow_ups?: FollowUp[]; follow_ups_paused?: boolean; page_count?: number }
 // before_start: geçmeden yığın başlamaz; after_ready: yığın hazır olunca koşar.
 export type CheckTrigger = 'manual' | 'before_start' | 'after_ready'
 export interface FailedGate { check_id: string; name: string; description?: string; stack_name: string; reason: string; run_id?: string }

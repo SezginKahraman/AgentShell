@@ -144,7 +144,7 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 				closedViews[i] = loungeMemberView{LoungeMember: m, Color: agentColor(m.SessionID)}
 			}
 			out["closed"] = closedViews
-			out["replies"], out["mac_notifications"] = replies, s.store.MacNotifications(r.Context())
+			out["replies"], out["mac_notifications"], out["has_notifier"] = replies, s.store.MacNotifications(r.Context()), s.manager.HasNotifier()
 			followUps, followErr := s.manager.FollowUps(r.Context(), "")
 			if followErr != nil {
 				fail(w, followErr)

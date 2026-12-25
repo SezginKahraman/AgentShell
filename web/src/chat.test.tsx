@@ -27,6 +27,7 @@ function fakeApi(pages: Record<string, { messages: ChatMessage[]; next_cursor: s
     agentMessages: vi.fn(async (_id: string, before?: string) => pages[before ?? ''] ?? { messages: [], next_cursor: '' }),
     subscribeChat: vi.fn((_id: string, onEvent: (event: ChatEvent) => void) => { emit = onEvent; return () => undefined }),
     sendChat: vi.fn(async () => undefined),
+    uploadFile: vi.fn(async (file: File) => `/d/files/0a1b2c3d/${file.name}`),
     interruptChat: vi.fn(async () => undefined),
     decideChat: vi.fn(async () => undefined),
   }
@@ -235,6 +236,18 @@ describe('ChatPage', () => {
     expect(screen.getByTestId('chat-input')).toBeEnabled()
   })
 
+  it('sends a pasted picture without any text and shows it', async () => {
+    const { api, state } = fakeApi()
+    render(<ChatPage api={api} agent={agent()} onBack={() => undefined} now={now} />)
+    state()
+    fireEvent.paste(screen.getByTestId('chat-input'), { clipboardData: { files: [new File(['x'], 'ekran.png')], getData: () => '' } })
+    await waitFor(() => expect(screen.getByTestId('chat-send')).toBeEnabled())
+    fireEvent.click(screen.getByTestId('chat-send'))
+    await waitFor(() => expect(api.sendChat).toHaveBeenCalledWith('sess-1', 'Ekli dosya: /d/files/0a1b2c3d/ekran.png'))
+    expect(await screen.findByRole('button', { name: 'ekran.png görselini büyüt' })).toBeTruthy()
+    expect(screen.queryByTestId('attachment')).toBeNull()
+  })
+
   it('copies the resume command and shows the folder when the chat has no window to open', async () => {
     const writeText = vi.fn(async () => undefined)
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
@@ -248,7 +261,7 @@ describe('ChatPage', () => {
 
 describe('NewChatDialog', () => {
   const folders = { recent: [{ name: 'hotel', path: '/work/hotel' }], projects: [{ name: 'agentshell', path: '/home/u/projects/agentshell' }] }
-  const dialogApi = () => ({ chatFolders: vi.fn(async () => folders), startChat: vi.fn(async () => ({ id: 'new-1', session: agent({ id: 'new-1' }) })) })
+  const dialogApi = () => ({ uploadFile: vi.fn(async () => '/d/files/0a1b2c3d/a.png'), chatFolders: vi.fn(async () => folders), startChat: vi.fn(async () => ({ id: 'new-1', session: agent({ id: 'new-1' }) })) })
 
   it('starts a chat with folder, model, mode and the first message, then reports the id', async () => {
     const api = dialogApi()

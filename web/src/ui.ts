@@ -30,6 +30,8 @@ export const rowDivider = 'border-line-soft'
 
 // Dialog kabuğu: genişliği çağıran verir, ör. cn(modalShell, 'w-[min(540px,calc(100vw-28px))]').
 export const modalShell = 'fixed top-1/2 left-1/2 z-50 max-h-[86vh] w-[min(470px,calc(100vw-28px))] -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-xl border border-line bg-surface p-6 shadow-float'
+// banner sayfanın üstündeki uyarı satırıdır; rengi kullanan verir.
+export const banner = 'mx-6 mb-4 flex items-center gap-3 rounded-lg border px-4 py-2.5 text-[14px] max-[620px]:mx-3.5'
 export const modalScrim = 'modal-scrim fixed inset-0 z-[49] border-0 bg-overlay-strong'
 export const modalIcon = 'flex size-11 items-center justify-center rounded-[10px] border [&_svg]:h-5 [&_svg]:w-auto'
 export const modalIconDanger = 'border-red-border bg-red-soft text-red-text'

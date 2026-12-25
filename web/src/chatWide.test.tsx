@@ -23,7 +23,7 @@ function fakeApi(messages: ChatMessage[] = []) {
   const api = {
     agentMessages: vi.fn(async () => ({ messages, next_cursor: '' })),
     subscribeChat: vi.fn((_id: string, onEvent: (event: ChatEvent) => void) => { emit = onEvent; return () => undefined }),
-    sendChat: vi.fn(async () => undefined),
+    sendChat: vi.fn(async () => undefined), uploadFile: vi.fn(async () => '/d/files/0a1b2c3d/a.png'),
     interruptChat: vi.fn(async () => undefined),
     decideChat: vi.fn(async () => undefined),
   }
@@ -504,7 +504,7 @@ describe('switching conversations resets the whole view (Task 47)', () => {
         return page
       }),
       subscribeChat: vi.fn((id: string, _onEvent: (event: ChatEvent) => void) => () => { unsubscribed.push(id) }),
-      sendChat: vi.fn(async () => undefined), interruptChat: vi.fn(async () => undefined), decideChat: vi.fn(async () => undefined),
+      sendChat: vi.fn(async () => undefined), uploadFile: vi.fn(async () => '/d/files/0a1b2c3d/a.png'), interruptChat: vi.fn(async () => undefined), decideChat: vi.fn(async () => undefined),
     }
     return { api, unsubscribed }
   }

@@ -203,7 +203,10 @@ func serverCommand(args []string) error {
 	}
 	// Web sohbetleri: sohbet başına bir claude süreci. İkili ayardan, VS Code eklentisinden, PATH'ten ya da Claude Desktop'tan her süreç başlarken çözülür.
 	// Kapanışta süreçler durdurulur; tur ortasında kalanlar açılışta Recover ile yarım kalmış işaretlenir.
-	chatRunner := chat.NewRunner(chat.Config{Sessions: manager, CLI: resolveCLI})
+	if e := os.MkdirAll(manager.FilesDir(), 0o700); e != nil {
+		return e
+	}
+	chatRunner := chat.NewRunner(chat.Config{Sessions: manager, CLI: resolveCLI, FilesDir: manager.FilesDir()})
 	defer chatRunner.Close()
 	chatRunner.Recover(context.Background())
 	manager.SetBell(sessionBell{Bell: &chat.Bell{CLI: resolveCLI, Home: homeDir, Dir: *dataDir}, runner: chatRunner, manager: manager})

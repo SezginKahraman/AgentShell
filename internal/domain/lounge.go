@@ -164,10 +164,12 @@ func MentionedNames(text string, names []string) map[string]bool {
 
 var reservedNicknames = map[string]bool{"sen": true, "kullanici": true, "user": true, "agentshell": true, "sistem": true, "system": true, "anonim": true, "all": true, "herkes": true}
 
+// turkishASCII Türkçe harfleri aksansız karşılığına çevirir.
+var turkishASCII = strings.NewReplacer("İ", "i", "I", "i", "ı", "i", "Ş", "s", "ş", "s", "Ğ", "g", "ğ", "g", "Ü", "u", "ü", "u", "Ö", "o", "ö", "o", "Ç", "c", "ç", "c")
+
 // FoldNickname takma adları karşılaştırmak için tek biçime indirir: büyük/küçük harf ve Türkçe harf farkı yok sayılır.
 func FoldNickname(nick string) string {
-	replacer := strings.NewReplacer("İ", "i", "I", "i", "ı", "i", "Ş", "s", "ş", "s", "Ğ", "g", "ğ", "g", "Ü", "u", "ü", "u", "Ö", "o", "ö", "o", "Ç", "c", "ç", "c")
-	return strings.ToLower(replacer.Replace(strings.TrimSpace(nick)))
+	return strings.ToLower(turkishASCII.Replace(strings.TrimSpace(nick)))
 }
 
 // ValidateNickname takma adın biçimini denetler: 3-20 harf, rakam ya da alt çizgi; ayrılmış adlar kullanılamaz.
