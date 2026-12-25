@@ -173,7 +173,9 @@ function Timetable({ day, today, now, asks, agents, titleOf, onOpenItem, onOpenC
   const hourWidth = width / (to - from), hourStep = hourWidth < 24 ? 3 : hourWidth < 44 ? 2 : 1
   const hours = Array.from({ length: to - from }, (_, index) => from + index)
   const waits = new Set(asks.map(ask => ask.sessionID))
-  const rank = (lane: DayLane) => !today ? 0 : waits.has(lane.session_id) ? 0 : lane.state === 'working' ? 1 : lane.open ? 2 : 3
+  // Sırası kullanıcıda olan en üstte, sonra çalışan, sonra bugün hatırlatması çalacak olan.
+  const rings = new Set(day.alarms.filter(alarm => alarm.times.some(time => Date.parse(time) >= now)).map(alarm => alarm.session_id))
+  const rank = (lane: DayLane) => today && waits.has(lane.session_id) ? 0 : today && lane.state === 'working' ? 1 : rings.has(lane.session_id) ? 2 : lane.open ? 3 : 4
   const lanes = [...day.lanes].sort((a, b) => rank(a) - rank(b) || lastWork(b) - lastWork(a))
   const shown = all ? lanes : lanes.slice(0, LANES)
   if (!lanes.length) return <section className={cn(card, 'px-5 py-10 text-center text-[15px] text-muted')} data-testid="day-empty">{start > now ? 'Bu gün için kurulmuş hatırlatma yok.' : 'Bu gün çalışan ajan yok.'}</section>
@@ -186,12 +188,12 @@ function Timetable({ day, today, now, asks, agents, titleOf, onOpenItem, onOpenC
       </div>
       {shown.map(lane => {
         const alarms = day.alarms.filter(alarm => alarm.session_id === lane.session_id && !alarm.follow_up)
-        const watch = today && lane.open ? alarms.filter(alarm => alarm.every_minutes && alarm.next) : []
+        const watch = lane.open && start + 24 * HOUR > now ? alarms.filter(alarm => alarm.every_minutes && alarm.next) : []
         return <div key={lane.session_id} className="group contents" role="group" aria-label={lane.name} data-testid={`lane-${lane.session_id}`}>
           <LaneName lane={lane} today={today} waiting={waits.has(lane.session_id)} agent={agents.find(item => item.id === lane.session_id)} now={now} titleOf={titleOf} onOpenItem={onOpenItem} onOpenChat={onOpenChat} />
           <div className="relative h-[54px] overflow-hidden border-0 border-b border-solid border-line-soft group-last:border-b-0">
             {hours.slice(1).map((hour, index) => <i key={hour} className="absolute inset-y-0 w-px bg-line-soft" style={{ left: (index + 1) * hourWidth }} aria-hidden="true" />)}
-            {watch.length > 0 && <div className="absolute top-1/2 flex items-center" style={{ left: position(now), right: 0 }} data-testid="lane-watch"><i className="h-0 min-w-0 flex-1 border-0 border-t-2 border-dashed border-blue-border" aria-hidden="true" /></div>}
+            {watch.length > 0 && <div className="absolute top-1/2 flex items-center" style={{ left: today ? position(now) : 0, right: 0 }} data-testid="lane-watch"><i className="h-0 min-w-0 flex-1 border-0 border-t-2 border-dashed border-blue-border" aria-hidden="true" /></div>}
             {lane.blocks.map(block => <Block key={block.from} block={block} live={today && lane.state === 'working' && now - Date.parse(block.to) < 5 * MINUTE} now={now} position={position} title={titleOf(block.key ?? '')} onOpenItem={onOpenItem} />)}
             {today && <i className="absolute inset-y-0 z-10 w-0.5 -translate-x-1/2 bg-strong" style={{ left: position(now) }} aria-hidden="true" />}
             {placeAlarms(alarms, position, width, now).map(mark => <AlarmMark key={`${mark.alarm.id}-${mark.at}`} mark={mark} open={lane.open} onOpen={onOpenAlarm} />)}

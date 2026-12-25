@@ -88,6 +88,12 @@ describe('day calendar', () => {
     expect(await screen.findByTestId('day-timetable')).toBeInTheDocument()
   })
 
+  it('puts an agent with a coming reminder above the idle ones', async () => {
+    const idle = (id: string, hour: number) => ({ session_id: id, name: id, state: 'your_turn' as const, open: true, blocks: [{ from: at(hour), to: at(hour, 5) }] })
+    show(day({ lanes: [idle('s5', 10), idle('s6', 9), idle('s4', 8)], alarms: [alarm({ session_id: 's4' }), alarm({ id: 'old', session_id: 's6', times: [at(9)], next: undefined })] }), lounge({ members: [] }))
+    expect((await screen.findAllByTestId(/^lane-s/)).map(lane => lane.getAttribute('aria-label'))).toEqual(['s4', 's5', 's6'])
+  })
+
   it('says so when the day cannot be read', async () => {
     const props = show()
     await screen.findByTestId('day-timetable')
