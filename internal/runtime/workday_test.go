@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -103,7 +104,15 @@ func TestWorkDayShowsWorkAndAlarms(t *testing.T) {
 	if len(day.Week) != 7 || day.Week[0].Date != "2026-12-21" || day.Week[4].Alarms != 2 || day.Week[5].Alarms != 0 {
 		t.Errorf("hafta = %+v", day.Week)
 	}
-	if none, _ := m.WorkDay(ctx, now, now, func(domain.AgentSession) bool { return false }); len(none.Lanes)+len(none.Alarms) != 0 {
+	f := addFollowUp(t, m, domain.FollowUp{Question: "log temiz mi", DueAt: in(time.Hour), Source: "agent"})
+	if err = s.SetFollowUpsPaused(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	paused, _ := m.WorkDay(ctx, now, now, nil)
+	if i := slices.IndexFunc(paused.Alarms, func(a DayAlarm) bool { return a.FollowUpID == f.ID }); i < 0 || paused.Alarms[i].Open {
+		t.Errorf("duraklatılmış takip çalacak görünüyor: %+v", paused.Alarms)
+	}
+	if none, _ := m.WorkDay(ctx, now, now, func(domain.AgentSession) bool { return false }); len(none.Lanes) != 0 || len(none.Alarms) != 1 {
 		t.Errorf("süzgeç dışı = %+v", none)
 	}
 }

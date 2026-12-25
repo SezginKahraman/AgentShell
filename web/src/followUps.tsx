@@ -1,24 +1,27 @@
 import { AlarmClock, Check, Play, X } from 'lucide-react'
 import { useState } from 'react'
-import type { FormEvent, ReactNode } from 'react'
-import { agoText } from './agents'
+import type { FormEvent } from 'react'
+import { agoText, clock } from './agents'
 import type { AgentShellApi } from './api/client'
+import { dateKey } from './sprints'
 import type { FollowUp } from './types'
 import { button, buttonPrimary, card, cn, field } from './ui'
 
 export type FollowUpApi = Pick<AgentShellApi, 'addFollowUp' | 'actFollowUp'>
 
-const two = (value: number) => String(value).padStart(2, '0')
 // whenText sıradaki bakışın zamanıdır: bugün ve yarın adıyla, sonrası günüyle.
 export function whenText(iso: string, now: Date): string {
   const at = new Date(iso)
-  const clock = `${two(at.getHours())}:${two(at.getMinutes())}`
+  const time = clock(iso)
   const days = Math.round((new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime() - new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()) / 86_400_000)
   if (at.getTime() <= now.getTime()) return 'zamanı geldi'
-  if (days === 0) return `bugün ${clock}`
-  if (days === 1) return `yarın ${clock}`
-  return `${at.toLocaleDateString('tr-TR', { day: 'numeric', month: 'long' })} ${clock}`
+  if (days === 0) return `bugün ${time}`
+  if (days === 1) return `yarın ${time}`
+  return `${at.toLocaleDateString('tr-TR', { day: 'numeric', month: 'long' })} ${time}`
 }
+
+// needsLook sonucu kullanıcıya kalan takiplerdir.
+export const needsLook = (items: FollowUp[]) => items.filter(item => item.status === 'needs_user')
 
 export const isOpenFollowUp = (item: FollowUp) => item.status === 'waiting' || item.status === 'running' || item.status === 'needs_user'
 
@@ -37,7 +40,7 @@ const TONE: Record<FollowUp['status'], string> = { waiting: 'bg-blue-soft text-b
 const small = cn(button, 'min-h-8 px-2.5 text-[13px] [&_svg]:size-3.5')
 
 // FollowUpRow tek takiptir: neye bakılacak, ne zaman, son sonuç ve işlemler.
-export function FollowUpRow({ item, api, now, lead, onOpenChat, onChanged }: { item: FollowUp; api: FollowUpApi; now: Date; lead?: ReactNode; onOpenChat?: (id: string) => void; onChanged?: () => void }) {
+export function FollowUpRow({ item, api, now, onOpenChat, onChanged }: { item: FollowUp; api: Pick<AgentShellApi, 'actFollowUp'>; now: Date; onOpenChat?: (id: string) => void; onChanged?: () => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [open, setOpen] = useState(false)
@@ -46,7 +49,7 @@ export function FollowUpRow({ item, api, now, lead, onOpenChat, onChanged }: { i
     try { await api.actFollowUp(item.id, action); onChanged?.() } catch (reason) { setError(reason instanceof Error ? reason.message : 'İşlem yapılamadı') } finally { setBusy(false) }
   }
   return <li className="flex flex-col gap-1.5 border-t border-line-soft py-3 first:border-t-0" data-testid={`follow-up-${item.id}`} data-status={item.status}>
-    <div className="flex flex-wrap items-center gap-2 text-[12px] leading-5">{lead}<span className={cn('rounded-full px-2 font-semibold', TONE[item.status])}>{followUpState(item, now)}</span></div>
+    <span className={cn('self-start rounded-full px-2 text-[12px] leading-5 font-semibold', TONE[item.status])}>{followUpState(item, now)}</span>
     <div className="text-[14px] leading-5 text-strong [overflow-wrap:anywhere]">{item.question}</div>
     {item.condition && <div className="text-[13px] leading-[19px] text-secondary">Koşul: {item.condition}{item.met && ' (gerçekleşti)'}</div>}
     {item.result && <div className="rounded-md bg-inset px-2.5 py-1.5 text-[13px] leading-[19px] text-secondary [overflow-wrap:anywhere]">
@@ -63,7 +66,7 @@ export function FollowUpRow({ item, api, now, lead, onOpenChat, onChanged }: { i
   </li>
 }
 
-const tomorrow = (now: Date) => { const at = new Date(now); at.setDate(at.getDate() + 1); return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}T09:30` }
+const tomorrow = (now: Date) => { const at = new Date(now); at.setDate(at.getDate() + 1); return `${dateKey(at)}T09:30` }
 
 // FollowUpSection madde sayfasındaki "Takip saati" kutusudur: açık takipler, son kapananlar ve yeni takip formu.
 export function FollowUpSection({ itemKey, items, api, now, chats, onOpenChat, onChanged }: { chats: string[]; itemKey: string; items: FollowUp[]; api: FollowUpApi; now: Date; onOpenChat?: (id: string) => void; onChanged: () => void }) {
@@ -100,23 +103,5 @@ export function FollowUpSection({ itemKey, items, api, now, chats, onOpenChat, o
     </form>}
     {past.length > 0 && <button type="button" className="mt-2 cursor-pointer self-start border-0 bg-transparent p-0 text-[13px] font-semibold text-blue-text hover:underline" onClick={() => setClosed(value => !value)}>{closed ? 'Kapananları gizle' : `Son bir haftada kapananlar (${past.length})`}</button>}
     {closed && <ul className="m-0 list-none p-0">{past.map(row)}</ul>}
-  </section>
-}
-
-// FollowUpPanel Meydan'ın sağ sütunundaki listedir: bütün maddelerin açık takipleri ve aç/kapa düğmesi.
-export function FollowUpPanel({ items, paused, api, now, onPause, onOpenItem, onOpenChat, onChanged }: { items: FollowUp[]; paused: boolean; api: FollowUpApi; now: Date; onPause: (paused: boolean) => void; onOpenItem: (key: string) => void; onOpenChat: (id: string) => void; onChanged?: () => void }) {
-  const [open, setOpen] = useState(false)
-  const live = items.filter(isOpenFollowUp)
-  const waiting = live.filter(item => item.status === 'needs_user').length
-  return <section className="border-t border-line-soft" data-testid="follow-up-panel" aria-label="Takip saati">
-    <button type="button" aria-expanded={open} className="flex min-h-12 w-full cursor-pointer items-center gap-2 border-0 bg-transparent px-4 text-left text-strong hover:bg-hover" onClick={() => setOpen(value => !value)}>
-      <AlarmClock className="size-[18px] text-muted" aria-hidden="true" /><strong className="text-[16px] leading-6 font-bold">Takip saati</strong>
-      <span className="ml-auto text-[14px] text-muted">{paused ? 'duraklatıldı' : waiting ? `${waiting} tanesi seni bekliyor` : live.length ? live.length : 'boş'}</span>
-    </button>
-    {open && <div className="max-h-[38vh] overflow-y-auto px-4 pb-3 max-[1000px]:max-h-none">
-      <label className="flex cursor-pointer items-center gap-2 text-[14px] text-secondary"><input type="checkbox" checked={!paused} onChange={event => onPause(!event.target.checked)} className="size-4 accent-[var(--accent)]" />Zamanı gelene kendiliğinden bak</label>
-      {!live.length && <p className="mb-0 text-[14px] text-muted">Kurulu takip yok. Bir maddenin sayfasından ekleyebilirsin, ajanlar da ekler.</p>}
-      <ul className="m-0 list-none p-0">{live.map(item => <FollowUpRow key={item.id} item={item} api={api} now={now} onOpenChat={onOpenChat} onChanged={onChanged} lead={<button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-[14px] font-bold text-blue-text hover:underline" onClick={() => onOpenItem(item.key)}>{item.key}</button>} />)}</ul>
-    </div>}
   </section>
 }

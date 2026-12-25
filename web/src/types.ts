@@ -485,7 +485,7 @@ export interface WorkDay { date: string; lanes: DayLane[]; alarms: DayAlarm[]; w
 export interface DayLane { session_id: string; name: string; work_item?: string; state: AgentState; open: boolean; blocks: DayBlock[] }
 // DayBlock aralıksız çalışılan parçadır: key en çok çalışılan madde, others aradaki diğer maddeler.
 export interface DayBlock { key?: string; others?: string[]; from: string; to: string }
-// DayAlarm bir ajanın kendine kurduğu hatırlatma ya da maddenin takip saatidir (follow_up). open kapalıysa sohbet kapalıdır, çalmaz.
+// DayAlarm bir ajanın kendine kurduğu hatırlatma ya da maddenin takip saatidir (follow_up_id). open false ise çalmaz: sohbeti kapalıdır ya da takip saatleri duraklatılmıştır.
 export interface DayAlarm {
   id: string
   session_id?: string
@@ -499,7 +499,7 @@ export interface DayAlarm {
   every_minutes?: number
   recurring?: boolean
   next?: string
-  follow_up?: boolean
+  follow_up_id?: number
 }
 // OpenChat bu makinede olup listede olmayan bir Claude Code sohbetidir; closed ise uygulamasında açılınca listeye gelir.
 export interface OpenChat { id: string; name: string; cwd: string; app?: ChatApp; busy: boolean; started_at: string; closed?: boolean; last_at?: string }

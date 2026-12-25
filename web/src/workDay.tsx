@@ -6,25 +6,21 @@ import { clock, shortDuration } from './agents'
 import type { AgentShellApi } from './api/client'
 import { ChatLink } from './chatLink'
 import { QuestionActions } from './loungeQuestions'
-import { ModalClose } from './modalClose'
 import type { LoungeTarget } from './notices'
+import { alarmNote, comingAlarms, DAY_END, dayOf, HOUR, isToday, longDay, mutedText, ReminderDialog, reminderOf, repeatText, shiftDay, useWorkDay, watchAlarms, whenLabel } from './reminders'
 import { dateKey } from './sprints'
 import type { AgentSession, DayAlarm, DayBlock, DayLane, LoungeSnapshot, WorkDay } from './types'
 import { asksOf } from './waiting'
 import type { Ask } from './waiting'
-import { button, buttonPrimary, buttonSmall, card, cn, iconButtonGhost, modalFoot, modalScrim, modalShell, modalTitle } from './ui'
+import { button, buttonSmall, card, cn, iconButtonGhost } from './ui'
 
-const MINUTE = 60_000, HOUR = 60 * MINUTE
-const REFRESH_MS = 15_000
+const MINUTE = 60_000
 // Mesai dışı boşsa çizelge bu saatleri gösterir; iş ya da hatırlatma taşarsa genişler.
-const DAY_START = 8, DAY_END = 19, NIGHT_END = 7
+const DAY_START = 8, NIGHT_END = 7
 const LANES = 8
 const ROWS = 6
 
 const two = (value: number) => String(value).padStart(2, '0')
-const dayOf = (key: string) => new Date(`${key}T00:00:00`)
-const shiftDay = (key: string, days: number) => { const day = dayOf(key); day.setDate(day.getDate() + days); return dateKey(day) }
-const longDay = (key: string) => dayOf(key).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', weekday: 'long' })
 
 // dayHours çizelgenin ilk ve son saatidir. Gece işi (07:00 öncesi) yalnız istenince görünür, yoksa bütün gün daralırdı.
 export function dayHours(times: number[], start: number, night: boolean): { from: number; to: number; hidden: boolean } {
@@ -53,10 +49,6 @@ export function placeAlarms(alarms: DayAlarm[], position: (at: number) => number
   }
   return out
 }
-
-const isToday = (key: string, now: number) => key === dateKey(new Date(now))
-const repeatText = (alarm: DayAlarm) => alarm.every_minutes ? `${alarm.every_minutes} dk'da bir`
-  : alarm.recurring ? (alarm.times.length > 1 && Date.parse(alarm.times[1]) - Date.parse(alarm.times[0]) === HOUR ? 'her saat' : 'tekrarlar') : alarm.follow_up ? 'takip saati' : ''
 
 function useWidth(fallback: number) {
   const ref = useRef<HTMLDivElement>(null)
@@ -88,30 +80,16 @@ export interface WorkDayProps {
 
 // WorkDayView günün takvimidir. Şimdi çizgisinin solu yapılan iş, sağı çalacak hatırlatmalardır. Gri bitti, yeşil şu an, mavi gelecek, sarı kullanıcının sırası.
 export function WorkDayView({ api, projectID, lounge, agents, titleOf, blocked, onShowBlocked, onOpenItem, onOpenChat, onOpenLounge, onRefresh, clockNow = Date.now }: WorkDayProps) {
-  const [now, setNow] = useState(clockNow)
-  // picked boşken takvim bugündedir ve gece yarısı kendiliğinden yeni güne geçer.
+  // picked boşken takvim bugündedir.
   const [picked, setPicked] = useState('')
-  const [loaded, setLoaded] = useState<WorkDay | null>(null)
-  const [error, setError] = useState('')
+  const { now, date, loaded, error, reload } = useWorkDay(api, { projectID, picked, clockNow })
   const [opened, setOpened] = useState<DayAlarm | null>(null)
-  const date = picked || dateKey(new Date(now)), today = isToday(date, now)
-  useEffect(() => {
-    let current = true
-    const load = () => {
-      if (document.hidden) return
-      setNow(clockNow())
-      api.workDay(date, projectID).then(next => { if (current) { setLoaded(next); setError('') } }, cause => { if (current) setError(cause instanceof Error ? cause.message : 'Takvim okunamadı') })
-    }
-    load()
-    const timer = window.setInterval(load, REFRESH_MS)
-    document.addEventListener('visibilitychange', load)
-    return () => { current = false; window.clearInterval(timer); document.removeEventListener('visibilitychange', load) }
-  }, [api, projectID, date, clockNow])
+  const today = isToday(date, now)
   // Başka güne geçince o gün gelene dek eski günün işi yeni tarihin altında görünmez.
   const day = loaded?.date === date ? loaded : null
   const asks = useMemo(() => asksOf(lounge, now), [lounge, now])
   const working = lounge?.members.filter(member => member.state === 'working').length ?? 0
-  const upcoming = useMemo(() => (day?.alarms ?? []).filter(alarm => alarm.next && !alarm.every_minutes), [day])
+  const upcoming = useMemo(() => comingAlarms(day?.alarms ?? []), [day])
   const next = upcoming.find(alarm => alarm.open)
   const headline = today
     ? [working ? `${working} ajan çalışıyor` : 'Şu an çalışan ajan yok', asks.length ? `${asks.length} konu seni bekliyor` : 'senden beklenen bir şey yok'].join(', ') + '.' + (next ? ` Sıradaki hatırlatma ${whenLabel(next.next!, now)}.` : '')
@@ -129,17 +107,10 @@ export function WorkDayView({ api, projectID, lounge, agents, titleOf, blocked, 
         {asks.length ? <Rows items={asks} render={ask => <AskRow key={ask.id} ask={ask} api={api} now={now} onOpenItem={onOpenItem} onOpenChat={onOpenChat} onOpenLounge={onOpenLounge} onDone={onRefresh} />} /> : <Empty>Cevap, izin ya da onay bekleyen yok.</Empty>}
         {blocked > 0 && <button type="button" className="w-full cursor-pointer border-0 border-t border-solid border-line-soft bg-transparent px-5 py-3 text-left text-[14px] leading-5 text-secondary hover:bg-hover" onClick={onShowBlocked}><strong className="text-red-text">{blocked} madde bloklu</strong>, başkasını bekliyor</button>}
       </Section>}
-      {day && <AlarmList alarms={today ? upcoming : day.alarms.filter(alarm => alarm.times.length)} watches={day.alarms.filter(alarm => alarm.every_minutes && alarm.next)} today={today} now={now} title={today ? 'Sıradaki hatırlatmalar' : dayOf(date).getTime() > now ? 'O gün çalacaklar' : 'O günün hatırlatmaları'} onOpen={setOpened} />}
+      {day && <AlarmList alarms={today ? upcoming : day.alarms.filter(alarm => alarm.times.length)} watches={watchAlarms(day.alarms)} today={today} now={now} title={today ? 'Sıradaki hatırlatmalar' : dayOf(date).getTime() > now ? 'O gün çalacaklar' : 'O günün hatırlatmaları'} onOpen={setOpened} />}
     </div>
-    {opened && <AlarmDialog alarm={opened} now={now} onClose={() => setOpened(null)} onOpenItem={onOpenItem} onOpenChat={onOpenChat} />}
+    {opened && <ReminderDialog reminder={reminderOf(opened, lounge?.follow_ups ?? [])} api={api} now={now} onClose={() => setOpened(null)} onOpenItem={onOpenItem} onOpenChat={onOpenChat} onChanged={() => { reload(); onRefresh?.() }} />}
   </div>
-}
-
-// whenLabel bugünse saati, değilse günüyle saati söyler.
-function whenLabel(at: string, now: number): string {
-  const key = dateKey(new Date(at))
-  if (isToday(key, now)) return clock(at)
-  return `${key === shiftDay(dateKey(new Date(now)), 1) ? 'yarın' : dayOf(key).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short', weekday: 'short' })} ${clock(at)}`
 }
 
 function WeekStrip({ date, now, week, onPick }: { date: string; now: number; week: WorkDay['week']; onPick: (key: string) => void }) {
@@ -187,8 +158,8 @@ function Timetable({ day, today, now, asks, agents, titleOf, onOpenItem, onOpenC
         {today && <span className="absolute top-2 z-10 -translate-x-1/2 rounded-md bg-strong px-1.5 text-[13px] leading-6 font-bold text-surface" style={{ left: Math.min(width - 24, Math.max(24, position(now))) }} data-testid="day-now">{clock(now)}</span>}
       </div>
       {shown.map(lane => {
-        const alarms = day.alarms.filter(alarm => alarm.session_id === lane.session_id && !alarm.follow_up)
-        const watch = lane.open && start + 24 * HOUR > now ? alarms.filter(alarm => alarm.every_minutes && alarm.next) : []
+        const alarms = day.alarms.filter(alarm => alarm.session_id === lane.session_id && !alarm.follow_up_id)
+        const watch = lane.open && start + 24 * HOUR > now ? watchAlarms(alarms) : []
         return <div key={lane.session_id} className="group contents" role="group" aria-label={lane.name} data-testid={`lane-${lane.session_id}`}>
           <LaneName lane={lane} today={today} waiting={waits.has(lane.session_id)} agent={agents.find(item => item.id === lane.session_id)} now={now} titleOf={titleOf} onOpenItem={onOpenItem} onOpenChat={onOpenChat} />
           <div className="relative h-[54px] overflow-hidden border-0 border-b border-solid border-line-soft group-last:border-b-0">
@@ -286,29 +257,11 @@ function AlarmList({ alarms, watches, today, now, title, onOpen }: { alarms: Day
   const row = (alarm: DayAlarm, when: string) => <li key={alarm.id} className="border-0 border-t border-solid border-line-soft first:border-t-0">
     <button type="button" className="flex w-full cursor-pointer items-baseline gap-4 border-0 bg-transparent px-5 py-3 text-left hover:bg-hover" data-testid={`alarm-${alarm.id}`} onClick={() => onOpen(alarm)}>
       <span className={cn('w-[124px] shrink-0 text-[15px] leading-6 font-bold tabular-nums', alarm.next && alarm.open ? 'text-blue-text' : 'text-muted')}>{when}</span>
-      <span className="min-w-0 flex-1"><span className="block truncate text-[15px] leading-6 text-strong">{alarm.title}</span><span className="block truncate text-[13px] leading-5 text-muted">{[alarm.name, alarm.every_minutes ? '' : repeatText(alarm)].filter(Boolean).join(', ')}</span>{!alarm.open && alarm.next && <strong className="block text-[13px] leading-5 text-amber-text">Sohbet kapalı, çalmaz</strong>}</span>
+      <span className="min-w-0 flex-1"><span className="block truncate text-[15px] leading-6 text-strong">{alarm.title}</span><span className="block truncate text-[13px] leading-5 text-muted">{alarm.every_minutes ? alarm.name : alarmNote(alarm)}</span>{mutedText(alarm) && <strong className="block text-[13px] leading-5 text-amber-text">{mutedText(alarm)}</strong>}</span>
     </button>
   </li>
   return <Section title={title} count={alarms.length} testId="day-alarms">
     {alarms.length ? <Rows items={alarms} render={alarm => row(alarm, today ? whenLabel(alarm.next!, now) : clock(alarm.times[0]))} /> : <Empty>{today ? 'Kurulmuş hatırlatma yok. Bir ajana "15:00\'te şuna bak" dersen burada görünür.' : 'Hatırlatma yok.'}</Empty>}
     {today && watches.length > 0 && <ul className="m-0 list-none border-0 border-t border-solid border-line p-0" aria-label="Sürekli nöbetler">{watches.map(alarm => row(alarm, repeatText(alarm)))}</ul>}
   </Section>
-}
-
-function AlarmDialog({ alarm, now, onClose, onOpenItem, onOpenChat }: { alarm: DayAlarm; now: number; onClose: () => void; onOpenItem: (key: string) => void; onOpenChat: (id: string) => void }) {
-  const when = alarm.next ? `${alarm.every_minutes ? repeatText(alarm) : whenLabel(alarm.next, now)}${alarm.recurring && !alarm.every_minutes ? `, ${repeatText(alarm)}` : ''}` : `${clock(alarm.times[0])} için kurulmuştu`
-  return <>
-    <button type="button" className={modalScrim} aria-label="Hatırlatmayı kapat" onClick={onClose} />
-    <div role="dialog" aria-modal="true" aria-label={alarm.title} className={cn(modalShell, 'w-[min(620px,calc(100vw-28px))]')} data-testid="alarm-dialog">
-      <ModalClose />
-      <h2 className={cn(modalTitle, 'mt-0 pr-10')}>{alarm.title}</h2>
-      <p className="m-0 text-[15px] leading-6 text-secondary">{[when, alarm.name].filter(Boolean).join(', ')}</p>
-      {!alarm.open && alarm.next && <p className="mt-1 mb-0 text-[15px] leading-6 font-semibold text-amber-text">Bu sohbet kapalı. Açmazsan hatırlatma çalmaz.</p>}
-      <p className="mt-4 mb-0 max-h-[46vh] overflow-y-auto rounded-lg bg-inset px-4 py-3 text-[14px] leading-6 whitespace-pre-wrap text-secondary [overflow-wrap:anywhere]">{alarm.text}</p>
-      <div className={modalFoot}>
-        {alarm.key && <button type="button" className={button} onClick={() => onOpenItem(alarm.key!)}>{alarm.key} maddesini aç</button>}
-        {alarm.session_id && <button type="button" className={cn(button, buttonPrimary)} onClick={() => onOpenChat(alarm.session_id!)}>Sohbeti aç</button>}
-      </div>
-    </div>
-  </>
 }

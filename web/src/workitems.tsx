@@ -308,7 +308,7 @@ export function savedBoardQuery(): string {
     const kept = new URLSearchParams()
     BOARD_QUERY_PARAMS.forEach(name => {
       const value = params.get(name)
-      const valid = name === 'f' ? BOARD_FILTERS.some(id => id === value) : name === 'view' ? value === 'list' || value === 'cards' : name === 'sprint' ? !!value && SPRINT_PARAM.test(value) : !!value
+      const valid = name === 'f' ? BOARD_FILTERS.some(id => id === value) : name === 'view' ? isWorkView(value) : name === 'sprint' ? !!value && SPRINT_PARAM.test(value) : !!value
       if (value && valid) kept.set(name, value)
     })
     const text = kept.toString()
@@ -328,14 +328,14 @@ export function readBoardQuery(): { filter: BoardFilter | null; tab?: string; vi
     const params = new URLSearchParams(window.location.search)
     const view = params.get('view')
     const sprint = params.get('sprint')
-    return { filter: readBoardFilter(), tab: params.get('tab') || undefined, view: view === 'list' || view === 'cards' ? view : undefined, sprint: sprint && SPRINT_PARAM.test(sprint) ? sprint : undefined }
+    return { filter: readBoardFilter(), tab: params.get('tab') || undefined, view: isWorkView(view) ? view : undefined, sprint: sprint && SPRINT_PARAM.test(sprint) ? sprint : undefined }
   } catch { return { filter: null } }
 }
 // writeBoardQuery tahtanın durumunu adrese (replaceState: geçmişe kayıt eklemez, mevcut kayıt sorguyu taşır) ve sessionStorage'a yazar.
 function writeBoardQuery(state: { filter: BoardFilter | null; sprint?: string; tab: string; view: WorkView }) {
   try {
     const url = new URL(window.location.href)
-    const values: Record<string, string | undefined> = { f: state.filter ?? undefined, sprint: state.sprint && state.sprint !== 'current' ? state.sprint : undefined, tab: state.tab !== 'all' ? state.tab : undefined, view: state.view === 'list' ? 'list' : undefined }
+    const values: Record<string, string | undefined> = { f: state.filter ?? undefined, sprint: state.sprint && state.sprint !== 'current' ? state.sprint : undefined, tab: state.tab !== 'all' ? state.tab : undefined, view: state.view === 'list' || state.view !== readWorkView() ? state.view : undefined }
     BOARD_QUERY_PARAMS.forEach(name => { if (name === 'q') return; const value = values[name]; if (value) url.searchParams.set(name, value); else url.searchParams.delete(name) })
     window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`)
     const stored = new URLSearchParams()
@@ -361,11 +361,12 @@ function filterBoard(board: WorkBoard, filter: BoardFilter): WorkBoard {
 }
 
 type WorkView = 'day' | 'list' | 'cards'
+const isWorkView = (value: string | null): value is WorkView => value === 'day' || value === 'list' || value === 'cards'
 
 // Görünüm tercihi tarayıcıda saklanır; kayıt yoksa (ilk ziyaret) Takvim açılır. Anahtarın sonundaki 2: Takvim gelmeden saklanan tercih onu gizlemesin.
 export const WORK_VIEW_KEY = 'agentshell.work.view2'
 export function readWorkView(): WorkView {
-  try { const saved = window.localStorage.getItem(WORK_VIEW_KEY); return saved === 'list' || saved === 'cards' ? saved : 'day' } catch { return 'day' }
+  try { const saved = window.localStorage.getItem(WORK_VIEW_KEY); return isWorkView(saved) ? saved : 'day' } catch { return 'day' }
 }
 // Sprint seçimi (current, 2026-12 ya da all) tarayıcıda saklanır; kayıt yoksa Bu sprint.
 export const WORK_SPRINT_KEY = 'agentshell.work.sprint'

@@ -17,6 +17,10 @@ Open **Work items**. The **Takvim** view is the first one; **Liste** and **Kart*
 - **Sıradaki hatırlatmalar** lists the reminders in order. Click one to read its full text and to open the conversation.
 - The days at the top open another day: past days show the work, coming days the reminders. Work before 07:00 is hidden until you press **Gece çalışması da var**.
 
+## In Meydan
+
+The strip under the agents shows the next reminder and the rest of the day as dots. Click it to see all reminders by hour in place of the agents; click a line for its text and actions. **Takvimi aç** opens the calendar, the cross brings the agents back.
+
 ## Where reminders come from
 
 - An agent sets one for itself (the `CronCreate` tool of Claude Code) when you say "look at this at 15:00" or "check every hour". AgentShell reads them from the conversation files of tracked conversations.

@@ -11,7 +11,8 @@ import { shortDuration } from './agents'
 import { awaited, buildFeed, GROUP_MS, groupMessages, loungeColors, replyTree, stepDigest } from './loungeFeed'
 import type { LoungeColor, ReplyNode } from './loungeFeed'
 import { Markdown } from './markdown'
-import { FollowUpPanel } from './followUps'
+import { needsLook } from './followUps'
+import { LoungeReminders } from './reminders'
 import { needsUser, priorityOf, RepliesDialog, ReplyInbox } from './loungeReplies'
 import type { RepliesView } from './loungeReplies'
 import { PageCard, PagesDialog } from './loungePages'
@@ -104,12 +105,13 @@ export const silentText = (member: Pick<LoungeMember, 'state' | 'last_event_at'>
 }
 
 export interface LoungePageProps {
-  api: Pick<AgentShellApi, 'chatFolders' | 'startChat' | 'addLoungeMember' | 'loungeChats' | 'untrackAgent' | 'answerQuestion' | 'lounge' | 'postLounge' | 'renameLounge' | 'deleteLoungeMessage' | 'decideLoungeReply' | 'setReplyPriority' | 'tryNotice' | 'setLoungeNotifications' | 'addFollowUp' | 'actFollowUp' | 'pauseFollowUps' | 'loungePage' | 'loungePages' | 'deleteLoungePage' | 'uploadFile'>
+  api: Pick<AgentShellApi, 'chatFolders' | 'startChat' | 'addLoungeMember' | 'loungeChats' | 'untrackAgent' | 'answerQuestion' | 'lounge' | 'postLounge' | 'renameLounge' | 'deleteLoungeMessage' | 'decideLoungeReply' | 'setReplyPriority' | 'tryNotice' | 'setLoungeNotifications' | 'workDay' | 'actFollowUp' | 'pauseFollowUps' | 'loungePage' | 'loungePages' | 'deleteLoungePage' | 'uploadFile'>
   snapshot: LoungeSnapshot | null
   // waitingItems tahtada kullanıcıdan bir şey bekleyen ya da engelli maddelerdir.
   waitingItems?: WaitingItem[]
   onOpenItem: (key: string) => void
   onOpenChat: (sessionID: string) => void
+  onOpenCalendar: () => void
   // kept yarım kalan mesajdır: bir ajanın sohbetine gidip dönünce yazı kutusu bıraktığın gibi durur.
   kept?: RefObject<LoungeDraft>
   // onRefresh Meydan'ı sunucudan yeniden okur: gönderilen mesaj olay beklemeden görünür, reddedilen kararda kartın son hâli gelir.
@@ -127,7 +129,7 @@ export interface LoungePageProps {
 export interface LoungeDraft { text: string; replyTo: LoungeMessage | null; picked: Map<string, string>; files?: Attachment[] }
 
 // LoungePage ortak sohbet ekranıdır: solda akış ve yazı kutusu, sağda etkin ajanlar.
-export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpenChat, kept, onRefresh, onSeen, target, onTargetShown, onAskNotices }: LoungePageProps) {
+export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpenChat, onOpenCalendar, kept, onRefresh, onSeen, target, onTargetShown, onAskNotices }: LoungePageProps) {
   const [messages, setMessages] = useState<LoungeMessage[]>(snapshot?.messages ?? [])
   const [older, setOlder] = useState<'idle' | 'loading' | 'done'>('idle')
   const [showEvents, setShowEvents] = useState(true)
@@ -274,9 +276,11 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
   if (questions.length) tabs.push(['questions', 'Sorular', questions.length])
   if (replies.length) tabs.push(['slack', 'Slack', replies.filter(reply => needsUser(reply, now)).length])
   const shownSide = tabs.some(([id]) => id === side) ? side : 'agents'
+  // agenda açıkken sütunda sekmeler yerine hatırlatmalar durur.
+  const [agenda, setAgenda] = useState(false)
   const aside = useRef<HTMLElement>(null)
   const lastAnswer = useRef(0)
-  const openInbox = (tab: Side) => { setSide(tab); aside.current?.scrollIntoView?.({ block: 'nearest' }) }
+  const openInbox = (tab: Side) => { setSide(tab); setAgenda(false); aside.current?.scrollIntoView?.({ block: 'nearest' }) }
   // marked bildirimden gelinen mesajdır; kısa süre vurgulanır.
   const [marked, setMarked] = useState(0)
   // retried hedefin bulunamadığı ilk okumadır: bildirim listeden önce gelebilir, bir kez yeniden okunmadan "yok" denmez.
@@ -287,7 +291,7 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
     if (!found && !retried.current && onRefresh) { retried.current = snapshot; onRefresh(); return }
     retried.current = null
     if (!found) setError(target.kind === 'reply' ? 'Bu Slack kartı artık yok, kapanalı bir süre olmuş.' : 'Bu mesaj son mesajlar arasında yok.')
-    else if (target.kind === 'reply') { setSide('slack'); setSlackView(target.id) } else {
+    else if (target.kind === 'reply') { setSide('slack'); setAgenda(false); setSlackView(target.id) } else {
       atBottom.current = false
       setMarked(target.id)
       window.requestAnimationFrame(() => jump(target.id))
@@ -378,7 +382,8 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
         {draft.length > MAX_TEXT - 100 && <p className="mt-1.5 mb-0 text-[14px] text-muted">{MAX_TEXT - draft.length} karakter kaldı</p>}
       </form>
     </section>
-    <aside ref={aside} className={cn(card, 'flex min-h-0 flex-col overflow-hidden max-[1000px]:max-h-[320px] max-[1000px]:overflow-y-auto')} aria-label={shownSide === 'slack' ? 'Slack cevapları' : shownSide === 'questions' ? 'Sorular' : shownSide === 'approvals' ? 'İzin bekleyenler' : 'Etkin ajanlar'} data-testid="lounge-members">
+    <aside ref={aside} className={cn(card, 'flex min-h-0 flex-col overflow-hidden max-[1000px]:max-h-[320px] max-[1000px]:overflow-y-auto')} aria-label={agenda ? 'Hatırlatmalar' : shownSide === 'slack' ? 'Slack cevapları' : shownSide === 'questions' ? 'Sorular' : shownSide === 'approvals' ? 'İzin bekleyenler' : 'Etkin ajanlar'} data-testid="lounge-members">
+      {!agenda && <>
       {tabs.length > 1
         ? <div className="border-b border-line-soft p-2"><div role="tablist" aria-label="Sağ sütun" className={cn(segmented, 'flex')}>{tabs.map(([id, label, count]) => <button key={id} type="button" role="tab" aria-selected={shownSide === id} className={cn(segmentItem, 'flex-auto justify-center px-2 text-[15px] whitespace-nowrap', tabs.length > 3 && 'gap-1 px-1.5 text-[14px]', shownSide === id && segmentItemActive)} onClick={() => setSide(id)}>{label}<span className={cn('text-[14px] font-normal text-muted', id !== 'agents' && count > 0 && 'rounded-full bg-amber-soft px-2 leading-5 font-bold text-amber-text', id === 'approvals' && 'bg-red-soft text-red-text', id !== 'agents' && tabs.length > 3 && 'px-1.5')}>{count}</span></button>)}</div></div>
         : <header className="flex min-h-12 items-center justify-between border-b border-line-soft px-4"><h2 className="m-0 text-[17px] leading-6 font-bold">Kim ne yapıyor</h2><span className="text-[15px] text-muted">{members.length}</span></header>}
@@ -390,7 +395,8 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
         <ClosedChats chats={closed} now={now} api={api} onMention={mention} onOpenChat={onOpenChat} onOpenItem={onOpenItem} onChanged={onRefresh} />
       </AddChats></div>
       </>}
-      {snapshot?.follow_ups && <FollowUpPanel items={snapshot.follow_ups} paused={snapshot.follow_ups_paused ?? false} api={api} now={new Date(now)} onPause={paused => void act(async () => { await api.pauseFollowUps(paused); onRefresh?.() }, 'Ayar kaydedilemedi')} onOpenItem={onOpenItem} onOpenChat={onOpenChat} onChanged={onRefresh} />}
+      </>}
+      <LoungeReminders open={agenda} onOpen={() => setAgenda(true)} onClose={() => setAgenda(false)} followUps={snapshot?.follow_ups ?? []} paused={snapshot?.follow_ups_paused ?? false} api={api} onPause={paused => void act(async () => { await api.pauseFollowUps(paused); onRefresh?.() }, 'Ayar kaydedilemedi')} onOpenCalendar={onOpenCalendar} onOpenItem={onOpenItem} onOpenChat={onOpenChat} onChanged={onRefresh} />
     </aside>
     </div>
   </div>
@@ -425,7 +431,7 @@ function WaitingStrip({ members, items, questions, replies, followUps, now, onOp
   const since = (at?: string) => at ? ` · ${shortDuration(now - Date.parse(at), true)}` : ''
   const waiting = replies.filter(reply => needsUser(reply, now)), slack = waiting.length, urgent = waiting.filter(reply => priorityOf(reply) === 'high').length
   const rows = [
-    ...followUps.filter(item => item.status === 'needs_user').map(item => ({ id: `f${item.id}`, name: item.key, text: `takip: ${item.result ?? item.question}`, open: () => onOpenItem(item.key) })),
+    ...needsLook(followUps).map(item => ({ id: `f${item.id}`, name: item.key, text: `takip: ${item.result ?? item.question}`, open: () => onOpenItem(item.key) })),
     ...items.map(item => ({ id: item.key, name: item.key, text: item.reason, open: () => onOpenItem(item.key) })),
   ]
   const approvals = members.filter(member => member.state === 'needs_approval')

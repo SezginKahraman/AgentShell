@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { HttpApi } from './api/client'
-import { FollowUpPanel, FollowUpSection, followUpState, whenText } from './followUps'
+import { FollowUpSection, followUpState, whenText } from './followUps'
 import type { FollowUp } from './types'
 
 const now = new Date(2026, 11, 23, 10, 0)
@@ -54,17 +54,12 @@ describe('follow-ups', () => {
     expect(screen.getByText('eski kontrol')).toBeInTheDocument()
   })
 
-  it('shows a refused action and pauses from the lounge', async () => {
-    const value = api(), pause = vi.fn(), openItem = vi.fn()
+  it('shows a refused action', async () => {
+    const value = api()
     value.actFollowUp.mockRejectedValueOnce(new Error('takip bu arada değişti'))
-    render(<FollowUpPanel items={[item()]} paused={false} api={value} now={now} onPause={pause} onOpenItem={openItem} onOpenChat={() => undefined} />)
-    fireEvent.click(screen.getByRole('button', { name: /Takip saati/ }))
+    render(<FollowUpSection itemKey="HOT-1" items={[item()]} api={value} now={now} chats={[]} onChanged={() => undefined} />)
     fireEvent.click(screen.getByRole('button', { name: 'Şimdi bak' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('takip bu arada değişti')
-    fireEvent.click(screen.getByRole('button', { name: 'HOT-1' }))
-    expect(openItem).toHaveBeenCalledWith('HOT-1')
-    fireEvent.click(screen.getByLabelText('Zamanı gelene kendiliğinden bak'))
-    expect(pause).toHaveBeenCalledWith(true)
   })
 })
 

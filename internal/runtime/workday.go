@@ -55,7 +55,7 @@ type DayBlock struct {
 type DayAlarm struct {
 	ID        string `json:"id"`
 	SessionID string `json:"session_id,omitempty"`
-	// Name hatırlatmayı kuran sohbetin adıdır; Open kapalıysa hatırlatma çalmaz.
+	// Name hatırlatmayı kuran sohbetin adıdır. Open false ise hatırlatma çalmaz: sohbeti kapalıdır ya da takip saatleri duraklatılmıştır.
 	Name  string `json:"name,omitempty"`
 	Open  bool   `json:"open"`
 	Key   string `json:"key,omitempty"`
@@ -66,7 +66,8 @@ type DayAlarm struct {
 	EveryMinutes int         `json:"every_minutes,omitempty"`
 	Recurring    bool        `json:"recurring,omitempty"`
 	Next         *time.Time  `json:"next,omitempty"`
-	FollowUp     bool        `json:"follow_up,omitempty"`
+	// FollowUpID doluysa kayıt bir maddenin takip saatidir.
+	FollowUpID int64 `json:"follow_up_id,omitempty"`
 }
 
 type DayCount struct {
@@ -165,6 +166,7 @@ func (m *Manager) WorkDay(ctx context.Context, day, now time.Time, include func(
 			shown[session.ID] = true
 		}
 	}
+	paused := m.store.FollowUpsPaused(ctx)
 	for _, f := range followUps {
 		at, waiting := f.NextAt, f.Status == domain.FollowUpWaiting || f.Status == domain.FollowUpRunning
 		if !waiting {
@@ -175,7 +177,7 @@ func (m *Manager) WorkDay(ctx context.Context, day, now time.Time, include func(
 		}
 		once := agents.Alarm{FireAt: at}
 		count(once.Between(week, week.AddDate(0, 0, 7)))
-		entry := DayAlarm{ID: fmt.Sprintf("takip-%d", f.ID), SessionID: f.SessionID, Open: true, Key: f.Key, FollowUp: true, Title: alarmTitle(f.Question), Text: f.Question, Times: once.Between(from, to)}
+		entry := DayAlarm{ID: fmt.Sprintf("takip-%d", f.ID), SessionID: f.SessionID, Open: !paused, Key: f.Key, FollowUpID: f.ID, Title: alarmTitle(f.Question), Text: f.Question, Times: once.Between(from, to)}
 		if f.Condition != "" {
 			entry.Text = "Koşul: " + f.Condition + "\n" + f.Question
 		}

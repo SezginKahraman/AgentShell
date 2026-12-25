@@ -22,7 +22,7 @@ What happens when the time comes:
 - When it is too early to tell, the agent picks a later time. After ten tries it asks you.
 - When the check cannot run, it is tried again after half an hour, then it asks you.
 
-**Şimdi bak** starts a check at once. **Kontrolü oku** opens the conversation of the check. Meydan lists all open follow-ups and has the switch that stops automatic checks. After nine in the morning Meydan gets one line with what waits for you, what will be looked at today and what was finished since the evening before.
+**Şimdi bak** starts a check at once. **Kontrolü oku** opens the conversation of the check. In Meydan the strip under the agents shows what rings next; a click opens all reminders, with the results that wait for you on top and the switch that stops automatic checks at the bottom. After nine in the morning Meydan gets one line with what waits for you, what will be looked at today and what was finished since the evening before.
 
 The Mac has to be on. A check that was missed runs when AgentShell is back.
 
