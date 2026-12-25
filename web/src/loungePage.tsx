@@ -111,7 +111,9 @@ export interface LoungePageProps {
   waitingItems?: WaitingItem[]
   onOpenItem: (key: string) => void
   onOpenChat: (sessionID: string) => void
-  onOpenCalendar: () => void
+  // calendar Meydan'ın üstünde açılan takvim penceresidir, calendarHref tam sayfa adresi.
+  calendar: (onClose: () => void) => ReactNode
+  calendarHref: string
   // kept yarım kalan mesajdır: bir ajanın sohbetine gidip dönünce yazı kutusu bıraktığın gibi durur.
   kept?: RefObject<LoungeDraft>
   // onRefresh Meydan'ı sunucudan yeniden okur: gönderilen mesaj olay beklemeden görünür, reddedilen kararda kartın son hâli gelir.
@@ -129,7 +131,7 @@ export interface LoungePageProps {
 export interface LoungeDraft { text: string; replyTo: LoungeMessage | null; picked: Map<string, string>; files?: Attachment[] }
 
 // LoungePage ortak sohbet ekranıdır: solda akış ve yazı kutusu, sağda etkin ajanlar.
-export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpenChat, onOpenCalendar, kept, onRefresh, onSeen, target, onTargetShown, onAskNotices }: LoungePageProps) {
+export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpenChat, calendar, calendarHref, kept, onRefresh, onSeen, target, onTargetShown, onAskNotices }: LoungePageProps) {
   const [messages, setMessages] = useState<LoungeMessage[]>(snapshot?.messages ?? [])
   const [older, setOlder] = useState<'idle' | 'loading' | 'done'>('idle')
   const [showEvents, setShowEvents] = useState(true)
@@ -278,6 +280,7 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
   const shownSide = tabs.some(([id]) => id === side) ? side : 'agents'
   // agenda açıkken sütunda sekmeler yerine hatırlatmalar durur.
   const [agenda, setAgenda] = useState(false)
+  const [calendarOpen, setCalendarOpen] = useState(false)
   const aside = useRef<HTMLElement>(null)
   const lastAnswer = useRef(0)
   const openInbox = (tab: Side) => { setSide(tab); setAgenda(false); aside.current?.scrollIntoView?.({ block: 'nearest' }) }
@@ -396,9 +399,10 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
       </AddChats></div>
       </>}
       </>}
-      <LoungeReminders open={agenda} onOpen={() => setAgenda(true)} onClose={() => setAgenda(false)} followUps={snapshot?.follow_ups ?? []} mine={snapshot?.reminders ?? []} notices={snapshot?.mac_notifications ?? true} paused={snapshot?.follow_ups_paused ?? false} api={api} onPause={paused => void act(async () => { await api.pauseFollowUps(paused); onRefresh?.() }, 'Ayar kaydedilemedi')} onOpenCalendar={onOpenCalendar} onOpenItem={onOpenItem} onOpenChat={onOpenChat} onChanged={onRefresh} />
+      <LoungeReminders open={agenda} onOpen={() => setAgenda(true)} onClose={() => setAgenda(false)} followUps={snapshot?.follow_ups ?? []} mine={snapshot?.reminders ?? []} notices={snapshot?.mac_notifications ?? true} paused={snapshot?.follow_ups_paused ?? false} api={api} onPause={paused => void act(async () => { await api.pauseFollowUps(paused); onRefresh?.() }, 'Ayar kaydedilemedi')} calendarHref={calendarHref} onOpenCalendar={() => setCalendarOpen(true)} onOpenItem={onOpenItem} onOpenChat={onOpenChat} onChanged={onRefresh} />
     </aside>
     </div>
+    {calendarOpen && calendar(() => setCalendarOpen(false))}
   </div>
 }
 

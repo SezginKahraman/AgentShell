@@ -111,7 +111,7 @@ it('a broken diagram prepares an answer to the author in Meydan', async () => {
   const postLounge = vi.fn(async () => undefined)
   const api = { workDay: vi.fn(async (date: string) => ({ date, lanes: [], alarms: [], week: [] })), ...pagesApi({ content: '```mermaid\nflowchart LR\n  A[Ödeme (kart)] --> B\n```' }), lounge: vi.fn(), postLounge, renameLounge: vi.fn(), deleteLoungeMessage: vi.fn(), decideLoungeReply: vi.fn(), setLoungeNotifications: vi.fn(), addFollowUp: vi.fn(), actFollowUp: vi.fn(), pauseFollowUps: vi.fn() } as unknown as LoungePageProps['api']
   const messages: LoungeMessage[] = demoLounge()
-  render(<LoungePage api={api} snapshot={{ messages, members: demoLoungeMembers(), page_count: 1 }} onOpenItem={vi.fn()} onOpenChat={vi.fn()} onOpenCalendar={vi.fn()} onSeen={vi.fn()} />)
+  render(<LoungePage api={api} snapshot={{ messages, members: demoLoungeMembers(), page_count: 1 }} onOpenItem={vi.fn()} onOpenChat={vi.fn()} calendar={() => null} calendarHref="/work-items" onSeen={vi.fn()} />)
   expect(screen.getByRole('button', { name: 'Sayfalar (1)' })).toBeInTheDocument()
   fireEvent.click(screen.getByTestId('page-card'))
   fireEvent.click(await screen.findByRole('button', { name: 'Yazarına bildir' }, { timeout: 4000 })) // çizim motoru ilk kez yüklenir

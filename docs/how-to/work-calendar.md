@@ -19,7 +19,7 @@ Open **Work items**. The **Takvim** view is the first one; **Liste** and **Kart*
 
 ## In Meydan
 
-The strip under the agents shows the next reminder and the rest of the day as dots. Click it to see all reminders by hour in place of the agents; click a line for its text and actions. **Takvimi aç** opens the calendar, the cross brings the agents back.
+The strip under the agents shows the next reminder and the rest of the day as dots. Click it to see all reminders by hour in place of the agents; click a line for its text and actions. **Takvimi aç** opens the calendar over Meydan; the enlarge icon in its corner opens the same calendar as a page, and Cmd+click on **Takvimi aç** opens that page in a new tab. The cross brings the agents back.
 
 ## Remind yourself
 

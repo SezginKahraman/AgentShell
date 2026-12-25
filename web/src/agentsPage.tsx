@@ -9,6 +9,7 @@ import { resumeCommand } from './chat'
 import { inApp, openInApp, openLabel } from './chatApp'
 import { requesterLabel } from './marketplaceKit'
 import type { AgentSession, MarketplaceInstall, PendingApproval } from './types'
+import { plainClick } from './plainClick'
 import { card, cn } from './ui'
 import { useUntrackFlow } from './untrack'
 import type { UntrackFn } from './untrack'
@@ -103,13 +104,6 @@ function SelectBox({ agent, selection, className }: { agent: AgentSession; selec
   return <label className={cn('absolute z-10 flex size-8 cursor-pointer items-center justify-center rounded-full bg-surface/90', className)}>
     <input type="checkbox" className="size-4 cursor-pointer accent-accent" checked={selection.ids.has(agent.id)} onChange={() => selection.toggle(agent.id)} aria-label={`${agentTitle(agent)} seç`} data-testid={`agents-select-${agent.id}`} />
   </label>
-}
-
-// plainClick bir kartın bağlantısını uygulama içinde açar; değiştirici tuşlu tık yeni sekme için bağlantıya bırakılır.
-const plainClick = (event: ReactMouseEvent, open: () => void) => {
-  if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return
-  event.preventDefault()
-  open()
 }
 
 function HeroCard({ agent, text, extra, onMore, actions, selection, leaving, now }: { agent: AgentSession; text: string; extra: number; onMore: () => void; actions: AgentActions; selection: Selection; leaving: boolean; now: Date }) {

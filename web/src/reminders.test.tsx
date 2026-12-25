@@ -18,7 +18,7 @@ const waiting: FollowUp = { ...result, id: 7, key: 'HOT-7', question: 'cron koş
 
 const show = async (open: boolean, list = alarms, paused = false, mine: MyReminder[] = []) => {
   vi.useFakeTimers({ now, toFake: ['Date'] })
-  const props = { api: { workDay: vi.fn(async (date: string) => ({ date, lanes: [], week: [], alarms: list })), actFollowUp: vi.fn(async () => undefined), addReminder: vi.fn(async (_text: string, _at: Date) => undefined), closeReminder: vi.fn(async (_id: number) => undefined), snoozeReminder: vi.fn(async (_id: number, _at: Date) => undefined) }, onPause: vi.fn(), onOpen: vi.fn(), onOpenCalendar: vi.fn(), onClose: vi.fn(), onOpenItem: vi.fn(), onOpenChat: vi.fn(), onChanged: vi.fn() }
+  const props = { api: { workDay: vi.fn(async (date: string) => ({ date, lanes: [], week: [], alarms: list })), actFollowUp: vi.fn(async () => undefined), addReminder: vi.fn(async (_text: string, _at: Date) => undefined), closeReminder: vi.fn(async (_id: number) => undefined), snoozeReminder: vi.fn(async (_id: number, _at: Date) => undefined) }, onPause: vi.fn(), onOpen: vi.fn(), calendarHref: '/work-items?view=day', onOpenCalendar: vi.fn(), onClose: vi.fn(), onOpenItem: vi.fn(), onOpenChat: vi.fn(), onChanged: vi.fn() }
   render(<LoungeReminders {...props} open={open} followUps={[result, waiting]} mine={mine} notices={false} paused={paused} />)
   await act(async () => undefined)
   return props
@@ -82,8 +82,12 @@ describe('reminder agenda', () => {
     const props = await show(true)
     fireEvent.click(screen.getByLabelText('Takip saatlerine kendiliğinden bak'))
     expect(props.onPause).toHaveBeenCalledWith(true)
-    fireEvent.click(screen.getByRole('button', { name: 'Takvimi aç' }))
-    expect(props.onOpenCalendar).toHaveBeenCalled()
+    const link = screen.getByRole('link', { name: 'Takvimi aç' })
+    expect(link).toHaveAttribute('href', '/work-items?view=day')
+    fireEvent.click(link, { metaKey: true })
+    expect(props.onOpenCalendar).not.toHaveBeenCalled()
+    fireEvent.click(link)
+    expect(props.onOpenCalendar).toHaveBeenCalledTimes(1)
     fireEvent.click(screen.getByRole('button', { name: 'Ajan listesine dön' }))
     expect(props.onClose).toHaveBeenCalled()
   })

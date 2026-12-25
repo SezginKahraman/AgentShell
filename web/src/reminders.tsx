@@ -1,12 +1,14 @@
 import { AlarmClock, ChevronUp, Repeat, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { clock } from './agents'
 import type { AgentShellApi } from './api/client'
 import { FollowUpRow, needsLook } from './followUps'
 import { ReminderActions, ReminderForm } from './myReminders'
 import type { MyReminderApi } from './myReminders'
 import { ModalClose } from './modalClose'
+import { plainClick } from './plainClick'
 import { dateKey } from './sprints'
 import type { DayAlarm, FollowUp, MyReminder, WorkDay } from './types'
 import { dayOf, isTomorrow, longDay, whenLabel } from './when'
@@ -92,15 +94,16 @@ export function ReminderDialog({ reminder: { alarm, followUp }, api, now, onClos
   </Dialog>
 }
 
+// Dialog sayfanın köküne çizilir: takvim penceresinin içinden açılınca da onun üstünde durur, içinde kaymaz.
 function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
-  return <>
-    <button type="button" className={modalScrim} aria-label="Hatırlatmayı kapat" onClick={onClose} />
-    <div role="dialog" aria-modal="true" aria-label={title} className={cn(modalShell, 'w-[min(620px,calc(100vw-28px))]')} data-testid="alarm-dialog">
+  return createPortal(<>
+    <button type="button" className={cn(modalScrim, 'z-[59]')} aria-label="Hatırlatmayı kapat" onClick={onClose} />
+    <div role="dialog" aria-modal="true" aria-label={title} className={cn(modalShell, 'z-[60] w-[min(620px,calc(100vw-28px))]')} data-testid="alarm-dialog">
       <ModalClose />
       <h2 className={cn(modalTitle, 'mt-0 pr-10')}>{title}</h2>
       {children}
     </div>
-  </>
+  </>, document.body)
 }
 
 // ReminderStrip Meydan'ın sağ sütununun altındaki ince şerittir: sıradaki hatırlatma ve günün kalan saatleri. Tıklayınca ajanda açılır.
@@ -142,11 +145,13 @@ interface ReminderAgendaProps extends Omit<ReminderDialogProps, 'reminder'> {
   notices: boolean
   paused: boolean
   onPause: (paused: boolean) => void
+  // calendarHref takvimin tam sayfa adresidir (Cmd ile tıklanınca açılır); düz tıklama onOpenCalendar'ı çağırır.
+  calendarHref: string
   onOpenCalendar: () => void
 }
 
 // ReminderAgenda sütunun tamamını kaplayan ajandadır: önce kullanıcıyı bekleyen sonuçlar, sonra şimdiden ileriye saat saat hatırlatmalar, en altta sürekli nöbetler.
-function ReminderAgenda({ alarms, followUps, mine, notices, api, now, error, paused, onPause, onOpenCalendar, onClose, onOpenItem, onOpenChat, onChanged }: ReminderAgendaProps) {
+function ReminderAgenda({ alarms, followUps, mine, notices, api, now, error, paused, onPause, calendarHref, onOpenCalendar, onClose, onOpenItem, onOpenChat, onChanged }: ReminderAgendaProps) {
   const [opened, setOpened] = useState<Reminder | null>(null)
   const coming = comingAlarms(alarms), watches = watchAlarms(alarms), waiting = needsLook(followUps)
   const row = (alarm: DayAlarm) => ({ id: alarm.id, title: alarm.title, note: alarmNote(alarm), muted: mutedText(alarm), onOpen: () => setOpened(reminderOf(alarm, followUps)) })
@@ -154,7 +159,7 @@ function ReminderAgenda({ alarms, followUps, mine, notices, api, now, error, pau
   return <section className="flex min-h-0 flex-1 flex-col max-[1000px]:flex-none" aria-label="Hatırlatmalar" data-testid="reminder-agenda">
     <header className="flex min-h-12 shrink-0 items-center gap-2 border-0 border-b border-solid border-line-soft pr-2 pl-4">
       <h2 className="m-0 flex-1 text-[17px] leading-6 font-bold">Hatırlatmalar</h2>
-      <button type="button" className="cursor-pointer border-0 bg-transparent px-1 text-[14px] font-semibold text-blue-text hover:underline" onClick={onOpenCalendar}>Takvimi aç</button>
+      <a href={calendarHref} className="px-1 text-[14px] font-semibold text-blue-text no-underline hover:underline" onClick={event => plainClick(event, onOpenCalendar)}>Takvimi aç</a>
       <button type="button" aria-label="Ajan listesine dön" title="Ajan listesine dön" className={iconButtonGhost} onClick={onClose}><X /></button>
     </header>
     <div className="min-h-0 flex-1 overflow-y-auto pb-3 max-[1000px]:flex-none">

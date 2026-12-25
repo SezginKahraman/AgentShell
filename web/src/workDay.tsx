@@ -1,21 +1,23 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { AlarmClock, BellRing, ChevronLeft, ChevronRight, MessageCircleQuestion, MessageSquareReply, ShieldQuestion } from 'lucide-react'
+import { AlarmClock, BellRing, ChevronLeft, ChevronRight, Maximize2, MessageCircleQuestion, MessageSquareReply, ShieldQuestion } from 'lucide-react'
 import { AgentBot, botStateOf } from './agentBot'
 import { clock, shortDuration } from './agents'
 import type { AgentShellApi } from './api/client'
 import { ChatLink } from './chatLink'
+import { ModalClose } from './modalClose'
 import { QuestionActions } from './loungeQuestions'
 import { ReminderActions, ReminderForm } from './myReminders'
 import type { MyReminderApi } from './myReminders'
 import type { LoungeTarget } from './notices'
+import { plainClick } from './plainClick'
 import { alarmNote, comingAlarms, DAY_END, HOUR, mutedText, ReminderDialog, reminderOf, repeatText, useWorkDay, watchAlarms } from './reminders'
 import { dateKey } from './sprints'
 import type { AgentSession, DayAlarm, DayBlock, DayLane, LoungeSnapshot, WorkDay } from './types'
 import { asksOf } from './waiting'
 import { dayOf, isToday, longDay, shiftDay, whenLabel } from './when'
 import type { Ask } from './waiting'
-import { button, buttonSmall, card, cn, iconButtonGhost } from './ui'
+import { button, buttonSmall, card, cn, iconButtonGhost, modalScrim, modalShell, modalTitle } from './ui'
 
 const MINUTE = 60_000
 // Mesai dışı boşsa çizelge bu saatleri gösterir; iş ya da hatırlatma taşarsa genişler.
@@ -71,9 +73,9 @@ export interface WorkDayProps {
   lounge: LoungeSnapshot | null
   agents: AgentSession[]
   titleOf: (key: string) => string | undefined
-  // blocked başkasını bekleyen maddelerin sayısıdır.
-  blocked: number
-  onShowBlocked: () => void
+  // blocked başkasını bekleyen maddelerin sayısıdır; verilmezse satırı çizilmez.
+  blocked?: number
+  onShowBlocked?: () => void
   onOpenItem: (key: string) => void
   onOpenChat: (id: string) => void
   onOpenLounge: (target: LoungeTarget) => void
@@ -82,7 +84,7 @@ export interface WorkDayProps {
 }
 
 // WorkDayView günün takvimidir. Şimdi çizgisinin solu yapılan iş, sağı çalacak hatırlatmalardır. Gri bitti, yeşil şu an, mavi gelecek, sarı kullanıcının sırası.
-export function WorkDayView({ api, projectID, lounge, agents, titleOf, blocked, onShowBlocked, onOpenItem, onOpenChat, onOpenLounge, onRefresh, clockNow = Date.now }: WorkDayProps) {
+export function WorkDayView({ api, projectID, lounge, agents, titleOf, blocked = 0, onShowBlocked, onOpenItem, onOpenChat, onOpenLounge, onRefresh, clockNow = Date.now }: WorkDayProps) {
   // picked boşken takvim bugündedir.
   const [picked, setPicked] = useState('')
   const { now, date, loaded, error, reload } = useWorkDay(api, { projectID, picked, clockNow })
@@ -115,6 +117,19 @@ export function WorkDayView({ api, projectID, lounge, agents, titleOf, blocked, 
     </div>
     {opened && <ReminderDialog reminder={reminderOf(opened, lounge?.follow_ups ?? [])} api={api} now={now} onClose={() => setOpened(null)} onOpenItem={onOpenItem} onOpenChat={onOpenChat} onChanged={refresh} />}
   </div>
+}
+
+// WorkDayDialog takvimi bulunulan sayfadan çıkmadan gösterir. Köşedeki büyütme bağlantısı aynı takvimi tam sayfa açar.
+export function WorkDayDialog({ href, onOpenPage, onClose, ...view }: WorkDayProps & { href: string; onOpenPage: () => void; onClose: () => void }) {
+  return <>
+    <button type="button" className={modalScrim} aria-label="Takvimi kapat" onClick={onClose} />
+    <div role="dialog" aria-modal="true" aria-label="Takvim" className={cn(modalShell, 'max-h-[92vh] w-[min(1240px,calc(100vw-28px))] max-[620px]:p-4')} data-testid="calendar-dialog">
+      <a href={href} className={cn(iconButtonGhost, 'absolute top-3 right-12')} aria-label="Takvimi tam sayfa aç" title="Tam sayfa aç" onClick={event => plainClick(event, onOpenPage)}><Maximize2 /></a>
+      <ModalClose />
+      <h2 className={cn(modalTitle, 'mt-0 mb-4 pr-20')}>Takvim</h2>
+      <div className="@container"><WorkDayView {...view} /></div>
+    </div>
+  </>
 }
 
 function WeekStrip({ date, now, week, onPick }: { date: string; now: number; week: WorkDay['week']; onPick: (key: string) => void }) {
