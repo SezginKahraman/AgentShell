@@ -27,7 +27,7 @@ export function WorkingTag({ member, since, onOpenChat }: { member: LoungeMember
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(timer)
   }, [working])
-  const name = <ChatLink id={member.session_id} name={member.nickname} onOpenChat={onOpenChat} className="font-semibold">{member.nickname}</ChatLink>
+  const name = <ChatLink id={member.session_id} name={member.nickname} onOpenChat={onOpenChat} className="max-w-[40%] shrink-0 truncate font-semibold">{member.nickname}</ChatLink>
   const line = 'mt-0.5 flex min-w-0 items-center gap-1.5 text-[14px] leading-5'
   if (approval) return <div className={cn(line, 'text-red-text')} data-testid="working-tag" data-state="approval">{name} izin bekliyor</div>
   if (!working) {
