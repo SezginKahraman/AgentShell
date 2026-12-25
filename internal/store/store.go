@@ -260,7 +260,7 @@ CREATE TABLE IF NOT EXISTS package_objects (
 		// Linkler ağı (Task 33): ilişki, sahip, bekleme başlangıcı, dış durum, başlık ve kararlı kimlik.
 		"work_item_refs":  {"ref_id TEXT NOT NULL DEFAULT ''", "relation TEXT NOT NULL DEFAULT ''", "owner TEXT NOT NULL DEFAULT ''", "since TEXT NOT NULL DEFAULT ''", "status TEXT NOT NULL DEFAULT ''", "title TEXT NOT NULL DEFAULT ''", "parent TEXT NOT NULL DEFAULT ''", "type TEXT NOT NULL DEFAULT ''", "color TEXT NOT NULL DEFAULT ''", "icon TEXT NOT NULL DEFAULT ''"},
 		"work_item_steps": {"ref TEXT NOT NULL DEFAULT ''"},
-		"work_items":      {"phase TEXT NOT NULL DEFAULT ''", "started_at TEXT NOT NULL DEFAULT ''", "done_at TEXT NOT NULL DEFAULT ''", "live_at TEXT NOT NULL DEFAULT ''", "status_note TEXT NOT NULL DEFAULT ''", "next_step TEXT NOT NULL DEFAULT ''", "blocked_by TEXT NOT NULL DEFAULT ''", "open_points TEXT NOT NULL DEFAULT ''", "details TEXT NOT NULL DEFAULT ''"},
+		"work_items":      {"phase TEXT NOT NULL DEFAULT ''", "started_at TEXT NOT NULL DEFAULT ''", "done_at TEXT NOT NULL DEFAULT ''", "live_at TEXT NOT NULL DEFAULT ''", "status_note TEXT NOT NULL DEFAULT ''", "next_step TEXT NOT NULL DEFAULT ''", "blocked_by TEXT NOT NULL DEFAULT ''", "open_points TEXT NOT NULL DEFAULT ''", "details TEXT NOT NULL DEFAULT ''", "waiting_on TEXT NOT NULL DEFAULT ''", "waiting_since TEXT NOT NULL DEFAULT ''"},
 		// Eski veritabanlarına eklenen sütun SQLite kuralı gereği DEFAULT 1 alır; takip öncesi satırları aşağıdaki tek seferlik
 		// geçiş takipten çıkarır. Yeni satırların takip durumunu çalışma zamanı açıkça yazar (SetAgentTracking).
 		// connector_calls.connector_id sonradan eklendi: önceki sürümde oluşmuş tablolar açılışta eksiksiz olsun (dizin kolondan SONRA kurulur).

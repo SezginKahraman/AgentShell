@@ -14,16 +14,16 @@ import (
 )
 
 // workItemReadCols okumalarda kullanılır: yazılan sütunlara madde kaydı alanları eklenir (onları yalnız ApplyWorkItemRecord yazar).
-const workItemReadCols = workItemCols + `,status_note,next_step,blocked_by,open_points,details,phase,started_at,done_at,live_at`
+const workItemReadCols = workItemCols + `,status_note,next_step,blocked_by,open_points,details,phase,started_at,done_at,live_at,waiting_on,waiting_since`
 
 const workItemCols = `key,title,title_source,status,status_category,issue_type,parent_key,priority,blocked,blocked_reason,hidden,source,status_changed_at,updated_at`
 
 func scanWorkItem(row scanner) (domain.WorkItem, error) {
 	var v domain.WorkItem
 	var blocked, hidden int
-	var changed, updated string
+	var changed, updated, waitingSince string
 	err := row.Scan(&v.Key, &v.Title, &v.TitleSource, &v.Status, &v.StatusCategory, &v.IssueType, &v.ParentKey, &v.Priority, &blocked, &v.BlockedReason,
-		&hidden, &v.Source, &changed, &updated, &v.StatusNote, &v.NextStep, &v.BlockedBy, &v.OpenPoints, &v.Details, &v.Phase, &v.StartedAtExplicit, &v.DoneAtExplicit, &v.LiveAtExplicit)
+		&hidden, &v.Source, &changed, &updated, &v.StatusNote, &v.NextStep, &v.BlockedBy, &v.OpenPoints, &v.Details, &v.Phase, &v.StartedAtExplicit, &v.DoneAtExplicit, &v.LiveAtExplicit, &v.WaitingOn, &waitingSince)
 	if errors.Is(err, sql.ErrNoRows) {
 		return v, ErrNotFound
 	}
@@ -31,7 +31,7 @@ func scanWorkItem(row scanner) (domain.WorkItem, error) {
 		return v, err
 	}
 	v.Blocked, v.Hidden = blocked != 0, hidden != 0
-	v.StatusChangedAt, v.UpdatedAt = parseTime(changed), parseTime(updated)
+	v.StatusChangedAt, v.UpdatedAt, v.WaitingSince = parseTime(changed), parseTime(updated), parseTime(waitingSince)
 	return v, nil
 }
 

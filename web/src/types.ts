@@ -486,7 +486,7 @@ export interface FollowUp {
 // MyReminder kullanıcının kendi hatırlatmasıdır; due çalmış ama kapatılmamış demektir.
 export interface MyReminder { id: number; text: string; at: string; work_item?: string; status: 'waiting' | 'due' | 'done' }
 // WorkDay takvimin bir günüdür: hangi ajan ne zaman hangi maddede çalıştı ve hangi hatırlatma ne zaman çalıyor. week pazartesiden başlar.
-export interface WorkDay { date: string; lanes: DayLane[]; alarms: DayAlarm[]; week: { date: string; alarms: number }[] }
+export interface WorkDay { date: string; lanes: DayLane[]; alarms: DayAlarm[]; /** O gün biten maddeler. */ done?: { key: string; title?: string; at: string; what: string }[]; week: { date: string; alarms: number }[] }
 export interface DayLane { session_id: string; name: string; work_item?: string; state: AgentState; open: boolean; blocks: DayBlock[] }
 // DayBlock aralıksız çalışılan parçadır: key en çok çalışılan madde, others aradaki diğer maddeler.
 export interface DayBlock { key?: string; others?: string[]; from: string; to: string }
@@ -633,7 +633,12 @@ export interface BoardItem {
   // Madde kaydı: Durum'un tamamı (kart yalnız ilk satırı gösterir) ve Kim blokluyor.
   status_note?: string
   blocked_by?: string
+  // holder açık maddenin kimde beklediğidir.
+  holder?: { side: HolderSide; who: string; since?: string; why?: string; explicit?: boolean }
 }
+export type HolderSide = 'user' | 'agent' | 'review' | 'test' | 'product' | 'release' | 'team'
+// JiraGap Jira durumu gerçeğe uymayan bir maddedir; session_id düzeltmenin sorulacağı sohbettir.
+export interface JiraGap { key: string; title: string; reason: string; url?: string; session_id?: string }
 export interface BoardGroup { id: WorkGroupID; label: string; items: BoardItem[] }
 // Konuşma, madde sayfasında ve "Maddesiz chat'ler" listesinde kısa kimlikle gelir.
 export type WorkAgent = AgentSession & { short_id: string }
@@ -641,7 +646,7 @@ export type WorkAgent = AgentSession & { short_id: string }
 export interface WorkSprint { id: string; name: string; start: string; end: string; overridden: boolean; current: boolean }
 export interface SprintOverride { name?: string; start?: string; end?: string }
 // WorkBoard: sprint süzgeçteki sprint (sprint verilmediyse yok), sprints seçici için bugünün ayı ve önceki üç ay (eskiden yeniye).
-export interface WorkBoard { groups: BoardGroup[]; unlinked: WorkAgent[]; waiting_count: number; sprint?: WorkSprint; sprints?: WorkSprint[] }
+export interface WorkBoard { groups: BoardGroup[]; unlinked: WorkAgent[]; waiting_count: number; jira_gaps?: JiraGap[]; sprint?: WorkSprint; sprints?: WorkSprint[] }
 export interface WorkItem {
   key: string
   title: string

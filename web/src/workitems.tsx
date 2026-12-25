@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { CalendarClock, ArrowLeft, ArrowRight, ChevronRight, Copy, ClipboardList, Clock, Columns3, Diamond, ExternalLink, FileCode, FileText, GitMerge, Hammer, Hourglass, Link2, List, MessageSquare, MessageSquarePlus, OctagonAlert, Plus, Server } from 'lucide-react'
+import { CalendarClock, ArrowLeft, ArrowRight, ChevronRight, Copy, ClipboardList, Clock, Columns3, Diamond, ExternalLink, FileCode, FileText, GitMerge, Hammer, Hourglass, Link2, List, MessageSquare, MessageSquarePlus, OctagonAlert, Plus, Server, Users } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { AgentShellApi } from './api/client'
 import { agentColor, agoText, clientLabel, clock, dayKey, dayLabel, folderOf, latestRepo, shortDuration, shortId, stateText, stateTone } from './agents'
@@ -360,8 +360,8 @@ function filterBoard(board: WorkBoard, filter: BoardFilter): WorkBoard {
   return { ...board, groups: board.groups.map(group => ({ ...group, items: group.items.filter(item => itemMatches(item, filter)) })), unlinked: state ? board.unlinked.filter(agent => agent.effective_state === state) : [] }
 }
 
-type WorkView = 'day' | 'list' | 'cards'
-const isWorkView = (value: string | null): value is WorkView => value === 'day' || value === 'list' || value === 'cards'
+type WorkView = 'day' | 'who' | 'list' | 'cards'
+const isWorkView = (value: string | null): value is WorkView => value === 'day' || value === 'who' || value === 'list' || value === 'cards'
 
 // Görünüm tercihi tarayıcıda saklanır; kayıt yoksa (ilk ziyaret) Takvim açılır. Anahtarın sonundaki 2: Takvim gelmeden saklanan tercih onu gizlemesin.
 export const WORK_VIEW_KEY = 'agentshell.work.view2'
@@ -406,7 +406,7 @@ function SprintSelector({ board, sprint, onSprint }: { board: WorkBoard; sprint:
 const filterChip = (pressed: boolean) => cn('inline-flex h-8 cursor-pointer items-center gap-1 rounded-full border px-3 text-[13px] leading-5 disabled:cursor-not-allowed disabled:opacity-50', pressed ? 'border-strong bg-strong text-surface [&_strong]:!text-surface' : 'border-line bg-surface text-secondary hover:border-line-strong')
 
 // WorkBoardPage maddeleri gruplara bölerek listeler ya da sütunlu kartlar olarak gösterir; Tamamlananlar varsayılan kapalıdır. Boş gruplar gösterilmez.
-export function WorkBoardPage({ board, onOpen, onLink, onCreate, onNewChat, onOpenChat, onMapStatus, onReadJira, sprint = 'all', onSprint, day, now = new Date() }: { board: WorkBoard | null; day?: (blocked: number, showBlocked: () => void) => ReactNode; onOpen: (key: string) => void; onLink: (agent: WorkAgent) => void; onCreate?: () => void; onNewChat?: () => void; onOpenChat?: (agent: WorkAgent) => void; onMapStatus?: () => void; onReadJira?: (item: BoardItem) => Promise<string>; sprint?: string; onSprint?: (ref: string) => void; now?: Date }) {
+export function WorkBoardPage({ board, onOpen, onLink, onCreate, onNewChat, onOpenChat, onMapStatus, onReadJira, sprint = 'all', onSprint, day, who, now = new Date() }: { board: WorkBoard | null; day?: (blocked: number, showBlocked: () => void) => ReactNode; who?: ReactNode; onOpen: (key: string) => void; onLink: (agent: WorkAgent) => void; onCreate?: () => void; onNewChat?: () => void; onOpenChat?: (agent: WorkAgent) => void; onMapStatus?: () => void; onReadJira?: (item: BoardItem) => Promise<string>; sprint?: string; onSprint?: (ref: string) => void; now?: Date }) {
   const [notice, setNotice] = useState('')
   const readJira = onReadJira ? (item: BoardItem) => { void onReadJira(item).then(setNotice).catch((reason: unknown) => setNotice(reason instanceof Error ? reason.message : "Jira'yı oku isteği gönderilemedi")); window.setTimeout(() => setNotice(''), 4500) } : undefined
   const actions: RowActions = { onMapStatus, onReadJira: readJira }
@@ -415,7 +415,7 @@ export function WorkBoardPage({ board, onOpen, onLink, onCreate, onNewChat, onOp
   const [initial] = useState(() => { restoreBoardQuery(); return readBoardQuery() })
   // Süzgeçli ya da sekmeli adres kartlar içindir; takvim süzülmez.
   const [saved, setViewState] = useState<WorkView>(() => initial.view ?? (initial.filter || initial.tab ? 'cards' : readWorkView()))
-  const view = saved === 'day' && !day ? 'cards' : saved
+  const view = (saved === 'day' && !day) || (saved === 'who' && !who) ? 'cards' : saved
   const setView = (next: WorkView) => { setViewState(next); writeWorkView(next) }
   const [tab, setTab] = useState(initial.tab ?? 'all')
   const [filter, setFilterState] = useState<BoardFilter | null>(initial.filter)
@@ -452,8 +452,9 @@ export function WorkBoardPage({ board, onOpen, onLink, onCreate, onNewChat, onOp
   const kanbanColumns = columnIDs.map(id => { const group = groups.find(item => item.id === id); return { id, label: KANBAN_LABELS[id] ?? group?.label ?? id, items: group?.items ?? [] } })
   const sideGroups = groups.filter(group => !columnIDs.includes(group.id))
   const pageActions = <PageActions>
-    <div role="group" aria-label="Görünüm" className={segmented}>
+    <div role="group" aria-label="Görünüm" className={cn(segmented, 'max-[620px]:[&_svg]:hidden')}>
       {day && <button type="button" data-testid="work-view-day" aria-pressed={view === 'day'} className={cn(segmentItem, view === 'day' && segmentItemActive)} onClick={() => { clearFilter(); setView('day') }}><CalendarClock className="size-4" aria-hidden="true" />Takvim</button>}
+      {who && <button type="button" data-testid="work-view-who" aria-pressed={view === 'who'} className={cn(segmentItem, view === 'who' && segmentItemActive)} onClick={() => { clearFilter(); setView('who') }}><Users className="size-4" aria-hidden="true" />Kimde</button>}
       <button type="button" data-testid="work-view-list" aria-pressed={view === 'list'} className={cn(segmentItem, view === 'list' && segmentItemActive)} onClick={() => setView('list')}><List className="size-4" aria-hidden="true" />Liste</button>
       <button type="button" data-testid="work-view-cards" aria-pressed={view === 'cards'} className={cn(segmentItem, view === 'cards' && segmentItemActive)} onClick={() => setView('cards')}><Columns3 className="size-4" aria-hidden="true" />Kart</button>
     </div>
@@ -461,6 +462,7 @@ export function WorkBoardPage({ board, onOpen, onLink, onCreate, onNewChat, onOp
     {onNewChat && <button type="button" className={cn(button, buttonPrimary)} data-testid="work-new-chat" onClick={onNewChat}><MessageSquarePlus /> Yeni sohbet</button>}
   </PageActions>
   if (view === 'day' && day) return <div data-testid="work-board">{pageActions}{day(stats.blocked, () => { setFilter('blocked'); setViewState('cards') })}</div>
+  if (view === 'who' && who) return <div data-testid="work-board">{pageActions}{who}</div>
   return <div className="flex flex-col gap-6" data-testid="work-board">
     {notice && <div className="rounded-lg border border-green-border bg-green-soft px-3 py-2 text-[13px] text-green-strong" role="status" data-testid="work-notice">{notice}</div>}
     {pageActions}
@@ -528,7 +530,7 @@ export interface TimelineDayModel { key: string; label: string; rows: TimelineRo
 export const updateActor = (update: { source: WorkUpdateSource; session: { title: string } | null }) =>
   update.session ? (update.session.title.trim() || 'Bir sohbet') : update.source === 'user' ? 'Sen' : 'Bir sohbet'
 
-const fieldNames: Record<string, string> = { title: 'Başlık', phase: 'Faz', steps: 'Adımlar', started_at: 'Başlangıç', live_at: 'Canlıya çıkış', done_at: 'Jira Done', status_note: 'Durum', next_step: 'Sıradaki', blocked: 'Blokaj', blocked_reason: 'Blokaj nedeni', blocked_by: 'Kim blokluyor', open_points: 'Açık konular', details: 'Ayrıntılar', refs: 'Linkler' }
+const fieldNames: Record<string, string> = { title: 'Başlık', phase: 'Faz', steps: 'Adımlar', started_at: 'Başlangıç', live_at: 'Canlıya çıkış', done_at: 'Jira Done', status_note: 'Durum', next_step: 'Sıradaki', blocked: 'Blokaj', blocked_reason: 'Blokaj nedeni', blocked_by: 'Kim blokluyor', waiting_on: 'Sıra kimde', open_points: 'Açık konular', details: 'Ayrıntılar', refs: 'Linkler' }
 
 // changeText bir değişikliğin önceki/sonraki değerini gösterir: faz kimliği Türkçe ad olur, boş faz "Jira'dan" (AgentShell fazı yok) demektir.
 const changeText = (field: string, value: string) => field === 'phase' ? (PHASE_LABELS[value as WorkPhase] ?? "Jira'dan") : /^(started_at|live_at|done_at)$/.test(field) ? value || 'türetilen' : value || '(boş)'

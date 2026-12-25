@@ -30,6 +30,8 @@ type WorkDay struct {
 	Date   string     `json:"date"`
 	Lanes  []DayLane  `json:"lanes"`
 	Alarms []DayAlarm `json:"alarms"`
+	// Done o gün biten maddelerdir.
+	Done []DoneItem `json:"done"`
 	// Week günün haftasıdır, pazartesiden başlar.
 	Week []DayCount `json:"week"`
 }
@@ -84,6 +86,9 @@ func (m *Manager) WorkDay(ctx context.Context, day, now time.Time, include func(
 	out := WorkDay{Date: from.Format(time.DateOnly), Lanes: []DayLane{}, Alarms: []DayAlarm{}}
 	sessions, err := m.store.AgentSessions(ctx, store.AgentSessionFilter{IncludeEnded: true, Limit: daySessionMax})
 	if err != nil {
+		return out, err
+	}
+	if out.Done, err = m.doneItems(ctx, from, to); err != nil {
 		return out, err
 	}
 	followUps, err := m.FollowUps(ctx, "")

@@ -13,13 +13,26 @@ Open **Work items**. The **Takvim** view is the first one; **Liste** and **Kart*
 - Each row is an agent. Left of the black line is what it did, with the work item of each part; right of it is what will ring.
 - Grey is finished work, green is work going on now, blue is a reminder to come, amber waits for you.
 - A reminder that repeats shows its next time in words and the later ones as dots. One that rings more often than every half hour is a dashed line ("3 dk'da bir nöbet").
-- **Senden beklenen** lists permissions, questions, Slack answers and follow-up results that wait for you. Short questions are answered there.
+- **Senden beklenen** lists permissions, questions, Slack answers and follow-up results that wait for you, and you finish them there: **İzin ver**, the buttons of a question, **Onayla ve gönder** for a Slack draft. **Düzenle** opens the draft in place. A draft that does not fit, or a talk that got another message meanwhile, has no one-click button; read it first.
+- **Bugün biten** lists the items that reached Jira Done or production on that day.
 - **Sıradaki hatırlatmalar** lists the reminders in order. Click one to read its full text and to open the conversation.
 - The days at the top open another day: past days show the work, coming days the reminders. Work before 07:00 is hidden until you press **Gece çalışması da var**.
 
 ## In Meydan
 
 The strip under the agents shows the next reminder and the rest of the day as dots. Click it to see all reminders by hour in place of the agents; click a line for its text and actions. **Takvimi aç** opens the calendar over Meydan; the enlarge icon in its corner opens the same calendar as a page, and Cmd+click on **Takvimi aç** opens that page in a new tab. The cross brings the agents back.
+
+## Start and end of the day
+
+On weekdays Meydan shows a short card from 09:00 to 12:00 with what waits for you and what rings today, and from 18:00 to 22:00 with what is done and what is left. The cross closes it until the next one. With notifications on, each of them also comes once as a notification.
+
+## Who has it now
+
+**Kimde** in Work items puts every open item under the one whose turn it is: you, review, the test team, product, going live, another team or an agent. The longest wait is first; from two days on the number is amber, from seven days red.
+
+- The place comes from what a conversation wrote in the record (`waiting_on`), else from the blocker, the phase and open merge requests. An open question to you puts the item under **Sende**.
+- **Hatırlatma hazırla** asks the agent of the item for a Slack reminder. The draft comes as a Slack answer card and goes out only after you approve it.
+- **Jira ile uyuşmayanlar** lists items whose Jira status does not match: merge requests are merged but Jira is still in development, the item is live but Jira is not, or Jira is done with a merge request still open. **Ajana sor** asks the agent what to change and changes nothing in Jira; **Böyle kalsın** hides the line until the difference changes.
 
 ## Remind yourself
 

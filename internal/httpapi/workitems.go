@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -86,6 +87,8 @@ type boardItem struct {
 	Conversations []boardConversation `json:"conversations"`
 	WaitingReason string              `json:"waiting_reason,omitempty"`
 	QuietSince    *time.Time          `json:"quiet_since,omitempty"`
+	// Holder açık maddenin kimde beklediğidir; biten maddede boştur.
+	Holder *workitems.Holder `json:"holder,omitempty"`
 	// StartedAt, DoneAt ve SprintEvents yalnız süzgeç verildiğinde dolar: kartın tarihleri ve "bu sprintte başladı / bitti / bloklandı" çipleri (started, done, blocked).
 	StartedAt    *time.Time `json:"started_at,omitempty"`
 	LiveAt       *time.Time `json:"live_at,omitempty"`
@@ -95,6 +98,16 @@ type boardItem struct {
 	StepsTotal int    `json:"steps_total,omitempty"`
 	StepIndex  int    `json:"step_index,omitempty"`
 	StepTitle  string `json:"step_title,omitempty"`
+}
+
+// jiraGap Jira durumu gerçeğe uymayan bir maddedir (alt maddeler dahil).
+type jiraGap struct {
+	Key    string `json:"key"`
+	Title  string `json:"title"`
+	Reason string `json:"reason"`
+	URL    string `json:"url,omitempty"`
+	// SessionID maddenin son konuşmasıdır; düzeltme ona sorulur.
+	SessionID string `json:"session_id,omitempty"`
 }
 
 type boardGroup struct {
@@ -107,7 +120,8 @@ type boardResponse struct {
 	Groups   []boardGroup        `json:"groups"`
 	Unlinked []workItemAgentView `json:"unlinked"`
 	// WaitingCount kenar çubuğu rozetidir: bekleme nedeni olan kart sayısı.
-	WaitingCount int `json:"waiting_count"`
+	WaitingCount int       `json:"waiting_count"`
+	JiraGaps     []jiraGap `json:"jira_gaps"`
 	// Sprint süzgeçteki sprinttir (sprint verilmediyse yok); Sprints seçici için bugünün ayı ve önceki üç aydır (eskiden yeniye).
 	Sprint  *workitems.Sprint  `json:"sprint,omitempty"`
 	Sprints []workitems.Sprint `json:"sprints"`
@@ -310,6 +324,10 @@ func (s *Server) workItemBoard(w http.ResponseWriter, r *http.Request) {
 			Now: now, Completed: entry.Completed, Blocked: entry.Blocked, BlockedReason: entry.Item.BlockedReason,
 			Conversations: facts, LastDeployOK: lastDeploy, LastTestOK: lastTest,
 		})
+		if !entry.Completed {
+			holder := workitems.HolderOf(entry.Item, entry.Phase, snap.Refs[entry.Item.Key])
+			item.Holder = &holder
+		}
 		if wait.Reason != "" {
 			item.WaitingReason = wait.Reason
 			waitingCount++
@@ -350,6 +368,20 @@ func (s *Server) workItemBoard(w http.ResponseWriter, r *http.Request) {
 		groups[group].Items = append(groups[group].Items, item)
 	}
 
+	gaps := []jiraGap{}
+	for _, entry := range entries {
+		key := entry.Item.Key
+		reason := workitems.JiraGap(entry.Item, phases.PhaseOf(entry.Item.Status, entry.Item.StatusCategory), snap.Refs[key])
+		if reason == "" || filtered && !slices.ContainsFunc(sessionsByKey[key], func(session domain.AgentSession) bool { return agentInProject(session, root) }) {
+			continue
+		}
+		gap := jiraGap{Key: key, Title: entry.Item.Title, Reason: reason, URL: workItemURL(template, key)}
+		if mine := sessionsByKey[key]; len(mine) > 0 {
+			gap.SessionID = slices.MaxFunc(mine, func(a, b domain.AgentSession) int { return a.LastEventAt.Compare(b.LastEventAt) }).ID
+		}
+		gaps = append(gaps, gap)
+	}
+
 	unlinked := []workItemAgentView{}
 	for _, session := range snap.Sessions {
 		if linked[session.ID] || session.State == domain.AgentEnded || (filtered && !agentInProject(session, root)) {
@@ -358,7 +390,7 @@ func (s *Server) workItemBoard(w http.ResponseWriter, r *http.Request) {
 		unlinked = append(unlinked, newWorkItemAgentView(session, now))
 	}
 	recent := workitems.Sprints(now, overrides, time.Local, 3, 0)
-	writeJSON(w, http.StatusOK, boardResponse{Groups: groups, Unlinked: unlinked, WaitingCount: waitingCount, Sprint: filter.Sprint, Sprints: recent})
+	writeJSON(w, http.StatusOK, boardResponse{Groups: groups, Unlinked: unlinked, WaitingCount: waitingCount, JiraGaps: gaps, Sprint: filter.Sprint, Sprints: recent})
 }
 
 func boolRef(v bool) *bool { return &v }
@@ -760,6 +792,7 @@ type recordFields struct {
 	BlockedReason *string `json:"blocked_reason"`
 	BlockedBy     *string `json:"blocked_by"`
 	OpenPoints    *string `json:"open_points"`
+	WaitingOn     *string `json:"waiting_on"`
 	Details       *string `json:"details"`
 	// Phase AgentShell fazıdır (todo, development, review, testing, uat, live); boş metin Jira'dan türetmeye döner.
 	Phase *string `json:"phase"`
@@ -777,7 +810,7 @@ type recordFields struct {
 func (f recordFields) patch() (domain.WorkItemRecordPatch, error) {
 	patch := domain.WorkItemRecordPatch{
 		Title: f.Title, StatusNote: f.StatusNote, NextStep: f.NextStep, Blocked: f.Blocked, BlockedReason: f.BlockedReason,
-		BlockedBy: f.BlockedBy, OpenPoints: f.OpenPoints, Details: f.Details, Phase: f.Phase, StartedAt: f.StartedAt, LiveAt: f.LiveAt, DoneAt: f.DoneAt, RemoveRefs: f.RemoveRefs,
+		BlockedBy: f.BlockedBy, WaitingOn: f.WaitingOn, OpenPoints: f.OpenPoints, Details: f.Details, Phase: f.Phase, StartedAt: f.StartedAt, LiveAt: f.LiveAt, DoneAt: f.DoneAt, RemoveRefs: f.RemoveRefs,
 	}
 	if f.Steps != nil {
 		patch.SetSteps = true
@@ -809,7 +842,7 @@ func (f recordFields) patch() (domain.WorkItemRecordPatch, error) {
 
 // recordOf maddenin kayıt alanlarını (Durum, Sıradaki, Kim blokluyor, Açık konular, Ayrıntılar) boş olsalar da sunar.
 func recordOf(item domain.WorkItem) map[string]string {
-	return map[string]string{"status_note": item.StatusNote, "next_step": item.NextStep, "blocked_by": item.BlockedBy, "open_points": item.OpenPoints, "details": item.Details}
+	return map[string]string{"status_note": item.StatusNote, "next_step": item.NextStep, "blocked_by": item.BlockedBy, "waiting_on": item.WaitingOn, "open_points": item.OpenPoints, "details": item.Details}
 }
 
 func (s *Server) publishWorkItem(key string) {

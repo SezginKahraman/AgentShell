@@ -9,6 +9,13 @@ import type { LoungeMessage } from './types'
 
 const message = (id: number, patch: Partial<LoungeMessage> = {}): LoungeMessage => ({ id, at: new Date(2026, 11, 22, 10, id % 60).toISOString(), kind: 'agent', session_id: 's1', nickname: 'HızlıMartı', verified: true, text: `mesaj ${id}`, color: 1, ...patch })
 const rest = () => ({ decidePermission: vi.fn(async (_id: string, _allow: boolean, _onAsk?: (code: string) => void) => undefined), addReminder: vi.fn(async () => undefined), closeReminder: vi.fn(async () => undefined), snoozeReminder: vi.fn(async () => undefined), workDay: vi.fn(async (date: string) => ({ date, lanes: [], alarms: [], week: [] })), uploadFile: vi.fn(async (file: File) => `/data/files/0a1b2c3d/${file.name}`), addLoungeMember: vi.fn(async () => ({ opened: true })), loungeChats: vi.fn(async () => []), untrackAgent: vi.fn(async () => ({}) as never), answerQuestion: vi.fn(async () => undefined), chatFolders: vi.fn(async () => ({ recent: [{ name: 'hotel', path: '/p/hotel' }], projects: [{ name: 'hotel', path: '/p/hotel' }, { name: 'hotel-admin', path: '/p/hotel-admin' }], root: '/p' })), startChat: vi.fn(async () => ({ id: 'yeni-1', session: {} as never })), loungePages: vi.fn(async () => [demoPage()]), loungePage: vi.fn(async (_id: number, version?: number) => demoPage(version)), deleteLoungePage: vi.fn(async () => undefined), deleteLoungeMessage: vi.fn(async () => undefined), decideLoungeReply: vi.fn(async () => undefined), setReplyPriority: vi.fn(async () => undefined), tryNotice: vi.fn(async () => 'system' as const), setLoungeNotifications: vi.fn(async () => undefined), actFollowUp: vi.fn(async () => undefined), pauseFollowUps: vi.fn(async () => undefined) })
+// allow okuma süresi dolunca İzin ver'e basar.
+const allow = async (card: ReturnType<typeof within>) => {
+  const button = card.getByRole('button', { name: 'İzin ver' })
+  expect(button).toBeDisabled()
+  await waitFor(() => expect(button).toBeEnabled(), { timeout: 3000 })
+  fireEvent.click(button)
+}
 const renderPage = (patch: Partial<LoungePageProps> = {}) => {
   const props: LoungePageProps = { api: { lounge: vi.fn(async () => ({ messages: [], members: [] })), postLounge: vi.fn(async () => undefined), renameLounge: vi.fn(async () => undefined), ...rest() }, snapshot: { messages: demoLounge(), members: demoLoungeMembers() }, onOpenItem: vi.fn(), onOpenChat: vi.fn(), calendar: close => <button type="button" onClick={close}>takvim penceresi</button>, calendarHref: '/work-items?view=day', onSeen: vi.fn(), ...patch }
   return { props, ...render(<LoungePage {...props} />) }
@@ -271,7 +278,7 @@ describe('Meydan', () => {
     fireEvent.click(screen.getByRole('button', { name: /1 izin: Kod/ }))
     const cards = within(screen.getByTestId('approval-kod')).getAllByTestId('permission-request').map(card => within(card))
     expect(cards[0].getByText('go test ./p1')).toBeInTheDocument()
-    fireEvent.click(cards[0].getByRole('button', { name: 'İzin ver' }))
+    await allow(cards[0])
     await waitFor(() => expect(props.onRefresh).toHaveBeenCalled())
     fireEvent.click(cards[1].getByRole('button', { name: 'Reddet' }))
     expect(vi.mocked(props.api.decidePermission).mock.calls.map(call => call.slice(0, 2))).toEqual([['p1', true], ['p2', false]])
@@ -289,7 +296,7 @@ describe('Meydan', () => {
     renderPage({ api: { lounge: vi.fn(), postLounge: vi.fn(), renameLounge: vi.fn(), ...rest(), decidePermission: vi.fn((_id: string, _allow: boolean, onAsk?: (code: string) => void) => { onAsk?.('4F2A91'); return new Promise<undefined>(resolve => { finish = () => resolve(undefined) }) }) }, snapshot: { messages: [message(1)], members } })
     fireEvent.click(screen.getByRole('button', { name: /1 izin: Kod/ }))
     const card = within(screen.getByTestId('permission-request'))
-    fireEvent.click(card.getByRole('button', { name: 'İzin ver' }))
+    await allow(card)
     expect(await card.findByRole('status')).toHaveTextContent('Orada 4F2A91 yazıyorsa')
     finish()
     await waitFor(() => expect(card.queryByRole('status')).toBeNull())
@@ -299,7 +306,7 @@ describe('Meydan', () => {
     const members = [{ ...demoLoungeMembers()[0], session_id: 'kod', nickname: 'Kod', state: 'needs_approval' as const, approval: { tool: 'Bash', place: 'vscode' as const, requests: [{ id: 'p1', tool: 'Bash', text: 'ls' }] } }]
     renderPage({ api: { lounge: vi.fn(), postLounge: vi.fn(), renameLounge: vi.fn(), ...rest(), decidePermission: vi.fn(async () => { throw new Error('bu izin isteği kapanmış') }) }, snapshot: { messages: [message(1)], members } })
     fireEvent.click(screen.getByRole('button', { name: /1 izin: Kod/ }))
-    fireEvent.click(within(screen.getByTestId('permission-request')).getByRole('button', { name: 'İzin ver' }))
+    await allow(within(screen.getByTestId('permission-request')))
     expect(await screen.findByRole('alert')).toHaveTextContent('bu izin isteği kapanmış')
   })
 

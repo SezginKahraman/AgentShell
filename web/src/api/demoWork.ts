@@ -125,6 +125,15 @@ function demoSprintCard(item: DemoWorkItem, range: { from: Date; to: Date }, now
   return { member: events.length > 0 || inRange(milestone) || open, events }
 }
 
+const demoHolder = (item: DemoWorkItem, now: Date): BoardItem['holder'] => {
+  const since = (days: number) => daysAgo(now, days).toISOString()
+  if (item.blocked) return { side: 'team', who: 'DevOps', since: since(8), why: item.blocked_reason }
+  if (item.phase === 'testing') return { side: 'test', who: 'Test ekibi', since: since(1), why: item.status }
+  if (item.phase === 'uat') return { side: 'product', who: 'Ürün', since: since(4), why: item.status }
+  if (item.phase === 'review') return { side: 'review', who: 'Review', since: since(2), why: 'MR !7861 açık' }
+  return { side: 'agent', who: 'Ajanda', since: since(0) }
+}
+
 export function demoBoard(items: DemoWorkItem[], sessions: DemoSession[], links: Map<string, string>, now: Date, mapped: (status: string) => boolean = () => true, sprint?: WorkSprint, stepsByKey: Record<string, WorkStep[]> = {}): WorkBoard {
   const effective = sessions.map(item => withEffective(item, now))
   const groups: BoardGroup[] = groupLabels.map(([id, label]) => ({ id, label, items: [] }))
@@ -147,6 +156,7 @@ export function demoBoard(items: DemoWorkItem[], sessions: DemoSession[], links:
       conversations: live.map(conversationOf),
     }
     const group = groupOf(item)
+    if (group !== 'done') card.holder = demoHolder(item, now)
     if (group !== 'done') {
       if (mine.some(candidate => candidate.effective_state === 'needs_approval')) card.waiting_reason = 'Onay bekleyen chat'
       else if (item.blocked) card.waiting_reason = item.blocked_reason || 'Bloklu'
@@ -156,7 +166,7 @@ export function demoBoard(items: DemoWorkItem[], sessions: DemoSession[], links:
     groups.find(entry => entry.id === group)?.items.push(card)
   }
   const unlinked = effective.filter(candidate => candidate.state !== 'ended' && !links.has(candidate.id))
-  return { groups, unlinked: unlinked.map(candidate => ({ ...candidate, short_id: shortId(candidate.id) })), waiting_count: waiting, ...(sprint ? { sprint } : {}) }
+  return { groups, unlinked: unlinked.map(candidate => ({ ...candidate, short_id: shortId(candidate.id) })), waiting_count: waiting, jira_gaps: [{ key: 'HOT-40093', title: 'Alt bölge vitrin sıralaması', reason: "MR'lar birleşmiş ama Jira hâlâ In Development", session_id: demoWorkSessions[3].id }], ...(sprint ? { sprint } : {}) }
 }
 
 const DAY = 24 * 60
@@ -569,7 +579,7 @@ export function demoDay(date: string, sessions: DemoSession[], now: Date): WorkD
   monday.setDate(monday.getDate() - (monday.getDay() + 6) % 7)
   const week = Array.from({ length: 7 }, (_, index) => { const day = new Date(monday); day.setDate(day.getDate() + index); return { date: dateKey(day), alarms: day.toDateString() === now.toDateString() ? 2 : 0 } })
   if (!today) return { date, lanes: [], alarms: [], week }
-  return { date, week, alarms, lanes: [
+  return { date, week, alarms, done: [{ key: 'HOT-39200', title: 'Dil seçici düzeltmesi', at: at(-90), what: 'Jira Done' }], lanes: [
     lane(backend.id, true, [{ key: 'HOT-40480', from: at(-150), to: at(-95) }, { key: 'HOT-40480', others: ['HOT-38017'], from: at(-60), to: at(-1) }], 'HOT-40480'),
     lane(region.id, true, [{ key: 'HOT-40093', from: at(-100), to: at(-1) }], 'HOT-40093'),
     lane(nexo.id, false, [{ key: 'HOT-39734', from: at(-120), to: at(-110) }], 'HOT-39734'),

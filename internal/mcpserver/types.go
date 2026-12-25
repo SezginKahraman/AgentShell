@@ -239,6 +239,7 @@ type UpdateWorkItemInput struct {
 	Blocked            *bool                `json:"blocked,omitempty" jsonschema:"Mark the item blocked or unblocked; false also clears blocked_by and blocked_reason unless they are sent too"`
 	BlockedReason      *string              `json:"blocked_reason,omitempty" jsonschema:"Why the item is blocked"`
 	BlockedBy          *string              `json:"blocked_by,omitempty" jsonschema:"Kim blokluyor: an issue key, a role or a team; non-empty also blocks the item"`
+	WaitingOn          *string              `json:"waiting_on,omitempty" jsonschema:"Whose turn it is now: Sen (the user), Ajan, Review, Test ekibi, Ürün, Canlıya çıkış or the name of another team (never a person); empty derives it from phase, blocker and merge requests"`
 	OpenPoints         *string              `json:"open_points,omitempty" jsonschema:"Açık konular: a Markdown list"`
 	Details            *string              `json:"details,omitempty" jsonschema:"Ayrıntılar: free Markdown for anything else"`
 	Phase              *string              `json:"phase,omitempty" jsonschema:"AgentShell phase: todo, development, review, testing, uat or live; empty derives it from Jira again. Set only after the user said yes"`
@@ -257,7 +258,7 @@ func (in UpdateWorkItemInput) validate() error {
 	if err := workItemKey("key", in.Key, false); err != nil {
 		return err
 	}
-	for name, value := range map[string]*string{"title": in.Title, "status_note": in.StatusNote, "next_step": in.NextStep, "blocked_reason": in.BlockedReason, "blocked_by": in.BlockedBy, "open_points": in.OpenPoints, "details": in.Details} {
+	for name, value := range map[string]*string{"title": in.Title, "status_note": in.StatusNote, "next_step": in.NextStep, "blocked_reason": in.BlockedReason, "blocked_by": in.BlockedBy, "waiting_on": in.WaitingOn, "open_points": in.OpenPoints, "details": in.Details} {
 		if value != nil && len(*value) > maxRecordText {
 			return fmt.Errorf("%s is too long (at most %d bytes)", name, maxRecordText)
 		}
@@ -326,7 +327,7 @@ func (in UpdateWorkItemInput) validate() error {
 // payload yalnız verilen alanları daemon'a taşır (nil alan "dokunma", boş metin "temizle" anlamındadır).
 func (in UpdateWorkItemInput) payload() map[string]any {
 	out := map[string]any{}
-	for name, value := range map[string]*string{"title": in.Title, "status_note": in.StatusNote, "next_step": in.NextStep, "blocked_reason": in.BlockedReason, "blocked_by": in.BlockedBy, "open_points": in.OpenPoints, "details": in.Details} {
+	for name, value := range map[string]*string{"title": in.Title, "status_note": in.StatusNote, "next_step": in.NextStep, "blocked_reason": in.BlockedReason, "blocked_by": in.BlockedBy, "waiting_on": in.WaitingOn, "open_points": in.OpenPoints, "details": in.Details} {
 		if value != nil {
 			out[name] = *value
 		}

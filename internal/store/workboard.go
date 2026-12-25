@@ -26,11 +26,13 @@ type WorkBoardSnapshot struct {
 	LastMilestones map[string]domain.AgentEvent
 	// LastResults madde anahtarı -> kind (deploy, test_run) -> o türün en son olayı.
 	LastResults map[string]map[string]domain.AgentEvent
+	// Refs madde anahtarına göre MR ve bloklayan linkleridir.
+	Refs map[string][]domain.WorkItemRef
 	// URLTemplate work_item_url_template ayarıdır (boş olabilir).
 	URLTemplate string
 }
 
-// WorkBoardSnapshot tahta verisini sekiz sorguyla okur: maddeler, aktif anahtarlar, oturumlar, oturum repoları, açık bağlar,
+// WorkBoardSnapshot tahta verisini dokuz sorguyla okur: maddeler, aktif anahtarlar, oturumlar, oturum repoları, açık bağlar,
 // son milestone'lar, son deploy/test sonuçları ve bağlantı şablonu. Madde ya da oturum başına sorgu yoktur.
 func (s *Store) WorkBoardSnapshot(ctx context.Context, now time.Time) (WorkBoardSnapshot, error) {
 	var snap WorkBoardSnapshot
@@ -51,6 +53,9 @@ func (s *Store) WorkBoardSnapshot(ctx context.Context, now time.Time) (WorkBoard
 		return snap, err
 	}
 	if snap.LastResults, err = s.WorkItemLastResults(ctx, nil); err != nil {
+		return snap, err
+	}
+	if snap.Refs, err = s.WaitRefs(ctx); err != nil {
 		return snap, err
 	}
 	snap.URLTemplate = s.WorkItemURLTemplate(ctx)

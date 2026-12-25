@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
+import type { RefObject } from 'react'
 import { Check, ChevronRight, MessageSquareReply, PencilLine, X } from 'lucide-react'
 import type { AgentShellApi } from './api/client'
 import { shortDuration } from './agents'
+import { GUARD_MS } from './loungeQuestions'
 import type { LoungeReply, ReplyPriority } from './types'
+import { READ_MS, useReadDelay } from './readDelay'
 import { button, buttonDangerSubtle, buttonPrimary, buttonSmall, card, chip, cn, field, fieldSmall, iconButtonGhost, modalScrim, modalShell } from './ui'
 
 // STUCK_MS sunucudaki ReplyStuckAfter ile aynıdır: ondan önce gönderilmekte olan kart için karar verilemez.
 const STUCK_MS = 10 * 60_000
 const UNCOLLECTED_MS = 2 * 60_000
-// Yeni taslak kutuya geldikten sonra onay düğmesi bu kadar kapalı kalır: okunmamış metin tıklamanın altına gelmesin.
-const READ_MS = 1500
 const clock = (at: string) => new Date(at).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })
 const age = (reply: LoungeReply, now: number) => now - Date.parse(reply.updated_at)
 
@@ -109,6 +110,35 @@ export function ReplyCard({ reply, author, api, locked = false, onOpenItem, onRe
     {reply.status === 'approved' && <footer className="mt-3"><button type="button" className={button} disabled={busy} onClick={() => void act('reject')}><X />Göndermekten vazgeç</button></footer>}
     {error && <p role="alert" className="mt-2 mb-0 text-[14px] text-red-text">{error}</p>}
   </article>
+}
+
+// QUICK_CHARS'tan uzun mesaj ya da taslak tek tıkla onaylanmaz, önce açılır.
+export const QUICK_CHARS = 600
+
+// QuickReply cevabı bulunulan yerde bitirir: gelen mesaj ve taslak tam görünüyorsa tek tıkla onaylanır, düzeltilecekse kartın tamamı aynı yerde açılır. Taslak değişince
+// düğme okunacak kadar kapalı bekler. lastAnswer listedeki öteki düğmelerle ortaktır.
+export function QuickReply({ reply, author, api, lastAnswer, onOpenItem, onDone }: { reply: LoungeReply; author?: string; api: ReplyApi; lastAnswer: RefObject<number>; onOpenItem: (key: string) => void; onDone?: () => void }) {
+  const [open, setOpen] = useState(false)
+  const ready = useReadDelay(reply.updated_at)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  if (open) return <div className="mt-2"><ReplyCard reply={reply} author={author} api={api} onOpenItem={onOpenItem} onRefused={onDone} onDecided={onDone} /></div>
+  const draft = reply.draft ?? '', quick = reply.status === 'ready' && !!draft.trim() && draft.length <= QUICK_CHARS && reply.message.length <= QUICK_CHARS && !reply.recent?.length
+  const approve = async () => {
+    if (Date.now() - lastAnswer.current < GUARD_MS) return
+    lastAnswer.current = Date.now(); setBusy(true); setError('')
+    try { await api.decideLoungeReply(reply.id, 'approve', { seen: reply.updated_at, text: draft, known: 0 }) } catch (cause) { lastAnswer.current = 0; setBusy(false); setError(cause instanceof Error ? cause.message : 'Cevap gönderilemedi') }
+    onDone?.()
+  }
+  return <div className="mt-2" data-testid={`quick-reply-${reply.id}`}>
+    <p className="mt-0 mb-1 text-[13px] leading-5 text-muted">Gideceği yer: {reply.channel || reply.channel_id}{reply.thread_ts ? ', konuşmanın altına' : ''}</p>
+    {quick ? <p className="m-0 rounded-md bg-inset px-3 py-2 text-[15px] leading-6 whitespace-pre-wrap text-strong [overflow-wrap:anywhere]">{draft}</p> : reply.status !== 'ready' && <p className="m-0 text-[14px] leading-5 text-amber-text">{replyStateText(reply)}</p>}
+    <div className="mt-2 flex flex-wrap gap-2">
+      {quick && <button type="button" className={cn(button, buttonSmall, buttonPrimary, 'text-[15px]')} disabled={!ready || busy} onClick={() => void approve()}><Check />Onayla ve gönder</button>}
+      <button type="button" className={cn(button, buttonSmall, 'text-[15px]')} onClick={() => setOpen(true)}><PencilLine />{quick ? 'Düzenle' : 'Oku ve cevapla'}</button>
+    </div>
+    {error && <p role="alert" className="mt-1.5 mb-0 text-[14px] text-red-text">{error}</p>}
+  </div>
 }
 
 // RepliesView pencerede ne göründüğüdür: tek kart, kapanan kartlar ya da hiçbiri (pencere kapalı).

@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
+import type { ReactNode, RefObject } from 'react'
 import { AlarmClock, BellRing, ChevronLeft, ChevronRight, Maximize2, MessageCircleQuestion, MessageSquareReply, ShieldQuestion } from 'lucide-react'
 import { AgentBot, botStateOf } from './agentBot'
 import { clock, shortDuration } from './agents'
 import type { AgentShellApi } from './api/client'
 import { ChatLink } from './chatLink'
 import { ModalClose } from './modalClose'
+import { ApprovalActions } from './loungeApprovals'
 import { QuestionActions } from './loungeQuestions'
+import { QUICK_CHARS, QuickReply } from './loungeReplies'
 import { ReminderActions, ReminderForm } from './myReminders'
 import type { MyReminderApi } from './myReminders'
 import type { LoungeTarget } from './notices'
@@ -67,8 +69,10 @@ function useWidth(fallback: number) {
   return [ref, width] as const
 }
 
+type AskApi = Pick<AgentShellApi, 'answerQuestion' | 'actFollowUp' | 'decidePermission' | 'decideLoungeReply' | 'setReplyPriority'> & MyReminderApi
+
 export interface WorkDayProps {
-  api: Pick<AgentShellApi, 'workDay' | 'answerQuestion' | 'actFollowUp'> & MyReminderApi
+  api: Pick<AgentShellApi, 'workDay'> & AskApi
   projectID?: string
   lounge: LoungeSnapshot | null
   agents: AgentSession[]
@@ -89,6 +93,9 @@ export function WorkDayView({ api, projectID, lounge, agents, titleOf, blocked =
   const [picked, setPicked] = useState('')
   const { now, date, loaded, error, reload } = useWorkDay(api, { projectID, picked, clockNow })
   const [opened, setOpened] = useState<DayAlarm | null>(null)
+  // lastAnswer listedeki bütün düğmelerde ortaktır: cevaplanan satır düşünce alttaki imlecin altına gelir, çift tık onu da cevaplamasın.
+  const lastAnswer = useRef(0)
+  const nameOf = (id?: string) => lounge?.members.find(member => member.session_id === id)?.nickname
   const today = isToday(date, now)
   const refresh = () => { reload(); onRefresh?.() }
   // Başka güne geçince o gün gelene dek eski günün işi yeni tarihin altında görünmez.
@@ -110,11 +117,14 @@ export function WorkDayView({ api, projectID, lounge, agents, titleOf, blocked =
       : <div className={cn(card, 'h-64')} aria-busy="true" aria-label="Takvim yükleniyor" />}
     <div className={cn('grid items-start gap-5', today && '@[900px]:grid-cols-2')}>
       {today && <Section title="Senden beklenen" count={asks.length} testId="day-asks">
-        {asks.length ? <Rows items={asks} render={ask => <AskRow key={ask.id} ask={ask} api={api} now={now} onOpenItem={onOpenItem} onOpenChat={onOpenChat} onOpenLounge={onOpenLounge} onDone={refresh} />} /> : <Empty>Cevap, izin ya da onay bekleyen yok.</Empty>}
+        {asks.length ? <Rows items={asks} render={ask => <AskRow key={ask.id} ask={ask} author={nameOf(ask.reply?.session_id)} lastAnswer={lastAnswer} api={api} now={now} onOpenItem={onOpenItem} onOpenChat={onOpenChat} onOpenLounge={onOpenLounge} onDone={refresh} />} /> : <Empty>Cevap, izin ya da onay bekleyen yok.</Empty>}
         {blocked > 0 && <button type="button" className="w-full cursor-pointer border-0 border-t border-solid border-line-soft bg-transparent px-5 py-3 text-left text-[14px] leading-5 text-secondary hover:bg-hover" onClick={onShowBlocked}><strong className="text-red-text">{blocked} madde bloklu</strong>, başkasını bekliyor</button>}
       </Section>}
       {day && <AlarmList alarms={today ? upcoming : day.alarms.filter(alarm => alarm.times.length)} watches={watchAlarms(day.alarms)} today={today} now={now} title={today ? 'Sıradaki hatırlatmalar' : dayOf(date).getTime() > now ? 'O gün çalacaklar' : 'O günün hatırlatmaları'} form={today && <ReminderForm api={api} now={now} muted={lounge?.mac_notifications === false} className="px-5 pb-3" onAdded={refresh} />} onOpen={setOpened} />}
     </div>
+    {!!day?.done?.length && <Section title={today ? 'Bugün biten' : 'O gün biten'} count={day.done.length} testId="day-done">
+      <Rows items={day.done} render={item => <li key={item.key} className="flex items-baseline gap-3 border-0 border-t border-solid border-line-soft px-5 py-3 text-[15px] leading-6 first:border-t-0"><button type="button" className="min-w-0 flex-1 cursor-pointer truncate border-0 bg-transparent p-0 text-left text-strong hover:underline" onClick={() => onOpenItem(item.key)}><strong>{item.key}</strong> {item.title}</button><span className="shrink-0 text-[14px] text-green-strong">{item.what}</span></li>} />
+    </Section>}
     {opened && <ReminderDialog reminder={reminderOf(opened, lounge?.follow_ups ?? [])} api={api} now={now} onClose={() => setOpened(null)} onOpenItem={onOpenItem} onOpenChat={onOpenChat} onChanged={refresh} />}
   </div>
 }
@@ -262,24 +272,27 @@ function Rows<T>({ items, render }: { items: T[]; render: (item: T) => ReactNode
 
 const ASK_ICONS = { approval: <ShieldQuestion />, question: <MessageCircleQuestion />, reply: <MessageSquareReply />, follow_up: <AlarmClock />, reminder: <BellRing /> }
 
-function AskRow({ ask, api, now, onOpenItem, onOpenChat, onOpenLounge, onDone }: { ask: Ask; api: Pick<AgentShellApi, 'answerQuestion' | 'actFollowUp'> & MyReminderApi; now: number; onOpenItem: (key: string) => void; onOpenChat: (id: string) => void; onOpenLounge: (target: LoungeTarget) => void; onDone?: () => void }) {
-  const lastAnswer = useRef(0)
+function AskRow({ ask, author, lastAnswer, api, now, onOpenItem, onOpenChat, onOpenLounge, onDone: refresh }: { ask: Ask; author?: string; lastAnswer: RefObject<number>; api: AskApi; now: number; onOpenItem: (key: string) => void; onOpenChat: (id: string) => void; onOpenLounge: (target: LoungeTarget) => void; onDone?: () => void }) {
   const [error, setError] = useState('')
+  // Satır düşünce alttaki yukarı kayar: her karardan sonra ortak koruma yeniden başlar.
+  const onDone = () => { lastAnswer.current = Date.now(); refresh?.() }
   // Uzun açıklaması ya da sohbete yazılacak cümlesi olan soru Meydan'da okunup cevaplanır; kısa soru burada.
   const quick = ask.question && !ask.question.block && !ask.question.question?.say_in_chat
   return <li className="flex gap-3 border-0 border-t border-solid border-line-soft px-5 py-3.5 first:border-t-0 [&>svg]:mt-0.5 [&>svg]:size-5 [&>svg]:shrink-0 [&>svg]:text-amber-text" data-testid={`ask-${ask.id}`}>
     {ASK_ICONS[ask.kind]}
     <div className="min-w-0 flex-1">
-      <p className="m-0 line-clamp-3 text-[15px] leading-6 text-strong [overflow-wrap:anywhere]" title={ask.text}>{ask.text}</p>
+      <p className={cn('m-0 text-[15px] leading-6 text-strong [overflow-wrap:anywhere]', ask.reply && ask.text.length <= QUICK_CHARS ? 'whitespace-pre-wrap' : 'line-clamp-3')} title={ask.text}>{ask.member?.approval?.requests?.length ? 'İzin istiyor' : ask.text}</p>
       <p className="m-0 flex flex-wrap gap-x-3 text-[13px] leading-5 text-muted">
         <ChatLink id={ask.sessionID} name={ask.who ?? ''} onOpenChat={onOpenChat} className="font-semibold text-secondary">{ask.who}</ChatLink>
         {ask.key && <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-blue-text hover:underline" onClick={() => onOpenItem(ask.key!)}>{ask.key}</button>}
         <span>{shortDuration(now - Date.parse(ask.at), true)} bekliyor</span>
-        {ask.target && <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-blue-text hover:underline" onClick={() => onOpenLounge(ask.target!)}>{ask.kind === 'reply' ? 'Cevabı oku ve onayla' : "Meydan'da aç"}</button>}
+        {ask.target && <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-blue-text hover:underline" onClick={() => onOpenLounge(ask.target!)}>Meydan'da aç</button>}
         {ask.kind === 'approval' && <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-blue-text hover:underline" onClick={() => onOpenChat(ask.sessionID!)}>Sohbeti aç</button>}
         {ask.followUp && <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-blue-text hover:underline" onClick={() => { setError(''); api.actFollowUp(ask.followUp!, 'done').then(onDone, cause => setError(cause instanceof Error ? cause.message : 'Kapatılamadı')) }}>Gördüm, kapat</button>}
       </p>
       {error && <p role="alert" className="m-0 text-[14px] text-red-text">{error}</p>}
+      {ask.member && <ApprovalActions member={ask.member} api={api} lastAnswer={lastAnswer} onDone={onDone} onOpenChat={onOpenChat} />}
+      {ask.reply && <QuickReply reply={ask.reply} author={author} api={api} lastAnswer={lastAnswer} onOpenItem={onOpenItem} onDone={onDone} />}
       {ask.reminder && <ReminderActions id={ask.reminder} due api={api} now={now} onChanged={onDone} />}
       {quick && <QuestionActions item={ask.question!} api={api} lastAnswer={lastAnswer} onDone={onDone} />}
     </div>

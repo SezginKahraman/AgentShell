@@ -112,6 +112,10 @@ type WorkItem struct {
 	BlockedBy  string `json:"blocked_by,omitempty"`
 	OpenPoints string `json:"open_points,omitempty"`
 	Details    string `json:"details,omitempty"`
+	// WaitingOn sıranın kimde olduğudur (Sen, Ajan, Review, Test ekibi, Ürün, Canlıya çıkış ya da ekip adı); boşsa faz, blokaj ve MR'lardan türer. WaitingSince değerin
+	// son değiştiği andır.
+	WaitingOn    string    `json:"waiting_on,omitempty"`
+	WaitingSince time.Time `json:"waiting_since,omitzero"`
 	// StatusChangedAt durumun son değiştiği an; bilinmiyorsa sıfır değerdir.
 	StatusChangedAt time.Time `json:"status_changed_at,omitempty"`
 	UpdatedAt       time.Time `json:"updated_at"`
@@ -278,6 +282,7 @@ type WorkItemRecordPatch struct {
 	BlockedReason *string
 	BlockedBy     *string
 	OpenPoints    *string
+	WaitingOn     *string
 	Details       *string
 	// Phase AgentShell fazıdır; boş metin fazı Jira'dan türetmeye döndürür. Geçerli değerleri çağıran doğrular (workitems.ParsePhase), depo yeniden doğrular.
 	Phase *string

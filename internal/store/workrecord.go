@@ -31,6 +31,7 @@ var recordFieldLabels = []struct {
 	{"Sıradaki", []string{"next_step"}},
 	{"Blokaj", []string{"blocked", "blocked_reason"}},
 	{"Kim blokluyor", []string{"blocked_by"}},
+	{"Sıra kimde", []string{"waiting_on"}},
 	{"Açık konular", []string{"open_points"}},
 	{"Ayrıntılar", []string{"details"}},
 	{"Adımlar", []string{"steps"}},
@@ -86,6 +87,7 @@ type recordState struct {
 	openPoints, details, blockedReason string
 	phase                              string
 	startedAt, doneAt, liveAt          string
+	waitingOn, waitingSince            string
 	blocked                            bool
 }
 
@@ -105,8 +107,8 @@ func (s *Store) ApplyWorkItemRecord(ctx context.Context, key string, patch domai
 	var cur recordState
 	var blocked int
 	var itemSource string
-	err = tx.QueryRowContext(ctx, `SELECT title,title_source,status_note,next_step,blocked,blocked_reason,blocked_by,open_points,details,source,phase,started_at,done_at,live_at FROM work_items WHERE key=?`, key).
-		Scan(&cur.title, &cur.titleSource, &cur.statusNote, &cur.nextStep, &blocked, &cur.blockedReason, &cur.blockedBy, &cur.openPoints, &cur.details, &itemSource, &cur.phase, &cur.startedAt, &cur.doneAt, &cur.liveAt)
+	err = tx.QueryRowContext(ctx, `SELECT title,title_source,status_note,next_step,blocked,blocked_reason,blocked_by,open_points,details,source,phase,started_at,done_at,live_at,waiting_on,waiting_since FROM work_items WHERE key=?`, key).
+		Scan(&cur.title, &cur.titleSource, &cur.statusNote, &cur.nextStep, &blocked, &cur.blockedReason, &cur.blockedBy, &cur.openPoints, &cur.details, &itemSource, &cur.phase, &cur.startedAt, &cur.doneAt, &cur.liveAt, &cur.waitingOn, &cur.waitingSince)
 	switch {
 	case err == sql.ErrNoRows:
 		itemSource = domain.WorkItemSourceManual
@@ -179,6 +181,12 @@ func (s *Store) ApplyWorkItemRecord(ctx context.Context, key string, patch domai
 	}
 	text("blocked_by", cur.blockedBy, blockedBy, func(v string) { next.blockedBy = v })
 	text("open_points", cur.openPoints, patch.OpenPoints, func(v string) { next.openPoints = v })
+	text("waiting_on", cur.waitingOn, patch.WaitingOn, func(v string) {
+		next.waitingOn, next.waitingSince = v, ""
+		if v != "" {
+			next.waitingSince = agentTS(at)
+		}
+	})
 	text("details", cur.details, patch.Details, func(v string) { next.details = v })
 
 	// blocked: açık değer, yoksa dolu blocked_by'dan türer; kapanınca (neden verilmediyse) neden temizlenir.
@@ -503,8 +511,8 @@ func (s *Store) ApplyWorkItemRecord(ctx context.Context, key string, patch domai
 	if itemSource != domain.WorkItemSourceManual {
 		itemSource = domain.WorkItemSourceManual
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE work_items SET phase=?,started_at=?,done_at=?,live_at=?,title=?,title_source=?,status_note=?,next_step=?,blocked=?,blocked_reason=?,blocked_by=?,open_points=?,details=?,source=?,updated_at=? WHERE key=?`,
-		next.phase, next.startedAt, next.doneAt, next.liveAt, next.title, titleSource, next.statusNote, next.nextStep, boolInt(next.blocked), next.blockedReason, next.blockedBy, next.openPoints, next.details, itemSource, agentTS(at), key); err != nil {
+	if _, err = tx.ExecContext(ctx, `UPDATE work_items SET phase=?,started_at=?,done_at=?,live_at=?,title=?,title_source=?,status_note=?,next_step=?,blocked=?,blocked_reason=?,blocked_by=?,open_points=?,details=?,waiting_on=?,waiting_since=?,source=?,updated_at=? WHERE key=?`,
+		next.phase, next.startedAt, next.doneAt, next.liveAt, next.title, titleSource, next.statusNote, next.nextStep, boolInt(next.blocked), next.blockedReason, next.blockedBy, next.openPoints, next.details, next.waitingOn, next.waitingSince, itemSource, agentTS(at), key); err != nil {
 		return domain.WorkItemUpdate{}, false, err
 	}
 	raw, err := json.Marshal(changes)
@@ -579,6 +587,26 @@ func txRefs(ctx context.Context, q refQueryer, key string) ([]domain.WorkItemRef
 }
 
 // WorkItemRefs maddenin linklerini eklenme sırasıyla döner; yoksa boş dizi.
+// WaitRefs kimin beklendiğini ve Jira farkını hesaplamak için bütün maddelerin MR ve bloklayan linkleridir.
+func (s *Store) WaitRefs(ctx context.Context) (map[string][]domain.WorkItemRef, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT key,label,kind,added_at,relation,owner,since,status,title FROM work_item_refs WHERE kind='mr' OR relation='blocked_by' ORDER BY added_at, rowid`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]domain.WorkItemRef{}
+	for rows.Next() {
+		var r domain.WorkItemRef
+		var added string
+		if err = rows.Scan(&r.Key, &r.Label, &r.Kind, &added, &r.Relation, &r.Owner, &r.Since, &r.Status, &r.Title); err != nil {
+			return nil, err
+		}
+		r.AddedAt = parseTime(added)
+		out[r.Key] = append(out[r.Key], r)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) WorkItemRefs(ctx context.Context, key string) ([]domain.WorkItemRef, error) {
 	return txRefs(ctx, s.db, key)
 }

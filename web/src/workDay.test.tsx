@@ -19,7 +19,7 @@ const lounge = (patch: Partial<LoungeSnapshot> = {}): LoungeSnapshot => ({ messa
 const question = { id: 7, at: at(9), kind: 'agent' as const, session_id: 's1', nickname: 'Freya', verified: true, text: 'Tag alayım mı?', color: 0, question: { options: ['Evet', 'Hayır'], status: 'open' as const } }
 
 const show = (value: WorkDay = day(), snapshot: LoungeSnapshot = lounge()) => {
-  const props = { api: { workDay: vi.fn(async (date: string) => date === value.date ? value : { ...value, date, lanes: [], alarms: [] }), answerQuestion: vi.fn(async () => undefined), actFollowUp: vi.fn(async () => undefined), addReminder: vi.fn(async (_text: string, _at: Date) => undefined), closeReminder: vi.fn(async (_id: number) => undefined), snoozeReminder: vi.fn(async (_id: number, _at: Date) => undefined) }, onShowBlocked: vi.fn(), onOpenItem: vi.fn(), onOpenChat: vi.fn(), onOpenLounge: vi.fn(), onRefresh: vi.fn() }
+  const props = { api: { workDay: vi.fn(async (date: string) => date === value.date ? value : { ...value, date, lanes: [], alarms: [] }), answerQuestion: vi.fn(async () => undefined), decidePermission: vi.fn(async (_id: string, _allow: boolean) => undefined), decideLoungeReply: vi.fn(async () => undefined), setReplyPriority: vi.fn(async () => undefined), actFollowUp: vi.fn(async () => undefined), addReminder: vi.fn(async (_text: string, _at: Date) => undefined), closeReminder: vi.fn(async (_id: number) => undefined), snoozeReminder: vi.fn(async (_id: number, _at: Date) => undefined) }, onShowBlocked: vi.fn(), onOpenItem: vi.fn(), onOpenChat: vi.fn(), onOpenLounge: vi.fn(), onRefresh: vi.fn() }
   const clockNow = () => now
   render(<WorkDayView {...props} lounge={snapshot} agents={[]} titleOf={key => key === 'HOT-1' ? 'Yatak tipi' : undefined} blocked={2} clockNow={clockNow} />)
   return props
@@ -59,6 +59,34 @@ describe('day calendar', () => {
     expect(props.api.actFollowUp).toHaveBeenCalledWith(4, 'done')
     fireEvent.click(asks.getByRole('button', { name: 'Sohbeti aç' }))
     expect(props.onOpenChat).toHaveBeenCalledWith('s3')
+  })
+
+  it('finishes a permission and a Slack answer where they are listed', async () => {
+    const reply = (id: number, patch = {}) => ({ id, created_at: at(9), updated_at: at(9, 5), status: 'ready' as const, channel_id: 'C1', message_ts: '1', person: 'Ürün ekibi', message: 'Ne zaman canlıda?', draft: `Yarın ${id}`, ...patch })
+    const props = show(day(), lounge({
+      members: [member({ session_id: 's3', nickname: 'Vera', state: 'needs_approval', approval: { tool: 'Bash', place: 'vscode', requests: [{ id: 'p1', tool: 'Bash', text: 'go test ./...' }] } })],
+      replies: [reply(1), reply(2), reply(3, { recent: [{ id: 9, at: at(9, 6), by: 'Sen', text: 'yazdım' }] })],
+    }))
+    await screen.findByTestId('day-timetable')
+    const row = (id: string) => within(screen.getByTestId(`ask-${id}`))
+    // Okunacak kadar beklemeden onaylanmaz; birini onaylayan çift tık ötekini de göndermez.
+    const send = (id: string) => row(id).getByRole('button', { name: 'Onayla ve gönder' })
+    expect(send('reply-1')).toBeDisabled()
+    expect(row('reply-1').getByText('Gideceği yer: C1')).toBeInTheDocument()
+    await waitFor(() => expect(send('reply-1')).toBeEnabled(), { timeout: 3000 })
+    fireEvent.click(send('reply-1'))
+    fireEvent.click(send('reply-2'))
+    expect(vi.mocked(props.api.decideLoungeReply).mock.calls).toEqual([[1, 'approve', { seen: at(9, 5), text: 'Yarın 1', known: 0 }]])
+    // Aynı koruma izni de tutar; süre dolunca verilir.
+    const permit = () => fireEvent.click(row('approval-s3').getByRole('button', { name: 'İzin ver' }))
+    permit()
+    expect(props.api.decidePermission).not.toHaveBeenCalled()
+    await waitFor(() => { permit(); expect(props.api.decidePermission).toHaveBeenCalled() }, { timeout: 3000 })
+    expect(vi.mocked(props.api.decidePermission).mock.calls[0].slice(0, 2)).toEqual(['p1', true])
+    // Konuşmaya bu arada yazılmışsa tek tık yoktur, kart açılır.
+    expect(row('reply-3').queryByRole('button', { name: 'Onayla ve gönder' })).toBeNull()
+    fireEvent.click(row('reply-3').getByRole('button', { name: 'Oku ve cevapla' }))
+    expect(row('reply-3').getByTestId('reply-recent')).toHaveTextContent('yazdım')
   })
 
   it('lists reminders in order, warns about a closed conversation and shows the full text', async () => {

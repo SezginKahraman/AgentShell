@@ -11,7 +11,7 @@ import { button, buttonPrimary, buttonSmall, chip, cn, field } from './ui'
 type QuestionApi = Pick<AgentShellApi, 'answerQuestion'>
 
 // GUARD_MS cevaptan sonra düğmelerin kapalı kaldığı süredir: kart listeden düşünce alttaki imlecin altına gelir, çift tık okunmamış soruyu cevaplamasın.
-const GUARD_MS = 1000
+export const GUARD_MS = 1000
 
 // QuestionActions sorunun düğmeleridir; cevaplanınca cevabı gösterir. Cevap doğrudan soran ajana gider ve geri alınamaz, bu yüzden çift tık tek cevaptır.
 export function QuestionActions({ item, app, api, lastAnswer, onDone }: { app?: ChatApp; lastAnswer: RefObject<number>; item: LoungeMessage; api: QuestionApi; onDone?: () => void }) {
