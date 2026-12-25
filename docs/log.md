@@ -57,3 +57,4 @@ timestamp: 2026-08-17T17:20:00Z
 - 2026-12-25: Permission questions of conversations in VS Code and Claude Desktop are answered in Meydan with one click (plugin 0.2.3, [how-to](how-to/lounge.md)).
 - 2026-12-25: The calendar opens over Meydan and can be enlarged to its page ([how-to](how-to/work-calendar.md)).
 - 2026-12-25: Work items has **Kimde** (whose turn it is, reminders, Jira differences), permissions and Slack answers are finished on the calendar, and Meydan shows a short card at the start and end of the day ([how-to](how-to/work-calendar.md)).
+- 2026-12-25: The Mac app keeps its permission key in its own store and does not ask the Keychain, so **İzin ver** works there too.
