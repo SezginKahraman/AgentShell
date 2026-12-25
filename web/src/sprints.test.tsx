@@ -6,7 +6,7 @@ import { buildItemNetwork, codeLine, journeyLanes } from './workNetwork'
 import { itemDatesText, readWorkSprint, SprintSettings, sprintOverridesOf, WORK_SPRINT_KEY, WorkBoardPage, WorkItemPage, writeWorkSprint } from './workitems'
 import type { BoardItem, WorkBoard, WorkItemDetail, WorkRef, WorkSprint } from './types'
 
-beforeEach(() => { window.localStorage.setItem('agentshell.work.view', 'list'); const host = document.createElement('div'); host.id = PAGE_ACTIONS_ID; document.body.appendChild(host) })
+beforeEach(() => { window.localStorage.setItem('agentshell.work.view2', 'list'); const host = document.createElement('div'); host.id = PAGE_ACTIONS_ID; document.body.appendChild(host) })
 afterEach(() => { window.localStorage.clear(); cleanup(); document.getElementById(PAGE_ACTIONS_ID)?.remove() })
 
 const now = new Date(2026, 11, 10, 12, 0, 0)
@@ -80,7 +80,7 @@ describe('sprint selector and chips', () => {
 
   it('always puts the sprint selector and the summary before the empty state, in both views', () => {
     for (const view of ['list', 'cards']) {
-      window.localStorage.setItem('agentshell.work.view', view)
+      window.localStorage.setItem('agentshell.work.view2', view)
       window.history.replaceState(null, '', '/'); window.sessionStorage.clear() // tahta görünümü adrese yazar; bir önceki turun ?view= değeri bu turu ezmesin
       const { unmount } = render(<WorkBoardPage board={{ groups: [], unlinked: [], waiting_count: 0, sprints }} sprint="current" onSprint={() => undefined} onOpen={() => undefined} onLink={() => undefined} now={now} />)
       const selector = screen.getByTestId('work-sprint')

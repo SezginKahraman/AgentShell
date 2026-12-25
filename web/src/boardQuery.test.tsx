@@ -5,7 +5,7 @@ import { defaultSprint } from './sprints'
 import { BOARD_QUERY_KEY, restoreBoardQuery, savedBoardQuery, WorkBoardPage } from './workitems'
 import type { BoardItem, WorkBoard } from './types'
 
-beforeEach(() => { window.history.replaceState(null, '', '/work-items'); window.localStorage.setItem('agentshell.work.view', 'cards'); const host = document.createElement('div'); host.id = PAGE_ACTIONS_ID; document.body.appendChild(host) })
+beforeEach(() => { window.history.replaceState(null, '', '/work-items'); window.localStorage.setItem('agentshell.work.view2', 'cards'); const host = document.createElement('div'); host.id = PAGE_ACTIONS_ID; document.body.appendChild(host) })
 afterEach(() => { cleanup(); window.localStorage.clear(); document.getElementById(PAGE_ACTIONS_ID)?.remove() })
 
 const now = new Date(2026, 11, 10, 12, 0, 0)

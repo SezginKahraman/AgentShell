@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, ChevronRight, Copy, ClipboardList, Clock, Columns3, Diamond, ExternalLink, FileCode, FileText, GitMerge, Hammer, Hourglass, Link2, List, MessageSquare, MessageSquarePlus, OctagonAlert, Plus, Server } from 'lucide-react'
+import { CalendarClock, ArrowLeft, ArrowRight, ChevronRight, Copy, ClipboardList, Clock, Columns3, Diamond, ExternalLink, FileCode, FileText, GitMerge, Hammer, Hourglass, Link2, List, MessageSquare, MessageSquarePlus, OctagonAlert, Plus, Server } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { AgentShellApi } from './api/client'
 import { agentColor, agoText, clientLabel, clock, dayKey, dayLabel, folderOf, latestRepo, shortDuration, shortId, stateText, stateTone } from './agents'
@@ -360,12 +360,12 @@ function filterBoard(board: WorkBoard, filter: BoardFilter): WorkBoard {
   return { ...board, groups: board.groups.map(group => ({ ...group, items: group.items.filter(item => itemMatches(item, filter)) })), unlinked: state ? board.unlinked.filter(agent => agent.effective_state === state) : [] }
 }
 
-type WorkView = 'list' | 'cards'
+type WorkView = 'day' | 'list' | 'cards'
 
-// Görünüm tercihi tarayıcıda saklanır; kayıt yoksa (ilk ziyaret) Kart açılır.
-export const WORK_VIEW_KEY = 'agentshell.work.view'
+// Görünüm tercihi tarayıcıda saklanır; kayıt yoksa (ilk ziyaret) Takvim açılır. Anahtarın sonundaki 2: Takvim gelmeden saklanan tercih onu gizlemesin.
+export const WORK_VIEW_KEY = 'agentshell.work.view2'
 export function readWorkView(): WorkView {
-  try { return window.localStorage.getItem(WORK_VIEW_KEY) === 'list' ? 'list' : 'cards' } catch { return 'cards' }
+  try { const saved = window.localStorage.getItem(WORK_VIEW_KEY); return saved === 'list' || saved === 'cards' ? saved : 'day' } catch { return 'day' }
 }
 // Sprint seçimi (current, 2026-12 ya da all) tarayıcıda saklanır; kayıt yoksa Bu sprint.
 export const WORK_SPRINT_KEY = 'agentshell.work.sprint'
@@ -405,14 +405,16 @@ function SprintSelector({ board, sprint, onSprint }: { board: WorkBoard; sprint:
 const filterChip = (pressed: boolean) => cn('inline-flex h-8 cursor-pointer items-center gap-1 rounded-full border px-3 text-[13px] leading-5 disabled:cursor-not-allowed disabled:opacity-50', pressed ? 'border-strong bg-strong text-surface [&_strong]:!text-surface' : 'border-line bg-surface text-secondary hover:border-line-strong')
 
 // WorkBoardPage maddeleri gruplara bölerek listeler ya da sütunlu kartlar olarak gösterir; Tamamlananlar varsayılan kapalıdır. Boş gruplar gösterilmez.
-export function WorkBoardPage({ board, onOpen, onLink, onCreate, onNewChat, onOpenChat, onMapStatus, onReadJira, sprint = 'all', onSprint, now = new Date() }: { board: WorkBoard | null; onOpen: (key: string) => void; onLink: (agent: WorkAgent) => void; onCreate?: () => void; onNewChat?: () => void; onOpenChat?: (agent: WorkAgent) => void; onMapStatus?: () => void; onReadJira?: (item: BoardItem) => Promise<string>; sprint?: string; onSprint?: (ref: string) => void; now?: Date }) {
+export function WorkBoardPage({ board, onOpen, onLink, onCreate, onNewChat, onOpenChat, onMapStatus, onReadJira, sprint = 'all', onSprint, day, now = new Date() }: { board: WorkBoard | null; day?: (blocked: number, showBlocked: () => void) => ReactNode; onOpen: (key: string) => void; onLink: (agent: WorkAgent) => void; onCreate?: () => void; onNewChat?: () => void; onOpenChat?: (agent: WorkAgent) => void; onMapStatus?: () => void; onReadJira?: (item: BoardItem) => Promise<string>; sprint?: string; onSprint?: (ref: string) => void; now?: Date }) {
   const [notice, setNotice] = useState('')
   const readJira = onReadJira ? (item: BoardItem) => { void onReadJira(item).then(setNotice).catch((reason: unknown) => setNotice(reason instanceof Error ? reason.message : "Jira'yı oku isteği gönderilemedi")); window.setTimeout(() => setNotice(''), 4500) } : undefined
   const actions: RowActions = { onMapStatus, onReadJira: readJira }
   const [doneOpen, setDoneOpen] = useState(false)
   // Sorgusuz açılan tahta yedeği (maddeden dönüş) adrese geri yazar; başlangıç durumu adresten okunur.
   const [initial] = useState(() => { restoreBoardQuery(); return readBoardQuery() })
-  const [view, setViewState] = useState<WorkView>(() => initial.view ?? readWorkView())
+  // Süzgeçli ya da sekmeli adres kartlar içindir; takvim süzülmez.
+  const [saved, setViewState] = useState<WorkView>(() => initial.view ?? (initial.filter || initial.tab ? 'cards' : readWorkView()))
+  const view = saved === 'day' && !day ? 'cards' : saved
   const setView = (next: WorkView) => { setViewState(next); writeWorkView(next) }
   const [tab, setTab] = useState(initial.tab ?? 'all')
   const [filter, setFilterState] = useState<BoardFilter | null>(initial.filter)
@@ -448,16 +450,19 @@ export function WorkBoardPage({ board, onOpen, onLink, onCreate, onNewChat, onOp
   const columnIDs: WorkGroupID[] = ['blocked', 'development', 'testing', 'uat', 'done']
   const kanbanColumns = columnIDs.map(id => { const group = groups.find(item => item.id === id); return { id, label: KANBAN_LABELS[id] ?? group?.label ?? id, items: group?.items ?? [] } })
   const sideGroups = groups.filter(group => !columnIDs.includes(group.id))
+  const pageActions = <PageActions>
+    <div role="group" aria-label="Görünüm" className={segmented}>
+      {day && <button type="button" data-testid="work-view-day" aria-pressed={view === 'day'} className={cn(segmentItem, view === 'day' && segmentItemActive)} onClick={() => { clearFilter(); setView('day') }}><CalendarClock className="size-4" aria-hidden="true" />Takvim</button>}
+      <button type="button" data-testid="work-view-list" aria-pressed={view === 'list'} className={cn(segmentItem, view === 'list' && segmentItemActive)} onClick={() => setView('list')}><List className="size-4" aria-hidden="true" />Liste</button>
+      <button type="button" data-testid="work-view-cards" aria-pressed={view === 'cards'} className={cn(segmentItem, view === 'cards' && segmentItemActive)} onClick={() => setView('cards')}><Columns3 className="size-4" aria-hidden="true" />Kart</button>
+    </div>
+    {onCreate && <button type="button" className={button} data-testid="work-create-open" onClick={onCreate}><Plus /> Madde ekle</button>}
+    {onNewChat && <button type="button" className={cn(button, buttonPrimary)} data-testid="work-new-chat" onClick={onNewChat}><MessageSquarePlus /> Yeni sohbet</button>}
+  </PageActions>
+  if (view === 'day' && day) return <div data-testid="work-board">{pageActions}{day(stats.blocked, () => { setFilter('blocked'); setViewState('cards') })}</div>
   return <div className="flex flex-col gap-6" data-testid="work-board">
     {notice && <div className="rounded-lg border border-green-border bg-green-soft px-3 py-2 text-[13px] text-green-strong" role="status" data-testid="work-notice">{notice}</div>}
-    <PageActions>
-      <div role="group" aria-label="Görünüm" className={cn(segmented, 'max-[620px]:hidden')}>
-        <button type="button" data-testid="work-view-list" aria-pressed={view === 'list'} className={cn(segmentItem, view === 'list' && segmentItemActive)} onClick={() => setView('list')}><List className="size-4" aria-hidden="true" />Liste</button>
-        <button type="button" data-testid="work-view-cards" aria-pressed={view === 'cards'} className={cn(segmentItem, view === 'cards' && segmentItemActive)} onClick={() => setView('cards')}><Columns3 className="size-4" aria-hidden="true" />Kart</button>
-      </div>
-      {onCreate && <button type="button" className={button} data-testid="work-create-open" onClick={onCreate}><Plus /> Madde ekle</button>}
-      {onNewChat && <button type="button" className={cn(button, buttonPrimary)} data-testid="work-new-chat" onClick={onNewChat}><MessageSquarePlus /> Yeni sohbet</button>}
-    </PageActions>
+    {pageActions}
     {onSprint && <SprintSelector board={board} sprint={sprint} onSprint={onSprint} />}
     {(!scopeEmpty || sprintFiltered) && view === 'list' && <section aria-label="Özet" className="flex flex-wrap gap-3">
       <StatCard testId="work-stat-total" icon={<ClipboardList />} value={stats.total} label="Toplam madde" pressed={!filter} onClick={clearFilter} />

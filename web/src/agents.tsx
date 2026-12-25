@@ -143,7 +143,7 @@ const activityLabel = (events: AgentEvent[]) => {
   return `${events.length} okuma ve düzenleme · ${shortDuration(Math.max(...times) - Math.min(...times))}`
 }
 
-export const clock = (iso: string) => new Date(iso).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })
+export const clock = (at: string | number) => new Date(at).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })
 
 const defaultScreenshotHref = (event: AgentEvent) => `/api/agents/${encodeURIComponent(event.session_id)}/events/${encodeURIComponent(event.id)}/screenshot`
 

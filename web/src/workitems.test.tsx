@@ -6,7 +6,7 @@ import type { AgentEvent, AgentSession, BoardGroup, BoardItem, TimelineEntry, Wo
 
 // Sayfa düğmeleri kabuk başlığındaki yuvaya basılır; testte yuvayı biz koyarız.
 // Çoğu test listeyi sınar: varsayılan Kart olduğundan görünümü açıkça Liste'ye alır; varsayılan ve kalıcılık ayrı bir testte sınanır.
-beforeEach(() => { window.localStorage.setItem('agentshell.work.view', 'list'); const host = document.createElement('div'); host.id = PAGE_ACTIONS_ID; document.body.appendChild(host) })
+beforeEach(() => { window.localStorage.setItem('agentshell.work.view2', 'list'); const host = document.createElement('div'); host.id = PAGE_ACTIONS_ID; document.body.appendChild(host) })
 afterEach(() => { window.localStorage.clear(); cleanup(); vi.useRealTimers(); document.getElementById(PAGE_ACTIONS_ID)?.remove() })
 
 const now = new Date(2026, 11, 9, 12, 0, 0)
@@ -645,12 +645,30 @@ describe('board view default and kanban layout', () => {
     expect(screen.getByTestId('work-kanban')).toBeInTheDocument()
     fireEvent.click(screen.getByTestId('work-view-list'))
     expect(screen.queryByTestId('work-kanban')).not.toBeInTheDocument()
-    expect(window.localStorage.getItem('agentshell.work.view')).toBe('list')
+    expect(window.localStorage.getItem('agentshell.work.view2')).toBe('list')
     unmount()
     render(<WorkBoardPage board={board()} onOpen={() => undefined} onLink={() => undefined} now={now} />)
     expect(screen.getByTestId('work-view-list')).toHaveAttribute('aria-pressed', 'true')
     fireEvent.click(screen.getByTestId('work-view-cards'))
-    expect(window.localStorage.getItem('agentshell.work.view')).toBe('cards')
+    expect(window.localStorage.getItem('agentshell.work.view2')).toBe('cards')
+  })
+
+  it('opens on the calendar when there is one; a filtered address and the blocked link open the cards', () => {
+    window.localStorage.clear()
+    const day = (_blocked: number, showBlocked: () => void) => <button onClick={showBlocked}>takvim</button>
+    const page = () => render(<WorkBoardPage board={board()} day={day} onOpen={() => undefined} onLink={() => undefined} now={now} />)
+    const { unmount } = page()
+    expect(screen.getByTestId('work-view-day')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByTestId('work-kanban')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByText('takvim'))
+    expect(screen.getByTestId('work-filter-blocked')).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(screen.getByTestId('work-view-day'))
+    expect(window.location.search).toBe('')
+    unmount()
+    window.history.replaceState(null, '', '/work-items?f=blocked')
+    page()
+    expect(screen.getByTestId('work-view-cards')).toHaveAttribute('aria-pressed', 'true')
+    window.history.replaceState(null, '', '/work-items')
   })
 
   it('draws the five design columns always, folds Tamamlananlar into "Canlıda" and keeps unknown and todo below the columns', () => {

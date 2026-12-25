@@ -238,6 +238,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 	case "work-items":
 		s.workItemsAPI(w, r, parts[2:])
 		return
+	case "work-day":
+		s.workDayAPI(w, r)
+		return
 	case "work-sprints":
 		s.workSprintsAPI(w, r)
 		return

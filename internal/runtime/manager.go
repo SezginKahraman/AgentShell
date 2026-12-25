@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/agentshell/agentshell/internal/agents"
 	"github.com/agentshell/agentshell/internal/domain"
 	"github.com/agentshell/agentshell/internal/events"
 	"github.com/agentshell/agentshell/internal/platform"
@@ -99,7 +100,9 @@ type Manager struct {
 	// slackMu Slack gönderimlerinin denetimini ve kaydını sıraya koyar.
 	slackMu sync.Mutex
 	// chatSources bu makinedeki sohbetleri verir (SetChatSources).
-	chatSources   atomic.Pointer[ChatSources]
+	chatSources atomic.Pointer[ChatSources]
+	// alarms ajanların kendilerine kurduğu hatırlatmaları konuşma dosyalarından okur.
+	alarms        *agents.AlarmReader
 	stopFollowUps context.CancelFunc
 	notifiers     notifiers
 	checking      sync.Map
@@ -159,7 +162,7 @@ func NewManager(s *store.Store, b *events.Bus, cfg Config) *Manager {
 		cfg.persistEvery = observationPersistEvery
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	m := &Manager{store: s, bus: b, cfg: cfg, cmds: map[string]*exec.Cmd{}, stopping: map[string]bool{}, forceKilled: map[string]bool{}, observed: map[string]persistedObservation{}, restartingPorts: map[int]int{}, ctx: ctx, cancel: cancel}
+	m := &Manager{store: s, bus: b, cfg: cfg, cmds: map[string]*exec.Cmd{}, stopping: map[string]bool{}, forceKilled: map[string]bool{}, observed: map[string]persistedObservation{}, restartingPorts: map[int]int{}, ctx: ctx, cancel: cancel, alarms: agents.NewAlarmReader()}
 	m.agent = newAgentIngest(m)
 	m.checkDisk()
 	m.reconcile()

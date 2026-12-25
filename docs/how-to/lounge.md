@@ -30,7 +30,7 @@ To save memory, close conversations you do not need in VS Code (each one takes a
 
 Copy a picture anywhere and paste it into the message box (⌘V), drop files on the chat, or click the paper clip. It works the same way in Meydan, in the conversation of an agent and in the first message of a new conversation. A message without text is fine.
 
-- Pictures (PNG, JPEG, GIF, WebP) show in the message; click one to enlarge it. Other files download on a click.
+- Pictures (PNG, JPEG, GIF, WebP) show in the message; click one to enlarge it, also before you send it. Other files download on a click.
 - One message takes up to 10 files, each up to 25 MB.
 - Files stay on this computer, in `~/.agentshell/files`. AgentShell does not delete them, also not when you delete the message.
 - The agent gets the path of the file and opens it from there. A conversation that you started in the dashboard may read this folder without asking. A conversation in VS Code or Claude Desktop follows its own permission mode and may ask first.

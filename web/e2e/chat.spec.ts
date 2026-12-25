@@ -1,5 +1,8 @@
 import { expect, test } from '@playwright/test'
 
+// Work items Takvim'le açılır; buradaki testler satırları kullanır.
+test.beforeEach(async ({ page }) => { await page.addInitScript(() => window.localStorage.setItem('agentshell.work.view2', 'cards')) })
+
 const nav = (page: import('@playwright/test').Page) => page.getByRole('navigation', { name: 'Main navigation' })
 const OTS = 'b71e04d2-8a31-4f6b-a2c4-1d2e3f405162'
 

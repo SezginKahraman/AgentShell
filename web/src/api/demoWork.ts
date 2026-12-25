@@ -1,6 +1,6 @@
 import { effectiveAgentState } from '../agents'
-import { sprintRange } from '../sprints'
-import type { JourneyEvent, WorkJourney, AgentEvent, AgentEventKind, AgentSession, BoardConversation, BoardGroup, BoardItem, PhaseDuration, TimelineEntry, TimelinePage, WorkAgent, WorkBoard, WorkFieldChange, WorkGroupID, WorkItem, WorkItemConversation, WorkItemDetail, WorkItemPatch, WorkPhase, WorkRecord, WorkRef, WorkSprint, WorkStep, WorkStepStatus, WorkUpdate } from '../types'
+import { dateKey, sprintRange } from '../sprints'
+import type { DayAlarm, DayLane, WorkDay, JourneyEvent, WorkJourney, AgentEvent, AgentEventKind, AgentSession, BoardConversation, BoardGroup, BoardItem, PhaseDuration, TimelineEntry, TimelinePage, WorkAgent, WorkBoard, WorkFieldChange, WorkGroupID, WorkItem, WorkItemConversation, WorkItemDetail, WorkItemPatch, WorkPhase, WorkRecord, WorkRef, WorkSprint, WorkStep, WorkStepStatus, WorkUpdate } from '../types'
 
 // Demo iş maddesi verisi: iki onaylı taslağı (tahta ve madde sayfası) yansıtır. Tüm zamanlar `now`a göredir.
 
@@ -549,4 +549,29 @@ export function demoUpdateEntries(updates: WorkUpdate[], sessions: DemoSession[]
     const session = update.session_id ? sessions.find(candidate => candidate.id === update.session_id) : undefined
     return { type: 'update', id: `u:${String(update.id).padStart(20, '0')}`, at: update.at, session: session ? { id: session.id, title: session.title, color: session.color } : null, source: update.source, summary: update.summary, changes: update.changes }
   })
+}
+
+// demoDay takvimin deneme günüdür: bugün iki ajan çalışır, biri boştadır, birinin sohbeti kapalıdır; öteki günlerde yalnız hatırlatma vardır.
+export function demoDay(date: string, sessions: DemoSession[], now: Date): WorkDay {
+  const start = new Date(`${date}T00:00:00`), today = start.toDateString() === now.toDateString()
+  const at = (minutes: number) => new Date(now.getTime() + minutes * 60_000).toISOString()
+  const lane = (id: string, open: boolean, blocks: DayLane['blocks'], workItem?: string): DayLane => {
+    const found = sessions.find(item => item.id === id)
+    return { session_id: id, name: found?.title ?? id, state: open ? found?.state ?? 'your_turn' : 'ended', open, blocks, ...(workItem ? { work_item: workItem } : {}) }
+  }
+  const [nexo, backend, , region] = demoWorkSessions
+  const alarms: DayAlarm[] = [
+    { id: 'demo-hourly', session_id: backend.id, name: backend.title, open: true, key: 'HOT-40480', title: 'HOT-40480 saatlik takip', text: "HOT-40480 saatlik takip (salt okuma). MR'ın onaylarına ve pipeline'ına bak.", recurring: true, times: [at(20), at(80), at(140)], next: at(20) },
+    { id: 'demo-once', session_id: nexo.id, name: nexo.title, open: false, key: 'HOT-39734', title: 'HOT-39734 mutabakat kontrolü', text: 'HOT-39734 mutabakat kontrolü: gece koşusu geldi mi?', times: [at(45)], next: at(45) },
+    { id: 'demo-watch', session_id: region.id, name: region.title, open: true, title: 'Slack turu', text: 'Slack turu: yeni mesaj var mı?', recurring: true, times: [], every_minutes: 5, next: at(3) },
+  ]
+  const monday = new Date(start)
+  monday.setDate(monday.getDate() - (monday.getDay() + 6) % 7)
+  const week = Array.from({ length: 7 }, (_, index) => { const day = new Date(monday); day.setDate(day.getDate() + index); return { date: dateKey(day), alarms: day.toDateString() === now.toDateString() ? 2 : 0 } })
+  if (!today) return { date, lanes: [], alarms: [], week }
+  return { date, week, alarms, lanes: [
+    lane(backend.id, true, [{ key: 'HOT-40480', from: at(-150), to: at(-95) }, { key: 'HOT-40480', others: ['HOT-38017'], from: at(-60), to: at(-1) }], 'HOT-40480'),
+    lane(region.id, true, [{ key: 'HOT-40093', from: at(-100), to: at(-1) }], 'HOT-40093'),
+    lane(nexo.id, false, [{ key: 'HOT-39734', from: at(-120), to: at(-110) }], 'HOT-39734'),
+  ] }
 }

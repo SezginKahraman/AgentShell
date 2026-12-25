@@ -5,7 +5,7 @@ import { defaultSprint } from './sprints'
 import { itemMatches, readBoardFilter, WorkBoardPage } from './workitems'
 import type { AgentState, BoardItem, WorkAgent, WorkBoard } from './types'
 
-beforeEach(() => { window.history.replaceState(null, '', '/work-items'); window.localStorage.setItem('agentshell.work.view', 'cards'); const host = document.createElement('div'); host.id = PAGE_ACTIONS_ID; document.body.appendChild(host) })
+beforeEach(() => { window.history.replaceState(null, '', '/work-items'); window.localStorage.setItem('agentshell.work.view2', 'cards'); const host = document.createElement('div'); host.id = PAGE_ACTIONS_ID; document.body.appendChild(host) })
 afterEach(() => { window.history.replaceState(null, '', '/'); window.localStorage.clear(); cleanup(); document.getElementById(PAGE_ACTIONS_ID)?.remove() })
 
 const now = new Date(2026, 11, 10, 12, 0, 0)
@@ -127,7 +127,7 @@ describe('summary counts as filters (cards view)', () => {
 })
 
 describe('summary counts as filters (list view)', () => {
-  beforeEach(() => window.localStorage.setItem('agentshell.work.view', 'list'))
+  beforeEach(() => window.localStorage.setItem('agentshell.work.view2', 'list'))
 
   it('turns the stat cards into the same toggle filters, with totals unchanged and a combined phase tab', () => {
     renderBoard()

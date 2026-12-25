@@ -1,5 +1,5 @@
 import type { AgentShellApi } from './client'
-import type { LoungeSnapshot, AuthoringApproval, ChatCapabilities, ChatMode, ChatDecision, ChatEvent, ChatStartInput, AgentEvent, AgentEventKind, AgentSession, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, ComposeInspectInput, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, MarketplaceApproveInput, MarketplaceUpdateInput, MarketplaceRegistryInput, MarketplaceRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, SprintOverride, WorkItemPatch, WorktreeInfo, WorktreeStartInput, WorkPhase, WorkSprint, WorkStep, WorkspaceSettings } from '../types'
+import type { WorkDay, LoungeSnapshot, AuthoringApproval, ChatCapabilities, ChatMode, ChatDecision, ChatEvent, ChatStartInput, AgentEvent, AgentEventKind, AgentSession, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, ComposeInspectInput, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, MarketplaceApproveInput, MarketplaceUpdateInput, MarketplaceRegistryInput, MarketplaceRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, SprintOverride, WorkItemPatch, WorktreeInfo, WorktreeStartInput, WorkPhase, WorkSprint, WorkStep, WorkspaceSettings } from '../types'
 import { httpCollectionVars, interpolateTemplate } from '../httpInterpolate'
 import { exportPostmanCollectionDocument, parseHTTPCollectionDocument } from '../httpCollectionTransfer'
 import { importPostmanEnvironmentDocument, postmanEnvironmentDocument } from '../environmentTransfer'
@@ -11,7 +11,7 @@ import { demoLounge, demoLoungeMembers, demoLoungeReplies, demoPage } from './de
 import { DemoChats } from './demoChat'
 import { DemoMarketplace } from './demoMarketplace'
 import { sprintsAround } from '../sprints'
-import { applyDemoPatch, demoBoard, demoDefaultPhaseMap, demoDetail, demoItemTimeline, demoRecords, demoTimeline38017, demoUpdateEntries, demoWorkItems, demoWorkLinks, demoWorkSessions, emptyRecord, pageTimeline } from './demoWork'
+import { demoDay, applyDemoPatch, demoBoard, demoDefaultPhaseMap, demoDetail, demoItemTimeline, demoRecords, demoTimeline38017, demoUpdateEntries, demoWorkItems, demoWorkLinks, demoWorkSessions, emptyRecord, pageTimeline } from './demoWork'
 import type { DemoRecordState, DemoWorkItem } from './demoWork'
 
 const now = Date.now()
@@ -708,6 +708,7 @@ export class DemoApi implements AgentShellApi {
   private workSessions() { return [...demoAgentSessions.filter(agent => !this.untrackedAgents.has(agent.id)), ...this.chats.sessions, ...demoWorkSessions] }
   private sprintOverrides: Record<string, SprintOverride> = {}
   async workSprints(): Promise<WorkSprint[]> { return sprintsAround(new Date(), this.sprintOverrides, 6, 3) }
+  async workDay(date: string): Promise<WorkDay> { return demoDay(date, this.workSessions(), new Date()) }
   async listWorkItems(projectID?: string, sprintRef?: string): Promise<WorkBoard> {
     const now = new Date()
     const sprint = sprintRef && sprintRef !== 'all' ? sprintsAround(now, this.sprintOverrides, 12, 3).find(entry => (sprintRef === 'current' ? entry.current : entry.id === sprintRef)) : undefined

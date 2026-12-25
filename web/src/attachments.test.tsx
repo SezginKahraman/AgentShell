@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AttachButton, AttachmentTray, clipboardFiles, DropHint, MessageFiles, quoteText, splitFiles, useAttachments, withFiles } from './attachments'
 import { NoticeBanner } from './noticeBanner'
@@ -47,6 +47,16 @@ describe('attachments', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('en çok 10')
     await act(async () => undefined)
     expect(screen.getAllByTestId('attachment')).toHaveLength(10)
+  })
+
+  it('opens a picture large before it is sent', async () => {
+    render(<Box upload={async file => `/d/files/0a1b2c3d/${file.name}`} />)
+    fireEvent.drop(screen.getByTestId('zone'), { dataTransfer: { files: [new File(['x'], 'image.png')] } })
+    fireEvent.click(await screen.findByRole('button', { name: 'image.png görselini büyüt' }))
+    expect(within(screen.getByRole('dialog', { name: 'image.png' })).getByRole('img')).toHaveAttribute('src', '/api/files/0a1b2c3d/image.png')
+    fireEvent.click(screen.getByRole('button', { name: 'Görseli kapat' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getAllByTestId('attachment')).toHaveLength(1)
   })
 
   it('opens a picture large and offers other files as a download', async () => {

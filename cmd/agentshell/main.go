@@ -214,6 +214,8 @@ func serverCommand(args []string) error {
 		return slices.DeleteFunc(chat.OpenChats(homeDir), func(c domain.OpenChat) bool { return chatRunner.Owns(c.ID, c.PID) })
 	}, Past: func() []domain.OpenChat { return chat.PastChats(homeDir) }, Running: chatRunner.Running, Release: chatRunner.Release, DefaultApp: func() string { return chat.DefaultApp(homeDir) }})
 	manager.ResumeWakes()
+	// Takvim konuşma dosyalarını ilk seferde baştan okur; kullanıcı sayfayı açınca beklemesin.
+	go func() { _, _ = manager.WorkDay(context.Background(), time.Now(), time.Now(), nil) }()
 	if self, selfErr := os.Executable(); selfErr == nil {
 		manager.StartFollowUps(&chat.Checker{CLI: resolveCLI, Self: self})
 	}

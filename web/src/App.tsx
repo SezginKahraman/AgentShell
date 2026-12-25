@@ -15,11 +15,12 @@ import { EVENT_DEBOUNCE_MS, approvalPath, createDebounced, pendingOf, sidebarSec
 import { NoticeBanner } from './noticeBanner'
 import { VersionBanner } from './versionBanner'
 import { Keys, modKey, ShortcutsDialog } from './shortcuts'
-import { needsUser } from './loungeReplies'
 import { askNoticePermission, loungeTarget, noticePermission, showNotice } from './notices'
 import { LoungePage, type LoungeDraft, type WaitingItem, loungeUnread, readLoungeSeen, writeLoungeSeen } from './loungePage'
 import { UndoToast } from './untrack'
 import type { UndoState, UntrackFn } from './untrack'
+import { asksOf } from './waiting'
+import { WorkDayView } from './workDay'
 import { CreateWorkItemDialog, createTrailingThrottle, LinkWorkItemDialog, PhaseMapSetting, readWorkSprint, requestJiraRead, savedBoardQuery, SprintSettings, writeWorkSprint, workItemSuggestions, WorkBoardPage, WorkItemPage } from './workitems'
 import { createSingleFlight } from './singleFlight'
 import { BrandMark } from './BrandMark'
@@ -1803,6 +1804,8 @@ export default function App() {
   // Work items tahtasının sprint süzgeci (current, 2026-12, all); seçim tarayıcıda saklanır. suggestBoard süzgeçsiz tahtadır (madde önerileri ve başlıklar için).
   const [workSprint, setWorkSprintState] = useState(readWorkSprint)
   const [suggestBoard, setSuggestBoard] = useState<WorkBoard | null>(null)
+  const itemTitles = useMemo(() => new Map(workItemSuggestions(suggestBoard ?? board).map(item => [item.key, item.title])), [suggestBoard, board])
+  const titleOf = (key: string) => itemTitles.get(key)
   const [workItemKey, setWorkItemKey] = useState(() => parseLocation(window.location.pathname).workItemKey ?? '')
   const [chatReturnItem, setChatReturnItem] = useState('')
   const [workTick, setWorkTick] = useState(0)
@@ -2387,7 +2390,7 @@ export default function App() {
   })
 
   return <ConnectorPageContext.Provider value={() => openMarketplace('installed')}><div className={cn('app-shell group/shell min-h-screen', `runtime-${runtime?.status ?? 'loading'}`, sidebarOpen ? 'sidebar-pinned' : 'sidebar-collapsed')} data-testid="app-shell">
-    <Sidebar onShortcuts={() => setShortcutsOpen(true)} loungeCount={loungeUnread(lounge?.messages ?? [], loungeSeen) + (lounge?.replies ?? []).filter(reply => needsUser(reply)).length + (lounge?.questions ?? []).length + (lounge?.members ?? []).filter(member => member.state === 'needs_approval').length} agentCount={activeAgentCount(agents)} workCount={board?.waiting_count ?? 0} page={page} setPage={setPage} open={sidebar} close={() => setSidebar(false)} runtime={runtime} mode={api?.mode ?? 'live'} pinned={sidebarOpen} onTogglePin={toggleSidebarPin} data={data} workspaceID={workspaceID} onWorkspace={id => setWorkspace(id)} onNewWorkspace={() => setWorkspaceCreateOpen(true)} onManageWorkspaces={() => setWorkspaceManageOpen(true)} marketRest={marketRest} pendingInstalls={pendingInstalls.length} pendingApprovals={pendingApprovals.length} onMarketplace={openMarketplace} />
+    <Sidebar onShortcuts={() => setShortcutsOpen(true)} loungeCount={loungeUnread(lounge?.messages ?? [], loungeSeen) + asksOf(lounge, Date.now()).length} agentCount={activeAgentCount(agents)} workCount={board?.waiting_count ?? 0} page={page} setPage={setPage} open={sidebar} close={() => setSidebar(false)} runtime={runtime} mode={api?.mode ?? 'live'} pinned={sidebarOpen} onTogglePin={toggleSidebarPin} data={data} workspaceID={workspaceID} onWorkspace={id => setWorkspace(id)} onNewWorkspace={() => setWorkspaceCreateOpen(true)} onManageWorkspaces={() => setWorkspaceManageOpen(true)} marketRest={marketRest} pendingInstalls={pendingInstalls.length} pendingApprovals={pendingApprovals.length} onMarketplace={openMarketplace} />
     <main className={cn('main ml-0 min-h-screen min-[881px]:group-[.sidebar-pinned]/shell:ml-60 min-[881px]:group-[.sidebar-collapsed]/shell:ml-16', chatFull && 'flex h-screen flex-col')}>
       {!chatFull && <PageHeader
         hideTitle={page === 'agents'}
@@ -2414,8 +2417,8 @@ export default function App() {
 		{!loaded && !error ? <PageLoading /> : <>
 		{page === 'dashboard' && <Dashboard data={view} select={select} runAction={runAction} runAgain={runAgain} busy={busy} navigate={setPage} promote={setPromoteRun} accepting={accepting} commandAction={commandAction} recreateCommand={recreateCommand} stackAction={stackAction} openCommand={command => openCommand(command.id)} openStack={stack => setSelectedStackID(stack.id)} workspaceName={workspace?.name} />}
         {page === 'work-items' && api && (workItemKey
-          ? <WorkItemPage api={api} itemKey={workItemKey} titleOf={key => workItemSuggestions(suggestBoard ?? board).find(item => item.key === key)?.title} refreshToken={workTick} onBack={backToBoard} onChanged={() => void reloadBoard()} onOpenItem={openWorkItem} onMapStatus={openStatusMap} onOpenChat={agent => openChat(agent.id, 'work-items')} onNewChat={() => setNewChat({ workItem: workItemKey, from: 'work-items' })} screenshotHref={api.mode === 'demo' ? demoScreenshotHref : undefined} />
-          : <WorkBoardPage board={board} sprint={workSprint} onSprint={setWorkSprint} onOpen={openWorkItem} onMapStatus={openStatusMap} onReadJira={readJira} onLink={agent => setLinkTarget({ agent, canRemove: false })} onCreate={() => setCreateWorkOpen(true)} onNewChat={() => setNewChat({ from: 'work-items' })} onOpenChat={agent => openChat(agent.id, 'work-items')} />)}
+          ? <WorkItemPage api={api} itemKey={workItemKey} titleOf={titleOf} refreshToken={workTick} onBack={backToBoard} onChanged={() => void reloadBoard()} onOpenItem={openWorkItem} onMapStatus={openStatusMap} onOpenChat={agent => openChat(agent.id, 'work-items')} onNewChat={() => setNewChat({ workItem: workItemKey, from: 'work-items' })} screenshotHref={api.mode === 'demo' ? demoScreenshotHref : undefined} />
+          : <WorkBoardPage board={board} day={(blocked, showBlocked) => <WorkDayView api={api} projectID={workspaceID ?? undefined} lounge={lounge} agents={agents} titleOf={titleOf} blocked={blocked} onShowBlocked={showBlocked} onOpenItem={openWorkItem} onOpenChat={id => openChat(id, 'work-items')} onOpenLounge={next => { setTarget(next); setPage('lounge') }} onRefresh={reloadLounge} />} sprint={workSprint} onSprint={setWorkSprint} onOpen={openWorkItem} onMapStatus={openStatusMap} onReadJira={readJira} onLink={agent => setLinkTarget({ agent, canRemove: false })} onCreate={() => setCreateWorkOpen(true)} onNewChat={() => setNewChat({ from: 'work-items' })} onOpenChat={agent => openChat(agent.id, 'work-items')} />)}
         {page === 'agents' && (chatID
           ? chatAgent
             ? <ChatPage api={api!} agent={chatAgent} agents={agents} onUntrack={untrackAgents} theme={theme} onToggleTheme={() => setTheme(current => current === 'light' ? 'dark' : 'light')} onSwitch={switchChat} onNewChat={() => setNewChat({ from: 'agents' })} itemStatus={chatAgent.work_item ? (board?.groups.flatMap(group => group.items).find(item => item.key === chatAgent.work_item)?.status || undefined) : undefined} leading={<IconButton className="!hidden !size-9 max-[880px]:!inline-flex" label="Open navigation" onClick={() => setSidebar(true)}><Menu /></IconButton>} backLabel={chatFrom === 'work-items' && chatReturnItem ? chatReturnItem : titles[chatFrom][0]} onBack={() => chatFrom === 'work-items' && chatReturnItem ? openWorkItem(chatReturnItem) : setPage(chatFrom)} onOpenItem={chatAgent.work_item ? () => openWorkItem(chatAgent.work_item as string) : undefined} onDetails={() => setSelectedAgentID(chatAgent.id)} />

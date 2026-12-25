@@ -5,7 +5,7 @@ import { journeyLanes, journeySummary, JourneyPanel } from './workNetwork'
 import { ItemTimeline, PhaseMapSetting, phaseMapProblem, requestJiraRead, UNREAD_REASON, WorkBoardPage, WorkItemPage } from './workitems'
 import type { AgentEvent, AgentSession, BoardItem, TimelineEntry, WorkBoard, WorkItemDetail, WorkJourney, WorkRef, WorkspaceSettings } from './types'
 
-beforeEach(() => { window.localStorage.setItem('agentshell.work.view', 'list'); const host = document.createElement('div'); host.id = PAGE_ACTIONS_ID; document.body.appendChild(host) })
+beforeEach(() => { window.localStorage.setItem('agentshell.work.view2', 'list'); const host = document.createElement('div'); host.id = PAGE_ACTIONS_ID; document.body.appendChild(host) })
 afterEach(() => { window.localStorage.clear(); cleanup(); document.getElementById(PAGE_ACTIONS_ID)?.remove() })
 
 const now = new Date(2026, 11, 10, 12, 0, 0)

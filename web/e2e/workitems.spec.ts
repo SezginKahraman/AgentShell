@@ -1,9 +1,10 @@
 import { expect, test } from '@playwright/test'
 
-// Varsayılan Kart; bu dosyadaki testlerin çoğu liste satırlarını sınar, görünümü Liste'ye alır (kart varsayılanı ve kalıcılık ayrı testte).
+// Varsayılan Takvim; bu dosyadaki testlerin çoğu liste satırlarını sınar, görünümü Liste'ye alır (Kart view testleri kartlarda başlar).
 test.beforeEach(async ({ page }, info) => {
-  if (info.title.includes('Kart view')) return
-  await page.addInitScript(() => window.localStorage.setItem('agentshell.work.view', 'list'))
+  if (info.title.includes('calendar')) return
+  // Yalnız kayıt yokken yazılır: testin kendi seçimi yeniden yüklemede korunsun.
+  await page.addInitScript(view => { if (!window.localStorage.getItem('agentshell.work.view2')) window.localStorage.setItem('agentshell.work.view2', view) }, info.title.includes('Kart view') ? 'cards' : 'list')
 })
 
 test('the nav lists Work items right before Agents with the waiting count', async ({ page }) => {
@@ -203,7 +204,7 @@ test('the board has no notes import', async ({ page }) => {
   await expect(page.getByText('Notlardan içe al')).toHaveCount(0)
 })
 
-test('Work items opens in the Kart view with five columns and no horizontal overflow at 1440 px, and remembers Liste', async ({ page }) => {
+test('the Kart view of Work items has five columns and no horizontal overflow at 1440 px, and remembers Liste', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.goto('/')
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Work items', exact: true }).click()
@@ -549,7 +550,7 @@ test('an empty sprint shows the selector and the summary before the empty state 
   const oldID = `${old.getFullYear()}-${String(old.getMonth() + 1).padStart(2, '0')}`
   await page.addInitScript(id => window.localStorage.setItem('agentshell.work.sprint', id), oldID)
   for (const view of ['list', 'cards']) {
-    await page.addInitScript(v => window.localStorage.setItem('agentshell.work.view', v), view)
+    await page.addInitScript(v => window.localStorage.setItem('agentshell.work.view2', v), view)
     await page.goto('/work-items')
     await page.evaluate(() => { window.sessionStorage.clear() }) // tahta sorgusu (view) oturumda yedeklenir; sonraki tur kendi tercihiyle açılsın
     await page.goto('/work-items')
@@ -923,4 +924,27 @@ test('board columns share one height, fit the screen and scroll on their own', a
   expect(heights[0]).toBeLessThanOrEqual(481)
   const scrolls = await page.locator('[data-testid^="work-column-"]').evaluateAll(nodes => nodes.map(node => node.scrollHeight - node.clientHeight))
   expect(Math.max(...scrolls)).toBeGreaterThan(0)
+})
+
+test('Work items opens on the calendar: who works, what rings next, a reminder opens and the blocked link leads to the cards', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await page.goto('/work-items')
+  await expect(page.getByTestId('day-headline')).toContainText('ajan çalışıyor')
+  const table = page.getByTestId('day-timetable')
+  await expect(table.locator('[data-testid^="lane-c0ffee"]')).toHaveCount(3)
+  await expect(table.getByTestId('day-now')).toBeVisible()
+  await expect(table).toContainText("5 dk'da bir nöbet")
+  const alarms = page.getByTestId('day-alarms')
+  await expect(alarms.getByTestId('alarm-demo-once')).toContainText('Sohbet kapalı, çalmaz')
+  await alarms.getByTestId('alarm-demo-hourly').click()
+  await expect(page.getByTestId('alarm-dialog')).toContainText('pipeline')
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('alarm-dialog')).toHaveCount(0)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0)
+  await page.setViewportSize({ width: 390, height: 844 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0)
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await page.getByRole('button', { name: /madde bloklu/ }).click()
+  await expect(page.getByTestId('work-filter-blocked')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByTestId('work-kanban')).toBeVisible()
 })

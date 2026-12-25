@@ -89,6 +89,9 @@ const RefTreeDepthMax = 3
 var jiraKeyInText = regexp.MustCompile(`\b[A-Z][A-Z0-9]+-\d+\b`)
 var jiraBrowseKeyPattern = regexp.MustCompile(`/browse/([A-Z][A-Z0-9]+-\d+)(?:[/?#]|$)`)
 
+// WorkItemKeyIn metindeki ilk madde anahtarıdır, yoksa boş.
+func WorkItemKeyIn(text string) string { return jiraKeyInText.FindString(text) }
+
 // JiraBrowseKey bir Jira adresinden (…/browse/DEV-1) anahtarı çıkarır; Jira adresi değilse boş döner.
 func JiraBrowseKey(url string) string {
 	if m := jiraBrowseKeyPattern.FindStringSubmatch(url); m != nil {

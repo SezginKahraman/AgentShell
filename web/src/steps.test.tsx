@@ -5,7 +5,7 @@ import { journeyLanes, refTreeOrder } from './workNetwork'
 import { groupSteps, RecordRefs, STEP_COLLAPSE_AFTER, StepsBar, WorkBoardPage, WorkItemPage } from './workitems'
 import type { BoardItem, WorkItemDetail, WorkItemPatch, WorkRef, WorkStep } from './types'
 
-beforeEach(() => { window.localStorage.setItem('agentshell.work.view', 'list'); const host = document.createElement('div'); host.id = PAGE_ACTIONS_ID; document.body.appendChild(host) })
+beforeEach(() => { window.localStorage.setItem('agentshell.work.view2', 'list'); const host = document.createElement('div'); host.id = PAGE_ACTIONS_ID; document.body.appendChild(host) })
 afterEach(() => { window.localStorage.clear(); cleanup(); document.getElementById(PAGE_ACTIONS_ID)?.remove() })
 
 const now = new Date(2026, 11, 10, 12, 0, 0)

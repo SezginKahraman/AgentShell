@@ -292,6 +292,7 @@ CREATE INDEX IF NOT EXISTS http_request_history_request_idx ON http_request_hist
 CREATE INDEX IF NOT EXISTS agent_events_session_idx ON agent_events(session_id,at);
 CREATE INDEX IF NOT EXISTS agent_events_session_kind_idx ON agent_events(session_id,kind,at);
 CREATE INDEX IF NOT EXISTS agent_events_work_item_idx ON agent_events(work_item,at);
+CREATE INDEX IF NOT EXISTS agent_events_at_idx ON agent_events(at,session_id,work_item);
 CREATE INDEX IF NOT EXISTS agent_sessions_last_event_idx ON agent_sessions(last_event_at);
 CREATE UNIQUE INDEX IF NOT EXISTS work_item_links_open_idx ON work_item_links(session_id) WHERE to_at IS NULL;
 CREATE INDEX IF NOT EXISTS work_item_links_key_idx ON work_item_links(key, from_at);

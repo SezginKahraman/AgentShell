@@ -4,7 +4,8 @@ import type { SprintOverride, WorkSprint } from './types'
 
 const MONTHS = ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık']
 const pad = (value: number) => String(value).padStart(2, '0')
-const day = (date: Date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+// dateKey yerel günün sunucuyla konuşulan yazımıdır (2026-12-25).
+export const dateKey = (date: Date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
 
 export const monthID = (date: Date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}`
 
@@ -13,7 +14,7 @@ export function defaultSprint(id: string): WorkSprint {
   const [year, month] = id.split('-').map(Number)
   const first = new Date(year, month - 1, 1)
   const last = new Date(year, month, 0)
-  return { id, name: `${MONTHS[month - 1]} ${year}`, start: day(first), end: day(last), overridden: false, current: false }
+  return { id, name: `${MONTHS[month - 1]} ${year}`, start: dateKey(first), end: dateKey(last), overridden: false, current: false }
 }
 
 // sprintsAround bugünün ayından `past` ay öncesinden `future` ay sonrasına kadar sprintleri eskiden yeniye döner; değişiklikler uygulanır.

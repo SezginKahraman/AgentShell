@@ -115,7 +115,7 @@ export function AttachmentTray({ attachments, className }: { attachments: Attach
 function Thumb({ path }: { path?: string }) {
   const [broken, setBroken] = useState(false)
   const file = path ? sentFile(path) : null
-  if (file && IMAGE.test(file.name) && !broken) return <img src={file.href} alt="" className="size-9 shrink-0 rounded object-cover" onError={() => setBroken(true)} />
+  if (file && IMAGE.test(file.name) && !broken) return <ZoomImage file={file} className="shrink-0 rounded"><img src={file.href} alt="" className="block size-9 object-cover" onError={() => setBroken(true)} /></ZoomImage>
   return <span className="flex size-9 shrink-0 items-center justify-center text-muted [&_svg]:size-5">{!path ? <LoaderCircle className="animate-spin" aria-label="Yükleniyor" /> : <FileText />}</span>
 }
 
@@ -127,10 +127,15 @@ export function MessageFiles({ files }: { files: SentFile[] }) {
 
 function MessageFile({ file }: { file: SentFile }): ReactNode {
   const [broken, setBroken] = useState(false)
-  const [open, setOpen] = useState(false)
   if (!IMAGE.test(file.name) || broken) return <a href={file.href} download={file.name} title={file.path} className="flex max-w-full items-center gap-2 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[14px] leading-5 text-blue-text hover:bg-hover [&_svg]:size-4 [&_svg]:shrink-0"><FileText /><span className="truncate">{file.name}</span></a>
+  return <ZoomImage file={file} className="rounded-lg border border-line bg-surface"><img src={file.href} alt={file.name} loading="lazy" decoding="async" className="block h-40 w-56 max-w-full object-contain" onError={() => setBroken(true)} /></ZoomImage>
+}
+
+// ZoomImage küçük görseldir; tıklayınca tam ekran açılır, yeniden tıklayınca ya da Esc ile kapanır.
+function ZoomImage({ file, className, children }: { file: SentFile; className: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false)
   return <>
-    <button type="button" aria-label={`${file.name} görselini büyüt`} title={file.name} className="cursor-zoom-in overflow-hidden rounded-lg border border-line bg-surface p-0" onClick={() => setOpen(true)}><img src={file.href} alt={file.name} loading="lazy" decoding="async" className="block h-40 w-56 max-w-full object-contain" onError={() => setBroken(true)} /></button>
+    <button type="button" aria-label={`${file.name} görselini büyüt`} title="Büyüt" className={cn('cursor-zoom-in overflow-hidden border-0 bg-transparent p-0', className)} onClick={() => setOpen(true)}>{children}</button>
     {open && createPortal(<>
       <button type="button" className={modalScrim} aria-label="Görseli kapat" onClick={() => setOpen(false)} />
       <div role="dialog" aria-modal="true" aria-label={file.name} className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center p-8 max-[620px]:p-3"><img src={file.href} alt={file.name} className="pointer-events-auto max-h-full max-w-full cursor-zoom-out rounded-lg bg-surface object-contain" onClick={() => setOpen(false)} /></div>
