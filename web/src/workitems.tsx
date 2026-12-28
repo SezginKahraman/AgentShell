@@ -152,12 +152,14 @@ export interface RowActions { onMapStatus?: () => void; onReadJira?: (item: Boar
 // UNREAD_REASON Jira durumu hiç öğrenilmemiş (faz bilinmiyor) kartın nedenidir.
 export const UNREAD_REASON = 'Bu madde için Jira hiç okunmadı'
 
-// itemDatesText madde başlığındaki sıkı tarih satırıdır: "Başladı 03.12 · Canlıya çıktı 08.12 · Jira Done — · Bloklu toplam 3 g (2 kez)". Eksik olan "—" yazar.
+// itemDatesText madde başlığındaki sıkı tarih satırıdır: "Başladı 03.12 · Canlıya çıktı 08.12 · Bloklu toplam 3 g (2 kez)". Olmayan tarih yazılmaz.
 // Canlıya çıkış (prod) ile Jira Done ayrı tarihlerdir; hiçbiri diğerinin yerine yazılmaz.
 export function itemDatesText(detail: Pick<WorkItemDetail, 'started_at' | 'live_at' | 'done_at' | 'blocked_periods' | 'blocked_total_days'>, now: Date = new Date()): string {
-  const day = (value?: string) => (value ? formatDay(value, now) : '—')
   const count = detail.blocked_periods?.length ?? 0
-  return [`Başladı ${day(detail.started_at)}`, `Canlıya çıktı ${day(detail.live_at)}`, `Jira Done ${day(detail.done_at)}`, `Bloklu toplam ${count > 0 ? `${daysText(detail.blocked_total_days ?? 0)} (${count} kez)` : '—'}`].join(' · ')
+  return [
+    ...DATE_FIELDS.map(field => detail[field.id] && `${field.label} ${formatDay(detail[field.id]!, now)}`),
+    count > 0 && `Bloklu toplam ${daysText(detail.blocked_total_days ?? 0)} (${count} kez)`,
+  ].filter(Boolean).join(' · ')
 }
 
 // localDay bir ISO anını yerel YYYY-MM-DD gününe çevirir (tarih girdisinin değeri).
@@ -795,7 +797,7 @@ export function RecordBlocked({ blockedBy, reason, blocked = false, blockerRef, 
     try { await navigator.clipboard.writeText(draft); setToast('Hatırlatma taslağı panoya kopyalandı') } catch { setToast('Pano kullanılamadı: taslak kopyalanamadı') }
     window.setTimeout(() => setToast(''), 3500)
   }
-  if (!filled && !section.editing) return <div><button type="button" className={editLink} data-testid="record-blocked-add" onClick={() => { setBy(''); setWhy(''); section.setEditing(true) }}>+ Blokaj ekle</button></div>
+  if (!filled && !section.editing) return <div className="!basis-auto"><button type="button" className={editLink} data-testid="record-blocked-add" onClick={() => { setBy(''); setWhy(''); section.setEditing(true) }}>+ Blokaj ekle</button></div>
   return <div className={cn(filled ? 'order-first rounded-xl border border-red-border bg-red-soft px-5 py-4' : cn(card, 'px-5 py-3'))} data-testid="record-blocked">
     <div className="flex items-center justify-between gap-2">
       <span className={cn('flex items-center gap-2 text-[12px] leading-[18px] font-bold tracking-[.04em] uppercase', filled ? 'text-red-text' : 'text-muted')}>{filled && <OctagonAlert className="size-4" aria-hidden="true" />}Kim blokluyor</span>
@@ -1048,7 +1050,7 @@ function PhaseSelector({ item, onChange }: { item: { agentshell_phase?: WorkPhas
     onChange(value).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : 'Faz yazılamadı')).finally(() => setBusy(false))
   }
   const jira = item.status ? `${item.status} · ${item.jira_phase_label ?? ''}`.replace(/ · $/, '') : (item.jira_phase_label ?? 'Durum bilinmiyor')
-  return <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[13px]" data-testid="work-phase-control">
+  return <div className="flex !basis-auto flex-wrap items-center gap-x-3 gap-y-1.5 text-[13px]" data-testid="work-phase-control">
     <label className="flex items-center gap-2 font-semibold text-secondary">Faz
       <select className={cn(fieldControl, fieldSmall, 'w-auto min-w-[200px] font-normal')} value={item.agentshell_phase ?? ''} disabled={busy} data-testid="work-phase-select" onChange={event => change(event.target.value as WorkPhase | '')}>
         <option value="">{`Jira'dan türet (${jira})`}</option>
@@ -1175,20 +1177,20 @@ export function WorkItemPage({ api, itemKey, refreshToken = 0, onChanged, onOpen
   const network = buildItemNetwork({ item, refs: detail.refs, conversations: detail.conversations, children: detail.children, siblings, issueTypes: detail.issue_types, journey: detail.journey, steps: detail.steps, titleOf, now, onOpenItem, onCopy: copyPath, onOpenRefs: (title, refs) => setRefPanel({ title, refs }), onOpenChat: onOpenChat ? id => { const found = detail.conversations.find(conversation => conversation.agent.id === id); if (found) onOpenChat(found.agent) } : undefined })
   const lanes = journeyLanes({ item, refs: detail.refs, blockedBy: detail.record.blocked_by, journey: detail.journey, blockedPeriods: detail.blocked_periods, steps: detail.steps, now })
   const meta = [item.parent_key && `üst madde ${item.parent_key}`, detail.children.length > 0 && `alt maddeler ${detail.children.join(', ')}`].filter(Boolean)
-  return <div className="flex flex-col gap-5" data-testid="work-item-page">
+  return <div className="flex flex-col gap-5 pt-4" data-testid="work-item-page">
     <header className="flex flex-wrap items-start justify-between gap-4">
       <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-2.5">
+        <h1 className="m-0 text-[28px] leading-9 font-bold tracking-[-0.01em] [overflow-wrap:anywhere] max-[620px]:text-[22px] max-[620px]:leading-7" data-testid="work-item-title">{item.key} · {item.title || 'Başlıksız madde'}</h1>
         <div className="flex flex-wrap items-center gap-2 text-[13px] text-muted">
           <span className={cn('rounded-full px-2.5 py-0.5 text-[12px] leading-5 font-semibold', item.status ? 'bg-amber-soft text-amber-text' : 'bg-chip text-muted')} data-testid="work-item-status" title={phaseMismatchText(item)}>{phaseMismatchText(item) || item.status || 'Durum bilinmiyor'}</span>
           {item.status_unmapped && (onMapStatus
-            ? <button type="button" className={cn(chipButton, 'cursor-pointer bg-amber-soft px-2.5 text-[12px] text-amber-text hover:underline')} data-testid="status-unmapped" title="Ayarlar'da bu durum adını bir faza eşle" onClick={onMapStatus}>Bilinmeyen statü: {item.status} · eşle</button>
-            : <span className={cn(chipButton, 'bg-amber-soft px-2.5 text-[12px] text-amber-text')} data-testid="status-unmapped">Bilinmeyen statü: {item.status}</span>)}
+            ? <button type="button" className={cn(chipButton, 'cursor-pointer bg-amber-soft px-2.5 text-[12px] text-amber-text hover:underline')} data-testid="status-unmapped" title="Ayarlar'da bu durum adını bir faza eşle" onClick={onMapStatus}>Bilinmeyen statü · eşle</button>
+            : <span className={cn(chipButton, 'bg-amber-soft px-2.5 text-[12px] text-amber-text')} data-testid="status-unmapped">Bilinmeyen statü</span>)}
           {item.blocked && <span className="inline-flex items-center gap-1.5 rounded-full bg-red-soft px-2.5 py-0.5 text-[12px] leading-5 font-bold text-red-text"><span className="size-[7px] rounded-full bg-red" />Bloklu</span>}
           {!item.blocked && detail.waiting_reason && <span className="rounded-full bg-amber-soft px-2.5 py-0.5 text-[12px] leading-5 font-semibold text-amber-text" data-testid="work-item-waiting">{detail.waiting_reason}</span>}
           {meta.map(part => <span key={String(part)}>{part}</span>)}
           <ItemDatesBlock detail={detail} save={save} now={now} />
         </div>
-        <h2 className="m-0 text-[28px] leading-9 font-bold tracking-[-0.01em] [overflow-wrap:anywhere] max-[620px]:text-[22px] max-[620px]:leading-7" data-testid="work-item-title">{item.key} · {item.title || 'Başlıksız madde'}</h2>
       </div>
       <div className="flex flex-wrap gap-2">
         {item.url && <a className={button} href={item.url} target="_blank" rel="noreferrer" data-testid="work-item-jira">Jira'da aç <ExternalLink className="!size-4" /></a>}
@@ -1196,7 +1198,8 @@ export function WorkItemPage({ api, itemKey, refreshToken = 0, onChanged, onOpen
       </div>
     </header>
     <PhaseBar phase={item.phase} durations={detail.phase_durations} labels />
-    <div className="flex flex-col gap-5" data-testid="work-record">
+    {/* Çocuklar tam satırdır; yalnız faz seçimi ve "Blokaj ekle" aynı satırı paylaşır (basis-auto). Genişlik değil basis: içerideki pencere (RefDetailsPanel) kendi eninde kalsın. */}
+    <div className="flex flex-wrap items-center gap-5 *:min-w-0 *:basis-full" data-testid="work-record">
       <section className={cn(card, 'grid grid-cols-1 overflow-hidden @[640px]:grid-cols-2')}>
         <RecordText label="Durum" field="status_note" value={detail.record.status_note} save={save} testid="record-status" />
         <RecordText label="Sıradaki" field="next_step" value={detail.record.next_step} save={save} rows={3} testid="record-next" className="border-t border-line-soft bg-green-soft/40 @[640px]:border-t-0 @[640px]:border-l" />

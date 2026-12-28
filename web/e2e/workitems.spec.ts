@@ -490,9 +490,11 @@ test('Kart view board filters by sprint: Bu sprint by default, Tümü shows olde
 
 test('item dates show in the header and the Blokaj lane lists the blocked periods', async ({ page }) => {
   await page.goto('/work-items/HOT-39734')
+  // Sayfanın başlığı maddenin adıdır; "Work items" yalnız geri düğmesinde kalır.
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(/^HOT-39734 · /)
   await expect(page.getByTestId('work-item-dates')).toContainText('Başladı')
-  await expect(page.getByTestId('work-item-dates')).toContainText('Canlıya çıktı —')
-  await expect(page.getByTestId('work-item-dates')).toContainText('Jira Done —')
+  await expect(page.getByTestId('work-item-dates')).not.toContainText('Canlıya çıktı')
+  await expect(page.getByTestId('work-item-dates')).not.toContainText('Jira Done')
   await expect(page.getByTestId('work-item-dates')).toContainText('Bloklu toplam')
   await expect(page.getByTestId('work-item-dates')).toContainText('(2 kez)')
   await expect(page.getByTestId('journey-blocker').getByTestId('journey-blocked-period')).toHaveCount(2)
@@ -688,7 +690,7 @@ test('canlıya çıkış and Jira Done are separate dates: shown apart, edited i
   expect(live).toBeTruthy()
   expect(done).toBeTruthy()
   expect(live).not.toBe(done)
-  expect(text).toContain('Bloklu toplam —')
+  expect(text).not.toContain('Bloklu toplam')
   // Satır içi düzenleyici: canlıya çıkışı elle yaz; Jira Done yerinde kalır, çizelgeye satır düşer.
   await page.getByTestId('work-item-dates-edit').click()
   const editor = page.getByTestId('work-item-dates-editor')
@@ -886,6 +888,8 @@ test('the Kod lane lists every MR by name and the details panel shows the MR fie
   await expect(journey.getByTestId('journey-code')).toContainText('7 MR bağlı')
   await names.getByRole('button', { name: 'mcp-hub !294' }).click()
   const card = page.getByTestId('ref-panel').locator('li[aria-current="true"]')
+  // Pencere, sayfanın tam satır düzeninden etkilenmez: kendi eninde kalır.
+  expect((await page.getByTestId('ref-panel').boundingBox())!.width).toBeLessThanOrEqual(640)
   await expect(card).toContainText('mcp-hub !294')
   await expect(card).toContainText('Acente bildirim şablonu')
   await expect(card).toContainText('Review bekliyor')

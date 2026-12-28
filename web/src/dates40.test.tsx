@@ -13,11 +13,11 @@ const minutesAgo = (minutes: number) => new Date(now.getTime() - minutes * 60_00
 const day = (d: number) => new Date(2026, 11, d, 12, 0, 0).toISOString()
 
 describe('date block text', () => {
-  it('shows Başladı, Canlıya çıktı, Jira Done and Bloklu toplam, with "—" for a missing one, never merging live and Jira Done', () => {
+  it('shows Başladı, Canlıya çıktı, Jira Done and Bloklu toplam, leaves out a missing one and never merges live and Jira Done', () => {
     expect(itemDatesText({ started_at: day(3), live_at: day(8), done_at: day(9), blocked_periods: [{ start: day(4), end: day(5), days: 1 }, { start: day(6), end: day(8), days: 2 }], blocked_total_days: 3 }, now)).toBe('Başladı 03.12 · Canlıya çıktı 08.12 · Jira Done 09.12 · Bloklu toplam 3 g (2 kez)')
-    expect(itemDatesText({ started_at: day(3), done_at: day(9) }, now)).toBe('Başladı 03.12 · Canlıya çıktı — · Jira Done 09.12 · Bloklu toplam —')
-    expect(itemDatesText({ live_at: day(8) }, now)).toBe('Başladı — · Canlıya çıktı 08.12 · Jira Done — · Bloklu toplam —')
-    expect(itemDatesText({}, now)).toBe('Başladı — · Canlıya çıktı — · Jira Done — · Bloklu toplam —')
+    expect(itemDatesText({ started_at: day(3), done_at: day(9) }, now)).toBe('Başladı 03.12 · Jira Done 09.12')
+    expect(itemDatesText({ live_at: day(8) }, now)).toBe('Canlıya çıktı 08.12')
+    expect(itemDatesText({}, now)).toBe('')
   })
 })
 
@@ -35,7 +35,7 @@ describe('date block and inline editor', () => {
   it('shows the four dates in the header and marks explicit values', async () => {
     render(<WorkItemPage api={apiFor(detail({ started_at: day(3), live_at: day(8), live_explicit: true, done_at: day(9) }))} itemKey="HOT-1" now={now} />)
     const dates = await screen.findByTestId('work-item-dates')
-    expect(dates).toHaveTextContent('Başladı 03.12 · Canlıya çıktı 08.12 · Jira Done 09.12 · Bloklu toplam —')
+    expect(dates).toHaveTextContent('Başladı 03.12 · Canlıya çıktı 08.12 · Jira Done 09.12')
     expect(dates).toHaveAttribute('title', 'Canlıya çıktı elle yazıldı')
     expect(screen.queryByTestId('work-item-dates-editor')).not.toBeInTheDocument()
   })

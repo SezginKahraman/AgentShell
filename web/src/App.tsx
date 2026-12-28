@@ -2354,7 +2354,7 @@ export default function App() {
     <Sidebar onShortcuts={() => setShortcutsOpen(true)} loungeCount={loungeUnread(lounge?.messages ?? [], loungeSeen) + asksOf(lounge, Date.now()).length} agentCount={activeAgentCount(agents)} workCount={board?.waiting_count ?? 0} page={page} setPage={setPage} open={sidebar} close={() => setSidebar(false)} runtime={runtime} mode={api?.mode ?? 'live'} pinned={sidebarOpen} onTogglePin={toggleSidebarPin} data={data} workspaceID={workspaceID} onWorkspace={id => setWorkspace(id)} onNewWorkspace={() => setWorkspaceCreateOpen(true)} onManageWorkspaces={() => setWorkspaceManageOpen(true)} marketRest={marketRest} pendingInstalls={pendingInstalls.length} pendingApprovals={pendingApprovals.length} onMarketplace={openMarketplace} />
     <main className={cn('main ml-0 min-h-screen min-[881px]:group-[.sidebar-pinned]/shell:ml-60 min-[881px]:group-[.sidebar-collapsed]/shell:ml-16', chatFull && 'flex h-screen flex-col')}>
       {!chatFull && <PageHeader
-        hideTitle={page === 'agents'}
+        hideTitle={page === 'agents' || workItemKey !== ''}
         back={pageBack}
         title={titles[page][0]}
         subtitle={titles[page][1]}

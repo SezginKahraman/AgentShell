@@ -8,7 +8,7 @@ import { card, cn } from './ui'
 export const PAGE_ACTIONS_ID = 'page-actions'
 
 // Sayfa başlığı: h1 30/38 700, altında 14/20 ikincil satır. Sağdaki alan (actions) eylem düğmeleri içindir.
-// hideTitle sayfanın kendi başlığı olduğunda (Agents) kabuk başlığının yalnız gezinme düğmesini ve eylemlerini bırakır. back gelinen yere döner ve her sayfada
+// hideTitle sayfanın kendi başlığı olduğunda (Agents, madde sayfası) kabuk başlığının yalnız gezinme düğmesini ve eylemlerini bırakır. back gelinen yere döner ve her sayfada
 // aynı yerdedir: başlığın üstündeki boşlukta, sayfayı aşağı itmeden.
 export function PageHeader({ title, subtitle, leading, actions, hideTitle, back }: { title: string; subtitle?: ReactNode; leading?: ReactNode; actions?: ReactNode; hideTitle?: boolean; back?: { name: string; go: () => void } }) {
   return <header className={cn('relative flex flex-wrap items-end justify-between gap-4 px-6 pt-8 pb-5 max-[620px]:px-3.5 max-[620px]:pt-4 max-[620px]:pb-3', hideTitle && 'items-center pt-5 pb-0 max-[620px]:pt-3')}>
