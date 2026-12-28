@@ -16,7 +16,7 @@ import { NoticeBanner } from './noticeBanner'
 import { VersionBanner } from './versionBanner'
 import { Keys, modKey, ShortcutsDialog } from './shortcuts'
 import { askNoticePermission, loungeTarget, noticePermission, showNotice } from './notices'
-import { LoungePage, type LoungeDraft, type LoungeSeen, type WaitingItem, loungeUnread, readLoungeSeen, writeLoungeSeen } from './loungePage'
+import { LoungePage, type LoungeDraft, type WaitingItem, loungeUnread, readLoungeSeen, writeLoungeSeen } from './loungePage'
 import { UndoToast } from './untrack'
 import type { UndoState, UntrackFn } from './untrack'
 import { asksOf } from './waiting'
@@ -43,7 +43,7 @@ import { ModalClose } from './modalClose'
 import { ComposeImportDialog, ConvertDockerButton, DockerBanner, DockerContainerRows, DockerHealthBadge, DockerContainersSection, DockerNote, dockerDisplayState, dockerOverviewRows } from './dockerLauncher'
 import { HTTPCollectionsPage, methodTone, StackHTTPPanel } from './httpCollections'
 import { collectTags, hasAllTags, TagFilter, toggleTag } from './tags'
-import type { CheckTrigger, KnownError, LoungeSnapshot, MarketplaceInstall, MarketplaceObject, PendingApproval, AgentEvent, AgentSession, BoardItem, CheckAssertion, CheckDefinition, CheckInput, Collection, CollectionInput, CommandParameter, EnvironmentLibrary, ExpectedPort, HTTPCollection, HTTPRequest, Listener, NeededStack, PortVerification, Project, ProjectInput, PromoteRunInput, PromoteRunResult, DockerStatus, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, StackMember, StackPrerequisite, WorkAgent, WorkBoard } from './types'
+import type { CheckTrigger, KnownError, LoungeSeen, LoungeSnapshot, MarketplaceInstall, MarketplaceObject, PendingApproval, AgentEvent, AgentSession, BoardItem, CheckAssertion, CheckDefinition, CheckInput, Collection, CollectionInput, CommandParameter, EnvironmentLibrary, ExpectedPort, HTTPCollection, HTTPRequest, Listener, NeededStack, PortVerification, Project, ProjectInput, PromoteRunInput, PromoteRunResult, DockerStatus, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, StackMember, StackPrerequisite, WorkAgent, WorkBoard } from './types'
 import { ConnectorManaged, ConnectorPageContext, isConnectorRun } from './connectorRun'
 import { type AppPage, buildPath, parseLocation, projectForSlug, projectSlug, scopeSnapshot } from './workspace'
 import { WorkspaceCreateDialog, WorkspaceManageDialog, WorkspacePicker } from './workspacePicker'
@@ -2013,6 +2013,12 @@ export default function App() {
   // Hedef bir kez gösterilir: adres sadeleşir, yenileyince pencere yeniden açılmaz.
   const dropTarget = useCallback(() => { setTarget(null); window.history.replaceState(window.history.state, '', window.location.pathname) }, [])
   const markLoungeSeen = useCallback((seen: LoungeSeen) => { writeLoungeSeen(seen); setLoungeSeen(seen) }, [])
+  // Bu pencerede görülenler sunucuya da yazılır; ulaşmayan kayıt yeniden bağlanınca bir daha gider.
+  useEffect(() => {
+    if (!api || !loungeSeen.upTo) return
+    const timer = window.setTimeout(() => void api.saveLoungeSeen(loungeSeen).catch(() => { /* yeniden bağlanınca */ }), EVENT_DEBOUNCE_MS)
+    return () => window.clearTimeout(timer)
+  }, [api, loungeSeen, serverConnects])
   // Okunamayan Meydan paneli bozmaz: eldeki mesajlar kalır, sonraki olay yeniden dener.
   const reloadLounge = useMemo(() => createSingleFlight(async () => { if (api) try { setLounge(await api.lounge()) } catch { /* sonraki olay */ } }), [api])
   useEffect(() => { if (!api || runtime?.status === 'stopped') return; reload(); void reloadLounge(); const soonPending = createDebounced(() => void reloadPending(), EVENT_DEBOUNCE_MS); const soonLounge = createDebounced(() => void reloadLounge(), EVENT_DEBOUNCE_MS); const off = api.subscribe(event => {

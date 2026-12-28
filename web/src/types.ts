@@ -514,7 +514,9 @@ export interface DayAlarm {
 }
 // OpenChat bu makinede olup listede olmayan bir Claude Code sohbetidir; closed ise uygulamasında açılınca listeye gelir.
 export interface OpenChat { id: string; name: string; cwd: string; app?: ChatApp; busy: boolean; started_at: string; closed?: boolean; last_at?: string }
-export interface LoungeSnapshot { messages: LoungeMessage[]; members: LoungeMember[]; closed?: LoungeMember[]; open_chats?: OpenChat[]; questions?: LoungeMessage[]; replies?: LoungeReply[]; mac_notifications?: boolean; /** Tıklanınca paneli açabilen bir gösterici (Mac uygulaması, izinli sekme) bağlı mı. */ has_notifier?: boolean; follow_ups?: FollowUp[]; follow_ups_paused?: boolean; reminders?: MyReminder[]; page_count?: number; /** Kullanıcının mesajlarına verilmiş son cevapların kimlikleri; son sayfadan eski olabilirler. */ answers?: number[] }
+// LoungeSeen kullanıcının neyi gördüğüdür: upTo'ya kadar gelen ajan mesajlarından yalnız missed ekrana hiç girmedi. upTo 0 ise kayıt yoktur.
+export interface LoungeSeen { upTo: number; missed: number[] }
+export interface LoungeSnapshot { messages: LoungeMessage[]; members: LoungeMember[]; closed?: LoungeMember[]; open_chats?: OpenChat[]; questions?: LoungeMessage[]; replies?: LoungeReply[]; mac_notifications?: boolean; /** Tıklanınca paneli açabilen bir gösterici (Mac uygulaması, izinli sekme) bağlı mı. */ has_notifier?: boolean; follow_ups?: FollowUp[]; follow_ups_paused?: boolean; reminders?: MyReminder[]; page_count?: number; /** Kullanıcının mesajlarına verilmiş son cevapların kimlikleri; son sayfadan eski olabilirler. */ answers?: number[]; /** Bütün pencerelerde görülenlerin birleşimi; sunucuya hiç bildirilmediyse yoktur. */ seen?: LoungeSeen }
 // before_start: geçmeden yığın başlamaz; after_ready: yığın hazır olunca koşar.
 export type CheckTrigger = 'manual' | 'before_start' | 'after_ready'
 export interface FailedGate { check_id: string; name: string; description?: string; stack_name: string; reason: string; run_id?: string }

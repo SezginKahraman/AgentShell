@@ -168,6 +168,9 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 				fail(w, err)
 				return
 			}
+			if seen := s.store.UserSeen(r.Context()); seen.UpTo > 0 {
+				out["seen"] = seen
+			}
 			if out["page_count"], err = s.store.LoungePageCount(r.Context()); err != nil {
 				fail(w, err)
 				return
@@ -271,6 +274,31 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 			return
 		}
 		writeJSON(w, http.StatusOK, input)
+	case len(rest) == 1 && rest[0] == "seen":
+		if r.Method != http.MethodPut {
+			method(w)
+			return
+		}
+		if !s.dashboardOnly(w, r) {
+			return
+		}
+		var input domain.UserSeen
+		if !decode(w, r, &input) {
+			return
+		}
+		if input.UpTo <= 0 || len(input.Missed) > store.LoungeRetention {
+			writeError(w, http.StatusBadRequest, "up_to sıfırdan büyük olmalı")
+			return
+		}
+		changed, err := s.store.AddUserSeen(r.Context(), input)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		if changed {
+			s.bus.Publish(events.Event{Type: "lounge", Data: map[string]any{"id": 0}})
+		}
+		w.WriteHeader(http.StatusNoContent)
 	case len(rest) == 1 && rest[0] == "try-notice":
 		if r.Method != http.MethodPost {
 			method(w)

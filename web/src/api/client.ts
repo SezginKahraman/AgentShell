@@ -1,5 +1,5 @@
 import { browserCode, signRequest } from './browserKey'
-import type { DayWork, WorkDay, FailedGate, ReplyPriority, LoungePage, LoungeSnapshot, OpenChat, AuthoringApproval, MarketplaceExternalSource, MarketplaceLocalRoots, MarketplaceManifest, MarketplaceRecipeResult, MarketplaceUpdateInput, MarketplaceUpdatePlan, MarketplaceRegistry, MarketplaceRegistryInput, MarketplaceSources, Connector, ConnectorApproval, ConnectorApprovalView, ConnectorCall, ConnectorCallPage, ConnectorTool, MarketplaceApproveInput, MarketplaceDetail, MarketplaceErrorBody, MarketplaceInstall, MarketplaceInstance, MarketplaceObject, MarketplaceRequestInput, MarketplaceSearch, MarketplaceSheet, MarketplaceSource, ChatCapabilities, ChatMode, ChatDecision, ChatEvent, ChatFolders, ChatMessagePage, ChatStartInput, ChatState, AgentEventPage, AgentSession, CheckDefinition, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckInput, Collection, CollectionInput, CommandInput, CommandSource, ComposeInspectInput, ComposeProject, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPFolder, HTTPCompareResult, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, LogResponse, NeededStack, Project, ProjectInput, PromoteRunInput, PromoteRunResult, Run, RuntimeInfo, SavedCommand, ShutdownResult, Snapshot, Stack, StackInput, Summary, Listener, TimelinePage, WorktreeInfo, WorktreeStartInput, WorkAgent, WorkBoard, WorkItemDetail, WorkItemPatch, WorkSprint, WorkspaceSettings } from '../types'
+import type { LoungeSeen, DayWork, WorkDay, FailedGate, ReplyPriority, LoungePage, LoungeSnapshot, OpenChat, AuthoringApproval, MarketplaceExternalSource, MarketplaceLocalRoots, MarketplaceManifest, MarketplaceRecipeResult, MarketplaceUpdateInput, MarketplaceUpdatePlan, MarketplaceRegistry, MarketplaceRegistryInput, MarketplaceSources, Connector, ConnectorApproval, ConnectorApprovalView, ConnectorCall, ConnectorCallPage, ConnectorTool, MarketplaceApproveInput, MarketplaceDetail, MarketplaceErrorBody, MarketplaceInstall, MarketplaceInstance, MarketplaceObject, MarketplaceRequestInput, MarketplaceSearch, MarketplaceSheet, MarketplaceSource, ChatCapabilities, ChatMode, ChatDecision, ChatEvent, ChatFolders, ChatMessagePage, ChatStartInput, ChatState, AgentEventPage, AgentSession, CheckDefinition, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckInput, Collection, CollectionInput, CommandInput, CommandSource, ComposeInspectInput, ComposeProject, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPFolder, HTTPCompareResult, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, LogResponse, NeededStack, Project, ProjectInput, PromoteRunInput, PromoteRunResult, Run, RuntimeInfo, SavedCommand, ShutdownResult, Snapshot, Stack, StackInput, Summary, Listener, TimelinePage, WorktreeInfo, WorktreeStartInput, WorkAgent, WorkBoard, WorkItemDetail, WorkItemPatch, WorkSprint, WorkspaceSettings } from '../types'
 import type { Notice } from '../notices'
 import type { PostmanCollectionDocument } from '../httpCollectionTransfer'
 import type { PostmanEnvironmentDocument } from '../environmentTransfer'
@@ -127,6 +127,8 @@ export interface AgentShellApi {
   decideLoungeReply(id: number, action: 'approve' | 'revise' | 'reject', input: { seen: string; known?: number; text?: string; note?: string }): Promise<void>
   setReplyPriority(id: number, priority: ReplyPriority): Promise<void>
   setLoungeNotifications(enabled: boolean): Promise<void>
+  // saveLoungeSeen bu pencerede görülenleri bildirir; sunucu bütün pencereleri birleştirir.
+  saveLoungeSeen(seen: LoungeSeen): Promise<void>
   // tryNotice deneme bildirimi gönderir ve kimin gösterdiğini döner.
   tryNotice(): Promise<'app' | 'web' | 'system' | ''>
   renameLounge(sessionID: string, name: string): Promise<void>
@@ -430,8 +432,8 @@ export class HttpApi implements AgentShellApi {
   connectorApprove(id: string, argsDigest: string) { return request<ConnectorApproval>(`/api/connector-approvals/${encodeURIComponent(id)}/approve`, { method: 'POST', body: JSON.stringify({ args_digest: argsDigest }) }) }
   connectorDeny(id: string) { return request<ConnectorApproval>(`/api/connector-approvals/${encodeURIComponent(id)}/deny`, { method: 'POST' }) }
   async lounge(before?: number) {
-    const page = await request<Partial<LoungeSnapshot> | null>(`/api/lounge?limit=100${before ? `&before=${before}` : ''}`)
-    return { messages: page?.messages ?? [], members: page?.members ?? [], closed: page?.closed ?? [], open_chats: page?.open_chats ?? [], questions: page?.questions ?? [], replies: page?.replies ?? [], mac_notifications: page?.mac_notifications ?? false, has_notifier: page?.has_notifier, follow_ups: page?.follow_ups ?? [], follow_ups_paused: page?.follow_ups_paused ?? false, reminders: page?.reminders ?? [], page_count: page?.page_count ?? 0, answers: page?.answers ?? [] }
+    const page = await request<Partial<Omit<LoungeSnapshot, 'seen'>> & { seen?: { up_to: number; missed: number[] } } | null>(`/api/lounge?limit=100${before ? `&before=${before}` : ''}`)
+    return { messages: page?.messages ?? [], members: page?.members ?? [], closed: page?.closed ?? [], open_chats: page?.open_chats ?? [], questions: page?.questions ?? [], replies: page?.replies ?? [], mac_notifications: page?.mac_notifications ?? false, has_notifier: page?.has_notifier, follow_ups: page?.follow_ups ?? [], follow_ups_paused: page?.follow_ups_paused ?? false, reminders: page?.reminders ?? [], page_count: page?.page_count ?? 0, answers: page?.answers ?? [], seen: page?.seen && { upTo: page.seen.up_to, missed: page.seen.missed } }
   }
   async addFollowUp(input: { key: string; question: string; due_at?: string; condition?: string }) { await request('/api/follow-ups', { method: 'POST', body: JSON.stringify(input) }) }
   async actFollowUp(id: number, action: 'run' | 'done' | 'cancel') { await request(`/api/follow-ups/${id}/${action}`, { method: 'POST' }) }
@@ -463,6 +465,10 @@ export class HttpApi implements AgentShellApi {
   async decideLoungeReply(id: number, action: 'approve' | 'revise' | 'reject', input: { seen: string; known?: number; text?: string; note?: string }) { await request(`/api/lounge/replies/${id}/decide`, { method: 'POST', body: JSON.stringify({ action, ...input }) }) }
   async setReplyPriority(id: number, priority: ReplyPriority) { await request(`/api/lounge/replies/${id}/priority`, { method: 'POST', body: JSON.stringify({ priority }) }) }
   async tryNotice() { return (await request<{ shown_by: 'app' | 'web' | 'system' | '' }>('/api/lounge/try-notice', { method: 'POST', body: '{}' })).shown_by }
+  async saveLoungeSeen(seen: LoungeSeen) {
+    if (navigator.webdriver) return // ajanın tarayıcısında açılan panel, kullanıcı görmüş sayılmasın
+    await request('/api/lounge/seen', { method: 'PUT', body: JSON.stringify({ up_to: seen.upTo, missed: seen.missed }) })
+  }
   async setLoungeNotifications(enabled: boolean) { await request('/api/lounge/settings', { method: 'PUT', body: JSON.stringify({ mac_notifications: enabled }) }) }
   async postLounge(text: string, picked: string[] = [], replyTo = 0) { await request('/api/lounge/messages', { method: 'POST', body: JSON.stringify({ text, picked, reply_to: replyTo }) }) }
   subscribe(onChange: (event?: string) => void, onNotice?: (notice: Notice) => void) {

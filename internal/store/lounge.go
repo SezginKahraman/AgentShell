@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
@@ -340,7 +341,48 @@ func (s *Store) LoungeMessage(ctx context.Context, id int64) (domain.LoungeMessa
 	return list[0], nil
 }
 
-const macNotificationsKey = "mac_notifications"
+const (
+	macNotificationsKey = "mac_notifications"
+	userSeenKey         = "lounge_user_seen"
+)
+
+// UserSeen kullanıcının Meydan'da neyi gördüğüdür; hiç bildirilmediyse boştur.
+func (s *Store) UserSeen(ctx context.Context) (seen domain.UserSeen) {
+	_ = json.Unmarshal([]byte(s.setting(ctx, userSeenKey)), &seen)
+	return seen
+}
+
+// AddUserSeen bir pencerede görülenleri kayda ekler; kayıt değiştiyse true döner. Henüz yazılmamış bir mesajı görmüş görünen kayıt başka bir
+// veritabanından kalmadır (yedekten dönüş, sıfırlama) ve atlanır: kabul edilse sonraki cevaplar hiç okunmamış görünmezdi.
+func (s *Store) AddUserSeen(ctx context.Context, seen domain.UserSeen) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil) // iki pencere aynı anda bildirince biri diğerini ezmesin
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var newest int64
+	if err = tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq),0) FROM sqlite_sequence WHERE name='lounge_messages'`).Scan(&newest); err != nil || seen.UpTo > newest {
+		return false, err
+	}
+	var saved string
+	if err = tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key=?`, userSeenKey).Scan(&saved); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, err
+	}
+	var old domain.UserSeen
+	_ = json.Unmarshal([]byte(saved), &old)
+	seen = old.Merge(seen)
+	if seen.UpTo == old.UpTo && len(seen.Missed) == len(old.Missed) { // birleşim Missed'e bir şey eklemez
+		return false, nil
+	}
+	raw, err := json.Marshal(seen)
+	if err != nil {
+		return false, err
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, userSeenKey, string(raw)); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
+}
 
 // MacNotifications Meydan'ın macOS bildirimi gönderip göndermeyeceğini döner; yazılmamışsa kapalıdır.
 func (s *Store) MacNotifications(ctx context.Context) bool {

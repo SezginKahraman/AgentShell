@@ -29,7 +29,7 @@ import { BoxResizer, MentionBox, useBoxHeight } from './mentionBox'
 import type { LoungeTarget } from './notices'
 import { keep, recall, useKept } from './places'
 import { WorkingTag } from './workingTag'
-import type { ChatApp, FollowUp, LoungeMember, LoungeMessage, LoungeReply, LoungeSnapshot } from './types'
+import type { ChatApp, FollowUp, LoungeMember, LoungeMessage, LoungeReply, LoungeSeen, LoungeSnapshot } from './types'
 import { button, buttonPrimary, buttonSmall, card, chip, cn, field, iconButtonGhost, segmented, segmentItem, segmentItemActive } from './ui'
 
 // TRIED deneme bildirimini kimin gösterdiğine göre kullanıcıya söylenen cümledir.
@@ -40,10 +40,7 @@ const PAGE_SIZE = 100
 const LIVE_MS = 3000
 const SEEN_KEY = 'agentshell.lounge.seen'
 
-// LoungeSeen neyin görüldüğüdür: upTo'ya kadar gelen mesajlardan yalnız missed ekrana hiç girmedi.
-export interface LoungeSeen { upTo: number; missed: number[] }
-
-// Eski kayıt tek sayıydı (upTo).
+// readLoungeSeen bu tarayıcının kendi kaydıdır; sunucununki gelene kadar az önce görülen yine yeni sayılmasın. Eski kayıt tek sayıydı (upTo).
 export const readLoungeSeen = (): LoungeSeen => {
   try {
     const saved = JSON.parse(localStorage.getItem(SEEN_KEY) ?? '0') as number | LoungeSeen
@@ -52,14 +49,17 @@ export const readLoungeSeen = (): LoungeSeen => {
 }
 export const writeLoungeSeen = (seen: LoungeSeen) => { try { localStorage.setItem(SEEN_KEY, JSON.stringify(seen)) } catch { /* özel kip */ } }
 
-// upTo 0 ise Meydan ilk kez açılıyordur: hiçbir mesaj yeni sayılmaz.
-const isUnseen = (id: number, seen: LoungeSeen) => seen.upTo > 0 && (id > seen.upTo || seen.missed.includes(id))
+// isUnseen mesajın bilinen kayıtların hiçbirinde görülmediğini söyler. Hiç kayıt yoksa Meydan ilk kez açılıyordur: hiçbir mesaj yeni sayılmaz.
+const isUnseen = (id: number, ...records: (LoungeSeen | undefined)[]) => {
+  const known = records.filter(seen => seen !== undefined && seen.upTo > 0) as LoungeSeen[]
+  return known.length > 0 && known.every(seen => id > seen.upTo || seen.missed.includes(id))
+}
 
 // loungeUnread kullanıcının mesajlarına gelen, daha görmediği cevapların sayısıdır. Ajanların bilgi satırları ve kendi aralarındaki konuşma sayılmaz.
-export const loungeUnread = (snapshot: LoungeSnapshot | null, seen: LoungeSeen) => (snapshot?.answers ?? []).filter(id => isUnseen(id, seen)).length
+export const loungeUnread = (snapshot: LoungeSnapshot | null, own: LoungeSeen) => (snapshot?.answers ?? []).filter(id => isUnseen(id, own, snapshot?.seen)).length
 
 // newAgentPosts görülmemiş ajan mesajlarıdır; cevaplar son sayfadan eski olsa da kaçmaz.
-const newAgentPosts = ({ messages, answers = [] }: LoungeSnapshot, seen: LoungeSeen) => [...new Set([...messages.filter(item => item.kind === 'agent').map(item => item.id), ...answers])].filter(id => isUnseen(id, seen))
+const newAgentPosts = ({ messages, answers = [], seen }: LoungeSnapshot, own: LoungeSeen) => [...new Set([...messages.filter(item => item.kind === 'agent').map(item => item.id), ...answers])].filter(id => isUnseen(id, own, seen))
 
 type ColorOf = ReturnType<typeof loungeColors>
 
@@ -159,7 +159,7 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
   // unseen ekrana henüz girmemiş ajan mesajlarıdır: konuşmalar yerinde durduğu için yeni cevap yukarıda da olabilir.
-  const [unseen, setUnseen] = useState<number[]>([])
+  const [unseen, setUnseen] = useState(() => snapshot ? newAgentPosts(snapshot, readLoungeSeen()) : [])
   const [tried, setTried] = useState('')
   useEffect(() => {
     if (!tried) return
@@ -168,7 +168,7 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
   }, [tried])
   const stream = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
-  const lastID = useRef(0)
+  const lastID = useRef(snapshot?.messages.at(-1)?.id ?? 0)
   // anchor ekrandaki ilk satırdır: yukarıya cevap ya da eski sayfa eklenince o satır yerinde tutulur.
   const anchor = useRef(recall<{ id: string; top: number } | null>('lounge-line', null))
   // Geri dönünce akış bırakılan satırda açılır; o satır artık listede yoksa en altta.
@@ -182,7 +182,8 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
     if (lastID.current && (snapshot.messages[0]?.id ?? 0) > lastID.current + 1) setOlder('idle') // mergeMessages son sayfadan yeniden başlar: arada kalanlar yine yüklenebilir
     lastID.current = Math.max(lastID.current, snapshot.messages.at(-1)?.id ?? 0)
     setMessages(current => mergeMessages(current, snapshot.messages))
-    if (incoming.length) setUnseen(current => [...current, ...incoming])
+    // Başka pencerede görülen burada da görülmüştür.
+    setUnseen(current => { const left = snapshot.seen ? current.filter(id => isUnseen(id, snapshot.seen)) : current; return incoming.length || left.length < current.length ? [...left, ...incoming] : current })
   }, [snapshot])
 
   const newest = messages.at(-1)?.id ?? 0
@@ -201,7 +202,8 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
       if (bottom <= box.bottom || top <= box.top + box.height / 2) shown.add(Number(line.dataset.message))
     }
     keep('lounge-line', atBottom.current ? null : anchor.current)
-    if (!document.hidden) setUnseen(current => current.some(id => shown.has(id)) ? current.filter(id => !shown.has(id)) : current)
+    // Başka ekranda açık duran, bakılmayan pencere görmüş sayılmaz: görülen her yerde görülmüş olur.
+    if (!document.hidden && document.hasFocus()) setUnseen(current => current.some(id => shown.has(id)) ? current.filter(id => !shown.has(id)) : current)
   }, [])
   const jump = (id: number) => {
     atBottom.current = false
@@ -222,7 +224,10 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
     }
     look()
   }, [messages, newest, look])
-  useEffect(() => { document.addEventListener('visibilitychange', look); return () => document.removeEventListener('visibilitychange', look) }, [look])
+  useEffect(() => {
+    document.addEventListener('visibilitychange', look); window.addEventListener('focus', look)
+    return () => { document.removeEventListener('visibilitychange', look); window.removeEventListener('focus', look) }
+  }, [look])
   useEffect(() => { if (newest) onSeen({ upTo: newest, missed: unseen }) }, [newest, unseen, onSeen])
 
   const toBottom = () => { if (stream.current) stream.current.scrollTop = stream.current.scrollHeight; atBottom.current = true }

@@ -44,6 +44,10 @@ describe('Meydan', () => {
     expect(loungeUnread(lounge, { upTo: 7, missed: [2, 5] })).toBe(1)
     expect(loungeUnread(lounge, { upTo: 0, missed: [] })).toBe(0)
     expect(loungeUnread(null, { upTo: 1, missed: [] })).toBe(0)
+    // Bir pencerede görülen her yerde görülmüştür; kaydı olmayan yeni tarayıcı sunucununkini kullanır.
+    expect(loungeUnread({ ...lounge, seen: { upTo: 7, missed: [7] } }, { upTo: 1, missed: [] })).toBe(1)
+    expect(loungeUnread({ ...lounge, seen: { upTo: 1, missed: [] } }, { upTo: 7, missed: [7] })).toBe(1)
+    expect(loungeUnread({ ...lounge, seen: { upTo: 5, missed: [5] } }, { upTo: 0, missed: [] })).toBe(2)
   })
 
   it('keeps what was seen and reads the old record, a single number', () => {
@@ -192,6 +196,41 @@ describe('Meydan', () => {
     const { props } = missedAnswer(async () => { throw new Error('okunamadı') })
     expect(await screen.findByText('okunamadı')).toBeTruthy()
     expect(props.api.lounge).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not count a window as seen while the user is in another one', () => {
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(false)
+    try {
+      const first = [message(1)]
+      const { props, rerender } = renderPage({ snapshot: { messages: first, members: [] } })
+      const stream = screen.getByTestId('lounge-stream')
+      const box = (top: number, bottom: number) => () => ({ top, bottom, height: bottom - top }) as DOMRect
+      stream.getBoundingClientRect = box(0, 200)
+      rerender(<LoungePage {...props} snapshot={{ messages: [...first, message(2)], members: [] }} />)
+      screen.getAllByTestId('lounge-message').forEach(line => { line.getBoundingClientRect = box(10, 50) })
+      fireEvent.scroll(stream)
+      expect(props.onSeen).toHaveBeenLastCalledWith({ upTo: 2, missed: [2] })
+      focus.mockReturnValue(true)
+      fireEvent.focus(window)
+      expect(props.onSeen).toHaveBeenLastCalledWith({ upTo: 2, missed: [] })
+    } finally { focus.mockRestore() }
+  })
+
+  it('drops the button of a message that was seen in another window', () => {
+    const first = [message(1), message(2)]
+    const { props, rerender } = renderPage({ snapshot: { messages: first, members: [] } })
+    const stream = screen.getByTestId('lounge-stream')
+    Object.defineProperties(stream, { scrollHeight: { value: 1000, configurable: true }, clientHeight: { value: 200, configurable: true } })
+    stream.scrollTop = 100
+    fireEvent.scroll(stream)
+    const messages = [...first, message(3), message(4)]
+    rerender(<LoungePage {...props} snapshot={{ messages, members: [] }} />)
+    expect(screen.getByRole('button', { name: '2 yeni mesaj' })).toBeTruthy()
+    rerender(<LoungePage {...props} snapshot={{ messages, members: [], seen: { upTo: 4, missed: [4] } }} />)
+    expect(screen.getByRole('button', { name: 'HızlıMartı yazdı' })).toBeTruthy()
+    expect(props.onSeen).toHaveBeenLastCalledWith({ upTo: 4, missed: [4] })
+    rerender(<LoungePage {...props} snapshot={{ messages, members: [], seen: { upTo: 4, missed: [] } }} />)
+    expect(screen.queryByRole('button', { name: /yazdı|yeni mesaj/ })).toBeNull()
   })
 
   it('can load older pages again after a gap longer than a page', async () => {

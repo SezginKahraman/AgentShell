@@ -240,6 +240,55 @@ func TestLoungePagesAPI(t *testing.T) {
 	}
 }
 
+func TestSeenIsMergedAcrossWindows(t *testing.T) {
+	srv, m, _ := chatServer(t)
+	for range 12 {
+		if _, err := m.PostLounge(context.Background(), domain.LoungeMessage{Kind: domain.LoungeKindUser, Text: "mesaj"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seen := func() string {
+		_, body := panelDo(t, srv, http.MethodGet, "/api/lounge", nil, nil)
+		var out struct {
+			Seen json.RawMessage `json:"seen"`
+		}
+		if err := json.Unmarshal(body, &out); err != nil {
+			t.Fatal(err)
+		}
+		return string(out.Seen)
+	}
+	if got := seen(); got != "" {
+		t.Fatalf("ilk kayıt = %s", got)
+	}
+	for _, step := range []struct{ body, want string }{
+		{`{"up_to":10,"missed":[4,7]}`, `{"up_to":10,"missed":[4,7]}`},
+		{`{"up_to":12,"missed":[4,11]}`, `{"up_to":12,"missed":[4,11]}`}, // 7 ikinci pencerede görüldü
+		{`{"up_to":9,"missed":[7]}`, `{"up_to":12,"missed":[11]}`},       // geride kalan pencere 4'ü gördü, kimseyi geri almaz
+		{`{"up_to":12,"missed":[2,4,7,11]}`, `{"up_to":12,"missed":[11]}`},
+		{`{"up_to":900,"missed":[]}`, `{"up_to":12,"missed":[11]}`}, // başka veritabanından kalma kayıt
+		{`{"up_to":12,"missed":[]}`, `{"up_to":12,"missed":[]}`},
+	} {
+		if code, body := panelDo(t, srv, http.MethodPut, "/api/lounge/seen", json.RawMessage(step.body), nil); code != http.StatusNoContent {
+			t.Fatalf("%s: %d %s", step.body, code, body)
+		}
+		if got := seen(); got != step.want {
+			t.Fatalf("%s sonrası %s, beklenen %s", step.body, got, step.want)
+		}
+	}
+	if code, _ := panelDo(t, srv, http.MethodPut, "/api/lounge/seen", map[string]any{"up_to": 0}, nil); code != http.StatusBadRequest {
+		t.Fatalf("boş kayıt = %d", code)
+	}
+	req, _ := http.NewRequest(http.MethodPut, srv.URL+"/api/lounge/seen", strings.NewReader(`{"up_to":12,"missed":[]}`))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden || seen() != `{"up_to":12,"missed":[]}` {
+		t.Fatalf("panel dışı istek = %d, kayıt %s", resp.StatusCode, seen())
+	}
+}
+
 func TestNoticeStreamIsOnlyForThePanel(t *testing.T) {
 	srv, _, _ := chatServer(t)
 	if code, _ := panelDo(t, srv, http.MethodPut, "/api/lounge/settings", map[string]any{"mac_notifications": true}, nil); code != http.StatusOK {

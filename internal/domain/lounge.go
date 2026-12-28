@@ -4,6 +4,7 @@ import (
 	"errors"
 	"hash/fnv"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -58,6 +59,27 @@ type LoungeMessage struct {
 	SeenBy []string `json:"seen_by,omitempty"`
 	// Wake boştaki alıcının uyandırılma durumudur (ad -> WakeRinging, WakeClosed, WakeFailed); mesajı almış olan burada yoktur.
 	Wake map[string]string `json:"wake,omitempty"`
+}
+
+// UserSeen kullanıcının neyi gördüğüdür: UpTo'ya kadar gelen ajan mesajlarından yalnız Missed hiçbir pencerede ekrana girmedi. UpTo 0 ise kayıt yoktur.
+type UserSeen struct {
+	UpTo   int64   `json:"up_to"`
+	Missed []int64 `json:"missed"`
+}
+
+// Merge iki pencerenin kaydını birleştirir: birinde görülen mesaj görülmüştür.
+func (s UserSeen) Merge(other UserSeen) UserSeen {
+	older, newer := s, other
+	if older.UpTo > newer.UpTo {
+		older, newer = newer, older
+	}
+	missed := []int64{}
+	for _, id := range newer.Missed {
+		if id > older.UpTo || slices.Contains(older.Missed, id) {
+			missed = append(missed, id)
+		}
+	}
+	return UserSeen{UpTo: newer.UpTo, Missed: missed}
 }
 
 // Kullanıcının seslendiği, boştaki sohbetin uyandırılma durumları.
