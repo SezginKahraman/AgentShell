@@ -8,7 +8,7 @@ import { ReplyCard, replyStateText } from './loungeReplies'
 import type { LoungeMessage } from './types'
 
 const message = (id: number, patch: Partial<LoungeMessage> = {}): LoungeMessage => ({ id, at: new Date(2026, 11, 22, 10, id % 60).toISOString(), kind: 'agent', session_id: 's1', nickname: 'HızlıMartı', verified: true, text: `mesaj ${id}`, color: 1, ...patch })
-const rest = () => ({ decidePermission: vi.fn(async (_id: string, _allow: boolean, _onAsk?: (code: string) => void) => undefined), addReminder: vi.fn(async () => undefined), closeReminder: vi.fn(async () => undefined), snoozeReminder: vi.fn(async () => undefined), workDay: vi.fn(async (date: string) => ({ date, lanes: [], alarms: [], week: [] })), uploadFile: vi.fn(async (file: File) => `/data/files/0a1b2c3d/${file.name}`), addLoungeMember: vi.fn(async () => ({ opened: true })), loungeChats: vi.fn(async () => []), untrackAgent: vi.fn(async () => ({}) as never), answerQuestion: vi.fn(async () => undefined), chatFolders: vi.fn(async () => ({ recent: [{ name: 'hotel', path: '/p/hotel' }], projects: [{ name: 'hotel', path: '/p/hotel' }, { name: 'hotel-admin', path: '/p/hotel-admin' }], root: '/p' })), startChat: vi.fn(async () => ({ id: 'yeni-1', session: {} as never })), loungePages: vi.fn(async () => [demoPage()]), loungePage: vi.fn(async (_id: number, version?: number) => demoPage(version)), deleteLoungePage: vi.fn(async () => undefined), loungePagePDF: vi.fn(async () => ''), deleteLoungeMessage: vi.fn(async () => undefined), decideLoungeReply: vi.fn(async () => undefined), setReplyPriority: vi.fn(async () => undefined), tryNotice: vi.fn(async () => 'system' as const), setLoungeNotifications: vi.fn(async () => undefined), actFollowUp: vi.fn(async () => undefined), pauseFollowUps: vi.fn(async () => undefined) })
+const rest = () => ({ permissionText: vi.fn(async (_id: string) => 'tam komut'), decidePermission: vi.fn(async (_id: string, _allow: boolean, _onAsk?: (code: string) => void) => undefined), addReminder: vi.fn(async () => undefined), closeReminder: vi.fn(async () => undefined), snoozeReminder: vi.fn(async () => undefined), workDay: vi.fn(async (date: string) => ({ date, lanes: [], alarms: [], week: [] })), uploadFile: vi.fn(async (file: File) => `/data/files/0a1b2c3d/${file.name}`), addLoungeMember: vi.fn(async () => ({ opened: true })), loungeChats: vi.fn(async () => []), untrackAgent: vi.fn(async () => ({}) as never), answerQuestion: vi.fn(async () => undefined), chatFolders: vi.fn(async () => ({ recent: [{ name: 'hotel', path: '/p/hotel' }], projects: [{ name: 'hotel', path: '/p/hotel' }, { name: 'hotel-admin', path: '/p/hotel-admin' }], root: '/p' })), startChat: vi.fn(async () => ({ id: 'yeni-1', session: {} as never })), loungePages: vi.fn(async () => [demoPage()]), loungePage: vi.fn(async (_id: number, version?: number) => demoPage(version)), deleteLoungePage: vi.fn(async () => undefined), loungePagePDF: vi.fn(async () => ''), deleteLoungeMessage: vi.fn(async () => undefined), decideLoungeReply: vi.fn(async () => undefined), setReplyPriority: vi.fn(async () => undefined), tryNotice: vi.fn(async () => 'system' as const), setLoungeNotifications: vi.fn(async () => undefined), actFollowUp: vi.fn(async () => undefined), pauseFollowUps: vi.fn(async () => undefined) })
 // allow okuma süresi dolunca İzin ver'e basar.
 const allow = async (card: ReturnType<typeof within>) => {
   const button = card.getByRole('button', { name: 'İzin ver' })
@@ -350,15 +350,18 @@ describe('Meydan', () => {
       { ...base, session_id: 'kod', nickname: 'Kod', approval: { tool: 'Bash', detail: 'Servisi başlat', place: 'vscode' } },
       { ...base, session_id: 'panel', nickname: 'Panel', approval: { tool: 'mcp__weg-jira__jira_search', place: 'web' } },
       { ...base, session_id: 'diger', nickname: 'Diğer', approval: {} },
+      { ...base, session_id: 'soru', nickname: 'Soru', approval: { tool: 'AskUserQuestion', place: 'vscode' } },
       { ...base, session_id: 'masaustu', nickname: 'Masaüstü', approval: { tool: 'Edit', place: 'desktop' } },
     ] } })
-    fireEvent.click(screen.getByRole('button', { name: /4 izin: Kod \+3/ }))
+    fireEvent.click(screen.getByRole('button', { name: /5 izin: Kod \+4/ }))
     expect(screen.getByRole('tab', { name: /İzinler/ })).toHaveAttribute('aria-selected', 'true')
     const row = (id: string) => within(screen.getByTestId(`approval-${id}`))
     expect(screen.getByTestId('approval-kod')).toHaveTextContent('Bash için izin istiyor')
     expect(row('kod').getByText('Servisi başlat')).toBeInTheDocument()
-    expect(row('kod').getByRole('button', { name: "VS Code'da izin ver" })).toBeInTheDocument()
-    expect(row('masaustu').getByRole('button', { name: "Claude Desktop'ta izin ver" })).toBeInTheDocument()
+    expect(row('kod').getByText(/panele ulaşmadı/)).toBeInTheDocument()
+    expect(screen.getByTestId('approval-soru')).toHaveTextContent('Sana soru sordu')
+    expect(row('kod').getByRole('button', { name: "VS Code'da gör" })).toBeInTheDocument()
+    expect(row('masaustu').getByRole('button', { name: "Claude Desktop'ta gör" })).toBeInTheDocument()
     expect(screen.getByTestId('approval-panel')).toHaveTextContent('jira_search için izin istiyor')
     fireEvent.click(row('panel').getByRole('button', { name: 'İzin ver' }))
     expect(props.onOpenChat).toHaveBeenCalledWith('panel')
@@ -380,12 +383,17 @@ describe('Meydan', () => {
     await waitFor(() => expect(props.onRefresh).toHaveBeenCalled())
     fireEvent.click(cards[1].getByRole('button', { name: 'Reddet' }))
     expect(vi.mocked(props.api.decidePermission).mock.calls.map(call => call.slice(0, 2))).toEqual([['p1', true], ['p2', false]])
-    expect(cards[2].queryByRole('button', { name: 'İzin ver' })).toBeNull()
-    expect(cards[3].queryByRole('button', { name: 'İzin ver' })).toBeNull()
-    fireEvent.click(cards[3].getByRole('button', { name: 'Tamamını göster (30 satır)' }))
+    // Üç düğme her istekte vardır; kısaltılan ya da maskelenen komut istenince tam görünür.
+    for (const card of cards) for (const name of ['İzin ver', 'Reddet', "VS Code'da gör"]) expect(card.getByRole('button', { name })).toBeInTheDocument()
+    expect(cards[0].queryByRole('button', { name: 'Tamamını göster' })).toBeNull()
+    fireEvent.click(cards[2].getByRole('button', { name: 'Tamamını göster' }))
+    expect(await cards[2].findByText('tam komut')).toBeInTheDocument()
+    expect(vi.mocked(props.api.permissionText).mock.calls.map(call => call[0])).toEqual(['p3'])
+    expect(cards[3].queryByText(/satır 29/)).toBeNull()
+    fireEvent.click(cards[3].getByRole('button', { name: 'Tamamını göster' }))
     expect(cards[3].getByText(/satır 29/)).toBeInTheDocument()
-    expect(cards[3].getByRole('button', { name: 'İzin ver' })).toBeInTheDocument()
-    expect(within(screen.getByTestId('approval-kod')).getByRole('button', { name: "VS Code'da izin ver" })).toBeInTheDocument()
+    fireEvent.click(cards[3].getByRole('button', { name: 'Kısalt' }))
+    expect(cards[3].queryByText(/satır 29/)).toBeNull()
   })
 
   it('shows the code to compare while the Mac asks about this browser', async () => {

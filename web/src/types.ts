@@ -440,8 +440,8 @@ export interface LoungeMember {
   approval?: ToolUse & { place?: 'web' | 'vscode' | 'desktop'; requests?: PermissionAsk[] }
   color: number
 }
-// PermissionAsk sohbetin izin penceresinde bekleyen araç çağrısıdır; hidden doluysa metnin tamamı gösterilemiyordur, sebebini söyler ve izin yalnız sohbetin kendi penceresinde verilir.
-export interface PermissionAsk { id: string; tool: string; note?: string; text: string; hidden?: string; stopped?: boolean; dir?: string; helper?: boolean }
+// PermissionAsk sohbetin izin penceresinde bekleyen araç çağrısıdır; hidden doluysa text eksiktir ve sebebini söyler; tamamını permissionText verir.
+export interface PermissionAsk { id: string; tool: string; note?: string; text: string; extra?: string; hidden?: string; stopped?: boolean; dir?: string; helper?: boolean }
 export type LoungeReplyStatus = 'drafting' | 'ready' | 'revise' | 'approved' | 'sending' | 'sent' | 'failed' | 'rejected' | 'withdrawn'
 // LoungeReply Slack'ten kullanıcıya gelen mesaj ve onay bekleyen cevabıdır.
 export interface LoungeReply {

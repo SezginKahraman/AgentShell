@@ -34,9 +34,11 @@ func (s *Server) awaitPermission(w http.ResponseWriter, r *http.Request, h agent
 	writeHookOutput(w, h, map[string]any{"decision": decision})
 }
 
-// permissionsAPI kullanıcının izin cevaplarıdır: POST /api/permissions/browser {key} tarayıcıyı tanıtır, POST /api/permissions/{id} {allow} isteği cevaplar.
+// permissionsAPI kullanıcının izin cevaplarıdır: POST /api/permissions/browser {key} tarayıcıyı tanıtır, POST /api/permissions/{id} {allow} isteği cevaplar,
+// POST /api/permissions/{id}/text maskesiz metni verir.
 func (s *Server) permissionsAPI(w http.ResponseWriter, r *http.Request, rest []string) {
-	if len(rest) != 1 {
+	showText := len(rest) == 2 && rest[1] == "text"
+	if len(rest) != 1 && !showText {
 		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
@@ -48,7 +50,18 @@ func (s *Server) permissionsAPI(w http.ResponseWriter, r *http.Request, rest []s
 		return
 	}
 	var err error
-	if rest[0] == "browser" {
+	if showText {
+		// Metinde sır olabilir: panel başlığını taklit eden bir program değil, yalnız tanınan tarayıcı okur.
+		if !s.signedByBrowser(w, r) {
+			return
+		}
+		var text string
+		if text, err = s.manager.PermissionText(rest[0]); err == nil {
+			w.Header().Set("Cache-Control", "no-store")
+			writeJSON(w, http.StatusOK, map[string]string{"text": text})
+			return
+		}
+	} else if rest[0] == "browser" {
 		var in struct {
 			Key string `json:"key"`
 		}

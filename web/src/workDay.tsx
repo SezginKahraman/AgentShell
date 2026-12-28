@@ -61,7 +61,7 @@ export function placeAlarms(alarms: DayAlarm[], position: (at: number) => number
   return out
 }
 
-type AskApi = Pick<AgentShellApi, 'answerQuestion' | 'uploadFile' | 'actFollowUp' | 'decidePermission' | 'decideLoungeReply' | 'setReplyPriority'> & MyReminderApi
+type AskApi = Pick<AgentShellApi, 'answerQuestion' | 'uploadFile' | 'actFollowUp' | 'decidePermission' | 'permissionText' | 'decideLoungeReply' | 'setReplyPriority'> & MyReminderApi
 
 export interface WorkDayProps {
   api: Pick<AgentShellApi, 'workDay' | 'dayWork'> & AskApi

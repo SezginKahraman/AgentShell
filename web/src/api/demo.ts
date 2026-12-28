@@ -1002,6 +1002,7 @@ export class DemoApi implements AgentShellApi {
     this.listeners.forEach(listener => listener('lounge'))
   }
   private answeredPermissions = new Set<string>()
+  async permissionText(id: string) { return demoLoungeMembers().flatMap(member => member.approval?.requests ?? []).find(ask => ask.id === id)?.text.replace('***', 'demo-parola') ?? '' }
   async decidePermission(id: string) { this.answeredPermissions.add(id); this.listeners.forEach(listener => listener('lounge')) }
   private loungeReplies = demoLoungeReplies()
   private loungeNotify = false

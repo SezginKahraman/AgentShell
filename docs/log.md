@@ -67,3 +67,4 @@ timestamp: 2026-08-17T17:20:00Z
 - 2026-12-28: The links diagram of a work item starts closed under **Aktivite** and opens at a size that can be read.
 - 2026-12-28: The number next to **Meydan** counts only unseen answers to your messages and what waits for you; an answer that is also a question is notified once ([how-to](how-to/lounge.md)).
 - 2026-12-28: What you saw in Meydan is kept on the server, so the Mac app and all browser tabs agree on it ([how-to](how-to/lounge.md)).
+- 2026-12-28: Updated the permission rows in Meydan: every request has allow, refuse and open-in-app, and the whole command is shown on request.

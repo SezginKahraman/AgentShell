@@ -9,18 +9,18 @@ import (
 )
 
 func TestPermissionTextShowsWhatWillRun(t *testing.T) {
-	if note, text := permissionText("Bash", map[string]any{"command": "rm -rf build", "description": "Temizler"}); note != "Temizler" || text != "rm -rf build" {
-		t.Fatalf("komut = %q %q", note, text)
+	if note, text, extra := permissionText("Bash", map[string]any{"command": "rm -rf build", "description": "Temizler"}); note != "Temizler" || text != "rm -rf build" || extra != "" {
+		t.Fatalf("komut = %q %q %q", note, text, extra)
 	}
-	// Komutun yanındaki her alan görünür.
-	if _, text := permissionText("Bash", map[string]any{"command": "ls", "dangerouslyDisableSandbox": true}); !strings.Contains(text, "dangerouslyDisableSandbox") {
-		t.Fatalf("ek alan gizli kaldı: %q", text)
+	// Komutun yanındaki her alan görünür, komut yine kendi satırlarıyla okunur.
+	if _, text, extra := permissionText("Bash", toolInput([]byte(`{"command":"ls\npwd","timeout":300000,"dangerouslyDisableSandbox":true}`))); text != "ls\npwd" || extra != "dangerouslyDisableSandbox: true, timeout: 300000" {
+		t.Fatalf("ek alanlar = %q %q", text, extra)
 	}
-	if _, text := permissionText("Edit", map[string]any{"file_path": "/p/a.go", "new_string": "<x>"}); !strings.Contains(text, "/p/a.go") || !strings.Contains(text, "<x>") {
+	if _, text, _ := permissionText("Edit", map[string]any{"file_path": "/p/a.go", "new_string": "<x>"}); !strings.Contains(text, "/p/a.go") || !strings.Contains(text, "<x>") {
 		t.Fatalf("düzenleme = %q", text)
 	}
 	// Komut olmayan araçta description yazılacak içeriktir.
-	if note, text := permissionText("mcp__weg-jira__jira_update_issue", map[string]any{"key": "HOT-1", "description": "yeni metin"}); note != "" || !strings.Contains(text, "yeni metin") {
+	if note, text, _ := permissionText("mcp__weg-jira__jira_update_issue", map[string]any{"key": "HOT-1", "description": "yeni metin"}); note != "" || !strings.Contains(text, "yeni metin") {
 		t.Fatalf("içerik notta kaldı: %q %q", note, text)
 	}
 }
@@ -29,7 +29,7 @@ func TestPermissionShowsHiddenCharactersAndExactNumbers(t *testing.T) {
 	if got := visible("ls \u202e fr\r\n\tson"); got != "ls \\u202e fr\\u000d\n\tson" {
 		t.Fatalf("görünmeyenler = %q", got)
 	}
-	if _, text := permissionText("mcp__x__y", toolInput([]byte(`{"id":9007199254740993}`))); !strings.Contains(text, "9007199254740993") {
+	if _, text, _ := permissionText("mcp__x__y", toolInput([]byte(`{"id":9007199254740993}`))); !strings.Contains(text, "9007199254740993") {
 		t.Fatalf("sayı yuvarlandı: %q", text)
 	}
 }

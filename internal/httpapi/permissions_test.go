@@ -158,19 +158,30 @@ func TestPermissionIsGivenFromThePanelOnlyByATrustedBrowser(t *testing.T) {
 	if out := <-third; !strings.Contains(out, `"behavior":"deny"`) {
 		t.Fatalf("red yanıtı = %s", out)
 	}
-	// Maskelenen metin görülmeden onaylanamaz.
+	// Maskelenen isteğin tam metnini yalnız tanınan tarayıcı okur; izni de panelden verilir.
 	masked := ask("echo authorization:; rm -rf build")
 	waitState()
-	if secret := waiting(1)[0]; secret.Hidden == "" {
-		t.Fatalf("maskelenen istek onaylanabilir: %+v", secret)
-	} else {
-		path, body = "/api/permissions/"+secret.ID, `{"allow":true}`
-		if code := do(path, body, signed(path, body)); code != http.StatusGone {
-			t.Fatalf("görülmeyene izin = %d", code)
-		}
+	secret := waiting(1)[0]
+	if secret.Hidden == "" || strings.Contains(secret.Text, "rm -rf") {
+		t.Fatalf("maskelenen istek = %+v", secret)
 	}
-	hook(`{"session_id":"s1","hook_event_name":"Stop"}`)
-	<-masked
+	textPath := "/api/permissions/" + secret.ID + "/text"
+	if code := do(textPath, `{}`, nil); code != http.StatusUnauthorized {
+		t.Fatalf("imzasız tam metin = %d", code)
+	}
+	if code, raw := panelDo(t, srv, http.MethodPost, textPath, json.RawMessage(`{}`), signed(textPath, `{}`)); code != http.StatusOK || !strings.Contains(string(raw), "echo authorization:; rm -rf build") {
+		t.Fatalf("tam metin = %d %s", code, raw)
+	}
+	path, body = "/api/permissions/"+secret.ID, `{"allow":true}`
+	if code := do(path, body, signed(path, body)); code != http.StatusNoContent {
+		t.Fatalf("maskelenen isteğe izin = %d", code)
+	}
+	if out := <-masked; !strings.Contains(out, `"behavior":"allow"`) {
+		t.Fatalf("maskelenen isteğin kancası = %s", out)
+	}
+	if code := do(textPath, `{}`, signed(textPath, `{}`)); code != http.StatusGone {
+		t.Fatalf("kapanan isteğin metni = %d", code)
+	}
 	// Tur biterse bekleyen kanca da biter.
 	fourth := ask("touch d")
 	waitState()

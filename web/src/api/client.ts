@@ -107,6 +107,7 @@ export interface AgentShellApi {
   addReminder(text: string, at: Date): Promise<void>
   // onAsk tarayıcı ilk kez tanıtılırken, Mac'te açılan soruda da yazan kodla çağrılır.
   decidePermission(id: string, allow: boolean, onAsk?: (code: string) => void): Promise<void>
+  permissionText(id: string, onAsk?: (code: string) => void): Promise<string>
   closeReminder(id: number): Promise<void>
   snoozeReminder(id: number, at: Date): Promise<void>
   lounge(before?: number): Promise<LoungeSnapshot>
@@ -438,16 +439,19 @@ export class HttpApi implements AgentShellApi {
   async addFollowUp(input: { key: string; question: string; due_at?: string; condition?: string }) { await request('/api/follow-ups', { method: 'POST', body: JSON.stringify(input) }) }
   async actFollowUp(id: number, action: 'run' | 'done' | 'cancel') { await request(`/api/follow-ups/${id}/${action}`, { method: 'POST' }) }
   async pauseFollowUps(paused: boolean) { await request('/api/follow-ups/settings', { method: 'PUT', body: JSON.stringify({ paused }) }) }
-  // decidePermission imzalı gider. Tarayıcı tanınmıyorsa AgentShell Mac'te bir kez sorar; Evet denince cevap yeniden gönderilir.
-  async decidePermission(id: string, allow: boolean, onAsk?: (code: string) => void) {
-    const path = `/api/permissions/${encodeURIComponent(id)}`, body = JSON.stringify({ allow })
+  async decidePermission(id: string, allow: boolean, onAsk?: (code: string) => void) { await this.sendSigned(`/api/permissions/${encodeURIComponent(id)}`, { allow }, onAsk) }
+  // permissionText isteğin maskesiz tam metnidir.
+  async permissionText(id: string, onAsk?: (code: string) => void) { return (await this.sendSigned<{ text: string }>(`/api/permissions/${encodeURIComponent(id)}/text`, {}, onAsk)).text }
+  // sendSigned isteği tarayıcının anahtarıyla imzalar. Tarayıcı tanınmıyorsa AgentShell Mac'te bir kez sorar; Evet denince istek yeniden gönderilir.
+  private async sendSigned<T = void>(path: string, input: object, onAsk?: (code: string) => void): Promise<T> {
+    const body = JSON.stringify(input)
     const { key, signature } = await signRequest(path, body)
-    const send = () => request(path, { method: 'POST', body, headers: { 'X-AgentShell-Browser': key, 'X-AgentShell-Signature': signature } })
-    try { await send() } catch (error) {
+    const send = () => request<T>(path, { method: 'POST', body, headers: { 'X-AgentShell-Browser': key, 'X-AgentShell-Signature': signature } })
+    try { return await send() } catch (error) {
       if ((error as { status?: number }).status !== 401) throw error
       onAsk?.(await browserCode(key))
       await request('/api/permissions/browser', { method: 'POST', body: JSON.stringify({ key }) })
-      await send()
+      return await send()
     }
   }
   async addReminder(text: string, at: Date) { await request('/api/reminders', { method: 'POST', body: JSON.stringify({ text, at }) }) }

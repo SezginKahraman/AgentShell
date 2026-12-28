@@ -46,7 +46,9 @@ type PermissionAsk struct {
 	Tool string `json:"tool"`
 	Note string `json:"note,omitempty"`
 	Text string `json:"text"`
-	// Hidden doluysa metnin tamamı gösterilemiyordur ve sebebini söyler: böyle istek panelden reddedilir ama onaylanmaz, kullanıcı görmediğine izin vermesin.
+	// Extra komutun yanındaki öbür ayarlardır (süre, arka plan, korumalı alan).
+	Extra string `json:"extra,omitempty"`
+	// Hidden doluysa Text eksiktir ve sebebini söyler; tamamını kullanıcı isterse PermissionText verir.
 	Hidden string `json:"hidden,omitempty"`
 	// Stopped çağrıyı önce otomatik izin kontrolünün durdurduğunu söyler; kullanıcı bunu bilerek karar versin.
 	Stopped bool `json:"stopped,omitempty"`
@@ -56,9 +58,11 @@ type PermissionAsk struct {
 	Helper bool `json:"helper,omitempty"`
 
 	sessionID, agentID, transcript string
-	input                          any
-	at                             time.Time
-	answer                         chan bool
+	// full isteğin maskesiz ve kesilmemiş metnidir; yalnız tanınan tarayıcıya, sorulunca gider.
+	full   string
+	input  any
+	at     time.Time
+	answer chan bool
 }
 
 // permissions panelden cevaplanabilen izin istekleridir; yalnız bellekte durur, çünkü bekleyen kanca bağlantısı da süreçle birlikte gider.
@@ -107,16 +111,17 @@ func (m *Manager) AwaitPermission(ctx context.Context, h agents.HookInput) (allo
 	if h.ToolName == "Bash" {
 		ask.Dir = visible(h.Cwd)
 	}
-	note, text := permissionText(ask.Tool, ask.input)
+	note, text, extra := permissionText(ask.Tool, ask.input)
 	secrets := m.librarySecrets(ctx)
-	ask.Note, ask.Text = visible(agents.RedactText(note, secrets)), agents.RedactText(text, secrets)
+	ask.Note, ask.Text, ask.Extra = visible(agents.RedactText(note, secrets)), agents.RedactText(text, secrets), visible(agents.RedactText(extra, secrets))
+	ask.full = text
 	if ask.Text != text {
 		// Maske, sırrın yanındaki komutu da örtebilir.
-		ask.Hidden = "İçindeki gizli değer burada maskelendi."
+		ask.Hidden = "Gizli görünen kısım *** ile örtüldü."
 	}
 	ask.Text = visible(ask.Text)
 	if runes := []rune(ask.Text); len(runes) > permissionTextMax {
-		ask.Text, ask.Hidden = string(runes[:permissionTextMax]), "Tamamı buraya sığmadı."
+		ask.Text, ask.Hidden = string(runes[:permissionTextMax]), "Metin çok uzun, sonu burada yok."
 	}
 	m.permissions.mu.Lock()
 	m.permissions.asks = append(m.permissions.asks, ask)
@@ -153,8 +158,8 @@ func visible(text string) string {
 	return b.String()
 }
 
-// permissionText aracın girdisini kullanıcının okuyacağı hâle getirir: komutsa komutun kendisi, değilse girdinin tamamı.
-func permissionText(tool string, input any) (note, text string) {
+// permissionText aracın girdisini kullanıcının okuyacağı hâle getirir: komutsa komutun kendisi ve yanındaki ayarlar, değilse girdinin tamamı.
+func permissionText(tool string, input any) (note, text, extra string) {
 	fields, _ := input.(map[string]any)
 	rest := maps.Clone(fields)
 	// description yalnız Bash'te açıklamadır; başka araçta yazılacak içeriktir ve metinde kalır.
@@ -163,15 +168,24 @@ func permissionText(tool string, input any) (note, text string) {
 		note, _ = fields["description"].(string)
 		delete(rest, "description")
 	}
-	if command != "" && len(rest) == 1 {
-		return note, command
+	if command != "" && (tool == "Bash" || len(rest) == 1) {
+		delete(rest, "command")
+		settings := make([]string, 0, len(rest))
+		for _, name := range slices.Sorted(maps.Keys(rest)) {
+			settings = append(settings, name+": "+encodeInput(rest[name], ""))
+		}
+		return note, command, strings.Join(settings, ", ")
 	}
+	return note, encodeInput(rest, "  "), ""
+}
+
+func encodeInput(value any, indent string) string {
 	var b strings.Builder
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	_ = enc.Encode(rest)
-	return note, strings.TrimSpace(b.String())
+	enc.SetIndent("", indent)
+	_ = enc.Encode(value)
+	return strings.TrimSpace(b.String())
 }
 
 // dropPermissions cevabı başka yerden gelmiş istekleri düşürür; bekleyen kancalar kararsız döner.
@@ -252,9 +266,22 @@ func (m *Manager) permissionAsks(sessionID string) []PermissionAsk {
 	return out
 }
 
+// PermissionText bekleyen isteğin maskesiz tam metnidir.
+func (m *Manager) PermissionText(id string) (string, error) {
+	m.permissions.mu.Lock()
+	i := slices.IndexFunc(m.permissions.asks, func(ask *PermissionAsk) bool { return ask.ID == id })
+	if i < 0 {
+		m.permissions.mu.Unlock()
+		return "", ErrPermissionGone
+	}
+	text := m.permissions.asks[i].full
+	m.permissions.mu.Unlock()
+	return visible(text), nil
+}
+
 // DecidePermission kullanıcının paneldeki cevabını bekleyen kancaya iletir.
 func (m *Manager) DecidePermission(ctx context.Context, id string, allow bool) error {
-	taken := m.permissions.take(func(ask *PermissionAsk) bool { return ask.ID == id && !(allow && ask.Hidden != "") })
+	taken := m.permissions.take(func(ask *PermissionAsk) bool { return ask.ID == id })
 	if len(taken) == 0 {
 		return ErrPermissionGone
 	}

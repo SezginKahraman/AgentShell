@@ -172,3 +172,40 @@ func TestRedactTextMasksSecretsInsideLinks(t *testing.T) {
 		}
 	}
 }
+
+func TestRedactLeavesNamesThatOnlyLookLikeSecrets(t *testing.T) {
+	for _, plain := range []string{
+		"grep -n base_url ~/projects/hotel-HOT-42698/config/packages/service/csa.yaml",
+		"git push origin feature/HOT-42097-campaign-provider-filter-for-app",
+		`{"issue_key": "HOT-42698"}`,
+		"KEY=HOT-42698 run",
+		"TOKEN=$(cat f) PASS=$1x API_KEY=\"$API_KEY\" run",
+	} {
+		want := strings.ReplaceAll(plain, "PASS=$1x", "PASS=***") // $1x bir değer de olabilir
+		if out := RedactText(plain, nil); out != want {
+			t.Errorf("%q bozuldu: %s", plain, out)
+		}
+	}
+	for _, secret := range []string{
+		"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY1",
+		"/x9Kq2LmZ7/pT4vB8nR1sW6yD3fG5hJ0kC2eA7uQ",
+		"tok-a1B2c3D4e5F6g7H8i9J0-k1L2m3N4o5P6q7R8",
+	} {
+		if out := RedactText("x "+secret, nil); strings.Contains(out, secret) {
+			t.Errorf("%q sızdı: %s", secret, out)
+		}
+	}
+	for in, leaked := range map[string]string{
+		`{"api_key": "abc-12"} KEY=abc-12`:          "abc-12",
+		`{"password":"ADMIN-123456"}`:               "ADMIN-123456",
+		"DB_PASSWORD=SUMMER-2026 run":               "SUMMER-2026",
+		"API_KEY=${API_KEY:-sk_live_51Habc123} run": "sk_live",
+		`DB_PASSWORD="$DB_USER:hunter2" run`:        "hunter2",
+		`PASS="$(printf %s hunter2)" run`:           "hunter2",
+		"PASSWORD_HASH=$argon2id$v=19$abc run":      "argon2id",
+	} {
+		if out := RedactText(in, nil); strings.Contains(out, leaked) {
+			t.Errorf("%q: %q sızdı: %s", in, leaked, out)
+		}
+	}
+}

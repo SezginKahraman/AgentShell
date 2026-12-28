@@ -20,7 +20,14 @@ var (
 	mysqlClient       = regexp.MustCompile(`\b(?:mysql|mysqldump|mariadb|mysqladmin)\b`)
 	mysqlPassPattern  = regexp.MustCompile(`(^|\s)-p\S+`)
 	secretEnvPattern  = regexp.MustCompile(`(?i)\b([A-Za-z0-9_]*(?:TOKEN|KEY|SECRET|PASSWORD|PASS|PWD|CRED|AUTH|COOKIE)[A-Za-z0-9_]*)=("[^"]*"|'[^']*'|\S+)`)
-	longBase64Pattern = regexp.MustCompile(`[A-Za-z0-9+/_-]{40,}={0,2}`)
+	// plainNamePattern yol, dal ya da dosya adı gibi okunan dizidir: ayraçlı parçaların her biri harflerle başlar, rakam varsa sondadır (hotel-HOT-42698/config/v2).
+	plainNamePattern = regexp.MustCompile(`^[/_-]*(?:[A-Za-z]+[0-9]{0,6}|[0-9]{1,8})(?:[/_-]+(?:[A-Za-z]+[0-9]{0,6}|[0-9]{1,8}))+[/_-]*$`)
+	// issueKeyPattern "key" adlı bir alanda duran Jira anahtarıdır; adı parola ya da belirteç diyen alanda (passwordNamePattern) istisna yoktur.
+	// variableValuePattern bütünüyle bir değişkene ya da komuta başvurudur; varsayılan değer ya da ek metin taşıyan maskelenir.
+	issueKeyPattern      = regexp.MustCompile(`^"?[A-Z][A-Z0-9]{1,9}-[0-9]{1,7}"?$`)
+	variableValuePattern = regexp.MustCompile(`^"?\$(?:\{[A-Za-z_][A-Za-z0-9_]*\}"?|[A-Za-z_][A-Za-z0-9_]*"?|\([A-Za-z0-9_.-]+)$`)
+	passwordNamePattern  = regexp.MustCompile(`(?i)pass|pwd|secret|token|cred|auth|cookie`)
+	longBase64Pattern    = regexp.MustCompile(`[A-Za-z0-9+/_-]{40,}={0,2}`)
 	// webAddressPattern adresin sorgudan önceki kısmıdır; sorgu ve # sonrası düz metin gibi taranır.
 	webAddressPattern = regexp.MustCompile(`https?://[^\s"'<>?#]+`)
 	// addressSecretPattern adresin tek bir parçasındaki anahtardır: webhook adreslerinin sırrı 24 karakterdir.
@@ -41,7 +48,13 @@ func RedactText(text string, secretValues []string) string {
 		}
 	}
 	text = urlUserinfo.ReplaceAllString(text, "${1}***@")
-	text = jsonSecretPattern.ReplaceAllString(text, `${1}"***"`)
+	text = jsonSecretPattern.ReplaceAllStringFunc(text, func(match string) string {
+		name := jsonSecretPattern.FindStringSubmatch(match)[1]
+		if isIssueKey(name, match[len(name):]) {
+			return match
+		}
+		return name + `"***"`
+	})
 	text = authHeaderPattern.ReplaceAllString(text, "Authorization: ***")
 	text = bearerPattern.ReplaceAllString(text, "Bearer ***")
 	text = passwordPattern.ReplaceAllString(text, "--password ***")
@@ -57,7 +70,13 @@ func RedactText(text string, secretValues []string) string {
 	if loc := mysqlClient.FindStringIndex(text); loc != nil {
 		text = text[:loc[0]] + mysqlPassPattern.ReplaceAllString(text[loc[0]:], "${1}-p***")
 	}
-	text = secretEnvPattern.ReplaceAllString(text, "${1}=***")
+	text = secretEnvPattern.ReplaceAllStringFunc(text, func(match string) string {
+		name, value, _ := strings.Cut(match, "=")
+		if isIssueKey(name, value) || variableValuePattern.MatchString(value) {
+			return match
+		}
+		return name + "=***"
+	})
 	// Bütün olarak bakılınca sıradan bir MR adresi de anahtara benzer: adresin yolu "/" ile bölünüp parça parça taranır.
 	var out strings.Builder
 	end := 0
@@ -70,9 +89,14 @@ func RedactText(text string, secretValues []string) string {
 	return out.String()
 }
 
-// maskMixedRun büyük harf, küçük harf ve rakamı birlikte taşıyan diziyi maskeler; yollar ve düz kelimeler kalır.
+// isIssueKey gizli adlı alandaki değerin yalnız bir Jira anahtarı olduğunu söyler.
+func isIssueKey(name, value string) bool {
+	return issueKeyPattern.MatchString(value) && !passwordNamePattern.MatchString(name)
+}
+
+// maskMixedRun büyük harf, küçük harf ve rakamı birlikte taşıyan diziyi maskeler; yollar, adlar ve düz kelimeler kalır.
 func maskMixedRun(run string) string {
-	if strings.ContainsAny(run, "0123456789") && strings.ToLower(run) != run && strings.ToUpper(run) != run {
+	if strings.ContainsAny(run, "0123456789") && strings.ToLower(run) != run && strings.ToUpper(run) != run && !plainNamePattern.MatchString(run) {
 		return "***"
 	}
 	return run
