@@ -125,8 +125,11 @@ func (m *Manager) PostLoungePage(ctx context.Context, msg domain.LoungeMessage, 
 	if msg.Kind == domain.LoungeKindUser { // dosyayı yalnız panel ekler
 		written, files = domain.SplitFileLines(msg.Text, m.FilesDir())
 	}
-	if n := utf8.RuneCountInString(written); (n == 0 && len(files) == 0) || n > domain.LoungeMaxText {
-		return msg, errors.Join(ErrLoungeInvalid, errors.New("text 1-500 karakter olmalı"))
+	if written == "" && len(files) == 0 {
+		return msg, errors.Join(ErrLoungeInvalid, errors.New("text boş olamaz"))
+	}
+	if msg.Kind != domain.LoungeKindUser && utf8.RuneCountInString(written) > domain.LoungeMaxText {
+		return msg, errors.Join(ErrLoungeInvalid, fmt.Errorf("text en çok %d karakter olabilir", domain.LoungeMaxText))
 	}
 	if len(files) > domain.MaxFileLines {
 		return msg, errors.Join(ErrLoungeInvalid, fmt.Errorf("bir mesaja en çok %d dosya eklenir", domain.MaxFileLines))

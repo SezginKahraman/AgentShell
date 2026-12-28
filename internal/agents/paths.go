@@ -20,7 +20,7 @@ var (
 )
 
 // ToolDirs bir araç çağrısının dokunduğu mutlak dizinleri döner: tool_input.file_path'in dizini,
-// tool_input.cwd, tool_input.path ve Bash komutundaki `git -C <dir>` ile baştaki `cd <dir> &&` hedefi.
+// tool_input.cwd, tool_input.path ve Bash komutundaki yazan git çağrısının dizini, `git -C <dir>` ile baştaki `cd <dir> &&` hedefi.
 // Göreli yollar h.Cwd'ye eklenir, `~` ev dizinine açılır; tekrarlar atılır, sıra korunur.
 func ToolDirs(h HookInput) []string {
 	var input map[string]any
@@ -47,6 +47,10 @@ func ToolDirs(h HookInput) []string {
 		}
 	}
 	if command, ok := input["command"].(string); ok && h.ToolName == "Bash" {
+		// Yazan git çağrısının dizini önce gelir: "cd /a && ...; cd /b && git commit" /b'ye yazar.
+		if dir := gitCallDir(command, h.Cwd, gitWritePattern); dir != h.Cwd {
+			add(dir)
+		}
 		if m := leadingCdPattern.FindStringSubmatch(command); m != nil {
 			add(unquote(m[1]))
 		}

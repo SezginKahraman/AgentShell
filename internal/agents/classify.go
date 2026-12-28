@@ -62,9 +62,6 @@ func ClassifyFor(h HookInput, selfAddr string) Classification {
 	}
 	result.OK = result.OK && !c.failed
 	result.Summary = RedactSummary(result.Summary, nil)
-	if msg, ok := result.Refs["message"].(string); ok {
-		result.Refs["message"] = RedactSummary(msg, nil)
-	}
 	return result
 }
 
@@ -72,8 +69,8 @@ var classifyRules = []classifyRule{
 	{isEnvUp, buildEnvUp},
 	{isTestRun, buildTestRun},
 	{isBrowserTest, buildBrowserTest},
-	{func(c *toolCall) bool { return gitCommitPattern.MatchString(c.command) }, buildCommit},
-	{func(c *toolCall) bool { return gitPushPattern.MatchString(c.command) }, buildPush},
+	{isCommit, buildCommit},
+	{isPush, buildPush},
 	{func(c *toolCall) bool { return tagName(c.command) != "" }, buildTag},
 	{isMR, buildMR},
 	{isPipeline, buildPipeline},
@@ -388,6 +385,9 @@ func commandSegments(command string) []string {
 		case c == '"':
 			inDouble = true
 			cur.WriteRune(c)
+		case c == '\\' && i+1 < len(runes) && runes[i+1] == '\n':
+			cur.WriteByte(' ') // satır devamı
+			i++
 		case c == '\\' && i+1 < len(runes):
 			cur.WriteRune(c)
 			i++
@@ -586,44 +586,13 @@ func buildBrowserTest(c *toolCall) Classification {
 	return Classification{Kind: "browser_test", Summary: "Tarayıcıda test: " + c.suffix, Refs: refs, OK: true}
 }
 
-// ---- git: commit, push, tag ----
+// ---- git: push, tag (commit: commit.go) ----
 
 var (
-	gitCommitPattern = regexp.MustCompile(`\bgit\s+(?:-C\s+\S+\s+)?commit\b`)
-	gitPushPattern   = regexp.MustCompile(`\bgit\s+(?:-C\s+\S+\s+)?push\b`)
-	// Yalnız bir komut bölümünün başında aranır: metnin, tırnağın ya da heredoc'un içindeki "git tag" etiket değildir.
-	gitTagPattern    = regexp.MustCompile(`(?s)^(?:(?:then|do|else|\{|\()\s*)*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*git\s+(?:(?:-C|-c)\s+\S+\s+)*tag\b(.*)`)
-	heredocPattern   = regexp.MustCompile(`<<-?\s*['"]?\w+['"]?\n([^\n]*)`)
-	messagePattern   = regexp.MustCompile(`(?s)(?:-m|--message)[ =]\s*("(?:[^"\\]|\\.)*"|'[^']*'|\S+)`)
-	commitOutPattern = regexp.MustCompile(`(?m)^\[(\S+) (?:\(root-commit\) )?[0-9a-f]+\] (.*)$`)
+	gitPushPattern   = gitCall(`push`)
+	gitTagPattern    = gitCall(`tag`)
 	pushedRefPattern = regexp.MustCompile(`->\s+(\S+)`)
 )
-
-func commitMessage(c *toolCall) string {
-	if m := heredocPattern.FindStringSubmatch(c.command); m != nil {
-		return firstLine(m[1])
-	}
-	if m := messagePattern.FindStringSubmatch(c.command); m != nil {
-		msg := m[1]
-		if len(msg) >= 2 && (msg[0] == '"' || msg[0] == '\'') {
-			msg = msg[1 : len(msg)-1]
-		}
-		return firstLine(msg)
-	}
-	if m := commitOutPattern.FindStringSubmatch(c.output); m != nil {
-		return strings.TrimSpace(strings.TrimRight(m[2], "\r"))
-	}
-	return ""
-}
-
-func buildCommit(c *toolCall) Classification {
-	msg := commitMessage(c)
-	refs := map[string]any{"message": msg}
-	if keys := DefaultKeyPattern.FindAllString(msg, -1); len(keys) > 0 {
-		refs["keys"] = keys
-	}
-	return Classification{Kind: "commit", Summary: "Commit: " + msg, Refs: refs, OK: c.commandOK()}
-}
 
 // gitArgs git alt komutundan sonraki sözcüklerden bayrakları atar; argüman alan bayrakların değerini de atar.
 // Komut zincirini ayıran işaretten (&&, ;, |) sonrası okunmaz.
@@ -647,9 +616,14 @@ func gitArgs(words []string, withValue ...string) []string {
 	return out
 }
 
+func isPush(c *toolCall) bool {
+	_, ok := gitCallArgs(c.command, gitPushPattern)
+	return ok
+}
+
 func pushedBranch(c *toolCall) string {
-	loc := gitPushPattern.FindStringIndex(c.command)
-	args := gitArgs(strings.Fields(c.command[loc[1]:]), "--repo", "-o", "--push-option")
+	rest, _ := gitCallArgs(c.command, gitPushPattern)
+	args := gitArgs(strings.Fields(rest), "--repo", "-o", "--push-option")
 	if len(args) >= 2 {
 		branch := args[1]
 		if i := strings.LastIndexByte(branch, ':'); i >= 0 {
@@ -681,7 +655,7 @@ var tagReadFlag = regexp.MustCompile(`^(?:-l|-d|-v|-n\d*|--(?:list|delete|verify
 func tagName(command string) string {
 	for _, segment := range commandSegments(command) {
 		if m := gitTagPattern.FindStringSubmatch(segment); m != nil {
-			if name := createdTag(m[1]); name != "" {
+			if name := createdTag(m[2]); name != "" {
 				return name
 			}
 		}
@@ -1048,16 +1022,12 @@ func buildItemUpdate(c *toolCall) Classification {
 }
 
 // gitWritePattern depoyu değiştiren git alt komutlarını bir komut bölümünün başında arar (ortam atamaları ve -C/-c seçenekleri atlanır).
-var gitWritePattern = regexp.MustCompile(`^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*git\s+(?:(?:-C|-c)\s+\S+\s+)*(?:commit|push|checkout|switch|merge|rebase|cherry-pick|tag|worktree\s+add)\b`)
+var gitWritePattern = gitCall(`commit|push|checkout|switch|merge|rebase|cherry-pick|tag|worktree\s+add`)
 
 // IsGitWriteCommand komut satırı bir depoda yazan bir git komutu çalıştırıyorsa (commit, push, checkout, switch, merge, rebase,
 // cherry-pick, tag, worktree add) true döner. Eşleşme yalnız komut bölümlerinin başında aranır; tırnak içindeki ya da
 // yorumdaki metin ("echo \"git commit\"") yazma sayılmaz.
 func IsGitWriteCommand(command string) bool {
-	for _, segment := range commandSegments(command) {
-		if gitWritePattern.MatchString(segment) {
-			return true
-		}
-	}
-	return false
+	_, ok := gitCallArgs(command, gitWritePattern)
+	return ok
 }

@@ -89,6 +89,10 @@ func TestLoungeCommandLinePostIsBoundToItsConversation(t *testing.T) {
 func TestNoticeDoesNotGuessTheWorkItem(t *testing.T) {
 	srv, manager, _ := chatServer(t)
 	trackOverHTTP(t, srv.URL, "cli-1")
+	eventually(t, "takip kaydı", func() bool { // arka planda yazılır; önce tohumlanan maddeyi ezerdi
+		_, err := manager.Store().AgentSession(context.Background(), "cli-1")
+		return err == nil
+	})
 	seedAgent(t, manager, domain.AgentSession{ID: "cli-1", WorkItem: "HOT-1"})
 	for _, body := range []string{`{"text":"a","session_id":"cli-1"}`, `{"text":"b","session_id":"cli-1","notify":"b"}`, `{"text":"c","session_id":"cli-1","notify":"c","work_item":"HOT-2"}`} {
 		if code := postRaw(t, srv.URL+"/api/lounge/messages", body); code != http.StatusCreated {

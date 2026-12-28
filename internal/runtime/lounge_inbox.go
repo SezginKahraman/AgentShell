@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -61,8 +62,7 @@ func (m *Manager) LoungeInbox(h agents.HookInput) string {
 	if err != nil {
 		return ""
 	}
-	var lines, answers []string
-	var last int64
+	var fresh []domain.LoungeMessage
 	waiting := false
 	for _, msg := range messages {
 		mine, everyone := false, len(msg.Targets) == 0
@@ -76,27 +76,31 @@ func (m *Manager) LoungeInbox(h agents.HookInput) string {
 			waiting = true
 			continue
 		}
-		if fresh, markErr := m.store.MarkLoungeSeen(ctx, msg.ID, h.SessionID); markErr != nil || !fresh {
-			continue
+		if first, markErr := m.store.MarkLoungeSeen(ctx, msg.ID, h.SessionID); markErr == nil && first {
+			fresh = append(fresh, msg)
 		}
-		last = msg.ID
+	}
+	if !waiting {
+		box.checked[h.SessionID] = box.latest
+	}
+	if len(fresh) == 0 {
+		return ""
+	}
+	last, share := fresh[len(fresh)-1].ID, loungeNoteMax/len(fresh)
+	var lines, answers []string
+	for _, msg := range fresh {
+		text := m.LoungeTextForAgent(msg, share)
 		if msg.Asked != "" {
-			answers = append(answers, fmt.Sprintf("[id %d] Sorun: %s\nKullanıcının cevabı: %s", msg.ID, msg.Asked, msg.Text))
+			answers = append(answers, fmt.Sprintf("[id %d] Sorun: %s\nKullanıcının cevabı: %s", msg.ID, msg.Asked, text))
 			continue
 		}
 		to := "sana"
 		if domain.MentionsAll(msg.Text) {
 			to = "bütün ajanlara; soruysa kendi işin için bir iki cümleyle cevap ver, duyuruysa cevap yazma"
-		} else if everyone {
+		} else if len(msg.Targets) == 0 {
 			to = "herkese"
 		}
-		lines = append(lines, fmt.Sprintf("[id %d, %s] %s", msg.ID, to, msg.Text))
-	}
-	if !waiting {
-		box.checked[h.SessionID] = box.latest
-	}
-	if last == 0 {
-		return ""
+		lines = append(lines, fmt.Sprintf("[id %d, %s] %s", msg.ID, to, text))
 	}
 	m.publishLounge(last)
 	var notes []string
@@ -107,6 +111,39 @@ func (m *Manager) LoungeInbox(h agents.HookInput) string {
 		notes = append(notes, loungeNote(lines, last))
 	}
 	return strings.Join(notes, "\n\n")
+}
+
+// loungeNoteMax bir notta kullanıcı metinlerine ayrılan toplam karakterdir: Claude Code 10.000 karakteri aşan kanca notunun sonunu keser, uyarılar kaybolurdu.
+const loungeNoteMax = 6000
+
+// LoungeTextForAgent mesajın ajana giden metnidir. limit'ten uzun mesajın başı verilir, tamamı eklenen dosyalar gibi bir dosyadan okunur.
+func (m *Manager) LoungeTextForAgent(msg domain.LoungeMessage, limit int) string {
+	if msg.Kind == domain.LoungeKindAgent {
+		return msg.Text
+	}
+	written, files := domain.SplitFileLines(msg.Text, m.FilesDir())
+	head := cutNotice(written, limit)
+	if head == written {
+		return msg.Text
+	}
+	path := filepath.Join(m.loungeTextDir(msg.ID), fmt.Sprintf("mesaj-%d.txt", msg.ID))
+	if _, err := os.Stat(path); err != nil {
+		if os.MkdirAll(filepath.Dir(path), 0o700) != nil || os.WriteFile(path, []byte(written), 0o600) != nil {
+			return msg.Text
+		}
+	}
+	files = append([]string{head, "(Mesaj uzun, burada yalnız başı var. Cevaplamadan önce tamamını oku.)", domain.FileLinePrefix + path}, files...)
+	return strings.Join(files, "\n")
+}
+
+func (m *Manager) loungeTextDir(id int64) string {
+	return filepath.Join(m.FilesDir(), fmt.Sprintf("%08x", id))
+}
+
+// DropLoungeText silinen uzun mesajın dosyasını da siler.
+func (m *Manager) DropLoungeText(id int64) {
+	_ = os.Remove(filepath.Join(m.loungeTextDir(id), fmt.Sprintf("mesaj-%d.txt", id)))
+	_ = os.Remove(m.loungeTextDir(id)) // yalnız boşsa silinir
 }
 
 // answerNote soru kartının cevabını sohbete anlatır. Cevap kullanıcının kararıdır, ama yalnız sorulan şey için.

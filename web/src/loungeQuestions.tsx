@@ -50,7 +50,7 @@ export function QuestionActions({ item, app, api, lastAnswer, onDone }: { app?: 
     {told && <p role="status" className="mt-0 mb-2 text-[14px] leading-5 font-semibold text-green-strong">{told === 'copied' ? `Kopyalandı. ${inApp(app) ? 'Açılan sohbette' : 'Sohbetin penceresinde'} ⌘V yap, Enter'a bas.` : "Kopyalanamadı. Cümleyi seçip kopyala, sohbete yapıştır, Enter'a bas."} İzin o zaman geçerli olur.</p>}
     {writing
       ? <form className="flex gap-2" onSubmit={event => { event.preventDefault(); void send(text) }}>
-        <input autoFocus aria-label="Cevabın" maxLength={500} value={text} placeholder="Cevabını yaz" className={cn(field, 'h-9 min-w-0 flex-1 px-2.5 text-[15px]')} onChange={event => setText(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setWriting(false) } }} />
+        <input autoFocus aria-label="Cevabın" value={text} placeholder="Cevabını yaz" className={cn(field, 'h-9 min-w-0 flex-1 px-2.5 text-[15px]')} onChange={event => setText(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setWriting(false) } }} />
         <button type="submit" aria-label="Cevabı gönder" className={cn(button, buttonSmall, buttonPrimary)} disabled={!text.trim()}><Send /></button>
       </form>
       : <div className="flex flex-wrap gap-2">

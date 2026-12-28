@@ -32,7 +32,6 @@ import { WorkingTag } from './workingTag'
 import type { ChatApp, FollowUp, LoungeMember, LoungeMessage, LoungeReply, LoungeSnapshot } from './types'
 import { button, buttonPrimary, buttonSmall, card, chip, cn, field, iconButtonGhost, segmented, segmentItem, segmentItemActive } from './ui'
 
-const MAX_TEXT = 500
 // TRIED deneme bildirimini kimin gösterdiğine göre kullanıcıya söylenen cümledir.
 const TRIED: Record<string, string> = { app: 'Deneme bildirimi Mac uygulamasından gönderildi.', web: 'Deneme bildirimi tarayıcıdan gönderildi.', system: 'Deneme bildirimi eski sistem yolundan gönderildi, tıklayınca bir şey açmaz. Mac uygulamasını aç ya da tarayıcıda izin ver.' }
 // Sunucudan bir seferde istenen mesaj sayısı (client.ts lounge).
@@ -246,7 +245,7 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
       picked.forEach((name, id) => { if (name === nickname) picked.delete(id) })
       picked.set(sessionID, nickname)
     }
-    setDraft(current => `${current}${current && !current.endsWith(' ') ? ' ' : ''}@${nickname} `.slice(0, MAX_TEXT))
+    setDraft(current => `${current}${current && !current.endsWith(' ') ? ' ' : ''}@${nickname} `)
     input.current?.focus()
   }
 
@@ -270,7 +269,7 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
     const from = messages.filter(item => item.page?.id === id).at(-1)
     if (from) setReplyTo(from)
     setPageView(null)
-    setDraft(`"${title}" sayfasındaki şema çizilemedi, düzeltir misin? ${reason.replace(/\s+/g, ' ')}`.slice(0, MAX_TEXT))
+    setDraft(`"${title}" sayfasındaki şema çizilemedi, düzeltir misin? ${reason.replace(/\s+/g, ' ')}`)
     input.current?.focus()
   }
   const [side, setSide] = useKept<Side>('lounge-side', 'agents')
@@ -382,12 +381,11 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
         <AttachmentTray attachments={attachments} className="mb-2" />
         <div className="flex items-end gap-2">
           <AttachButton attachments={attachments} className="size-12 max-[620px]:w-8 [&_svg]:size-5" />
-          <MentionBox inputRef={input} height={boxHeight} split={tokenPattern(names)} kindOf={part => ALL.test(part) ? ALL_LABEL : part.startsWith('@') ? 'bg-blue-soft' : undefined} rows={1} maxLength={MAX_TEXT} value={draft} aria-label="Meydana yaz" placeholder="Çalışanlara yaz ya da sağdan @ ile ajan seç, boştaysa uyanır…" onChange={event => { setDraft(event.target.value); picked.forEach((name, id) => { if (!event.target.value.includes(`@${name}`)) picked.delete(id) }) }}
+          <MentionBox inputRef={input} height={boxHeight} split={tokenPattern(names)} kindOf={part => ALL.test(part) ? ALL_LABEL : part.startsWith('@') ? 'bg-blue-soft' : undefined} rows={1} value={draft} aria-label="Meydana yaz" placeholder="Çalışanlara yaz ya da sağdan @ ile ajan seç, boştaysa uyanır…" onChange={event => { setDraft(event.target.value); picked.forEach((name, id) => { if (!event.target.value.includes(`@${name}`)) picked.delete(id) }) }}
             onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send() } }} />
           <button type="submit" className={cn(button, buttonPrimary, 'min-h-12 text-[16px]')} disabled={!message || attachments.uploading || sending}><Send />Gönder</button>
         </div>
         {ALL.test(draft) && <p className="mt-1.5 mb-0 text-[14px] text-purple-text">{members.length} ajana gidecek, boştakiler uyanacak.</p>}
-        {draft.length > MAX_TEXT - 100 && <p className="mt-1.5 mb-0 text-[14px] text-muted">{MAX_TEXT - draft.length} karakter kaldı</p>}
       </form>
     </section>
     <aside ref={aside} className={cn(card, 'flex min-h-0 flex-col overflow-hidden max-[1000px]:max-h-[320px] max-[1000px]:overflow-y-auto')} aria-label={agenda ? 'Hatırlatmalar' : shownSide === 'slack' ? 'Slack cevapları' : shownSide === 'questions' ? 'Sorular' : shownSide === 'approvals' ? 'İzin bekleyenler' : 'Etkin ajanlar'} data-testid="lounge-members">
@@ -498,8 +496,12 @@ function StepLines({ items, open, onToggle, colorOf, onDelete, onOpenChat, onOpe
   </div>
 }
 
+// LONG_TEXT akışta kısaltılmış görünen mesajın boyudur; ajan mesajı 500 karakterle sınırlı olduğu için bu yalnız kullanıcının yapıştırdığı uzun metindir.
+const LONG_TEXT = 1500
+
 function LoungeLine({ item, app, waitingOn, answer = false, api, lastAnswer, onRefresh, marked = false, latestPage, onOpenPage, color, grouped = false, nested = false, dated = false, parent, names, idle, members, onReply, onDelete, onOpenChat, onOpenItem }: { app?: ChatApp; waitingOn?: LoungeMember[]; lastAnswer: RefObject<number>; answer?: boolean; api: LoungePageProps['api']; onRefresh?: () => void; marked?: boolean; latestPage?: number; onOpenPage: (id: number) => void; color: LoungeColor; members: LoungeMember[]; onReply: () => void; onDelete: () => void; onOpenChat: (id: string) => void; item: LoungeMessage; grouped?: boolean; nested?: boolean; dated?: boolean; parent?: LoungeMessage; names: string[]; idle: Set<string>; onOpenItem: (key: string) => void }) {
   const user = item.kind === 'user', body = splitFiles(item.text)
+  const long = body.text.length > LONG_TEXT || body.text.split('\n').length > 14, [open, setOpen] = useState(false)
   // unread adıyla seslenilip mesajı henüz okumamış ajanlardır. blocked olanlar izin penceresinde durur: pencere kapanana kadar okuyamazlar, yazılan "evet" de izin sayılmaz.
   const unread = !user || ALL.test(item.text) ? [] : members.filter(member => item.to?.includes(member.nickname) && !item.seen_by?.includes(member.nickname))
   const blocked = unread.filter(member => member.state === 'needs_approval'), asleep = unread.filter(member => ['closed', 'failed'].includes(item.wake?.[member.nickname] ?? ''))
@@ -512,7 +514,8 @@ function LoungeLine({ item, app, waitingOn, answer = false, api, lastAnswer, onR
         {item.work_item && <button type="button" className={cn(chip, 'cursor-pointer px-2 py-0 text-[13px] hover:border-line-strong')} onClick={() => onOpenItem(item.work_item!)}>{item.work_item}</button>}
         {!item.verified && <span className="text-[13px] text-muted" title="Bu mesajın hangi sohbetten geldiği bilinmiyor">doğrulanmadı</span>}
         {nested && <time dateTime={item.at} title={new Date(item.at).toLocaleString('tr-TR')} className="text-[14px] text-faint tabular-nums">{[dated && shortDay(item.at), clock(item.at)].filter(Boolean).join(' ')}</time>}</div>}
-      <LoungeText text={body.text} names={names} onOpenItem={onOpenItem} />
+      <div className={cn(long && !open && 'line-clamp-[12]')}><LoungeText text={long && !open ? body.text.slice(0, LONG_TEXT) : body.text} names={names} onOpenItem={onOpenItem} /></div>
+      {long && <button type="button" aria-expanded={open} className="cursor-pointer border-0 bg-transparent p-0 text-[14px] font-semibold text-blue-text hover:underline" onClick={() => setOpen(!open)}>{open ? 'Kısalt' : 'Tamamını göster'}</button>}
       <MessageFiles files={body.files} />
       {item.page && <PageCard page={{ ...item.page, latest: latestPage ?? item.page.latest }} onOpen={() => onOpenPage(item.page!.id)} />}
       <QuestionActions item={item} app={app} api={api} lastAnswer={lastAnswer} onDone={onRefresh} />

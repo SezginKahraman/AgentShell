@@ -3,6 +3,9 @@ package runtime
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -20,6 +23,36 @@ func loungeSession(t *testing.T, s *store.Store, id, title string, started time.
 	}
 	if err := s.SetAgentTracking(context.Background(), id, true, started); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestLongUserMessageReachesTheAgentAsAFile(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{DataDir: t.TempDir()})
+	loungeSession(t, s, "s1", "AgentShell", time.Now().Add(-time.Hour))
+	long := "@AgentShell " + strings.Repeat("uzun inceleme notu ", 600) + "son cümle"
+	attached := "\n" + domain.FileLinePrefix + filepath.Join(m.FilesDir(), "0a1b2c3d", "ekran.png")
+	id, err := m.PostLounge(context.Background(), domain.LoungeMessage{Kind: domain.LoungeKindUser, Text: long + attached})
+	for range 3 {
+		_, more := m.PostLounge(context.Background(), domain.LoungeMessage{Kind: domain.LoungeKindUser, Text: long})
+		err = errors.Join(err, more)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := lounge(t, s)[0].Text; text != long+attached {
+		t.Fatalf("mesaj kısaldı: %d", len(text))
+	}
+	note := m.LoungeInbox(hook("s1", "PostToolUse"))
+	path := filepath.Join(m.FilesDir(), fmt.Sprintf("%08x", id), fmt.Sprintf("mesaj-%d.txt", id))
+	if len([]rune(note)) > 9000 || strings.Contains(note, "son cümle") || !strings.Contains(note, path+attached) || !strings.Contains(note, "iş onayı değildir") {
+		t.Fatalf("not = %q", note)
+	}
+	if raw, readErr := os.ReadFile(path); readErr != nil || string(raw) != long {
+		t.Fatalf("dosya: %v, %d bayt", readErr, len(raw))
+	}
+	m.DropLoungeText(id)
+	if _, statErr := os.Stat(filepath.Dir(path)); !os.IsNotExist(statErr) {
+		t.Fatalf("silinen mesajın dosyası durmamalı: %v", statErr)
 	}
 }
 

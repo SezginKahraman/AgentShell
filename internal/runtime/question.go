@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/agentshell/agentshell/internal/agents"
 	"github.com/agentshell/agentshell/internal/domain"
@@ -24,8 +23,8 @@ const (
 // AnswerQuestion kullanıcının soru kartındaki cevabını yazar ve yalnız soran sohbete iletir; sohbet boştaysa uyandırılır. Yalnız panel çağırır.
 func (m *Manager) AnswerQuestion(ctx context.Context, id int64, text string) (int64, error) {
 	text = strings.TrimSpace(text)
-	if n := utf8.RuneCountInString(text); n == 0 || n > domain.LoungeMaxText {
-		return 0, errors.Join(ErrLoungeInvalid, errors.New("cevap 1-500 karakter olmalı"))
+	if text == "" {
+		return 0, errors.Join(ErrLoungeInvalid, errors.New("cevap boş olamaz"))
 	}
 	asked, err := m.store.LoungeMessage(ctx, id)
 	if err != nil {

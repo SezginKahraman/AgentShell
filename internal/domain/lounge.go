@@ -22,6 +22,7 @@ const (
 const LoungeSystemName = "AgentShell"
 
 const (
+	// LoungeMaxText ajan mesajının sınırıdır (uzunu sayfa olur); kullanıcının yazdığına sınır yoktur.
 	LoungeMaxText = 500
 	loungeNickMin = 3
 	loungeNickMax = 20
@@ -138,12 +139,15 @@ func MentionsAll(text string) bool { return mentionAll.MatchString(text) }
 
 // MentionedNames metinde @ ile seslenilen adları döner. Adlar boşluk içerebilir: her @ için uyan en uzun ad seçilir; büyük/küçük ve Türkçe harf farkı yok sayılır.
 func MentionedNames(text string, names []string) map[string]bool {
-	out := map[string]bool{}
+	out, window := map[string]bool{}, 0
+	for _, name := range names {
+		window = max(window, 2*len(name)+8) // aynı harf metinde iki kat yer tutabilir (s, ş)
+	}
 	for i, r := range text {
 		if r != '@' {
 			continue
 		}
-		rest := FoldNickname("x" + text[i+1:])[1:] // x: katlama baştaki boşluğu kırpmasın
+		rest := FoldNickname("x" + text[i+1:min(len(text), i+1+window)])[1:] // x: katlama baştaki boşluğu kırpmasın
 		best := ""
 		for _, name := range names {
 			fold := FoldNickname(name)

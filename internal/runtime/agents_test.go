@@ -1397,6 +1397,29 @@ func TestLastCommitMessageAndWorktreeFolderLinkWhenBranchHasNoKey(t *testing.T) 
 	eventually(t, "commit bağı", func() bool { l, ok := currentLink(t, s, "s2"); return ok && l.Key == "HOT-1" && l.Source == "commit" })
 }
 
+func TestQuietCommitTakesItsSubjectFromTheRepo(t *testing.T) {
+	age := time.Duration(0)
+	m, s, _ := agentTestManager(t, Config{AgentGit: func(dir string, args ...string) (string, error) {
+		if args[0] == "log" && dir == "/repo" {
+			return fmt.Sprintf("%d HOT-1: konu", time.Now().Add(-age).Unix()), nil
+		}
+		return fakeAgentGit(dir, args...)
+	}})
+	command := "python3 - <<'PY'\nimport json\nPY\ncd /repo && git commit -q -F /tmp/m.txt"
+	summary := func(session string) string {
+		_, _ = m.IngestAgentEvent("claude", toolHook(session, "Bash", map[string]any{"command": command}, map[string]any{"stdout": ""}))
+		eventually(t, "commit olayı", func() bool { return len(sessionEvents(t, s, session)) == 1 })
+		return sessionEvents(t, s, session)[0].Summary
+	}
+	if got := summary("s1"); got != "Commit: HOT-1: konu" {
+		t.Errorf("özet = %q", got)
+	}
+	age = time.Minute // komut commit atmadıysa önceki commit onun sayılmaz
+	if got := summary("s2"); got != "Commit" {
+		t.Errorf("eski commit: %q", got)
+	}
+}
+
 func TestMentionLinkComesFromTheRuntimeOwnedSeam(t *testing.T) {
 	m, s, _ := agentTestManager(t, Config{})
 	// Görev 18 Jira okumalarını bu tohumdan besler; yazma ya da başka kaynak yoksa mention bağı kurulur ("tahmini").

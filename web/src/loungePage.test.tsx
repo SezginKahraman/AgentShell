@@ -112,6 +112,19 @@ describe('Meydan', () => {
     await waitFor(() => expect(kept.current.text).toBe(''))
   })
 
+  it('sends a long pasted text whole and folds it in the chat', async () => {
+    const long = `@AgentShell ${'uzun inceleme notu '.repeat(400)}son`
+    const { props } = renderPage({ snapshot: { messages: [{ id: 1, at: '2026-12-28T09:00:00Z', kind: 'user', nickname: '', verified: true, color: 0, text: long }], members: demoLoungeMembers() } })
+    const box = screen.getByLabelText('Meydana yaz') as HTMLTextAreaElement
+    expect(box.maxLength).toBe(-1)
+    fireEvent.change(box, { target: { value: long } })
+    expect(screen.queryByText(/karakter kaldı/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Gönder' }))
+    await waitFor(() => expect(props.api.postLounge).toHaveBeenCalledWith(long, [], undefined))
+    fireEvent.click(screen.getByRole('button', { name: 'Tamamını göster' }))
+    expect(screen.getByRole('button', { name: 'Kısalt' })).toBeTruthy()
+  })
+
   it('reads the chat again right after sending', async () => {
     const onRefresh = vi.fn()
     renderPage({ onRefresh })

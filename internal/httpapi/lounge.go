@@ -72,8 +72,11 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 		panel := s.dashboardRequest(r)
 		views, memberViews := make([]loungeMessageView, len(messages)), make([]loungeMemberView, len(members))
 		for i, m := range messages {
-			if m.Page != nil && !panel {
-				m.Page.Preview = "" // ajan şemayı isterse read_lounge_page ile okur
+			if !panel {
+				m.Text = s.manager.LoungeTextForAgent(m, domain.LoungeMaxText)
+				if m.Page != nil {
+					m.Page.Preview = "" // ajan şemayı isterse read_lounge_page ile okur
+				}
 			}
 			views[i] = loungeMessageView{LoungeMessage: m, Color: agentColor(loungeColorKey(m))}
 		}
@@ -236,6 +239,7 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 			fail(w, err)
 			return
 		}
+		s.manager.DropLoungeText(id)
 		s.bus.Publish(events.Event{Type: "lounge", Data: map[string]any{"id": 0}})
 		w.WriteHeader(http.StatusNoContent)
 	case len(rest) == 1 && rest[0] == "settings":

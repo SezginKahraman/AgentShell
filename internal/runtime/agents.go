@@ -32,6 +32,7 @@ const (
 	agentPruneEvery    = time.Hour
 	agentSecretsEvery  = time.Minute
 	agentGitTTL        = 60 * time.Second
+	commitClockSlack   = 2 * time.Second
 	agentCloseWait     = 3 * time.Second
 	minAgentSecretSize = 4
 	// agentMaxPayload tool_input ve tool_response için kuyrukta tutulan en büyük gövdedir.
@@ -501,6 +502,11 @@ func (a *agentIngest) process(it agentItem) {
 	var cls agents.Classification
 	if isToolEvent(h) {
 		cls = agents.ClassifyFor(h, a.m.cfg.AgentSelfAddr)
+		if cls.Kind == domain.EventKindCommit {
+			// Konuyu en doğru depo bilir: "commit -q -F dosya" mesajı ne komutta ne çıktıda gösterir. Commit saati saniyeye yuvarlıdır, pay bırakılır.
+			started := at.Add(-time.Duration(h.DurationMS)*time.Millisecond - commitClockSlack)
+			cls = cls.WithSubject(a.git.CommitSubject(agents.CommitDir(commandOf(h), h.Cwd), started))
+		}
 		focus, cwdRepo = a.resolveRepos(h)
 		if focus == nil && cwdRepo != nil && session.RepoRoot == "" {
 			focus = cwdRepo
