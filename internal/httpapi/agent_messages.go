@@ -7,8 +7,10 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/agentshell/agentshell/internal/agents"
+	"github.com/agentshell/agentshell/internal/domain"
 )
 
 const (
@@ -49,19 +51,28 @@ func transcriptAllowed(path string) bool {
 	return false
 }
 
-// agentMessages GET /api/agents/{id}/messages?before=&limit=: konuşmanın konuşma dosyasından (hook'tan kaydedilen yol) bir sayfa mesaj okur, en yeni sayfa önce.
-// Yalnız panele açıktır (403), yalnız takipteki ya da panelden çalıştırılan konuşmalar okunabilir (aksi 404), dosya yoksa 409 döner.
-func (s *Server) agentMessages(w http.ResponseWriter, r *http.Request, id string) {
+// readableChat okunmasına izin olan konuşmayı döner; izin yoksa yanıtı yazar. Yalnız panel, yalnız takipteki ya da panelden çalıştırılan konuşma.
+func (s *Server) readableChat(w http.ResponseWriter, r *http.Request, id string) (domain.AgentSession, bool) {
 	if !s.dashboardOnly(w, r) {
-		return
+		return domain.AgentSession{}, false
 	}
 	session, err := s.store.AgentSession(r.Context(), id)
 	if err != nil {
 		fail(w, err)
-		return
+		return session, false
 	}
 	if !session.Tracked && !session.WebRun {
 		writeError(w, http.StatusNotFound, "not found")
+		return session, false
+	}
+	return session, true
+}
+
+// agentMessages GET /api/agents/{id}/messages?before=&limit=: konuşmanın konuşma dosyasından (hook'tan kaydedilen yol) bir sayfa mesaj okur, en yeni sayfa önce.
+// Yalnız panele açıktır (403), yalnız takipteki ya da panelden çalıştırılan konuşmalar okunabilir (aksi 404), dosya yoksa 409 döner.
+func (s *Server) agentMessages(w http.ResponseWriter, r *http.Request, id string) {
+	session, ok := s.readableChat(w, r, id)
+	if !ok {
 		return
 	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
@@ -97,16 +108,8 @@ const lastMessageRunes = 220
 // okunur ve metin hiçbir yere yazılmaz, günlüğe düşmez. Mesaj ya da dosya yoksa text boştur (200). Yetki kuralları /messages ile aynıdır: yalnız panel, yalnız takipli
 // ya da panelden çalıştırılan konuşma.
 func (s *Server) agentLastMessage(w http.ResponseWriter, r *http.Request, id string) {
-	if !s.dashboardOnly(w, r) {
-		return
-	}
-	session, err := s.store.AgentSession(r.Context(), id)
-	if err != nil {
-		fail(w, err)
-		return
-	}
-	if !session.Tracked && !session.WebRun {
-		writeError(w, http.StatusNotFound, "not found")
+	session, ok := s.readableChat(w, r, id)
+	if !ok {
 		return
 	}
 	text := ""
@@ -125,4 +128,27 @@ func (s *Server) agentLastMessage(w http.ResponseWriter, r *http.Request, id str
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"text": text})
+}
+
+// agentTurns GET /api/agents/{id}/turns?from=&to=: takvimdeki bir çalışma parçasında ne istendiği, ajanın ne yazdığı ve ne yaptığı. Yetki kuralları /messages ile aynıdır.
+func (s *Server) agentTurns(w http.ResponseWriter, r *http.Request, id string) {
+	session, ok := s.readableChat(w, r, id)
+	if !ok {
+		return
+	}
+	from, fromErr := time.Parse(time.RFC3339, r.URL.Query().Get("from"))
+	to, toErr := time.Parse(time.RFC3339, r.URL.Query().Get("to"))
+	if fromErr != nil || toErr != nil || to.Before(from) || to.Sub(from) > 24*time.Hour {
+		writeError(w, http.StatusBadRequest, "from ve to en çok bir günlük bir aralık olmalı")
+		return
+	}
+	if !transcriptAllowed(session.TranscriptPath) {
+		session.TranscriptPath = ""
+	}
+	out, err := s.manager.DayWork(r.Context(), session, from, to)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
 }

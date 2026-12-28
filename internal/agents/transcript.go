@@ -109,20 +109,29 @@ func ReadTranscriptPage(path, before string, limit int) (TranscriptPage, error) 
 	if limit <= 0 {
 		limit = 50
 	}
+	f, size, err := openTranscript(path)
+	if err != nil {
+		return TranscriptPage{}, err
+	}
+	defer f.Close()
+	return readTranscriptPage(f, size, before, limit)
+}
+
+// openTranscript konuşma dosyasını açar. Yol hook gövdesinden gelir: yalnız düz .jsonl dosyası açılır.
+func openTranscript(path string) (*os.File, int64, error) {
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() || !strings.HasSuffix(path, ".jsonl") {
-		return TranscriptPage{}, ErrTranscriptUnavailable
+		return nil, 0, ErrTranscriptUnavailable
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return TranscriptPage{}, ErrTranscriptUnavailable
+		return nil, 0, ErrTranscriptUnavailable
 	}
-	defer f.Close()
-	opened, err := f.Stat()
-	if err != nil || !opened.Mode().IsRegular() {
-		return TranscriptPage{}, ErrTranscriptUnavailable
+	if info, err = f.Stat(); err != nil || !info.Mode().IsRegular() {
+		f.Close()
+		return nil, 0, ErrTranscriptUnavailable
 	}
-	return readTranscriptPage(f, opened.Size(), before, limit)
+	return f, info.Size(), nil
 }
 
 // readTranscriptPage ReadTranscriptPage'in okuyucu üzerindeki gövdesidir (testler okunan bayt sayısını sayabilsin diye ayrıdır).

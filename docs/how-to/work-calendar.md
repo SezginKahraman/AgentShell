@@ -18,6 +18,14 @@ Open **Work items**. The **Takvim** view is the first one; **Liste** and **Kart*
 - **Sıradaki hatırlatmalar** lists the reminders in order. Click one to read its full text and to open the conversation.
 - The days at the top open another day: past days show the work, coming days the reminders. Work before 07:00 is hidden until you press **Gece çalışması da var**.
 
+## What happened there
+
+Hold the pointer over a part, or reach it with Tab: a card shows its time and work item, what was asked and by whom (you, Meydan, another conversation or its own reminder), what the agent answered, and what came out of it (commits, test runs, deploys). A part with more than three talks shows the one at the pointer; move along the part to read the others. Reminders and the "3 dk'da bir nöbet" line have the same card. Click a part to open its work item, or the conversation when it has no item.
+
+## Go back
+
+The link above the page title ("← Meydan", "← Work items") returns to the page you came from, as you left it: the calendar is open again on the same day and the list is scrolled to the same place. The back button of the browser and Cmd+[ in the Mac app do the same.
+
 ## In Meydan
 
 The strip under the agents shows the next reminder and the rest of the day as dots. Click it to see all reminders by hour in place of the agents; click a line for its text and actions. **Takvimi aç** opens the calendar over Meydan; the enlarge icon in its corner opens the same calendar as a page, and Cmd+click on **Takvimi aç** opens that page in a new tab. The cross brings the agents back.

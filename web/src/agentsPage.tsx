@@ -9,6 +9,7 @@ import { resumeCommand } from './chat'
 import { inApp, openInApp, openLabel } from './chatApp'
 import { requesterLabel } from './marketplaceKit'
 import type { AgentSession, MarketplaceInstall, PendingApproval } from './types'
+import { useKept } from './places'
 import { plainClick } from './plainClick'
 import { card, cn } from './ui'
 import { useUntrackFlow } from './untrack'
@@ -163,7 +164,7 @@ function AgentCard({ agent, actions, selection, leaving, now }: { agent: AgentSe
 // AgentsPage: başlık ("N agent açık · M'i seni bekliyor"), sekmeler, "Yeni sohbet", hero ve karakter kartları. Hero kullanıcıyı en çok bekleyen agent'tır (yoksa hero yok ve
 // liste "Agent'lar" başlığını taşır); birden çok bekleyen varsa "+N daha seni bekliyor" listeyi bekleyenlere süzer. loadLastMessage hero için son asistan mesajının özetini getirir.
 export function AgentsPage({ agents, onOpen, onNewChat, onResume, onDetails, onLink, onUntrack, loadLastMessage, pluginUsable, onOpenPluginSettings, pendingInstalls = [], onOpenInstall, installHref, pendingApprovals = [], onOpenApproval, approvalHref, now = new Date() }: Omit<AgentActions, 'onUntrack' | 'onQuickUntrack'> & { pendingInstalls?: MarketplaceInstall[]; onOpenInstall?: (install: MarketplaceInstall) => void; installHref?: (install: MarketplaceInstall) => string; pendingApprovals?: PendingApproval[]; onOpenApproval?: (approval: PendingApproval) => void; approvalHref?: (approval: PendingApproval) => string; agents: AgentSession[]; onNewChat?: () => void; onUntrack?: UntrackFn; loadLastMessage?: (id: string) => Promise<string>; pluginUsable?: () => Promise<boolean>; onOpenPluginSettings?: () => void; now?: Date }) {
-  const [filter, setFilter] = useState<AgentFilter>('active')
+  const [filter, setFilter] = useKept<AgentFilter>('agents-filter', 'active')
   const [onlyWaiting, setOnlyWaiting] = useState(false)
   const [notice, setNotice] = useState('')
   // Hızlı bırakma: bırakılan kart çıkarken (istek sürerken) soluklaşır; hata olursa geri gelir. Seç kipi toplu bırakmak içindir.

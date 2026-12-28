@@ -230,7 +230,7 @@ describe('item page', () => {
   it('shows the header, the phase bar with the time spent, conversation rows and the Jira link only when the API gave a url', async () => {
     const withUrl = detail({ item: { ...detail().item, url: 'https://jira.example.com/browse/HOT-1' } })
     const { api } = fakeApi(withUrl)
-    render(<WorkItemPage api={api} itemKey="HOT-1" onBack={() => undefined} now={now} />)
+    render(<WorkItemPage api={api} itemKey="HOT-1" now={now} />)
     expect(await screen.findByTestId('work-item-title')).toHaveTextContent('HOT-1 · Yatak tipi ve adedi')
     expect(screen.getByTestId('work-item-status')).toHaveTextContent('Testing')
     expect(screen.getByTestId('work-item-jira')).toHaveAttribute('href', 'https://jira.example.com/browse/HOT-1')
@@ -243,7 +243,7 @@ describe('item page', () => {
     expect(screen.getByText(/alt ajan/)).toHaveTextContent('jira-takip')
     cleanup()
     const noUrl = fakeApi(detail())
-    render(<WorkItemPage api={noUrl.api} itemKey="HOT-1" onBack={() => undefined} now={now} />)
+    render(<WorkItemPage api={noUrl.api} itemKey="HOT-1" now={now} />)
     await screen.findByTestId('work-item-title')
     expect(screen.queryByTestId('work-item-jira')).not.toBeInTheDocument()
   })
@@ -252,7 +252,7 @@ describe('item page', () => {
     const { api } = fakeApi(detail())
     const onOpenChat = vi.fn()
     const onNewChat = vi.fn()
-    render(<WorkItemPage api={api} itemKey="HOT-1" onBack={() => undefined} onOpenChat={onOpenChat} onNewChat={onNewChat} now={now} />)
+    render(<WorkItemPage api={api} itemKey="HOT-1" onOpenChat={onOpenChat} onNewChat={onNewChat} now={now} />)
     await screen.findByTestId('work-conversation-s1')
     fireEvent.click(screen.getByTestId('chat-open-s1'))
     expect(onOpenChat).toHaveBeenCalledWith(expect.objectContaining({ id: 's1' }))
@@ -263,13 +263,13 @@ describe('item page', () => {
   it('says "Durum bilinmiyor" in the header when the item has no status yet', async () => {
     const base = detail()
     const { api } = fakeApi({ ...base, item: { ...base.item, status: undefined, phase: 'unknown', phase_label: 'Durum bilinmiyor' } })
-    render(<WorkItemPage api={api} itemKey="HOT-1" onBack={() => undefined} now={now} />)
+    render(<WorkItemPage api={api} itemKey="HOT-1" now={now} />)
     expect(await screen.findByTestId('work-item-status')).toHaveTextContent('Durum bilinmiyor')
   })
 
   it('labels ended conversations with their date and untracked ones with a small tag', async () => {
     const { api } = fakeApi(detail())
-    render(<WorkItemPage api={api} itemKey="HOT-1" onBack={() => undefined} now={now} />)
+    render(<WorkItemPage api={api} itemKey="HOT-1" now={now} />)
     await screen.findByTestId('work-conversation-s2')
     expect(screen.getByTestId('work-conversation-s2')).toHaveTextContent('bitti · 08.12')
     expect(within(screen.getByTestId('work-conversation-s2')).getByTestId('work-untracked')).toHaveTextContent('takipte değil')
@@ -283,7 +283,7 @@ describe('item page', () => {
       's2|': { entries: [event('only-2', 's2', 6)], next_cursor: '' },
     }
     const { api, timeline } = fakeApi(detail(), pages)
-    render(<WorkItemPage api={api} itemKey="HOT-1" onBack={() => undefined} now={now} />)
+    render(<WorkItemPage api={api} itemKey="HOT-1" now={now} />)
     await screen.findByTestId('timeline-event-all-1')
     expect(screen.getByTestId('filter-conversation-s2')).toHaveAttribute('aria-pressed', 'false')
     fireEvent.click(screen.getByTestId('filter-conversation-s2'))
@@ -303,7 +303,7 @@ describe('item page', () => {
       '|e:new': { entries: [event('old', 's1', 50)], next_cursor: '' },
     }
     const { api } = fakeApi(detail(), pages)
-    render(<WorkItemPage api={api} itemKey="HOT-1" onBack={() => undefined} now={now} />)
+    render(<WorkItemPage api={api} itemKey="HOT-1" now={now} />)
     await screen.findByTestId('timeline-event-new')
     fireEvent.click(screen.getByTestId('work-events-more'))
     await screen.findByTestId('timeline-event-old')
@@ -312,10 +312,10 @@ describe('item page', () => {
 
   it('refetches the item and the first page when the refresh token changes', async () => {
     const { api, timeline } = fakeApi(detail(), { '|': { entries: [event('a', 's1', 5)], next_cursor: '' } })
-    const view = render(<WorkItemPage api={api} itemKey="HOT-1" refreshToken={0} onBack={() => undefined} now={now} />)
+    const view = render(<WorkItemPage api={api} itemKey="HOT-1" refreshToken={0} now={now} />)
     await screen.findByTestId('timeline-event-a')
     expect(timeline).toHaveBeenCalledTimes(1)
-    view.rerender(<WorkItemPage api={api} itemKey="HOT-1" refreshToken={1} onBack={() => undefined} now={now} />)
+    view.rerender(<WorkItemPage api={api} itemKey="HOT-1" refreshToken={1} now={now} />)
     await waitFor(() => expect(timeline).toHaveBeenCalledTimes(2))
     expect(api.getWorkItem).toHaveBeenCalledTimes(2)
   })
@@ -439,7 +439,7 @@ describe('item record', () => {
   it('shows the full status as Markdown, the other sections and one-line hints for empty ones', async () => {
     const long = 'Birinci satır\n' + Array.from({ length: 30 }, (_, i) => `- madde ${i}`).join('\n')
     const { api } = fakeApi(detail({ record: record({ status_note: long, next_step: 'PM onayı', open_points: '- soru 1\n- soru 2', details: '## Ortam\nstage' }) }))
-    render(<WorkItemPage api={api} itemKey="HOT-1" onBack={() => undefined} now={now} />)
+    render(<WorkItemPage api={api} itemKey="HOT-1" now={now} />)
     const status = await screen.findByTestId('record-status')
     expect(status).toHaveTextContent('Birinci satır')
     expect(status.querySelectorAll('li')).toHaveLength(30)
@@ -458,14 +458,14 @@ describe('item record', () => {
   it('shows the blocker band only when the item is blocked, and offers "+ Blokaj ekle" otherwise', async () => {
     const base = detail()
     const { api: free } = fakeApi({ ...base, item: { ...base.item, blocked: false, blocked_reason: undefined }, record: { ...base.record, blocked_by: '' } })
-    render(<WorkItemPage api={free} itemKey="HOT-1" onBack={() => undefined} now={now} />)
+    render(<WorkItemPage api={free} itemKey="HOT-1" now={now} />)
     await screen.findByTestId('record-refs')
     expect(screen.queryByTestId('record-blocked')).not.toBeInTheDocument()
     fireEvent.click(screen.getByTestId('record-blocked-add'))
     expect(screen.getByTestId('record-blocked-by-input')).toBeInTheDocument()
     cleanup()
     const { api: blocked } = fakeApi({ ...base, item: { ...base.item, blocked: true, blocked_reason: 'SQL bekliyor' }, record: { ...base.record, blocked_by: 'DEV-21407' } })
-    render(<WorkItemPage api={blocked} itemKey="HOT-1" onBack={() => undefined} now={now} />)
+    render(<WorkItemPage api={blocked} itemKey="HOT-1" now={now} />)
     expect(await screen.findByTestId('record-blocked-view')).toHaveTextContent('DEV-21407 · SQL bekliyor')
     expect(screen.queryByTestId('record-blocked-add')).not.toBeInTheDocument()
   })
@@ -474,7 +474,7 @@ describe('item record', () => {
     const base = detail()
     const refs = Array.from({ length: 8 }, (_, i) => ({ key: 'HOT-1', url: `https://example.com/${i}`, label: `Link ${i}`, kind: 'doc' as const, note: '', added_at: new Date(now.getTime() - i * 60000).toISOString() }))
     const { api } = fakeApi({ ...base, refs })
-    render(<WorkItemPage api={api} itemKey="HOT-1" onBack={() => undefined} now={now} />)
+    render(<WorkItemPage api={api} itemKey="HOT-1" now={now} />)
     await screen.findByTestId('record-refs')
     expect(screen.getAllByTestId('record-ref-row')).toHaveLength(5)
     fireEvent.click(screen.getByRole('button', { name: 'Tümünü göster (8)' }))
@@ -488,7 +488,7 @@ describe('item record', () => {
     const saved = detail({ record: record({ status_note: 'Yeni durum' }) })
     updateWorkItem.mockResolvedValueOnce(saved)
     const onChanged = vi.fn()
-    render(<WorkItemPage api={api} itemKey="HOT-1" onBack={() => undefined} onChanged={onChanged} now={now} />)
+    render(<WorkItemPage api={api} itemKey="HOT-1" onChanged={onChanged} now={now} />)
     await screen.findByTestId('record-status')
     fireEvent.click(screen.getByTestId('record-status-edit'))
     expect(screen.getByTestId('record-status-input')).toHaveValue('Eski durum')
@@ -507,7 +507,7 @@ describe('item record', () => {
   it('keeps the editor open and shows the error when saving fails', async () => {
     const { api, updateWorkItem } = fakeApi(detail())
     updateWorkItem.mockRejectedValueOnce(new Error('sunucu hatası'))
-    render(<WorkItemPage api={api} itemKey="HOT-1" onBack={() => undefined} now={now} />)
+    render(<WorkItemPage api={api} itemKey="HOT-1" now={now} />)
     await screen.findByTestId('record-next')
     fireEvent.click(screen.getByTestId('record-next-edit'))
     fireEvent.change(screen.getByTestId('record-next-input'), { target: { value: 'x' } })
@@ -518,7 +518,7 @@ describe('item record', () => {
 
   it('edits "Kim blokluyor" with its reason and clears the block when both are emptied', async () => {
     const { api, updateWorkItem } = fakeApi(detail({ item: { ...detail().item, blocked: true, blocked_reason: 'SQL bekliyor' }, record: record({ blocked_by: 'DEV-21407' }) }))
-    render(<WorkItemPage api={api} itemKey="HOT-1" onBack={() => undefined} now={now} />)
+    render(<WorkItemPage api={api} itemKey="HOT-1" now={now} />)
     expect(await screen.findByTestId('record-blocked-view')).toHaveTextContent('DEV-21407 · SQL bekliyor')
     fireEvent.click(screen.getByTestId('record-blocked-edit'))
     fireEvent.change(screen.getByTestId('record-blocked-by-input'), { target: { value: 'DevOps' } })
@@ -538,7 +538,7 @@ describe('item record', () => {
       { key: 'HOT-1', url: 'javascript:alert(1)', label: 'kötü', kind: 'other' as const, note: '', added_at: minutesAgo(8) },
     ]
     const { api, updateWorkItem } = fakeApi(detail({ refs }))
-    render(<WorkItemPage api={api} itemKey="HOT-1" onBack={() => undefined} now={now} />)
+    render(<WorkItemPage api={api} itemKey="HOT-1" now={now} />)
     await screen.findByTestId('record-refs')
     const rows = screen.getAllByTestId('record-ref-row')
     expect(rows).toHaveLength(3)

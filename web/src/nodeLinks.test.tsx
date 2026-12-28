@@ -176,7 +176,7 @@ describe('Aktivite placement', () => {
   })
 
   it('sits directly under the graph, above the record sections, and not in the right column', async () => {
-    render(<WorkItemPage api={api()} itemKey="HOT-5" onBack={() => undefined} now={now} />)
+    render(<WorkItemPage api={api()} itemKey="HOT-5" now={now} />)
     const activity = await screen.findByTestId('work-activity')
     const graph = screen.getByTestId('work-network')
     expect(graph.compareDocumentPosition(activity) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -191,7 +191,7 @@ describe('Aktivite placement', () => {
 
   it('filters the activity by conversation with the chips', async () => {
     const value = api()
-    render(<WorkItemPage api={value} itemKey="HOT-5" onBack={() => undefined} now={now} />)
+    render(<WorkItemPage api={value} itemKey="HOT-5" now={now} />)
     const chip = await screen.findByTestId('activity-filter-chat-a')
     fireEvent.click(chip)
     await waitFor(() => expect(value.workItemTimeline).toHaveBeenLastCalledWith('HOT-5', expect.objectContaining({ session: 'chat-a' })))

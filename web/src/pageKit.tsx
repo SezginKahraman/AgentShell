@@ -1,16 +1,18 @@
 import { useEffect, useId, useState } from 'react'
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Info } from 'lucide-react'
+import { ArrowLeft, Info } from 'lucide-react'
 import { card, cn } from './ui'
 
 // Kabuk başlığındaki sağ eylem alanının kimliği: sayfalar PageActions ile buraya basar.
 export const PAGE_ACTIONS_ID = 'page-actions'
 
 // Sayfa başlığı: h1 30/38 700, altında 14/20 ikincil satır. Sağdaki alan (actions) eylem düğmeleri içindir.
-// hideTitle sayfanın kendi başlığı olduğunda (Agents) kabuk başlığının yalnız gezinme düğmesini ve eylemlerini bırakır.
-export function PageHeader({ title, subtitle, leading, actions, hideTitle }: { title: string; subtitle?: ReactNode; leading?: ReactNode; actions?: ReactNode; hideTitle?: boolean }) {
-  return <header className={cn('flex flex-wrap items-end justify-between gap-4 px-6 pt-8 pb-5 max-[620px]:px-3.5 max-[620px]:pt-4 max-[620px]:pb-3', hideTitle && 'items-center pt-5 pb-0 max-[620px]:pt-3')}>
+// hideTitle sayfanın kendi başlığı olduğunda (Agents) kabuk başlığının yalnız gezinme düğmesini ve eylemlerini bırakır. back gelinen yere döner ve her sayfada
+// aynı yerdedir: başlığın üstündeki boşlukta, sayfayı aşağı itmeden.
+export function PageHeader({ title, subtitle, leading, actions, hideTitle, back }: { title: string; subtitle?: ReactNode; leading?: ReactNode; actions?: ReactNode; hideTitle?: boolean; back?: { name: string; go: () => void } }) {
+  return <header className={cn('relative flex flex-wrap items-end justify-between gap-4 px-6 pt-8 pb-5 max-[620px]:px-3.5 max-[620px]:pt-4 max-[620px]:pb-3', hideTitle && 'items-center pt-5 pb-0 max-[620px]:pt-3')}>
+    {back && <button type="button" data-testid="page-back" title={`Geri dön: ${back.name}`} className={cn('inline-flex max-w-[320px] cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-[14px] leading-6 font-semibold text-secondary hover:text-strong max-[620px]:basis-full [&_svg]:size-4 [&_svg]:shrink-0', !hideTitle && 'min-[621px]:absolute min-[621px]:top-2 min-[621px]:left-6')} onClick={back.go}><ArrowLeft aria-hidden="true" /><span className="truncate">{back.name}</span></button>}
     <div className={cn('flex min-w-0 items-center gap-2.5', hideTitle ? 'flex-none' : 'flex-[1_1_360px]')}>
       {leading}
       {!hideTitle && <div className="flex min-w-0 flex-col gap-1">

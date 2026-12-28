@@ -25,18 +25,20 @@ test('the Graph action opens the full-width stack graph page; selecting a node s
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0)
   expect(await graph.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0)
   await page.screenshot({ path: '/Users/sezgin.kahraman/AgentShell/.superpowers/sdd/2026-12-09-work-tracking/task-32b-graph.png', fullPage: true })
-  // Bağlı yığın bağlantısı onun grafiğini açar; geri düğmesi Stacks'e döner.
+  // Bağlı yığın bağlantısı onun grafiğini açar; geri düğmesi önce gelinen grafiğe, sonra Stacks'e döner.
   await page.getByTestId('stack-graph-connected-stack-external').click()
   await expect(page.getByTestId('stack-graph-title')).toHaveText('External infrastructure')
   await expect(page.getByTestId('stack-graph-connected-stack-internal')).toContainText('Depends on this stack')
-  await page.getByTestId('stack-graph-back').click()
+  await page.getByTestId('page-back').click()
+  await expect(page.getByTestId('stack-graph-title')).toHaveText('Internal Microservices')
+  await page.getByTestId('page-back').click()
   await expect(page.getByTestId('stack-card-stack-internal')).toBeVisible()
 })
 
 test('a deep link opens the graph page, and the drawer shows the graph first with a Graph button', async ({ page }) => {
   await page.goto('/stacks/stack-internal/graph')
   await expect(page.getByTestId('stack-graph-page')).toBeVisible()
-  await page.getByTestId('stack-graph-back').click()
+  await page.getByTestId('page-back').click()
   await page.getByTestId('stack-card-stack-internal').click()
   const drawer = page.getByTestId('stack-detail-drawer')
   const graphBox = await drawer.getByTestId('stack-graph').boundingBox()

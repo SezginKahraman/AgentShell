@@ -39,7 +39,7 @@ describe('Aktivite paging', () => {
     const pending: Record<string, ReturnType<typeof deferred<Page>>> = { c1: deferred<Page>(), c2: deferred<Page>() }
     const workItemTimeline = vi.fn(async (_key: string, options: { cursor?: string } = {}) => (options.cursor ? pending[options.cursor].promise : { entries: [row('a', 1), row('b', 2)], next_cursor: 'c1' }))
     const api = { getWorkItem: vi.fn(async () => detail), updateWorkItem: vi.fn(async () => detail), workItemTimeline }
-    render(<WorkItemPage api={api} itemKey="HOT-1" onBack={() => undefined} now={now} />)
+    render(<WorkItemPage api={api} itemKey="HOT-1" now={now} />)
     const button = await screen.findByTestId('work-events-more')
     fireEvent.click(button)
     fireEvent.click(button)
@@ -60,7 +60,7 @@ describe('Aktivite paging', () => {
       return options.session ? { entries: [row('f1', 1)], next_cursor: '' } : { entries: [row('a', 1)], next_cursor: 'c1' }
     })
     const api = { getWorkItem: vi.fn(async () => detail), updateWorkItem: vi.fn(async () => detail), workItemTimeline }
-    render(<WorkItemPage api={api} itemKey="HOT-1" onBack={() => undefined} now={now} />)
+    render(<WorkItemPage api={api} itemKey="HOT-1" now={now} />)
     fireEvent.click(await screen.findByTestId('work-events-more'))
     fireEvent.click(await screen.findByTestId('activity-filter-chat-a')) // süzgeç değişti: liste yeniden yüklenir
     await waitFor(() => expect(screen.getByText('satır f1')).toBeInTheDocument())

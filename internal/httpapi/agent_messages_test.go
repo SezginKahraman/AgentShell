@@ -287,3 +287,38 @@ func TestLastMessageEndpointReturnsAPlainTextExcerpt(t *testing.T) {
 		}
 	}
 }
+
+func TestTurnsEndpointExplainsOneBlock(t *testing.T) {
+	srv, m := testServer(t)
+	ctx := context.Background()
+	path := writeTranscript(t, `{"type":"user","timestamp":"2026-12-09T10:00:00Z","origin":{"kind":"human"},"message":{"content":"Testi düzelt"}}`+"\n"+
+		`{"type":"assistant","timestamp":"2026-12-09T10:05:00Z","message":{"content":[{"type":"text","text":"Düzelttim"}]}}`+"\n")
+	outside := filepath.Join(t.TempDir(), "s.jsonl") // izinli kökün dışı
+	if err := os.WriteFile(outside, []byte(`{"type":"assistant","timestamp":"2026-12-09T10:05:00Z","message":{"content":[{"type":"text","text":"görünmemeli"}]}}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	seedAgent(t, m, domain.AgentSession{ID: "tracked", Client: "claude-code", TranscriptPath: path})
+	seedAgent(t, m, domain.AgentSession{ID: "outside", Client: "claude-code", TranscriptPath: outside})
+	seedAgent(t, m, domain.AgentSession{ID: "untracked", Client: "claude-code", TranscriptPath: path})
+	if err := m.Store().SetAgentTracking(ctx, "untracked", false, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	same, span := map[string]string{"Origin": srv.URL}, "/turns?from=2026-12-09T13:01:00.5%2B03:00&to=2026-12-09T10:04:00Z"
+	if status, body := getWith(t, srv.URL+"/api/agents/tracked"+span, same); status != http.StatusOK || !strings.Contains(body, `"turns":[{"at":"2026-12-09T10:00:00Z","from":"user","ask":"Testi düzelt","said":"Düzelttim"}],"facts":[]`) {
+		t.Errorf("parça: %d %s", status, body)
+	}
+	if status, body := getWith(t, srv.URL+"/api/agents/outside"+span, same); status != http.StatusOK || !strings.Contains(body, `"turns":[]`) {
+		t.Errorf("izinsiz yol: %d %s", status, body)
+	}
+	if status, _ := getWith(t, srv.URL+"/api/agents/untracked"+span, same); status != http.StatusNotFound {
+		t.Errorf("takipsiz: %d", status)
+	}
+	if status, _ := getWith(t, srv.URL+"/api/agents/tracked"+span, map[string]string{"Origin": "https://evil.example.com"}); status != http.StatusForbidden {
+		t.Errorf("başka site: %d", status)
+	}
+	for _, query := range []string{"", "?from=dün&to=bugün", "?from=2026-12-09T10:00:00Z&to=2026-12-09T09:00:00Z", "?from=2026-12-01T10:00:00Z&to=2026-12-09T09:00:00Z"} {
+		if status, _ := getWith(t, srv.URL+"/api/agents/tracked/turns"+query, same); status != http.StatusBadRequest {
+			t.Errorf("%q: %d", query, status)
+		}
+	}
+}

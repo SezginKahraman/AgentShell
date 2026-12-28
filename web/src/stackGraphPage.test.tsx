@@ -16,7 +16,7 @@ const stacks: Stack[] = [
 const members = [member('gw', [], { state: 'running', active: true }), member('core', ['gw'], { wait_for: 'ready', wait_timeout_ms: 120000 }), member('funnel', ['core'])]
 
 const renderPage = (patch: Partial<Parameters<typeof StackGraphPage>[0]> = {}) => {
-  const handlers = { onBack: vi.fn(), onOpenGraph: vi.fn(), onOpenLauncher: vi.fn(), onStackAction: vi.fn(), onMemberAction: vi.fn(), onOrchestration: vi.fn() }
+  const handlers = { onOpenGraph: vi.fn(), onOpenLauncher: vi.fn(), onStackAction: vi.fn(), onMemberAction: vi.fn(), onOrchestration: vi.fn() }
   render(<StackGraphPage stack={stacks[0]} stacks={stacks} members={members} busy={false} accepting nameOf={id => id} {...handlers} {...patch} />)
   return handlers
 }
@@ -71,8 +71,6 @@ describe('StackGraphPage', () => {
     expect(handlers.onOrchestration).toHaveBeenCalledTimes(1)
     fireEvent.click(screen.getByTestId('stack-graph-start-all'))
     expect(handlers.onStackAction).toHaveBeenCalledWith('start')
-    fireEvent.click(screen.getByTestId('stack-graph-back'))
-    expect(handlers.onBack).toHaveBeenCalledTimes(1)
     expect(screen.queryByText('Save graph')).not.toBeInTheDocument()
   })
 

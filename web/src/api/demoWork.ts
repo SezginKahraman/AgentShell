@@ -1,6 +1,6 @@
 import { effectiveAgentState } from '../agents'
 import { dateKey, sprintRange } from '../sprints'
-import type { DayAlarm, DayLane, WorkDay, JourneyEvent, WorkJourney, AgentEvent, AgentEventKind, AgentSession, BoardConversation, BoardGroup, BoardItem, PhaseDuration, TimelineEntry, TimelinePage, WorkAgent, WorkBoard, WorkFieldChange, WorkGroupID, WorkItem, WorkItemConversation, WorkItemDetail, WorkItemPatch, WorkPhase, WorkRecord, WorkRef, WorkSprint, WorkStep, WorkStepStatus, WorkUpdate } from '../types'
+import type { DayAlarm, DayLane, DayTurn, DayWork, WorkDay, JourneyEvent, WorkJourney, AgentEvent, AgentEventKind, AgentSession, BoardConversation, BoardGroup, BoardItem, PhaseDuration, TimelineEntry, TimelinePage, WorkAgent, WorkBoard, WorkFieldChange, WorkGroupID, WorkItem, WorkItemConversation, WorkItemDetail, WorkItemPatch, WorkPhase, WorkRecord, WorkRef, WorkSprint, WorkStep, WorkStepStatus, WorkUpdate } from '../types'
 
 // Demo iş maddesi verisi: iki onaylı taslağı (tahta ve madde sayfası) yansıtır. Tüm zamanlar `now`a göredir.
 
@@ -584,4 +584,17 @@ export function demoDay(date: string, sessions: DemoSession[], now: Date): WorkD
     lane(region.id, true, [{ key: 'HOT-40093', from: at(-100), to: at(-1) }], 'HOT-40093'),
     lane(nexo.id, false, [{ key: 'HOT-39734', from: at(-120), to: at(-110) }], 'HOT-39734'),
   ] }
+}
+
+// demoDayWork deneme gününün bir parçasının içidir: uzun parçada birkaç konuşma, kısasında tek cevap vardır.
+export function demoDayWork(from: string, to: string): DayWork {
+  const start = Date.parse(from), span = Date.parse(to) - start, at = (part: number) => new Date(start + span * part).toISOString()
+  const turns: DayTurn[] = [
+    { at: at(0), from: 'user', ask: 'MR yorumlarını düzeltip pushlar mısın?', said: 'İki yorumu da düzelttim ve pushladım. Pipeline çalışıyor, bitince yazacağım.' },
+    { at: at(0.3), said: 'Pipeline geçti. MR iki onay bekliyor.' },
+    { at: at(0.5), from: 'agent', name: 'Nexo', ask: 'Bu değişiklik mutabakat ekranını etkiliyor mu?', said: 'Hayır, yalnız oda kartı değişti. Nexo\'ya da yazdım.' },
+    { at: at(0.7), from: 'lounge', said: 'Stage tag\'ini attım, deploy sırada.' },
+    { at: at(0.9), from: 'alarm', ask: 'HOT-40480 saatlik takip', said: 'Onaylar tamam, pipeline yeşil. Yeni bir şey yok.' },
+  ]
+  return span > 30 * 60_000 ? { turns, facts: ['2 commit', '3 test koşusu (1 başarısız)', "Stage'e deploy başlattı: stage-deployer"] } : { turns: turns.slice(0, 1), facts: ['1 commit'] }
 }

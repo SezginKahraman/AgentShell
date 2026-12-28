@@ -60,7 +60,7 @@ test('the board shows the groups, and a row opens the item page with phases, con
   await activity.getByRole('button', { name: 'göster' }).click()
   await expect(item.getByTestId('work-timeline')).toContainText('Read · internal/booking/file1.go')
 
-  await item.getByTestId('work-item-back').click()
+  await page.getByTestId('page-back').click()
   await expect(page.getByTestId('work-board')).toBeVisible()
 })
 
@@ -191,7 +191,7 @@ test('the board shows the Durum line and Kim blokluyor, and "+ Madde" adds an it
   await dialog.getByTestId('create-submit').click()
   await expect(page.getByTestId('work-item-title')).toHaveText('HOT-777 · Yeni elle madde')
   await expect(page.getByTestId('timeline-update').first()).toContainText('Başlık güncellendi')
-  await page.getByTestId('work-item-back').click()
+  await page.getByTestId('page-back').click()
   await expect(page.getByTestId('work-row-HOT-777')).toBeVisible()
 })
 
@@ -330,19 +330,19 @@ test('the item page has its own URL: reload keeps it, back returns to the board,
   await page.getByTestId('chat-back').click()
   await expect(page).toHaveURL(/\/work-items\/HOT-38017$/)
   await expect(page.getByTestId('chat-item-link')).toHaveCount(0)
-  // Madde sayfasından panoya ve geri tuşuyla maddeye, ileri tuşuyla panoya.
-  await page.getByTestId('work-item-back').click()
+  // Madde sayfasından panoya, ileri tuşuyla maddeye, geri tuşuyla yine panoya: panelin geri düğmesi tarayıcı geçmişinde geri gider.
+  await page.getByTestId('page-back').click()
   await expect(page).toHaveURL(/\/work-items(\?view=list)?$/)
   await expect(page.getByTestId('work-board')).toBeVisible()
-  await page.goBack()
+  await page.goForward()
   await expect(page).toHaveURL(/\/work-items\/HOT-38017$/)
   await expect(page.getByTestId('work-item-title')).toBeVisible()
-  await page.goForward()
+  await page.goBack()
   await expect(page.getByTestId('work-board')).toBeVisible()
   // Bilinmeyen anahtar.
   await page.goto('/work-items/NOPE-1')
   await expect(page.getByTestId('work-item-missing')).toContainText('Madde bulunamadı')
-  await page.getByTestId('work-item-page').getByRole('button', { name: /Work items/ }).click()
+  await page.getByTestId('page-back').click()
   await expect(page).toHaveURL(/\/work-items(\?view=list)?$/)
   await expect(page.getByTestId('work-board')).toBeVisible()
 })
@@ -370,7 +370,7 @@ test('the item page lets the user pick an AgentShell phase, shows it next to the
   expect(record!.y).toBeGreaterThan(Math.max(journey!.y + journey!.height, activity!.y + activity!.height) - 1)
   await page.screenshot({ path: '/Users/sezgin.kahraman/AgentShell/.superpowers/sdd/2026-12-09-work-tracking/task-35-item.png', fullPage: true })
   // Tahta seçilen fazla gruplanır ve kartta iki faz yazar; boş seçenek Jira'ya döndürür.
-  await page.getByTestId('work-item-back').click()
+  await page.getByTestId('page-back').click()
   const uat = page.getByTestId('work-group-uat')
   await expect(uat.getByTestId('work-row-HOT-38017').getByTestId('phase-mismatch')).toHaveText('AgentShell: UAT · Jira: Testing')
   await page.getByTestId('work-row-HOT-38017').click()
@@ -835,7 +835,7 @@ test('the board filter survives opening an item and coming back (back control an
   // Maddeyi aç, sayfanın "Work items" dönüşüyle geri gel: süzgeç ve adres korunur.
   await page.getByTestId('work-row-HOT-39734').click()
   await expect(page).toHaveURL(/\/work-items\/HOT-39734$/)
-  await page.getByTestId('work-item-back').click()
+  await page.getByTestId('page-back').click()
   await expect(page).toHaveURL(/\/work-items\?f=blocked&view=list$/)
   await expect(page.getByTestId('work-stat-blocked')).toHaveAttribute('aria-pressed', 'true')
   await expect(rows).toHaveCount(filtered)
@@ -854,7 +854,7 @@ test('the board filter survives opening an item and coming back (back control an
   await page.getByTestId('work-stat-total').click()
   await expect(page).toHaveURL(/\/work-items\?view=list$/)
   await page.getByTestId('work-row-HOT-39734').click()
-  await page.getByTestId('work-item-back').click()
+  await page.getByTestId('page-back').click()
   await expect(page).toHaveURL(/\/work-items\?view=list$/)
   await expect(page.getByTestId('work-stat-total')).toHaveAttribute('aria-pressed', 'true')
 })
@@ -947,6 +947,35 @@ test('Work items opens on the calendar: who works, what rings next, a reminder o
   await page.getByRole('button', { name: /madde bloklu/ }).click()
   await expect(page.getByTestId('work-filter-blocked')).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByTestId('work-kanban')).toBeVisible()
+})
+
+test('hovering a block of the calendar tells what was asked and answered, and leaving closes it', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await page.goto('/work-items')
+  const block = page.getByTestId('day-timetable').getByTestId('day-block').last()
+  await block.hover()
+  const card = page.getByTestId('hover-card')
+  await expect(card).toBeInViewport({ ratio: 1 })
+  await expect(card.getByTestId('hover-turn').first()).toContainText('Sen yazdın')
+  await expect(card).toContainText('commit')
+  await page.mouse.move(5, 5)
+  await expect(card).toHaveCount(0)
+})
+
+test('back returns to the board where it was left, scrolled to the same row', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 500 })
+  await page.goto('/work-items?view=list')
+  const row = page.getByTestId(/^work-row-/).last()
+  await row.scrollIntoViewIfNeeded()
+  const top = await page.evaluate(() => document.scrollingElement!.scrollTop)
+  expect(top).toBeGreaterThan(0)
+  await row.click()
+  await expect(page.getByTestId('work-item-title')).toBeVisible()
+  await expect.poll(() => page.evaluate(() => document.scrollingElement!.scrollTop)).toBe(0)
+  await expect(page.getByTestId('page-back')).toContainText('Work items')
+  await page.getByTestId('page-back').click()
+  await expect(row).toBeInViewport()
+  await expect.poll(() => page.evaluate(() => document.scrollingElement!.scrollTop)).toBe(top)
 })
 
 test('Kimde shows whose turn it is and lists the Jira gaps', async ({ page }) => {

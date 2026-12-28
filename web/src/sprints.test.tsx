@@ -119,7 +119,7 @@ describe('item dates', () => {
 
   it('shows the dates in the header and lists the blocked periods in the Blokaj lane', async () => {
     const value = detail({ started_at: new Date(2026, 11, 3).toISOString(), started_explicit: true, blocked_periods: [{ start: new Date(2026, 11, 3).toISOString(), end: new Date(2026, 11, 5).toISOString(), days: 2 }, { start: new Date(2026, 11, 8).toISOString(), days: 2.1 }], blocked_total_days: 4.1 })
-    render(<WorkItemPage api={{ getWorkItem: async () => value, updateWorkItem: async () => value, workItemTimeline: async () => ({ entries: [], next_cursor: '' }) }} itemKey="HOT-1" onBack={() => undefined} now={now} />)
+    render(<WorkItemPage api={{ getWorkItem: async () => value, updateWorkItem: async () => value, workItemTimeline: async () => ({ entries: [], next_cursor: '' }) }} itemKey="HOT-1" now={now} />)
     const dates = await screen.findByTestId('work-item-dates')
     expect(dates).toHaveTextContent('Başladı 03.12 · Canlıya çıktı — · Jira Done — · Bloklu toplam 4 g (2 kez)')
     expect(dates).toHaveAttribute('title', 'Başladı elle yazıldı')

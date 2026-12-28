@@ -53,6 +53,7 @@ import { StackGraphPage } from './stackGraphPage'
 import { isStackGateError, StackGateDialog, type StackGateRequest } from './stackGate'
 import { buildStackGraph } from './stackGraph'
 import { InfoTip, Panel, PageActions, PageHeader, PAGE_ACTIONS_ID, shortLine, StatCard } from './pageKit'
+import { goBack, namePlace, openPlace, place, usePageScroll } from './places'
 import { field, iconButtonDangerSubtle, segmentItem, segmentItemActive, segmented, tableWrap } from './ui'
 import { ParameterField } from './parameterField'
 import { BranchBadge, mainRuns, runTitle, usesLauncherForm, WorktreeRunRows, WorktreeStartDialog, type WorktreeActions } from './worktreeRuns'
@@ -422,9 +423,8 @@ function PageLoading() {
 }
 
 // Başlıktaki arama kutusunun süzdüğü sayfalar.
-// openAddress bildirimin adresini sayfayı yeniden yüklemeden açar; Mac uygulaması da bunu çağırır.
-const openAddress = (url: string) => { window.history.pushState({}, '', url); window.dispatchEvent(new PopStateEvent('popstate')) }
-;(window as { agentshellOpen?: typeof openAddress }).agentshellOpen = openAddress
+// Mac uygulaması bildirimin adresini sayfayı yeniden yüklemeden bununla açar.
+;(window as { agentshellOpen?: typeof openPlace }).agentshellOpen = openPlace
 
 // loungeWaiting tahtada kullanıcıdan bir şey bekleyen ya da engelli açık maddelerdir. Onay bekleyen sohbet Meydan'da ajanın kendisiyle görünür.
 const loungeWaiting = (board: WorkBoard | null): WaitingItem[] => (board?.groups ?? []).filter(group => group.id !== 'done').flatMap(group => group.items).filter(item => item.waiting_reason && item.waiting_reason !== 'Onay bekleyen chat').map(item => ({ key: item.key, title: item.title, reason: item.waiting_reason! }))
@@ -1774,6 +1774,7 @@ export default function App() {
   const [theme, setTheme] = useState<Theme>(() => document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light')
   const [api, setApi] = useState<AgentShellApi | null>(null)
   const [fallback, setFallback] = useState<string>()
+  usePageScroll()
   const [data, setData] = useState(empty)
   // İlk anlık görüntü gelene kadar sayfalar boş veriyle (sahte sıfırlar, "boş" durumları) çizilmez.
   const [loaded, setLoaded] = useState(false)
@@ -1789,19 +1790,20 @@ export default function App() {
   const [agents, setAgents] = useState<AgentSession[]>([])
   const [agentsLoaded, setAgentsLoaded] = useState(false)
   const [selectedAgentID, setSelectedAgentID] = useState('')
-  // Sohbet sayfası (/agents/{kimlik}): açık konuşmanın kimliği ve geri dönüş sayfası; Yeni sohbet penceresi ve (madde sayfasından açıldıysa) anahtarı.
+  // Sohbet sayfası (/agents/{kimlik}): açık konuşmanın kimliği; Yeni sohbet penceresi ve (madde sayfasından açıldıysa) anahtarı.
   const [chatID, setChatID] = useState(() => parseLocation(window.location.pathname).agentID ?? '')
   const loungeDraft = useRef<LoungeDraft>({ text: '', replyTo: null, picked: new Map() })
-  const [chatFrom, setChatFrom] = useState<Page>('agents')
+  // back gelinen yerdir; geçmişte yoksa (adres doğrudan açıldıysa) boştur.
+  const [back, setBack] = useState(() => place().back)
   // Yığın grafı sayfası (/stacks/{kimlik}/graph).
   const [graphStackID, setGraphStackID] = useState(() => parseLocation(window.location.pathname).stackGraphID ?? '')
   // Pazar yeri (/marketplace/...): alt yol ve bekleyen kurulum istekleri (kenar çubuğu rozeti ve Agents sayfasındaki "senden bekleyen" sayısı).
   const [marketRest, setMarketRest] = useState(() => parseLocation(window.location.pathname).marketplaceRest ?? '')
   const [pendingInstalls, setPendingInstalls] = useState<MarketplaceInstall[]>([])
   const [pendingApprovals, setPendingApprovals] = useState<PendingApproval[]>([])
-  const [newChat, setNewChat] = useState<{ workItem?: string; from: Page } | null>(null)
+  const [newChat, setNewChat] = useState<{ workItem?: string } | null>(null)
   const [board, setBoard] = useState<WorkBoard | null>(null)
-  // Madde sayfası (/work-items/{ANAHTAR}): açık maddenin anahtarı; chatReturnItem sohbetin geri düğmesinin döneceği maddedir.
+  // Madde sayfası (/work-items/{ANAHTAR}): açık maddenin anahtarı.
   // Work items tahtasının sprint süzgeci (current, 2026-12, all); seçim tarayıcıda saklanır. suggestBoard süzgeçsiz tahtadır (madde önerileri ve başlıklar için).
   const [workSprint, setWorkSprintState] = useState(readWorkSprint)
   const [suggestBoard, setSuggestBoard] = useState<WorkBoard | null>(null)
@@ -1809,7 +1811,6 @@ export default function App() {
   const titleOf = (key: string) => itemTitles.get(key)
   const calendarHref = `${buildPath(workspaceSlug, 'work-items')}?view=day`
   const [workItemKey, setWorkItemKey] = useState(() => parseLocation(window.location.pathname).workItemKey ?? '')
-  const [chatReturnItem, setChatReturnItem] = useState('')
   const [workTick, setWorkTick] = useState(0)
   const [createWorkOpen, setCreateWorkOpen] = useState(false)
   const [linkTarget, setLinkTarget] = useState<{ agent: AgentSession | WorkAgent; canRemove?: boolean } | null>(null)
@@ -1846,63 +1847,19 @@ export default function App() {
   const [gateRequest, setGateRequest] = useState<StackGateRequest | null>(null)
   const shutdownPollFailures = useRef(0)
   const quietCatalogUntil = useRef(0)
-	const setPage = useCallback((next: Page) => {
-		const target = buildPath(workspaceSlug, next)
-		if (window.location.pathname !== target) window.history.pushState({ page: next, workspaceSlug }, '', target)
-		setPageState(next)
-		setChatID('')
-		setGraphStackID('')
-		setWorkItemKey('')
-		setMarketRest('')
-	}, [workspaceSlug])
-	const openMarketplace = useCallback((rest: string) => {
-		const target = buildPath(workspaceSlug, 'marketplace', undefined, undefined, undefined, rest)
-		if (window.location.pathname !== target) window.history.pushState({ page: 'marketplace', workspaceSlug, marketplaceRest: rest }, '', target)
-		setMarketRest(rest)
-		setChatID('')
-		setGraphStackID('')
-		setWorkItemKey('')
-		setPageState('marketplace')
-	}, [workspaceSlug])
-	const openWorkItem = useCallback((key: string) => {
-		const target = buildPath(workspaceSlug, 'work-items', undefined, undefined, key)
-		if (window.location.pathname !== target) window.history.pushState({ page: 'work-items', workspaceSlug, workItemKey: key }, '', target)
-		setWorkItemKey(key)
-		setChatID('')
-		setGraphStackID('')
-		setPageState('work-items')
-	}, [workspaceSlug])
-	// Madde sayfasının "Work items" dönüşü: yedeklenen tahta sorgusuyla (süzgeç, sprint, sekme, görünüm) /work-items'a gider.
-	const backToBoard = useCallback(() => {
-		const target = `${buildPath(workspaceSlug, 'work-items')}${savedBoardQuery()}`
-		if (`${window.location.pathname}${window.location.search}` !== target) window.history.pushState({ page: 'work-items', workspaceSlug }, '', target)
-		setPageState('work-items')
-		setChatID('')
-		setGraphStackID('')
-		setWorkItemKey('')
-	}, [workspaceSlug])
-	// Sohbet sayfasının sol listesi: aynı sayfada başka konuşmaya geçer (geri düğmesinin döneceği yer ve madde korunur).
-	const switchChat = useCallback((id: string) => {
-		const target = buildPath(workspaceSlug, 'agents', id)
-		if (window.location.pathname !== target) window.history.pushState({ page: 'agents', workspaceSlug, agentID: id }, '', target)
-		setChatID(id)
-	}, [workspaceSlug])
+	// Sayfa her zaman adresten okunur (popstate): ileri gitmek, geri dönmek ve bildirimden gelmek aynı yoldan geçer.
+	const setPage = useCallback((next: Page) => openPlace(buildPath(workspaceSlug, next)), [workspaceSlug])
+	const openMarketplace = useCallback((rest: string) => openPlace(buildPath(workspaceSlug, 'marketplace', undefined, undefined, undefined, rest)), [workspaceSlug])
+	const openWorkItem = useCallback((key: string) => openPlace(buildPath(workspaceSlug, 'work-items', undefined, undefined, key)), [workspaceSlug])
+	// Doğrudan açılmış madde sayfasının dönüşü: yedeklenen tahta sorgusuyla (süzgeç, sprint, sekme, görünüm) /work-items'a gider.
+	const openBoard = useCallback(() => openPlace(`${buildPath(workspaceSlug, 'work-items')}${savedBoardQuery()}`), [workspaceSlug])
+	const openChat = useCallback((id: string) => openPlace(buildPath(workspaceSlug, 'agents', id)), [workspaceSlug])
+	// Sohbet sayfasının sol listesi: başka konuşmaya geçince geri düğmesi yine sohbetlere gelinen yere döner.
+	const switchChat = useCallback((id: string) => openPlace(buildPath(workspaceSlug, 'agents', id), { beside: true }), [workspaceSlug])
 	const openStackGraph = useCallback((id: string) => {
-		const target = buildPath(workspaceSlug, 'stacks', undefined, id)
-		if (window.location.pathname !== target) window.history.pushState({ page: 'stacks', workspaceSlug, stackGraphID: id }, '', target)
-		setGraphStackID(id)
-		setPageState('stacks')
+		openPlace(buildPath(workspaceSlug, 'stacks', undefined, id))
 		setSelectedStackID('')
 	}, [workspaceSlug])
-	const openChat = useCallback((id: string, from: Page = page) => {
-		const target = buildPath(workspaceSlug, 'agents', id)
-		if (window.location.pathname !== target) window.history.pushState({ page: 'agents', workspaceSlug, agentID: id }, '', target)
-		setChatFrom(from)
-		setChatReturnItem(from === 'work-items' ? workItemKey : '')
-		setChatID(id)
-		setWorkItemKey('')
-		setPageState('agents')
-	}, [workspaceSlug, workItemKey, page])
 	// Bilinmeyen statü çipi: Ayarlar'ın durum eşlemesi bölümüne gider ve kaydırır.
 	const openStatusMap = useCallback(() => {
 		setPage('settings')
@@ -1917,14 +1874,7 @@ export default function App() {
 	const setWorkspace = useCallback((projectID: string | null, nextPage?: Page) => {
 		const project = projectID ? data.projects.find(item => item.id === projectID) : undefined
 		const slug = project ? projectSlug(project, data.projects) : null
-		const pageToKeep = nextPage ?? page
-		const target = buildPath(slug, pageToKeep)
-		if (window.location.pathname !== target) window.history.pushState({ page: pageToKeep, workspaceSlug: slug }, '', target)
-		setWorkspaceSlug(slug)
-		setChatID('')
-		setGraphStackID('')
-		setWorkItemKey('')
-		if (nextPage) setPageState(nextPage)
+		openPlace(buildPath(slug, nextPage ?? page), { beside: !nextPage })
 	}, [data.projects, page])
 	const openCommand = (id: string, parentStackID = '') => {
 		setCommandParentStackID(parentStackID)
@@ -1982,7 +1932,7 @@ export default function App() {
 	useEffect(() => {
 		const initial = parseLocation(window.location.pathname)
 		const target = buildPath(initial.workspaceSlug, initial.page, initial.agentID, initial.stackGraphID, initial.workItemKey, initial.marketplaceRest)
-		if (window.location.pathname !== target) window.history.replaceState({ page: initial.page, workspaceSlug: initial.workspaceSlug, agentID: initial.agentID, stackGraphID: initial.stackGraphID, workItemKey: initial.workItemKey, marketplaceRest: initial.marketplaceRest }, '', target)
+		if (window.location.pathname !== target) window.history.replaceState(window.history.state, '', target)
 		setPageState(initial.page)
 		setWorkspaceSlug(initial.workspaceSlug)
 		setChatID(initial.agentID ?? '')
@@ -1998,6 +1948,7 @@ export default function App() {
 			setWorkItemKey(route.workItemKey ?? '')
 			setMarketRest(route.marketplaceRest ?? '')
 			setTarget(loungeTarget(window.location.search))
+			setBack(place().back)
 		}
 		window.addEventListener('popstate', onPopState)
 		return () => window.removeEventListener('popstate', onPopState)
@@ -2005,7 +1956,7 @@ export default function App() {
 	useEffect(() => {
 		if (!workspaceSlug || !data.projects.length) return
 		if (projectForSlug(data.projects, workspaceSlug)) return
-		window.history.replaceState({ page, workspaceSlug: null, agentID: chatID || undefined, stackGraphID: graphStackID || undefined, workItemKey: workItemKey || undefined, marketplaceRest: marketRest || undefined }, '', buildPath(null, page, chatID || undefined, graphStackID || undefined, workItemKey || undefined, marketRest || undefined))
+		window.history.replaceState(window.history.state, '', buildPath(null, page, chatID || undefined, graphStackID || undefined, workItemKey || undefined, marketRest || undefined))
 		setWorkspaceSlug(null)
 	}, [data.projects, page, workspaceSlug, chatID, graphStackID, workItemKey, marketRest])
   useEffect(() => {
@@ -2073,7 +2024,7 @@ export default function App() {
     if (event === 'lounge' || event === 'agent' || event === 'connector_call' || event === 'connector_approval' || event === 'connectors_changed') return
     if (Date.now() < quietCatalogUntil.current && event !== 'run' && event !== 'runtime') return
     reload()
-  }, notices === 'granted' ? notice => showNotice(notice, openAddress) : undefined); return () => { soonPending.cancel(); soonLounge.cancel(); off() } }, [api, reload, reloadAgents, reloadLounge, reloadPending, runtime?.status, notices])
+  }, notices === 'granted' ? notice => showNotice(notice, openPlace) : undefined); return () => { soonPending.cancel(); soonLounge.cancel(); off() } }, [api, reload, reloadAgents, reloadLounge, reloadPending, runtime?.status, notices])
   // Bekleyen kurulum istekleri: açılışta ve her 15 sn'de bir okunur (ajan istek açınca 'marketplace' olayı da yeniler).
   useEffect(() => {
     if (!api || runtime?.status === 'stopped') return
@@ -2316,10 +2267,7 @@ export default function App() {
       setWorkspaceCreateOpen(false)
       setWorkspaceManageOpen(false)
       await reload()
-      const target = buildPath(slug, 'dashboard')
-      window.history.pushState({ page: 'dashboard', workspaceSlug: slug }, '', target)
-      setWorkspaceSlug(slug)
-      setPageState('dashboard')
+      openPlace(buildPath(slug, 'dashboard'))
     } catch (e) { setError(e instanceof Error ? e.message : 'Unable to create workspace') }
     finally { setBusy('') }
   }
@@ -2383,6 +2331,15 @@ export default function App() {
 	const checkCatalog = { stacks: data.stacks, commands: data.commands, runs: [...data.runs, ...data.history.filter(run => !data.runs.some(item => item.id === run.id))] }
 	const checkBack = checkReturn ? { label: checkReturn.name, action: backToCheck } : undefined
 
+  // Geri düğmesinde yazan ad: madde anahtarı, sohbetin adı ya da sayfanın başlığı.
+  namePlace(() => {
+    if (page === 'work-items') return workItemKey || (new URLSearchParams(window.location.search).get('view') === 'day' ? 'Takvim' : titles[page][0])
+    if (page === 'agents' && chatID) return [...lounge?.members ?? [], ...lounge?.closed ?? []].find(member => member.session_id === chatID)?.nickname || (chatAgent ? agentTitle(chatAgent) : 'Sohbet')
+    return graphStack?.name ?? titles[page][0]
+  })
+  // Doğrudan açılmış ayrıntı sayfası bir üst listesine döner.
+  const pageBack = back ? { name: back.name, go: goBack } : workItemKey ? { name: titles['work-items'][0], go: openBoard } : graphStackID ? { name: titles.stacks[0], go: () => setPage('stacks') } : chatID ? { name: titles.agents[0], go: () => setPage('agents') } : undefined
+
   if (runtime?.status === 'stopped') return <StoppedScreen mode={api?.mode ?? 'live'} />
 
   const toggleSidebarPin = () => setSidebarPinned(current => {
@@ -2398,6 +2355,7 @@ export default function App() {
     <main className={cn('main ml-0 min-h-screen min-[881px]:group-[.sidebar-pinned]/shell:ml-60 min-[881px]:group-[.sidebar-collapsed]/shell:ml-16', chatFull && 'flex h-screen flex-col')}>
       {!chatFull && <PageHeader
         hideTitle={page === 'agents'}
+        back={pageBack}
         title={titles[page][0]}
         subtitle={titles[page][1]}
         leading={<IconButton className="!hidden !size-11 max-[880px]:!inline-flex" label="Open navigation" onClick={() => setSidebar(true)}><Menu /></IconButton>}
@@ -2421,15 +2379,15 @@ export default function App() {
 		{!loaded && !error ? <PageLoading /> : <>
 		{page === 'dashboard' && <Dashboard data={view} select={select} runAction={runAction} runAgain={runAgain} busy={busy} navigate={setPage} promote={setPromoteRun} accepting={accepting} commandAction={commandAction} recreateCommand={recreateCommand} stackAction={stackAction} openCommand={command => openCommand(command.id)} openStack={stack => setSelectedStackID(stack.id)} workspaceName={workspace?.name} />}
         {page === 'work-items' && api && (workItemKey
-          ? <WorkItemPage api={api} itemKey={workItemKey} titleOf={titleOf} refreshToken={workTick} onBack={backToBoard} onChanged={() => void reloadBoard()} onOpenItem={openWorkItem} onMapStatus={openStatusMap} onOpenChat={agent => openChat(agent.id, 'work-items')} onNewChat={() => setNewChat({ workItem: workItemKey, from: 'work-items' })} screenshotHref={api.mode === 'demo' ? demoScreenshotHref : undefined} />
-          : <WorkBoardPage board={board} who={board && <WhoView api={api} board={suggestBoard ?? board} lounge={lounge} onOpenItem={openWorkItem} />} day={(blocked, showBlocked) => <WorkDayView api={api} {...calendarProps} blocked={blocked} onShowBlocked={showBlocked} onOpenChat={id => openChat(id, 'work-items')} onOpenLounge={next => { setTarget(next); setPage('lounge') }} />} sprint={workSprint} onSprint={setWorkSprint} onOpen={openWorkItem} onMapStatus={openStatusMap} onReadJira={readJira} onLink={agent => setLinkTarget({ agent, canRemove: false })} onCreate={() => setCreateWorkOpen(true)} onNewChat={() => setNewChat({ from: 'work-items' })} onOpenChat={agent => openChat(agent.id, 'work-items')} />)}
+          ? <WorkItemPage api={api} itemKey={workItemKey} titleOf={titleOf} refreshToken={workTick} onChanged={() => void reloadBoard()} onOpenItem={openWorkItem} onMapStatus={openStatusMap} onOpenChat={agent => openChat(agent.id)} onNewChat={() => setNewChat({ workItem: workItemKey })} screenshotHref={api.mode === 'demo' ? demoScreenshotHref : undefined} />
+          : <WorkBoardPage board={board} who={board && <WhoView api={api} board={suggestBoard ?? board} lounge={lounge} onOpenItem={openWorkItem} />} day={(blocked, showBlocked) => <WorkDayView api={api} {...calendarProps} blocked={blocked} onShowBlocked={showBlocked} onOpenChat={openChat} onOpenLounge={next => openPlace(`${buildPath(workspaceSlug, 'lounge')}?${next.kind}=${next.id}`)} />} sprint={workSprint} onSprint={setWorkSprint} onOpen={openWorkItem} onMapStatus={openStatusMap} onReadJira={readJira} onLink={agent => setLinkTarget({ agent, canRemove: false })} onCreate={() => setCreateWorkOpen(true)} onNewChat={() => setNewChat({})} onOpenChat={agent => openChat(agent.id)} />)}
         {page === 'agents' && (chatID
           ? chatAgent
-            ? <ChatPage api={api!} agent={chatAgent} agents={agents} onUntrack={untrackAgents} theme={theme} onToggleTheme={() => setTheme(current => current === 'light' ? 'dark' : 'light')} onSwitch={switchChat} onNewChat={() => setNewChat({ from: 'agents' })} itemStatus={chatAgent.work_item ? (board?.groups.flatMap(group => group.items).find(item => item.key === chatAgent.work_item)?.status || undefined) : undefined} leading={<IconButton className="!hidden !size-9 max-[880px]:!inline-flex" label="Open navigation" onClick={() => setSidebar(true)}><Menu /></IconButton>} backLabel={chatFrom === 'work-items' && chatReturnItem ? chatReturnItem : titles[chatFrom][0]} onBack={() => chatFrom === 'work-items' && chatReturnItem ? openWorkItem(chatReturnItem) : setPage(chatFrom)} onOpenItem={chatAgent.work_item ? () => openWorkItem(chatAgent.work_item as string) : undefined} onDetails={() => setSelectedAgentID(chatAgent.id)} />
+            ? <ChatPage api={api!} agent={chatAgent} agents={agents} onUntrack={untrackAgents} theme={theme} onToggleTheme={() => setTheme(current => current === 'light' ? 'dark' : 'light')} onSwitch={switchChat} onNewChat={() => setNewChat({})} itemStatus={chatAgent.work_item ? (board?.groups.flatMap(group => group.items).find(item => item.key === chatAgent.work_item)?.status || undefined) : undefined} leading={<IconButton className="!hidden !size-9 max-[880px]:!inline-flex" label="Open navigation" onClick={() => setSidebar(true)}><Menu /></IconButton>} backLabel={pageBack!.name} onBack={pageBack!.go} onOpenItem={chatAgent.work_item ? () => openWorkItem(chatAgent.work_item as string) : undefined} onDetails={() => setSelectedAgentID(chatAgent.id)} />
             : <section className="rounded-[7px] border border-line bg-glass p-6 text-center text-[12px] text-muted shadow-card" data-testid="chat-missing">{agentsLoaded ? 'Sohbet bulunamadı ya da takipte değil.' : 'Yükleniyor…'}<div className="mt-3"><button type="button" className={button} onClick={() => setPage('agents')}>Agents</button></div></section>
-          : <AgentsPage agents={agents} onOpen={agent => openChat(agent.id)} onNewChat={() => setNewChat({ from: 'agents' })} onDetails={agent => setSelectedAgentID(agent.id)} onLink={agent => setLinkTarget({ agent })} onUntrack={untrackAgents} loadLastMessage={id => api!.agentLastMessage(id)} pluginUsable={pluginUsable} onOpenPluginSettings={openPluginSettings} pendingInstalls={pendingInstalls} pendingApprovals={pendingApprovals} onOpenApproval={approval => approval.instance_id && openMarketplace(approvalPath(approval.instance_id, approval.id))} approvalHref={approval => buildPath(workspaceSlug, 'marketplace', undefined, undefined, undefined, approval.instance_id ? approvalPath(approval.instance_id, approval.id) : 'installed')} onOpenInstall={install => openMarketplace(`installs/${encodeURIComponent(install.id)}`)} installHref={install => buildPath(workspaceSlug, 'marketplace', undefined, undefined, undefined, `installs/${encodeURIComponent(install.id)}`)} />)}
-        {isRunTab(page) && <div className={cn(segmented, 'mb-4')} role="tablist" aria-label="Runs">{runTabs.map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={page === id} data-testid={`runs-tab-${id}`} className={cn(segmentItem, page === id && segmentItemActive)} onClick={() => setPage(id)}>{label}</button>)}</div>}
-        {page === 'lounge' && api && <LoungePage api={api} snapshot={lounge} waitingItems={loungeWaiting(board)} onOpenItem={openWorkItem} onOpenChat={openChat} calendarHref={calendarHref} calendar={close => <WorkDayDialog href={calendarHref} onOpenPage={() => openAddress(calendarHref)} onClose={close} api={api} {...calendarProps} onOpenChat={openChat} onOpenLounge={next => { close(); setTarget(next) }} />} kept={loungeDraft} onRefresh={reloadLounge} onSeen={markLoungeSeen} target={target} onTargetShown={dropTarget} onAskNotices={askNotices} />}
+          : <AgentsPage agents={agents} onOpen={agent => openChat(agent.id)} onNewChat={() => setNewChat({})} onDetails={agent => setSelectedAgentID(agent.id)} onLink={agent => setLinkTarget({ agent })} onUntrack={untrackAgents} loadLastMessage={id => api!.agentLastMessage(id)} pluginUsable={pluginUsable} onOpenPluginSettings={openPluginSettings} pendingInstalls={pendingInstalls} pendingApprovals={pendingApprovals} onOpenApproval={approval => approval.instance_id && openMarketplace(approvalPath(approval.instance_id, approval.id))} approvalHref={approval => buildPath(workspaceSlug, 'marketplace', undefined, undefined, undefined, approval.instance_id ? approvalPath(approval.instance_id, approval.id) : 'installed')} onOpenInstall={install => openMarketplace(`installs/${encodeURIComponent(install.id)}`)} installHref={install => buildPath(workspaceSlug, 'marketplace', undefined, undefined, undefined, `installs/${encodeURIComponent(install.id)}`)} />)}
+        {isRunTab(page) && <div className={cn(segmented, 'mb-4')} role="tablist" aria-label="Runs">{runTabs.map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={page === id} data-testid={`runs-tab-${id}`} className={cn(segmentItem, page === id && segmentItemActive)} onClick={() => openPlace(buildPath(workspaceSlug, id), { beside: true })}>{label}</button>)}</div>}
+        {page === 'lounge' && api && <LoungePage api={api} snapshot={lounge} waitingItems={loungeWaiting(board)} onOpenItem={openWorkItem} onOpenChat={openChat} calendarHref={calendarHref} calendar={close => <WorkDayDialog href={calendarHref} onOpenPage={() => openPlace(calendarHref)} onClose={close} api={api} {...calendarProps} onOpenChat={openChat} onOpenLounge={next => { close(); setTarget(next) }} />} kept={loungeDraft} onRefresh={reloadLounge} onSeen={markLoungeSeen} target={target} onTargetShown={dropTarget} onAskNotices={askNotices} />}
         {page === 'runs' && <Panel title={`${filter(view.runs).filter(r => running(r.status)).length} active runs`}><div>{filter(view.runs).filter(r => running(r.status)).map(r => <RunCard key={r.id} run={r} select={tab => select(r, tab)} act={a => runAction(r, a)} busy={busy === r.id} accepting={accepting} />)}</div></Panel>}
         {page === 'ports' && <Panel title={`${view.ports.length} listening ports`}><PortsTable ports={view.ports} full /></Panel>}
         {page === 'logs' && api && <LogsPage data={view} api={api} workspaceLocked={!!workspaceID} />}
@@ -2438,7 +2396,7 @@ export default function App() {
 		{page === 'tasks' && <TaggedCommandGrid noun="tasks" worktrees={worktrees} commands={commands.filter(c => c.kind === 'task')} recreate={recreateCommand}collections={workspaceID ? view.collections : undefined} busy={busy} accepting={accepting} action={commandAction} favorite={favoriteCommand} open={command => openCommand(command.id)} onAddCollection={workspace && workspaceKind(workspace) === 'product' ? () => setCollectionOpen(true) : undefined} />}
 		{page === 'tests' && <TestsPage data={view} query={query} busy={busy} accepting={accepting} run={checkAction} open={openCheck} openOwner={openCheckOwner} />}
 		{page === 'http' && api && <HTTPCollectionsPage data={view} api={api} busy={busy} accepting={accepting} refresh={reload} openStack={stack => { setEditStackID(''); setSelectedStackID(stack.id) }} openTests={() => setPage('tests')} projects={data.projects} workspaceID={workspaceID ?? undefined} />}
-		{page === 'stacks' && graphStack && <StackGraphPage stack={graphStack} stacks={data.stacks} members={graphMembers(graphStack)} busy={busy === graphStack.id} accepting={accepting} nameOf={id => graphNameOf(graphStack, id)} onBack={() => setPage('stacks')} onOpenGraph={openStackGraph} onOpenLauncher={id => openCommand(id)} onStackAction={action => stackAction(graphStack, action)} onMemberAction={commandAction} onOrchestration={() => { setEditStackID(graphStack.id); setSelectedStackID(graphStack.id) }} />}
+		{page === 'stacks' && graphStack && <StackGraphPage stack={graphStack} stacks={data.stacks} members={graphMembers(graphStack)} busy={busy === graphStack.id} accepting={accepting} nameOf={id => graphNameOf(graphStack, id)} onOpenGraph={openStackGraph} onOpenLauncher={id => openCommand(id)} onStackAction={action => stackAction(graphStack, action)} onMemberAction={commandAction} onOrchestration={() => { setEditStackID(graphStack.id); setSelectedStackID(graphStack.id) }} />}
 		{page === 'marketplace' && api && <MarketplacePage api={api} rest={marketRest} go={openMarketplace} onOpenObject={openMarketplaceObject} onOpenLogs={openMarketplaceLogs} />}
 		{page === 'stacks' && graphStackID && !graphStack && <section className={cn(card, 'p-6 text-center text-[13px] text-muted')} data-testid="stack-graph-missing">Bu yığın bulunamadı.<div className="mt-3"><button type="button" className={button} onClick={() => setPage('stacks')}>Stacks</button></div></section>}
 		{page === 'stacks' && !graphStackID && <><PageActions><button className={cn(button, buttonPrimary)} data-testid="new-stack" onClick={() => setStackOpen(true)}><Plus /> New stack</button></PageActions><div className="grid grid-cols-[repeat(auto-fill,minmax(min(420px,100%),1fr))] gap-4">{filter(view.stacks).map(s => <StackCard key={s.id} stack={s} commands={data.commands} workspaceID={workspaceID} busy={busy === s.id} accepting={accepting} action={a => stackAction(s, a)} favorite={() => favoriteStack(s)} remove={() => setDeleteTarget({ type: 'stack', item: s })} open={() => { setEditStackID(''); setSelectedStackID(s.id) }} openGraph={() => openStackGraph(s.id)} />)}</div></>}
@@ -2448,7 +2406,7 @@ export default function App() {
     </main>
     {undo && <UndoToast undo={undo} onUndo={() => void undoUntrack()} onDismiss={() => setUndo(null)} />}
     {createWorkOpen && api && <CreateWorkItemDialog onClose={() => setCreateWorkOpen(false)} onCreate={async (key, title) => { await api.createWorkItem(key, title); await reloadBoard(); openWorkItem(key) }} />}
-    {newChat && api && <NewChatDialog api={api} workItemKey={newChat.workItem} onClose={() => setNewChat(null)} onStarted={async id => { await Promise.all([reloadAgents(), reloadBoard()]); openChat(id, newChat.from) }} />}
+    {newChat && api && <NewChatDialog api={api} workItemKey={newChat.workItem} onClose={() => setNewChat(null)} onStarted={async id => { await Promise.all([reloadAgents(), reloadBoard()]); openChat(id) }} />}
     {linkTarget && api && <LinkWorkItemDialog agent={linkTarget.agent} suggestions={workItemSuggestions(suggestBoard ?? board)} canRemove={linkTarget.canRemove} onClose={() => setLinkTarget(null)} onLink={async key => { await api.setAgentWorkItem(linkTarget.agent.id, key); await Promise.all([reloadBoard(), reloadAgents()]); setWorkTick(tick => tick + 1) }} />}
     {selectedAgent && api && <AgentDrawer agent={selectedAgent} api={api} onLink={() => setLinkTarget({ agent: selectedAgent })} close={() => setSelectedAgentID('')} untrack={async () => { await api.untrackAgent(selectedAgent.id); setSelectedAgentID(''); await reloadAgents() }} />}
     {selected && api && <DetailDrawer run={selected} tab={tab} setTab={setTab} close={() => { setSelected(null); setCheckReturnID('') }} back={checkBack} checks={data.checks.filter(check => check.owner_type === 'run' && check.owner_id === selected.id)} commands={data.commands} api={api} action={a => runAction(selected, a)} runCheck={checkAction} busy={busy === selected.id} globalBusy={busy} accepting={accepting} refresh={reload} />}
@@ -2467,7 +2425,7 @@ export default function App() {
 	{composeOpen && api && <ComposeImportDialog api={api} projects={data.projects} collections={data.collections} selectedProject={workspaceID ?? undefined} close={() => setComposeOpen(false)} created={() => { setComposeOpen(false); void reload() }} />}
     {parameterRequest && <ParameterDialog request={parameterRequest} close={() => setParameterRequest(null)} />}
     {worktreeCommand && api && <WorktreeStartDialog command={worktreeCommand} commands={data.commands} runs={data.runs} api={api} close={() => setWorktreeCommandID('')} started={() => void reload()} failed={setLateError} />}
-	<ShortcutsDialog onNewAgent={() => setNewChat({ from: 'agents' })} open={shortcutsOpen} onOpen={setShortcutsOpen} onTheme={() => setTheme(current => current === 'light' ? 'dark' : 'light')} pages={[...NAV_GROUPS.flatMap(group => group.links.map(([id, label]) => ({ label, open: () => setPage(id) }))), { label: 'Marketplace', open: () => openMarketplace('') }, { label: 'Settings', open: () => setPage('settings') }]} />
+	<ShortcutsDialog onNewAgent={() => setNewChat({})} open={shortcutsOpen} onOpen={setShortcutsOpen} onTheme={() => setTheme(current => current === 'light' ? 'dark' : 'light')} pages={[...NAV_GROUPS.flatMap(group => group.links.map(([id, label]) => ({ label, open: () => setPage(id) }))), { label: 'Marketplace', open: () => openMarketplace('') }, { label: 'Settings', open: () => setPage('settings') }]} />
 	{gateRequest && <StackGateDialog request={gateRequest} close={() => setGateRequest(null)} />}
 	{prereqRequest && <StackPrerequisitesDialog request={prereqRequest} close={() => setPrereqRequest(null)} />}
   </div></ConnectorPageContext.Provider>

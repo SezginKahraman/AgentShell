@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ArrowLeft, Link2, Play, RotateCcw, ScrollText, Settings2, Square } from 'lucide-react'
+import { Link2, Play, RotateCcw, ScrollText, Settings2, Square } from 'lucide-react'
 import { GraphCanvas } from './graph'
 import { buildStackGraph, connectedStacks, neighbours } from './stackGraph'
 import type { StackGraphMember } from './stackGraph'
@@ -25,13 +25,12 @@ const stateTone = (state: string) => {
 
 const RELATION_TEXT = { prerequisite: 'Prerequisite · must run first', dependent: 'Depends on this stack', shares: 'Shares' } as const
 
-export function StackGraphPage({ stack, stacks, members, busy, accepting, onBack, onOpenGraph, onOpenLauncher, onStackAction, onMemberAction, onOrchestration, nameOf }: {
+export function StackGraphPage({ stack, stacks, members, busy, accepting, onOpenGraph, onOpenLauncher, onStackAction, onMemberAction, onOrchestration, nameOf }: {
   stack: Stack
   stacks: Stack[]
   members: GraphMemberView[]
   busy: boolean
   accepting: boolean
-  onBack: () => void
   onOpenGraph: (stackID: string) => void
   onOpenLauncher: (commandID: string) => void
   onStackAction: (action: 'start' | 'stop' | 'restart') => void
@@ -53,7 +52,6 @@ export function StackGraphPage({ stack, stacks, members, busy, accepting, onBack
   const command = selected?.command
   const description = command?.description?.trim()
   return <div className="flex flex-col gap-5" data-testid="stack-graph-page">
-    <button type="button" className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 self-start border-0 bg-transparent p-0 text-[14px] font-semibold text-secondary hover:text-strong [&_svg]:size-4" data-testid="stack-graph-back" onClick={onBack}><ArrowLeft /> Stacks</button>
     <header className="flex flex-wrap items-start justify-between gap-4">
       <div className="min-w-0 flex-[999_1_420px]">
         <div className="flex flex-wrap items-center gap-2.5"><h2 className="m-0 text-[28px] leading-9 font-bold tracking-[-0.01em]" data-testid="stack-graph-title">{stack.name}</h2><span className="rounded bg-chip px-1.5 text-[11px] leading-[18px] font-bold tracking-[.04em] text-secondary uppercase">{stack.resolved_environment ?? stack.environment ?? 'local'}</span><span className="text-[14px] font-semibold text-muted" data-testid="stack-graph-count">{up}/{total} running</span></div>

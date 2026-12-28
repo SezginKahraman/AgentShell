@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { DayAlarm, LoungeMember, LoungeSnapshot, WorkDay } from './types'
+import type { DayAlarm, DayWork, LoungeMember, LoungeSnapshot, WorkDay } from './types'
+import { turnsAt } from './dayInfo'
 import { asksOf } from './waiting'
 import { dayHours, placeAlarms, WorkDayView } from './workDay'
 
@@ -19,7 +20,7 @@ const lounge = (patch: Partial<LoungeSnapshot> = {}): LoungeSnapshot => ({ messa
 const question = { id: 7, at: at(9), kind: 'agent' as const, session_id: 's1', nickname: 'Freya', verified: true, text: 'Tag alayım mı?', color: 0, question: { options: ['Evet', 'Hayır'], status: 'open' as const } }
 
 const show = (value: WorkDay = day(), snapshot: LoungeSnapshot = lounge()) => {
-  const props = { api: { workDay: vi.fn(async (date: string) => date === value.date ? value : { ...value, date, lanes: [], alarms: [] }), answerQuestion: vi.fn(async () => undefined), decidePermission: vi.fn(async (_id: string, _allow: boolean) => undefined), decideLoungeReply: vi.fn(async () => undefined), setReplyPriority: vi.fn(async () => undefined), actFollowUp: vi.fn(async () => undefined), addReminder: vi.fn(async (_text: string, _at: Date) => undefined), closeReminder: vi.fn(async (_id: number) => undefined), snoozeReminder: vi.fn(async (_id: number, _at: Date) => undefined) }, onShowBlocked: vi.fn(), onOpenItem: vi.fn(), onOpenChat: vi.fn(), onOpenLounge: vi.fn(), onRefresh: vi.fn() }
+  const props = { api: { workDay: vi.fn(async (date: string) => date === value.date ? value : { ...value, date, lanes: [], alarms: [] }), dayWork: vi.fn(async (): Promise<DayWork> => ({ turns: [], facts: [] })), answerQuestion: vi.fn(async () => undefined), decidePermission: vi.fn(async (_id: string, _allow: boolean) => undefined), decideLoungeReply: vi.fn(async () => undefined), setReplyPriority: vi.fn(async () => undefined), actFollowUp: vi.fn(async () => undefined), addReminder: vi.fn(async (_text: string, _at: Date) => undefined), closeReminder: vi.fn(async (_id: number) => undefined), snoozeReminder: vi.fn(async (_id: number, _at: Date) => undefined) }, onShowBlocked: vi.fn(), onOpenItem: vi.fn(), onOpenChat: vi.fn(), onOpenLounge: vi.fn(), onRefresh: vi.fn() }
   const clockNow = () => now
   render(<WorkDayView {...props} lounge={snapshot} agents={[]} titleOf={key => key === 'HOT-1' ? 'Yatak tipi' : undefined} blocked={2} clockNow={clockNow} />)
   return props
@@ -28,6 +29,51 @@ const show = (value: WorkDay = day(), snapshot: LoungeSnapshot = lounge()) => {
 afterEach(cleanup)
 
 describe('day calendar', () => {
+  it('tells what happened in a block, a reminder and a watch when the pointer rests on it', async () => {
+    const props = show(day({ alarms: [alarm({ times: [at(9, 7), at(11, 7)] }), alarm({ id: 'w', title: 'Slack turu', text: 'Slack turu', every_minutes: 5, times: [], next: at(10, 35) })], lanes: [
+      { session_id: 's1', name: 'Freya', work_item: 'HOT-1', state: 'your_turn', open: true, blocks: [{ key: 'HOT-1', others: ['HOT-3', 'HOT-4'], from: at(9), to: at(9, 20) }, { from: at(10), to: at(10) }] },
+    ] }))
+    props.api.dayWork.mockImplementation(async () => ({ turns: [{ at: at(9), from: 'user', ask: 'Testi düzelt', said: 'Düzelttim, pushladım.' }, { at: at(9, 10), from: 'agent', name: 'Nexo', ask: 'Hazır mı?', said: 'Evet.' }], facts: ['2 commit', '3 test koşusu'] }))
+    const [first, second] = await screen.findAllByTestId('day-block')
+    fireEvent.pointerMove(first, { clientX: 5, pointerType: 'mouse' })
+    const card = await screen.findByTestId('hover-card')
+    await within(card).findByText('Düzelttim, pushladım.')
+    for (const text of ['09:00-09:20', '20 dk', 'Freya', 'HOT-1 Yatak tipi', 'Ayrıca HOT-3, HOT-4', 'Sen yazdın', '“Testi düzelt”', 'Nexo yazdı', '2 commit, 3 test koşusu']) expect(card).toHaveTextContent(text)
+    expect(props.api.dayWork).toHaveBeenCalledWith('s1', at(9), at(9, 20))
+    fireEvent.pointerLeave(first)
+    await waitFor(() => expect(screen.queryByTestId('hover-card')).toBeNull())
+    // Maddesiz iş de anlatılır; tıklayınca sohbeti açılır.
+    expect(second).toBeEnabled()
+    fireEvent.pointerMove(second, { clientX: 5, pointerType: 'mouse' })
+    expect(await screen.findByTestId('hover-card')).toHaveTextContent('Maddesiz çalışma')
+    fireEvent.click(second)
+    expect(props.onOpenChat).toHaveBeenCalledWith('s1')
+    const [past, coming] = screen.getAllByTestId('day-alarm')
+    fireEvent.pointerMove(past, { clientX: 5, pointerType: 'mouse' })
+    await waitFor(() => expect(screen.getByTestId('hover-card')).toHaveTextContent('09:07çaldı'))
+    fireEvent.pointerMove(coming, { clientX: 5, pointerType: 'mouse' })
+    await waitFor(() => expect(screen.getByTestId('hover-card')).toHaveTextContent('11:07çalacak, 37 dk sonra'))
+    expect(screen.getByTestId('hover-card')).toHaveTextContent('HOT-1 saatlik takip: onaylara bak')
+    fireEvent.pointerMove(screen.getByRole('button', { name: /dk'da bir nöbet/ }), { clientX: 5, pointerType: 'mouse' })
+    await waitFor(() => expect(screen.getByTestId('hover-card')).toHaveTextContent('Slack turu'))
+    fireEvent.scroll(document)
+    expect(screen.queryByTestId('hover-card')).toBeNull()
+    // Dokunuş kart açmaz, öğenin kendi işini yapar.
+    fireEvent.pointerMove(first, { clientX: 5, pointerType: 'touch' })
+    await new Promise(resolve => setTimeout(resolve, 200))
+    expect(screen.queryByTestId('hover-card')).toBeNull()
+  })
+
+  it('shows the talk under the pointer in a long block, with the request it belongs to', () => {
+    const turns = [{ at: at(9), from: 'user' as const, ask: 'başla' }, { at: at(9, 10), said: 'ilk sonuç' }, { at: at(9, 20), from: 'alarm' as const, ask: 'tur' }, { at: at(9, 30), said: 'son' }]
+    const shown = (minute: number) => turnsAt(turns, Date.parse(at(9, minute))).map(({ turn, asked }) => [turn.at, asked?.ask])
+    expect(shown(15)).toEqual([[at(9, 10), 'başla']])
+    expect(shown(25)).toEqual([[at(9, 20), undefined]])
+    expect(shown(40)).toEqual([[at(9, 30), undefined]])
+    expect(turnsAt(turns, 0)[0].turn).toBe(turns[0])
+    expect(turnsAt(turns.slice(0, 3), 0)).toHaveLength(3)
+  })
+
   it('says who works, what waits for the user and what rings next', async () => {
     const props = show(day(), lounge({ questions: [question] }))
     expect(await screen.findByTestId('day-headline')).toHaveTextContent('1 ajan çalışıyor, 1 konu seni bekliyor. Sıradaki hatırlatma 11:07.')

@@ -299,7 +299,7 @@ describe('item page integration', () => {
   const api = (value: WorkItemDetail) => ({ getWorkItem: vi.fn(async () => value), workItemTimeline: vi.fn(async () => ({ entries: [], next_cursor: '' })), updateWorkItem: vi.fn(async (_key: string, _patch: WorkItemPatch) => value) })
 
   it('opens the member panel from the cluster node and the MR panel from the Kod lane, one at a time', async () => {
-    render(<WorkItemPage api={api(detail())} itemKey="HOT-100" onBack={() => undefined} now={now} />)
+    render(<WorkItemPage api={api(detail())} itemKey="HOT-100" now={now} />)
     fireEvent.click(await screen.findByTestId('network-node-cluster:mr:related'))
     const panel = await screen.findByTestId('ref-panel')
     expect(panel).toHaveTextContent('5 MR')

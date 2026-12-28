@@ -466,7 +466,7 @@ function ChatView({ api, agent, backLabel = 'Agents', onBack, onDetails, onOpenI
     <div className="flex min-w-0 flex-1 flex-col">
       <header className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-1 border-b border-line-soft px-5 py-2 max-[620px]:px-3">
         {leading}
-        <button type="button" className={cn(headerButton, '-ml-2 shrink-0')} data-testid="chat-back" title={`${backLabel}'e dön`} onClick={onBack}><ChevronLeft />{backLabel}</button>
+        <button type="button" className={cn(headerButton, '-ml-2 shrink-0')} data-testid="chat-back" title={`Geri dön: ${backLabel}`} onClick={onBack}><ChevronLeft />{backLabel}</button>
         <h2 className="m-0 min-w-0 flex-[0_1_auto] truncate text-[18px] leading-7 font-bold" data-testid="chat-title" title={agentTitle(agent)}>{agentTitle(agent)}</h2>
         <span className={cn('inline-flex shrink-0 items-center gap-1.5 text-[13px] leading-5 font-semibold', toneText)}><span className={cn('size-[7px] rounded-full', badge.dot, badge.pulse && 'animate-pulse')} aria-hidden="true" /><span data-testid="chat-state">{stateLabel}</span></span>
         <span className="shrink-0 text-[13px] leading-5 text-muted" data-testid="chat-client">{clientLabel(agent.client)}{agent.model ? ` · ${agent.model}` : ''}</span>

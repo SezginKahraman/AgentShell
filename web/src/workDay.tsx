@@ -6,16 +6,19 @@ import { clock, shortDuration } from './agents'
 import type { AgentShellApi } from './api/client'
 import { ChatLink } from './chatLink'
 import { ModalClose } from './modalClose'
+import { AlarmInfo, BlockInfo, WatchInfo, blockRange, blockTitle } from './dayInfo'
+import { useHoverCard } from './hoverCard'
 import { ApprovalActions } from './loungeApprovals'
 import { QuestionActions } from './loungeQuestions'
 import { QUICK_CHARS, QuickReply } from './loungeReplies'
 import { ReminderActions, ReminderForm } from './myReminders'
 import type { MyReminderApi } from './myReminders'
 import type { LoungeTarget } from './notices'
+import { forget, useKept, useKeptScroll } from './places'
 import { plainClick } from './plainClick'
 import { alarmNote, comingAlarms, DAY_END, HOUR, mutedText, ReminderDialog, reminderOf, repeatText, useWorkDay, watchAlarms } from './reminders'
 import { dateKey } from './sprints'
-import type { AgentSession, DayAlarm, DayBlock, DayLane, LoungeSnapshot, WorkDay } from './types'
+import type { AgentSession, DayAlarm, DayBlock, DayLane, DayWork, LoungeSnapshot, WorkDay } from './types'
 import { asksOf } from './waiting'
 import { dayOf, isToday, longDay, shiftDay, whenLabel } from './when'
 import type { Ask } from './waiting'
@@ -72,7 +75,7 @@ function useWidth(fallback: number) {
 type AskApi = Pick<AgentShellApi, 'answerQuestion' | 'actFollowUp' | 'decidePermission' | 'decideLoungeReply' | 'setReplyPriority'> & MyReminderApi
 
 export interface WorkDayProps {
-  api: Pick<AgentShellApi, 'workDay'> & AskApi
+  api: Pick<AgentShellApi, 'workDay' | 'dayWork'> & AskApi
   projectID?: string
   lounge: LoungeSnapshot | null
   agents: AgentSession[]
@@ -90,7 +93,7 @@ export interface WorkDayProps {
 // WorkDayView günün takvimidir. Şimdi çizgisinin solu yapılan iş, sağı çalacak hatırlatmalardır. Gri bitti, yeşil şu an, mavi gelecek, sarı kullanıcının sırası.
 export function WorkDayView({ api, projectID, lounge, agents, titleOf, blocked = 0, onShowBlocked, onOpenItem, onOpenChat, onOpenLounge, onRefresh, clockNow = Date.now }: WorkDayProps) {
   // picked boşken takvim bugündedir.
-  const [picked, setPicked] = useState('')
+  const [picked, setPicked] = useKept('day/date', '')
   const { now, date, loaded, error, reload } = useWorkDay(api, { projectID, picked, clockNow })
   const [opened, setOpened] = useState<DayAlarm | null>(null)
   // lastAnswer listedeki bütün düğmelerde ortaktır: cevaplanan satır düşünce alttaki imlecin altına gelir, çift tık onu da cevaplamasın.
@@ -113,7 +116,7 @@ export function WorkDayView({ api, projectID, lounge, agents, titleOf, blocked =
       <WeekStrip date={date} now={now} week={loaded?.week ?? []} onPick={key => setPicked(isToday(key, now) ? '' : key)} />
     </div>
     {error && <p role="alert" className="m-0 text-[14px] text-red-text">{error}</p>}
-    {day ? <Timetable day={day} today={today} now={now} asks={asks} agents={agents} titleOf={titleOf} onOpenItem={onOpenItem} onOpenChat={onOpenChat} onOpenAlarm={setOpened} />
+    {day ? <Timetable api={api} day={day} today={today} now={now} asks={asks} agents={agents} titleOf={titleOf} onOpenItem={onOpenItem} onOpenChat={onOpenChat} onOpenAlarm={setOpened} />
       : <div className={cn(card, 'h-64')} aria-busy="true" aria-label="Takvim yükleniyor" />}
     <div className={cn('grid items-start gap-5', today && '@[900px]:grid-cols-2')}>
       {today && <Section title="Senden beklenen" count={asks.length} testId="day-asks">
@@ -130,10 +133,13 @@ export function WorkDayView({ api, projectID, lounge, agents, titleOf, blocked =
 }
 
 // WorkDayDialog takvimi bulunulan sayfadan çıkmadan gösterir. Köşedeki büyütme bağlantısı aynı takvimi tam sayfa açar.
-export function WorkDayDialog({ href, onOpenPage, onClose, ...view }: WorkDayProps & { href: string; onOpenPage: () => void; onClose: () => void }) {
+export function WorkDayDialog({ href, onOpenPage, onClose: closed, ...view }: WorkDayProps & { href: string; onOpenPage: () => void; onClose: () => void }) {
+  const box = useKeptScroll('day/scroll')
+  // Kapatılan takvim yeniden açılınca bugünden başlar; yalnız geri dönüşte bırakıldığı gibidir.
+  const onClose = () => { forget('day/'); closed() }
   return <>
     <button type="button" className={modalScrim} aria-label="Takvimi kapat" onClick={onClose} />
-    <div role="dialog" aria-modal="true" aria-label="Takvim" className={cn(modalShell, 'max-h-[92vh] w-[min(1240px,calc(100vw-28px))] max-[620px]:p-4')} data-testid="calendar-dialog">
+    <div ref={box} role="dialog" aria-modal="true" aria-label="Takvim" className={cn(modalShell, 'max-h-[92vh] w-[min(1240px,calc(100vw-28px))] max-[620px]:p-4')} data-testid="calendar-dialog">
       <a href={href} className={cn(iconButtonGhost, 'absolute top-3 right-12')} aria-label="Takvimi tam sayfa aç" title="Tam sayfa aç" onClick={event => plainClick(event, onOpenPage)}><Maximize2 /></a>
       <ModalClose />
       <h2 className={cn(modalTitle, 'mt-0 mb-4 pr-20')}>Takvim</h2>
@@ -162,14 +168,17 @@ function WeekStrip({ date, now, week, onPick }: { date: string; now: number; wee
 
 const lastWork = (lane: DayLane) => lane.blocks.length ? Date.parse(lane.blocks[lane.blocks.length - 1].to) : 0
 
-function Timetable({ day, today, now, asks, agents, titleOf, onOpenItem, onOpenChat, onOpenAlarm }: { day: WorkDay; today: boolean; now: number; asks: Ask[]; agents: AgentSession[]; titleOf: (key: string) => string | undefined; onOpenItem: (key: string) => void; onOpenChat: (id: string) => void; onOpenAlarm: (alarm: DayAlarm) => void }) {
-  const [night, setNight] = useState(false)
-  const [all, setAll] = useState(false)
+function Timetable({ api, day, today, now, asks, agents, titleOf, onOpenItem, onOpenChat, onOpenAlarm }: { api: Pick<AgentShellApi, 'dayWork'>; day: WorkDay; today: boolean; now: number; asks: Ask[]; agents: AgentSession[]; titleOf: (key: string) => string | undefined; onOpenItem: (key: string) => void; onOpenChat: (id: string) => void; onOpenAlarm: (alarm: DayAlarm) => void }) {
+  const [night, setNight] = useKept('day/night', false)
+  const [all, setAll] = useKept('day/lanes', false)
   const [track, width] = useWidth(840)
+  const { on, card: info } = useHoverCard()
+  const known = useRef(new Map<string, DayWork>())
   const start = dayOf(day.date).getTime()
   const times = [...day.lanes.flatMap(lane => lane.blocks.flatMap(block => [Date.parse(block.from), Date.parse(block.to)])), ...day.alarms.flatMap(alarm => alarm.times.map(Date.parse)), ...(today ? [now] : [])]
   const { from, to, hidden } = dayHours(times, start, night)
   const position = (at: number) => (at - start - from * HOUR) / ((to - from) * HOUR) * width
+  const onAlarm = (mark: Mark) => on(() => <AlarmInfo key={`${mark.alarm.id}-${mark.at}`} alarm={mark.alarm} at={mark.at} now={now} titleOf={titleOf} />)
   const hourWidth = width / (to - from), hourStep = hourWidth < 24 ? 3 : hourWidth < 44 ? 2 : 1
   const hours = Array.from({ length: to - from }, (_, index) => from + index)
   const waits = new Set(asks.map(ask => ask.sessionID))
@@ -183,7 +192,7 @@ function Timetable({ day, today, now, asks, agents, titleOf, onOpenItem, onOpenC
   if (!lanes.length && !mine.length) return <section className={cn(card, 'px-5 py-10 text-center text-[15px] text-muted')} data-testid="day-empty">{start > now ? 'Bu gün için kurulmuş hatırlatma yok.' : 'Bu gün çalışan ajan yok.'}</section>
   return <section className={cn(card, 'overflow-hidden')} aria-label="Ajanların günü" data-testid="day-timetable">
     <div className="overflow-x-auto"><div className="grid min-w-[720px] grid-cols-[176px_minmax(0,1fr)] @[900px]:grid-cols-[304px_minmax(0,1fr)]">
-      <div className="flex items-center border-0 border-b border-solid border-line px-3 @[900px]:px-5">{(hidden || night) && <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-[13px] font-semibold text-blue-text hover:underline" onClick={() => setNight(value => !value)}>{night ? 'Geceyi gizle' : 'Gece çalışması da var'}</button>}</div>
+      <div className="flex items-center border-0 border-b border-solid border-line px-3 @[900px]:px-5">{(hidden || night) && <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-[13px] font-semibold text-blue-text hover:underline" onClick={() => setNight(!night)}>{night ? 'Geceyi gizle' : 'Gece çalışması da var'}</button>}</div>
       <div ref={track} className="relative h-10 border-0 border-b border-solid border-line text-[13px] text-muted tabular-nums">
         {hours.map((hour, index) => index % hourStep === 0 && !(today && Math.abs(index * hourWidth + 14 - position(now)) < 38) && <span key={hour} className="absolute top-2.5 pl-1.5 leading-5" style={{ left: index * hourWidth }}>{two(hour)}</span>)}
         {today && <span className="absolute top-2 z-10 -translate-x-1/2 rounded-md bg-strong px-1.5 text-[13px] leading-6 font-bold text-surface" style={{ left: Math.min(width - 24, Math.max(24, position(now))) }} data-testid="day-now">{clock(now)}</span>}
@@ -193,7 +202,7 @@ function Timetable({ day, today, now, asks, agents, titleOf, onOpenItem, onOpenC
         <div className="relative h-[54px] overflow-hidden border-0 border-b border-solid border-line-soft">
           <HourLines hours={hours} width={hourWidth} />
           {today && <NowLine left={position(now)} />}
-          {placeAlarms(mine, position, width, now).map(mark => <AlarmMark key={`${mark.alarm.id}-${mark.at}`} mark={mark} open onOpen={onOpenAlarm} />)}
+          {placeAlarms(mine, position, width, now).map(mark => <AlarmMark key={`${mark.alarm.id}-${mark.at}`} mark={mark} open hover={onAlarm(mark)} onOpen={onOpenAlarm} />)}
         </div>
       </div>}
       {shown.map(lane => {
@@ -204,15 +213,22 @@ function Timetable({ day, today, now, asks, agents, titleOf, onOpenItem, onOpenC
           <div className="relative h-[54px] overflow-hidden border-0 border-b border-solid border-line-soft group-last:border-b-0">
             <HourLines hours={hours} width={hourWidth} />
             {watch.length > 0 && <div className="absolute top-1/2 flex items-center" style={{ left: today ? position(now) : 0, right: 0 }} data-testid="lane-watch"><i className="h-0 min-w-0 flex-1 border-0 border-t-2 border-dashed border-blue-border" aria-hidden="true" /></div>}
-            {lane.blocks.map(block => <Block key={block.from} block={block} live={today && lane.state === 'working' && now - Date.parse(block.to) < 5 * MINUTE} now={now} position={position} title={titleOf(block.key ?? '')} onOpenItem={onOpenItem} />)}
+            {lane.blocks.map(block => {
+              const live = today && lane.state === 'working' && now - Date.parse(block.to) < 5 * MINUTE, began = Date.parse(block.from), ended = live ? now : Date.parse(block.to)
+              return <Block key={block.from} block={block} from={began} to={ended} live={live} position={position} title={titleOf(block.key ?? '')} onOpen={() => block.key ? onOpenItem(block.key) : onOpenChat(lane.session_id)} hover={on((x, target) => {
+                const box = target.getBoundingClientRect()
+                return <BlockInfo key={`${lane.session_id}-${block.from}`} api={api} known={known.current} session={lane.session_id} name={lane.name} block={block} live={live} now={now} at={began + (x - box.left) / box.width * (ended - began)} titleOf={titleOf} />
+              })} />
+            })}
             {today && <NowLine left={position(now)} />}
-            {placeAlarms(alarms, position, width, now).map(mark => <AlarmMark key={`${mark.alarm.id}-${mark.at}`} mark={mark} open={lane.open} onOpen={onOpenAlarm} />)}
-            {watch.length > 0 && <button type="button" className="absolute top-1/2 right-3 z-10 -translate-y-1/2 cursor-pointer rounded-md border-0 bg-surface px-2 text-[13px] leading-6 font-semibold text-blue-text hover:underline" title={watch.map(alarm => `${repeatText(alarm)}: ${alarm.title}`).join('\n')} onClick={() => onOpenAlarm(watch[0])}>{watch.map(alarm => alarm.every_minutes).join(' ve ')} dk&apos;da bir nöbet</button>}
+            {placeAlarms(alarms, position, width, now).map(mark => <AlarmMark key={`${mark.alarm.id}-${mark.at}`} mark={mark} open={lane.open} hover={onAlarm(mark)} onOpen={onOpenAlarm} />)}
+            {watch.length > 0 && <button type="button" className="absolute top-1/2 right-3 z-10 -translate-y-1/2 cursor-pointer rounded-md border-0 bg-surface px-2 text-[13px] leading-6 font-semibold text-blue-text hover:underline" onClick={() => onOpenAlarm(watch[0])} {...on(() => <WatchInfo key={`watch-${lane.session_id}`} alarms={watch} now={now} />)}>{watch.map(alarm => alarm.every_minutes).join(' ve ')} dk&apos;da bir nöbet</button>}
           </div>
         </div>
       })}
     </div></div>
-    {lanes.length > LANES && <button type="button" className="w-full cursor-pointer border-0 border-t border-solid border-line-soft bg-transparent px-5 py-3 text-left text-[14px] font-semibold text-blue-text hover:bg-hover" aria-expanded={all} onClick={() => setAll(value => !value)}>{all ? 'Daha az göster' : `${lanes.length - LANES} ajan daha`}</button>}
+    {lanes.length > LANES && <button type="button" className="w-full cursor-pointer border-0 border-t border-solid border-line-soft bg-transparent px-5 py-3 text-left text-[14px] font-semibold text-blue-text hover:bg-hover" aria-expanded={all} onClick={() => setAll(!all)}>{all ? 'Daha az göster' : `${lanes.length - LANES} ajan daha`}</button>}
+    {info}
   </section>
 }
 
@@ -231,24 +247,26 @@ function LaneName({ lane, today, waiting, agent, now, titleOf, onOpenItem, onOpe
   </div>
 }
 
-function Block({ block, live, now, position, title, onOpenItem }: { block: DayBlock; live: boolean; now: number; position: (at: number) => number; title?: string; onOpenItem: (key: string) => void }) {
-  const from = Date.parse(block.from), to = live ? now : Date.parse(block.to)
-  const left = Math.max(0, position(from)), width = position(to) - left
+type HoverProps = ReturnType<ReturnType<typeof useHoverCard>['on']>
+
+// Block bir çalışma parçasıdır. Birkaç dakikalık iş ince bir çizgidir; üstüne gelinebilsin diye tıklanan alanı ondan geniştir.
+function Block({ block, from, to, live, position, title, hover, onOpen }: { block: DayBlock; from: number; to: number; live: boolean; position: (at: number) => number; title?: string; hover: HoverProps; onOpen: () => void }) {
+  const left = Math.max(0, position(from)), width = Math.max(5, position(to) - left), pad = width < 16 ? 5 : 0
   if (position(to) < 0) return null
   const others = block.others?.length ?? 0
-  const label = [`${clock(from)}-${live ? 'şimdi' : clock(to)}`, block.key ? `${block.key} ${title ?? ''}`.trim() : 'Maddesiz çalışma', others ? `Ayrıca: ${block.others!.join(', ')}` : ''].filter(Boolean).join('\n')
-  return <button type="button" title={label} aria-label={label.replaceAll('\n', ', ')} disabled={!block.key} data-testid="day-block" data-live={live || undefined}
-    className={cn('@container absolute top-2.5 h-[34px] overflow-hidden rounded-md border border-solid border-line bg-inset p-0 text-left text-[13px] leading-8 font-semibold text-secondary enabled:cursor-pointer enabled:hover:border-line-strong', live && 'rounded-r-none border-green-border bg-green-soft text-green-strong')}
-    style={{ left, width: Math.max(5, width) }} onClick={() => onOpenItem(block.key!)}>
-    <span className="hidden truncate px-2 @[84px]:block">{block.key}{others > 0 && <span className="font-normal"> +{others}</span>}<span className="hidden font-normal @[190px]:inline"> {title}</span></span>
+  const label = [blockRange(from, to, live), blockTitle(block, title), others ? `Ayrıca: ${block.others!.join(', ')}` : ''].filter(Boolean).join(', ')
+  return <button type="button" aria-label={label} data-testid="day-block" data-live={live || undefined} className="group/block absolute top-2.5 h-[34px] cursor-pointer border-0 bg-transparent p-0" style={{ left: left - pad, width: width + 2 * pad, paddingInline: pad }} onClick={onOpen} {...hover}>
+    <span className={cn('@container block h-full overflow-hidden rounded-md border border-solid border-line bg-inset text-left text-[13px] leading-8 font-semibold text-secondary group-hover/block:border-line-strong', live && 'rounded-r-none border-green-border bg-green-soft text-green-strong')}>
+      <span className="hidden truncate px-2 @[84px]:block">{block.key}{others > 0 && <span className="font-normal"> +{others}</span>}<span className="hidden font-normal @[190px]:inline"> {title}</span></span>
+    </span>
   </button>
 }
 
-function AlarmMark({ mark, open, onOpen }: { mark: Mark; open: boolean; onOpen: (alarm: DayAlarm) => void }) {
+function AlarmMark({ mark, open, hover, onOpen }: { mark: Mark; open: boolean; hover: HoverProps; onOpen: (alarm: DayAlarm) => void }) {
   const { alarm, at, left, past, label } = mark
   const text = `${clock(at)} ${alarm.title}${!past && !open ? ' (sohbet kapalı, çalmaz)' : ''}`
-  if (!label) return <button type="button" title={text} aria-label={text} data-testid="day-alarm" data-past={past || undefined} className={cn('absolute z-10 flex size-4 -translate-x-1/2 cursor-pointer items-center justify-center border-0 bg-transparent p-0', past ? 'top-[1px]' : 'top-1/2 -translate-y-1/2')} style={{ left }} onClick={() => onOpen(alarm)}><i className={cn('size-2 rounded-full', past ? 'bg-line-strong' : open ? 'bg-blue' : 'bg-line-strong')} /></button>
-  return <button type="button" title={text} aria-label={text} data-testid="day-alarm" className={cn('absolute top-1/2 z-10 flex h-7 -translate-y-1/2 cursor-pointer items-center gap-1 overflow-hidden rounded-full border border-solid border-blue-border bg-blue-soft px-2 text-[13px] font-bold whitespace-nowrap text-blue-text tabular-nums hover:border-blue [&_svg]:size-3.5 [&_svg]:shrink-0', !open && 'border-line bg-inset text-muted line-through')} style={{ left: left + 2 }} onClick={() => onOpen(alarm)}>
+  if (!label) return <button type="button" aria-label={text} data-testid="day-alarm" {...hover} data-past={past || undefined} className={cn('absolute z-10 flex size-4 -translate-x-1/2 cursor-pointer items-center justify-center border-0 bg-transparent p-0', past ? 'top-[1px]' : 'top-1/2 -translate-y-1/2')} style={{ left }} onClick={() => onOpen(alarm)}><i className={cn('size-2 rounded-full', past ? 'bg-line-strong' : open ? 'bg-blue' : 'bg-line-strong')} /></button>
+  return <button type="button" aria-label={text} data-testid="day-alarm" {...hover} className={cn('absolute top-1/2 z-10 flex h-7 -translate-y-1/2 cursor-pointer items-center gap-1 overflow-hidden rounded-full border border-solid border-blue-border bg-blue-soft px-2 text-[13px] font-bold whitespace-nowrap text-blue-text tabular-nums hover:border-blue [&_svg]:size-3.5 [&_svg]:shrink-0', !open && 'border-line bg-inset text-muted line-through')} style={{ left: left + 2 }} onClick={() => onOpen(alarm)}>
     <AlarmClock aria-hidden="true" />{clock(at)}{label === 'full' && (alarm.reminder_id ? <span className="max-w-[220px] truncate font-semibold">{alarm.title}</span> : alarm.key && <span className="font-semibold">{alarm.key}</span>)}
   </button>
 }

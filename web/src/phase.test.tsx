@@ -47,14 +47,14 @@ const apiFor = (value: WorkItemDetail) => ({
 
 describe('item page phase', () => {
   it('lets the effective phase win in the bar and shows both phases in the header when they differ', async () => {
-    render(<WorkItemPage api={apiFor(detail({ phase: 'development', phase_label: 'Geliştirme', agentshell_phase: 'development' }))} itemKey="HOT-1" onBack={() => undefined} now={now} />)
+    render(<WorkItemPage api={apiFor(detail({ phase: 'development', phase_label: 'Geliştirme', agentshell_phase: 'development' }))} itemKey="HOT-1" now={now} />)
     expect(await screen.findByTestId('work-item-status')).toHaveTextContent('AgentShell: Geliştirme · Jira: Backlog')
     expect(screen.getByTestId('phase-development')).toHaveAttribute('data-state', 'current')
     expect(screen.getByTestId('work-phase-select')).toHaveValue('development')
   })
 
   it('falls back to the Jira phase when the AgentShell phase is empty', async () => {
-    render(<WorkItemPage api={apiFor(detail({ phase: 'testing', phase_label: 'Testing', status: 'Testing', jira_phase: 'testing' }))} itemKey="HOT-1" onBack={() => undefined} now={now} />)
+    render(<WorkItemPage api={apiFor(detail({ phase: 'testing', phase_label: 'Testing', status: 'Testing', jira_phase: 'testing' }))} itemKey="HOT-1" now={now} />)
     expect(await screen.findByTestId('work-item-status')).toHaveTextContent(/^Testing$/)
     expect(screen.getByTestId('phase-testing')).toHaveAttribute('data-state', 'current')
     expect(screen.getByTestId('work-phase-select')).toHaveValue('')
@@ -63,7 +63,7 @@ describe('item page phase', () => {
 
   it('writes the chosen phase through the item PUT and clears it with the empty option', async () => {
     const api = apiFor(detail())
-    render(<WorkItemPage api={api} itemKey="HOT-1" onBack={() => undefined} now={now} />)
+    render(<WorkItemPage api={api} itemKey="HOT-1" now={now} />)
     const select = await screen.findByTestId('work-phase-select')
     expect(within(select).getAllByRole('option').map(option => option.textContent)).toEqual(["Jira'dan türet (Backlog · Yapılacak)", 'Yapılacak', 'Geliştirme', 'Code Review', 'Testing', 'UAT', 'Canlı'])
     fireEvent.change(select, { target: { value: 'testing' } })
@@ -73,7 +73,7 @@ describe('item page phase', () => {
   })
 
   it('puts Yolculuk left of Aktivite under the graph, two columns from 1200 px, and the record sections below', async () => {
-    render(<WorkItemPage api={apiFor(detail())} itemKey="HOT-1" onBack={() => undefined} now={now} />)
+    render(<WorkItemPage api={apiFor(detail())} itemKey="HOT-1" now={now} />)
     const pair = await screen.findByTestId('work-journey-activity')
     expect(pair.className).toContain('@[880px]:grid-cols-2')
     expect(Array.from(pair.children).map(child => child.getAttribute('data-testid'))).toEqual(['work-journey', 'work-activity'])
@@ -95,13 +95,10 @@ describe('item page phase', () => {
 })
 
 describe('unknown item', () => {
-  it('says "Madde bulunamadı" with a Work items button when the API answers 404', async () => {
+  it('says "Madde bulunamadı" when the API answers 404', async () => {
     const missing = Object.assign(new Error('not found'), { status: 404 })
     const api = { ...apiFor(detail()), getWorkItem: vi.fn(async () => { throw missing }) }
-    const onBack = vi.fn()
-    render(<WorkItemPage api={api} itemKey="HOT-404" onBack={onBack} now={now} />)
+    render(<WorkItemPage api={api} itemKey="HOT-404" now={now} />)
     expect(await screen.findByTestId('work-item-missing')).toHaveTextContent('Madde bulunamadı: HOT-404')
-    fireEvent.click(screen.getByRole('button', { name: /Work items/ }))
-    expect(onBack).toHaveBeenCalled()
   })
 })

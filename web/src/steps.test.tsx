@@ -45,7 +45,7 @@ describe('stepper', () => {
 
   it('puts the stepper under the phase bar on the item page and the current step in Yolculuk', async () => {
     const value = detail()
-    render(<WorkItemPage api={{ getWorkItem: async () => value, updateWorkItem: async () => value, workItemTimeline: async () => ({ entries: [], next_cursor: '' }) }} itemKey="HOT-40093" onBack={() => undefined} now={now} />)
+    render(<WorkItemPage api={{ getWorkItem: async () => value, updateWorkItem: async () => value, workItemTimeline: async () => ({ entries: [], next_cursor: '' }) }} itemKey="HOT-40093" now={now} />)
     const bar = await screen.findByTestId('work-steps')
     expect(screen.getByTestId('phase-bar').compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     const lane = screen.getByTestId('journey-step')

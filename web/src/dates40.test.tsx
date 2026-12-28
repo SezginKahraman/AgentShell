@@ -33,7 +33,7 @@ const apiFor = (value: WorkItemDetail) => ({
 
 describe('date block and inline editor', () => {
   it('shows the four dates in the header and marks explicit values', async () => {
-    render(<WorkItemPage api={apiFor(detail({ started_at: day(3), live_at: day(8), live_explicit: true, done_at: day(9) }))} itemKey="HOT-1" onBack={() => undefined} now={now} />)
+    render(<WorkItemPage api={apiFor(detail({ started_at: day(3), live_at: day(8), live_explicit: true, done_at: day(9) }))} itemKey="HOT-1" now={now} />)
     const dates = await screen.findByTestId('work-item-dates')
     expect(dates).toHaveTextContent('Başladı 03.12 · Canlıya çıktı 08.12 · Jira Done 09.12 · Bloklu toplam —')
     expect(dates).toHaveAttribute('title', 'Canlıya çıktı elle yazıldı')
@@ -43,7 +43,7 @@ describe('date block and inline editor', () => {
   it('writes one date at a time through the record endpoint and clears an explicit value with an empty string', async () => {
     const value = detail({ started_at: day(3), live_at: day(8), live_explicit: true, done_at: day(9) })
     const api = apiFor(value)
-    render(<WorkItemPage api={api} itemKey="HOT-1" onBack={() => undefined} now={now} />)
+    render(<WorkItemPage api={api} itemKey="HOT-1" now={now} />)
     fireEvent.click(await screen.findByTestId('work-item-dates-edit'))
     const editor = screen.getByTestId('work-item-dates-editor')
     expect(within(editor).getByTestId('date-input-started_at')).toHaveValue('2026-12-03')
@@ -71,7 +71,7 @@ describe('date block and inline editor', () => {
   it('shows a write error in the editor', async () => {
     const api = apiFor(detail())
     api.updateWorkItem.mockRejectedValueOnce(new Error('geçersiz tarih'))
-    render(<WorkItemPage api={api} itemKey="HOT-1" onBack={() => undefined} now={now} />)
+    render(<WorkItemPage api={api} itemKey="HOT-1" now={now} />)
     fireEvent.click(await screen.findByTestId('work-item-dates-edit'))
     fireEvent.change(screen.getByTestId('date-input-started_at'), { target: { value: '2026-12-01' } })
     expect(await screen.findByTestId('work-item-dates-error')).toHaveTextContent('geçersiz tarih')

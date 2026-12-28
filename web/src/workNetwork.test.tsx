@@ -170,7 +170,7 @@ describe('item page: network, journey and the blocked banner', () => {
 
   it('draws the network with the blocker, the analysis card, the chat and the family, and the Yolculuk panel', async () => {
     const api = apiFor(detail())
-    render(<WorkItemPage api={api} itemKey="HOT-5" onBack={() => undefined} onOpenChat={() => undefined} titleOf={key => (key === 'HOT-7' ? 'Wingie WhatsApp' : undefined)} now={now} />)
+    render(<WorkItemPage api={api} itemKey="HOT-5" onOpenChat={() => undefined} titleOf={key => (key === 'HOT-7' ? 'Wingie WhatsApp' : undefined)} now={now} />)
     expect(await screen.findByTestId('work-network-graph')).toBeInTheDocument()
     expect(screen.getByTestId('network-node-item')).toHaveTextContent('Jira: In Development')
     expect(screen.getByTestId('network-node-item')).toHaveTextContent('MR açtı: hotel !7840')
@@ -191,7 +191,7 @@ describe('item page: network, journey and the blocked banner', () => {
     const writeText = vi.fn(async () => undefined)
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
     const api = apiFor(detail())
-    render(<WorkItemPage api={api} itemKey="HOT-5" onBack={() => undefined} now={now} />)
+    render(<WorkItemPage api={api} itemKey="HOT-5" now={now} />)
     const banner = await screen.findByTestId('record-blocked')
     expect(within(banner).getByTestId('record-blocked-waiting')).toHaveTextContent("Bekleniyor: WhatsApp şablonları · Meta onay ekibi · 2026-12-02'den beri · Slack'ten soruldu 02.12")
     const calls = api.updateWorkItem.mock.calls.length
@@ -208,7 +208,7 @@ describe('item page: network, journey and the blocked banner', () => {
 
   it('shows the empty network state for an item without relations and no banner when it is not blocked', async () => {
     const free = detail({ item: { ...detail().item, blocked: false, blocked_reason: undefined, parent_key: undefined }, conversations: [], refs: [], record: { status_note: '', next_step: '', blocked_by: '', open_points: '', details: '' }, journey: undefined })
-    render(<WorkItemPage api={apiFor(free)} itemKey="HOT-5" onBack={() => undefined} now={now} />)
+    render(<WorkItemPage api={apiFor(free)} itemKey="HOT-5" now={now} />)
     expect(await screen.findByTestId('work-network-empty')).toBeInTheDocument()
     expect(screen.queryByTestId('record-blocked')).not.toBeInTheDocument()
     expect(screen.getByTestId('journey-analysis')).toHaveTextContent('bilinmiyor')
@@ -217,7 +217,7 @@ describe('item page: network, journey and the blocked banner', () => {
   it('adds a url-less blocker with owner and since from the Linkler form, validating the date, and removes it by ref_id', async () => {
     const value = detail({ refs: [ref({ ref_id: 'abc123def456', label: 'Ekip', url: '', kind: 'external', relation: 'blocked_by' })], conversations: [] })
     const api = apiFor(value)
-    render(<WorkItemPage api={api} itemKey="HOT-5" onBack={() => undefined} now={now} />)
+    render(<WorkItemPage api={api} itemKey="HOT-5" now={now} />)
     const refs = await screen.findByTestId('record-refs')
     fireEvent.click(within(refs).getByTestId('record-refs-add'))
     fireEvent.change(within(refs).getByTestId('ref-kind-select'), { target: { value: 'external' } })

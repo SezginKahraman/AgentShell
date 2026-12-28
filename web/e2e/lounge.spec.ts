@@ -175,6 +175,18 @@ test('an answer stays in its talk and shows what the agent is doing', async ({ p
   await expect(talks.first()).toContainText('kolonlar kesinleşti mi')
 })
 
+test('the card at the start of the day does not push the message box down on a low screen', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-28T09:30:00'))
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.goto('/lounge')
+  await expect(page.getByTestId('digest')).toContainText('Seni bekleyen')
+  const bottom = async () => { const box = (await page.getByRole('button', { name: 'Gönder', exact: true }).boundingBox())!; return Math.round(box.y + box.height) }
+  const withCard = await bottom()
+  await page.getByRole('button', { name: 'Özeti kapat' }).click()
+  await expect(page.getByTestId('digest')).toHaveCount(0)
+  expect(await bottom()).toBe(withCard)
+})
+
 test('unseen messages above the screen are reached one by one', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 640 })
   await page.addInitScript(() => localStorage.getItem('agentshell.lounge.seen') ?? localStorage.setItem('agentshell.lounge.seen', '2'))
@@ -286,6 +298,25 @@ test('the reminder strip in Meydan opens the agenda in place of the agents and l
   await expect(calendar).toHaveCount(0)
   await expect(page).toHaveURL(/\/work-items/)
   await expect(page.getByTestId('day-timetable')).toBeVisible()
+})
+
+test('an item opened from the calendar in Meydan leads back to the same open calendar', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await page.goto('/lounge')
+  const side = page.getByTestId('lounge-members')
+  await side.getByTestId('reminder-strip').click()
+  await side.getByRole('link', { name: 'Takvimi aç' }).click()
+  const calendar = page.getByTestId('calendar-dialog')
+  await calendar.getByTestId('day-block').filter({ hasText: 'HOT-' }).last().click()
+  await expect(page).toHaveURL(/\/work-items\/HOT-/)
+  await expect(calendar).toHaveCount(0)
+  const back = page.getByTestId('page-back')
+  await expect(back).toContainText('Meydan')
+  await back.click()
+  await expect(page).toHaveURL(/\/lounge$/)
+  await expect(calendar.getByTestId('day-timetable')).toBeVisible()
+  await expect(side.getByTestId('reminder-agenda')).toHaveCount(1)
+  await expect(back).toHaveCount(0)
 })
 
 test('a permission dialog of VS Code is answered in Meydan with one click', async ({ page }) => {

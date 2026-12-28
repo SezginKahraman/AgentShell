@@ -95,7 +95,7 @@ describe('Aktivite scroll', () => {
       getWorkItem: vi.fn(async () => detail), updateWorkItem: vi.fn(async () => detail),
       workItemTimeline: vi.fn(async () => ({ entries: [event('a', 'commit', 5)], next_cursor: 'c1' })),
     }
-    render(<WorkItemPage api={api} itemKey="HOT-1" onBack={() => undefined} now={now} />)
+    render(<WorkItemPage api={api} itemKey="HOT-1" now={now} />)
     const activity = await screen.findByTestId('work-activity')
     const scroll = within(activity).getByTestId('work-activity-scroll')
     expect(scroll.className).toContain('overflow-y-auto')
@@ -171,7 +171,7 @@ describe('unknown status chip', () => {
       children: [], conversations: [], phase_durations: [], record: { status_note: '', next_step: '', blocked_by: '', open_points: '', details: '' }, refs: [], updates: [],
     }
     const onMapStatus = vi.fn()
-    render(<WorkItemPage api={{ getWorkItem: async () => detail, updateWorkItem: async () => detail, workItemTimeline: async () => ({ entries: [], next_cursor: '' }) }} itemKey="HOT-9" onBack={() => undefined} onMapStatus={onMapStatus} now={now} />)
+    render(<WorkItemPage api={{ getWorkItem: async () => detail, updateWorkItem: async () => detail, workItemTimeline: async () => ({ entries: [], next_cursor: '' }) }} itemKey="HOT-9" onMapStatus={onMapStatus} now={now} />)
     fireEvent.click(await screen.findByTestId('status-unmapped'))
     expect(onMapStatus).toHaveBeenCalled()
   })
@@ -246,7 +246,7 @@ describe('Aktivite fills its area', () => {
 
   it('keeps fetching older pages without a click until the area is full, then stops', async () => {
     const api = apiFor()
-    render(<WorkItemPage api={api} itemKey="HOT-1" onBack={() => undefined} now={now} />)
+    render(<WorkItemPage api={api} itemKey="HOT-1" now={now} />)
     // 500 px alan, olay başına 120 px: içerik alt kenara 240 px'ten uzak olana (en az 740 px, yani yedi olay) kadar okunur; sayfalar iki olay taşır, dört sayfa.
     await waitFor(() => expect(api.workItemTimeline).toHaveBeenCalledTimes(4))
     await waitFor(() => expect(screen.getAllByTestId(/^timeline-event-/)).toHaveLength(8))
@@ -259,7 +259,7 @@ describe('Aktivite fills its area', () => {
 
   it('loads the next page when the user scrolls near the bottom, and the button works as a fallback', async () => {
     const api = apiFor()
-    render(<WorkItemPage api={api} itemKey="HOT-1" onBack={() => undefined} now={now} />)
+    render(<WorkItemPage api={api} itemKey="HOT-1" now={now} />)
     await waitFor(() => expect(api.workItemTimeline).toHaveBeenCalledTimes(4))
     const area = screen.getByTestId('work-activity-scroll')
     Object.defineProperty(area, 'scrollTop', { configurable: true, value: 300 }) // 960 - 300 - 500 = 160 < 240
@@ -273,7 +273,7 @@ describe('Aktivite fills its area', () => {
 
   it('stops when a page comes back empty even though a cursor is given', async () => {
     const api = { ...apiFor(), workItemTimeline: vi.fn(async (_key: string, options: { cursor?: string } = {}) => (options.cursor ? { entries: [], next_cursor: 'c-loop' } : { entries: [event('only', 'commit', 10)], next_cursor: 'c-loop' })) }
-    render(<WorkItemPage api={api} itemKey="HOT-1" onBack={() => undefined} now={now} />)
+    render(<WorkItemPage api={api} itemKey="HOT-1" now={now} />)
     await waitFor(() => expect(api.workItemTimeline).toHaveBeenCalledTimes(2))
     await new Promise(resolve => setTimeout(resolve, 100))
     expect(api.workItemTimeline).toHaveBeenCalledTimes(2)

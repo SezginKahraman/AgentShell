@@ -490,6 +490,10 @@ export interface WorkDay { date: string; lanes: DayLane[]; alarms: DayAlarm[]; /
 export interface DayLane { session_id: string; name: string; work_item?: string; state: AgentState; open: boolean; blocks: DayBlock[] }
 // DayBlock aralıksız çalışılan parçadır: key en çok çalışılan madde, others aradaki diğer maddeler.
 export interface DayBlock { key?: string; others?: string[]; from: string; to: string }
+// DayWork bir çalışma parçasının içidir: konuşulanlar (turns) ve yapılanlar ("3 commit" gibi).
+export interface DayWork { turns: DayTurn[]; facts: string[] }
+// DayTurn bir istek ve ajanın ona son yazdığıdır. from boşsa ajan arka plandaki işinin sonucuyla sürmüştür; name yazan sohbettir.
+export interface DayTurn { at: string; from?: 'user' | 'lounge' | 'agent' | 'alarm'; name?: string; ask?: string; said?: string }
 // DayAlarm bir ajanın kendine kurduğu hatırlatma ya da maddenin takip saatidir (follow_up_id). open false ise çalmaz: sohbeti kapalıdır ya da takip saatleri duraklatılmıştır.
 export interface DayAlarm {
   id: string

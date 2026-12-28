@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { CalendarClock, ArrowLeft, ArrowRight, ChevronRight, Copy, ClipboardList, Clock, Columns3, Diamond, ExternalLink, FileCode, FileText, GitMerge, Hammer, Hourglass, Link2, List, MessageSquare, MessageSquarePlus, OctagonAlert, Plus, Server, Users } from 'lucide-react'
+import { CalendarClock, ArrowRight, ChevronRight, Copy, ClipboardList, Clock, Columns3, Diamond, ExternalLink, FileCode, FileText, GitMerge, Hammer, Hourglass, Link2, List, MessageSquare, MessageSquarePlus, OctagonAlert, Plus, Server, Users } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { AgentShellApi } from './api/client'
 import { agentColor, agoText, clientLabel, clock, dayKey, dayLabel, folderOf, latestRepo, shortDuration, shortId, stateText, stateTone } from './agents'
 import { Markdown, safeHref } from './markdown'
 import { ModalClose } from './modalClose'
 import { CollapsibleList, InfoTip, PageActions, StatCard } from './pageKit'
+import { useKept } from './places'
 import { defaultSprint, formatDay } from './sprints'
 import { eventIcon, NODE_STYLES, REF_COLOR_LABEL, REF_COLORS, REF_ICON_LABEL, REF_ICONS, refAppearance, refTypeName, typeIcon, typeOfEvent, typeOfRef } from './palette'
 import { FollowUpSection } from './followUps'
@@ -410,7 +411,7 @@ export function WorkBoardPage({ board, onOpen, onLink, onCreate, onNewChat, onOp
   const [notice, setNotice] = useState('')
   const readJira = onReadJira ? (item: BoardItem) => { void onReadJira(item).then(setNotice).catch((reason: unknown) => setNotice(reason instanceof Error ? reason.message : "Jira'yı oku isteği gönderilemedi")); window.setTimeout(() => setNotice(''), 4500) } : undefined
   const actions: RowActions = { onMapStatus, onReadJira: readJira }
-  const [doneOpen, setDoneOpen] = useState(false)
+  const [doneOpen, setDoneOpen] = useKept('done-open', false)
   // Sorgusuz açılan tahta yedeği (maddeden dönüş) adrese geri yazar; başlangıç durumu adresten okunur.
   const [initial] = useState(() => { restoreBoardQuery(); return readBoardQuery() })
   // Süzgeçli ya da sekmeli adres kartlar içindir; takvim süzülmez.
@@ -443,7 +444,7 @@ export function WorkBoardPage({ board, onOpen, onLink, onCreate, onNewChat, onOp
   const active = shown.filter(group => group.id !== 'done')
   const done = shown.find(group => group.id === 'done')
   const doneShown = doneOpen || (view === 'list' && activeTab === 'done')
-  const doneToggle = (done: BoardGroup) => <button type="button" data-testid="work-done-toggle" aria-expanded={doneShown} className="flex cursor-pointer items-center gap-2.5 border-0 bg-transparent p-0 text-left" onClick={() => setDoneOpen(open => !open)}>
+  const doneToggle = (done: BoardGroup) => <button type="button" data-testid="work-done-toggle" aria-expanded={doneShown} className="flex cursor-pointer items-center gap-2.5 border-0 bg-transparent p-0 text-left" onClick={() => setDoneOpen(!doneOpen)}>
     <ChevronRight className={cn('size-4 text-muted transition-transform', doneShown && 'rotate-90')} aria-hidden="true" /><span className={groupTitle}>{done.label}</span><span className={countPill} data-testid="work-count-done">{done.items.length}</span>
   </button>
   // Kart görünümü tasarımdaki beş eşit sütundur: Bloklu, Geliştirme · Code Review, Testing, UAT · Canlıda ve Canlıda (biten maddeler). Tasarımda olmayan
@@ -1103,7 +1104,7 @@ export function mergeTimelineEntries(current: TimelineEntry[], incoming: Timelin
   return fresh.length ? [...current, ...fresh] : current
 }
 
-export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged, onOpenChat, onNewChat, onOpenItem, onMapStatus, titleOf, now = new Date(), screenshotHref }: { api: Pick<AgentShellApi, 'getWorkItem' | 'workItemTimeline' | 'updateWorkItem'> & Partial<FollowUpApi & PagesApi>; itemKey: string; refreshToken?: number; onBack: () => void; onChanged?: () => void; onOpenChat?: (agent: WorkAgent) => void; onNewChat?: () => void; onOpenItem?: (key: string) => void; onMapStatus?: () => void; titleOf?: (key: string) => string | undefined; now?: Date; screenshotHref?: (event: AgentEvent) => string }) {
+export function WorkItemPage({ api, itemKey, refreshToken = 0, onChanged, onOpenChat, onNewChat, onOpenItem, onMapStatus, titleOf, now = new Date(), screenshotHref }: { api: Pick<AgentShellApi, 'getWorkItem' | 'workItemTimeline' | 'updateWorkItem'> & Partial<FollowUpApi & PagesApi>; itemKey: string; refreshToken?: number; onChanged?: () => void; onOpenChat?: (agent: WorkAgent) => void; onNewChat?: () => void; onOpenItem?: (key: string) => void; onMapStatus?: () => void; titleOf?: (key: string) => string | undefined; now?: Date; screenshotHref?: (event: AgentEvent) => string }) {
   const [detail, setDetail] = useState<WorkItemDetail | null>(null)
   const [entries, setEntries] = useState<TimelineEntry[]>([])
   const [next, setNext] = useState('')
@@ -1169,13 +1170,12 @@ export function WorkItemPage({ api, itemKey, refreshToken = 0, onBack, onChanged
     window.setTimeout(() => setNotice(''), 3500)
   }, [])
   const agents = useMemo(() => (detail?.conversations ?? []).map(conversation => conversation.agent), [detail])
-  if (!detail) return <section className={cn(card, 'p-6 text-center text-[13px] text-muted')} data-testid="work-item-page"><span data-testid={error === 'Madde bulunamadı' ? 'work-item-missing' : undefined}>{error ? (error === 'Madde bulunamadı' ? `Madde bulunamadı: ${itemKey}` : error) : 'Yükleniyor…'}</span><div className="mt-3"><button type="button" className={button} onClick={onBack}><ArrowLeft /> Work items</button></div></section>
+  if (!detail) return <section className={cn(card, 'p-6 text-center text-[13px] text-muted')} data-testid="work-item-page"><span data-testid={error === 'Madde bulunamadı' ? 'work-item-missing' : undefined}>{error ? (error === 'Madde bulunamadı' ? `Madde bulunamadı: ${itemKey}` : error) : 'Yükleniyor…'}</span></section>
   const item = detail.item
   const network = buildItemNetwork({ item, refs: detail.refs, conversations: detail.conversations, children: detail.children, siblings, issueTypes: detail.issue_types, journey: detail.journey, steps: detail.steps, titleOf, now, onOpenItem, onCopy: copyPath, onOpenRefs: (title, refs) => setRefPanel({ title, refs }), onOpenChat: onOpenChat ? id => { const found = detail.conversations.find(conversation => conversation.agent.id === id); if (found) onOpenChat(found.agent) } : undefined })
   const lanes = journeyLanes({ item, refs: detail.refs, blockedBy: detail.record.blocked_by, journey: detail.journey, blockedPeriods: detail.blocked_periods, steps: detail.steps, now })
   const meta = [item.parent_key && `üst madde ${item.parent_key}`, detail.children.length > 0 && `alt maddeler ${detail.children.join(', ')}`].filter(Boolean)
   return <div className="flex flex-col gap-5" data-testid="work-item-page">
-    <button type="button" className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 self-start border-0 bg-transparent p-0 text-[14px] font-semibold text-secondary hover:text-strong [&_svg]:size-4" data-testid="work-item-back" onClick={onBack}><ArrowLeft /> Work items</button>
     <header className="flex flex-wrap items-start justify-between gap-4">
       <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-2.5">
         <div className="flex flex-wrap items-center gap-2 text-[13px] text-muted">

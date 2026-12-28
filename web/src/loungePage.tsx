@@ -27,6 +27,7 @@ import { DigestCard } from './digest'
 import { ApprovalInbox, BlockedNote } from './loungeApprovals'
 import { BoxResizer, MentionBox, useBoxHeight } from './mentionBox'
 import type { LoungeTarget } from './notices'
+import { keep, recall, useKept } from './places'
 import { WorkingTag } from './workingTag'
 import type { ChatApp, FollowUp, LoungeMember, LoungeMessage, LoungeReply, LoungeSnapshot } from './types'
 import { button, buttonPrimary, buttonSmall, card, chip, cn, field, iconButtonGhost, segmented, segmentItem, segmentItemActive } from './ui'
@@ -135,8 +136,8 @@ export interface LoungeDraft { text: string; replyTo: LoungeMessage | null; pick
 export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpenChat, calendar, calendarHref, kept, onRefresh, onSeen, target, onTargetShown, onAskNotices }: LoungePageProps) {
   const [messages, setMessages] = useState<LoungeMessage[]>(snapshot?.messages ?? [])
   const [older, setOlder] = useState<'idle' | 'loading' | 'done'>('idle')
-  const [showEvents, setShowEvents] = useState(true)
-  const [query, setQuery] = useState('')
+  const [showEvents, setShowEvents] = useKept('lounge-events', true)
+  const [query, setQuery] = useKept('lounge-query', '')
   const own = useRef<LoungeDraft>({ text: '', replyTo: null, picked: new Map() })
   const store = kept ?? own
   const attachments = useAttachments(file => api.uploadFile(file), { kept: store })
@@ -156,10 +157,11 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
   }, [tried])
   const stream = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
-  const atBottom = useRef(true)
   const lastID = useRef(snapshot?.messages.at(-1)?.id ?? 0)
   // anchor ekrandaki ilk satırdır: yukarıya cevap ya da eski sayfa eklenince o satır yerinde tutulur.
-  const anchor = useRef<{ id: string; top: number } | null>(null)
+  const anchor = useRef(recall<{ id: string; top: number } | null>('lounge-line', null))
+  // Geri dönünce akış bırakılan satırda açılır; o satır artık listede yoksa en altta.
+  const atBottom = useRef(!snapshot?.messages.some(item => String(item.id) === anchor.current?.id))
   // answering cevap yazılırken akıştaki son mesajdır: kullanıcının ondan sonraki cevabı akışa düşünce ekrana getirilir.
   const answering = useRef(0)
 
@@ -186,6 +188,7 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
       anchor.current ??= { id: line.dataset.message!, top: top - box.top }
       if (bottom <= box.bottom || top <= box.top + box.height / 2) shown.add(Number(line.dataset.message))
     }
+    keep('lounge-line', atBottom.current ? null : anchor.current)
     if (!document.hidden) setUnseen(current => current.some(id => shown.has(id)) ? current.filter(id => !shown.has(id)) : current)
   }, [])
   const jump = (id: number) => {
@@ -258,8 +261,8 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
   const feed = buildFeed(visible, { steps: showEvents, flat })
   const colorOf = loungeColors(members, messages, colors.current)
   const replies = snapshot?.replies ?? [], questions = snapshot?.questions ?? []
-  const [slackView, setSlackView] = useState<RepliesView>(null)
-  const [pageView, setPageView] = useState<PageView>(null)
+  const [slackView, setSlackView] = useKept<RepliesView>('lounge-slack', null)
+  const [pageView, setPageView] = useKept<PageView>('lounge-page', null)
   // Eski mesajlar sonraki sürümü bilmeyebilir: son sürüm bütün mesajlardan bulunur.
   const latestPage = new Map<number, number>()
   messages.forEach(({ page }) => { if (page) latestPage.set(page.id, Math.max(page.latest, latestPage.get(page.id) ?? 0)) })
@@ -270,7 +273,7 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
     setDraft(`"${title}" sayfasındaki şema çizilemedi, düzeltir misin? ${reason.replace(/\s+/g, ' ')}`.slice(0, MAX_TEXT))
     input.current?.focus()
   }
-  const [side, setSide] = useState<Side>('agents')
+  const [side, setSide] = useKept<Side>('lounge-side', 'agents')
   // Sekme yalnız içinde bir şey varken durur; açık sekme kaybolursa ajanlara dönülür.
   const approvals = members.filter(member => member.state === 'needs_approval').sort((a, b) => Date.parse(a.state_since ?? a.last_event_at) - Date.parse(b.state_since ?? b.last_event_at))
   const others = [approvals, questions, replies].filter(list => list.length).length
@@ -280,8 +283,8 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
   if (replies.length) tabs.push(['slack', 'Slack', replies.filter(reply => needsUser(reply, now)).length])
   const shownSide = tabs.some(([id]) => id === side) ? side : 'agents'
   // agenda açıkken sütunda sekmeler yerine hatırlatmalar durur.
-  const [agenda, setAgenda] = useState(false)
-  const [calendarOpen, setCalendarOpen] = useState(false)
+  const [agenda, setAgenda] = useKept('lounge-agenda', false)
+  const [calendarOpen, setCalendarOpen] = useKept('lounge-calendar', false)
   const aside = useRef<HTMLElement>(null)
   const lastAnswer = useRef(0)
   const openInbox = (tab: Side) => { setSide(tab); setAgenda(false); aside.current?.scrollIntoView?.({ block: 'nearest' }) }
@@ -330,7 +333,7 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
     {request && <NewChatDialog api={api} request={request} attachments={attachments} onClose={() => setRequest(null)} onMessage={() => { setRequest(null); void send(true) }} onStarted={id => { setStarted(id); setDraft(''); attachments.clear(); setReplyTo(null); onRefresh?.() }} />}
     {replies.length > 0 && <RepliesDialog view={slackView} replies={replies} api={api} now={now} nameOf={nameOf} onRefresh={onRefresh} onOpenItem={onOpenItem} onView={setSlackView} />}
     <PagesDialog view={pageView} latest={typeof pageView === 'number' ? latestPage.get(pageView) : undefined} api={api} onView={setPageView} onOpenItem={onOpenItem} onProblem={(page, reason) => reportDiagram(page.title, page.id, reason)} />
-    <div className="grid min-h-0 flex-[1_0_460px] grid-cols-[minmax(0,1fr)_340px] gap-4 max-[1000px]:flex-none max-[1000px]:grid-cols-1">
+    <div className="grid min-h-[380px] flex-1 grid-cols-[minmax(0,1fr)_340px] gap-4 max-[1000px]:min-h-0 max-[1000px]:flex-none max-[1000px]:grid-cols-1">
     <section {...attachments.zone} className={cn(card, 'relative flex min-h-0 flex-col overflow-hidden max-[1000px]:h-[70dvh]')} aria-label="Meydan sohbeti">
       <DropHint attachments={attachments} />
       <header className="flex min-h-12 flex-wrap items-center gap-x-4 gap-y-2 border-b border-line-soft px-4 py-1.5">
