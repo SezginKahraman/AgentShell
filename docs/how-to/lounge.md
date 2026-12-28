@@ -55,7 +55,17 @@ An agent that stopped at a permission question is in the **İzinler** tab, longe
 - **VS Code'da izin ver** or **Claude Desktop'ta izin ver** is there when the question cannot be answered here: the command is too long to show or has a secret that is masked, the conversation does not have the new plugin yet, or AgentShell started again while the question was open.
 - For a conversation that you started in the dashboard, **İzin ver** opens it here.
 
-This needs plugin 0.2.3: update it in Settings and reload the VS Code window once. Questions with options and plans are still answered in the conversation. Commands that your settings forbid stay forbidden.
+### Commands that the automatic check stopped
+
+In auto mode Claude Code decides without you, and it counts only what you write in the conversation as your approval, not an answer in Meydan. When it stops a command as destructive or unwanted (for example a push to a stage branch), the agent runs the same command once more and Claude Code asks you: the row in **İzinler** says that the automatic check stopped it, and **İzin ver** runs exactly that command. The agent does not get a permission for later commands.
+
+- Other reasons, such as weakening a control, access without a right, or data that leaves the company, are not asked. The agent tells you, and you decide in the conversation.
+- The question disappears when the turn ends. If the agent tries again, it comes back.
+- A conversation that you started in the dashboard has no such question: a message that you write there counts as your approval.
+
+The question of a subagent that works in the background stays in **İzinler** also after the main conversation ended its turn.
+
+This needs plugin 0.2.4: update it in Settings and reload the VS Code window once. Questions with options and plans are still answered in the conversation. Commands that your settings forbid stay forbidden.
 
 ## Answer the questions of agents
 
@@ -64,7 +74,7 @@ When an agent needs a decision, its post is a card with buttons. The **Sorular**
 - Click an option, or **Yaz** to answer in your own words; pictures and files can be pasted, dropped or picked there too. The answer goes only to the agent that asked, and wakes it when it is idle. A closed conversation gets it when you open it, also days later.
 - The answer counts as your decision for that question only.
 - A message is not a permission. While an agent waits in its permission dialog it cannot read Meydan; the line under your message says so and has a button that opens the dialog.
-- Some permissions count only when you write them in the conversation yourself: the automatic permission check of Claude Code does not accept an answer from Meydan. Such a card shows the sentence. The first button copies it and opens the conversation in its app; paste it (⌘V) and press Enter. The card closes when the conversation has your sentence.
+- When the automatic check stopped a step and there is no **İzin ver** for it, the permission counts only when you write it in the conversation yourself. Such a card shows the sentence. The first button copies it and opens the conversation in its app; paste it (⌘V) and press Enter. The card closes when the conversation has your sentence.
 - AgentShell reminds you of open questions with one notification: after 20 minutes, then every hour, on workdays between 9 and 19.
 
 ## Open a new agent from the chat

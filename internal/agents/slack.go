@@ -6,14 +6,15 @@ import (
 	"strings"
 )
 
-// SlackSendMatcher Slack'e mesaj yazan araçların kanca süzgecidir (Claude Code hooks.json matcher'ı).
-const SlackSendMatcher = "mcp__.*slack_(send|schedule)_message"
+// slackSendTool Slack'e mesaj yazan araçlardır.
+var slackSendTool = regexp.MustCompile("^mcp__.*slack_(send|schedule)_message$")
 
-var slackSendTool = regexp.MustCompile("^" + SlackSendMatcher + "$")
+// SendsSlack aracın Slack'e mesaj yazıp yazmadığını söyler.
+func SendsSlack(tool string) bool { return slackSendTool.MatchString(tool) }
 
 // SlackSendCall Slack'e mesaj yazan bir araç çağrısının girdisidir; öyle bir çağrı değilse ok false.
 func SlackSendCall(h HookInput) (target, thread, text string, ok bool) {
-	if !slackSendTool.MatchString(h.ToolName) {
+	if !SendsSlack(h.ToolName) {
 		return "", "", "", false
 	}
 	var input struct {

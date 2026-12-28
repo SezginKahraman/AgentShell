@@ -88,6 +88,11 @@ func (s *Server) agentEventsAPI(w http.ResponseWriter, r *http.Request, rest []s
 		var toolName, transcript string
 		_ = json.Unmarshal(peek.ToolName, &toolName)
 		_ = json.Unmarshal(peek.Transcript, &transcript)
+		// Araç öncesi olay her komutta gelir: bakılacak bir şey yoksa sohbeti bekletmeden döner.
+		if hookEvent == agents.GuardEvent && !agents.SendsSlack(toolName) && !s.manager.HasDenied(sessionID) {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		if _, command := agents.TrackCommand(prompt); sessionID != "" && !command {
 			s.manager.AutoTrackAgent(sessionID, hookEvent, transcript)
 		}
@@ -106,10 +111,25 @@ func (s *Server) agentEventsAPI(w http.ResponseWriter, r *http.Request, rest []s
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	// Bu olay yalnız Slack'e mesaj yazan araçlardan önce gelir; sebep dönerse mesaj gitmez.
-	if h.HookEventName == "PreToolUse" {
+	// Araç öncesi: Slack'e giden kopya mesaj durur, otomatik kontrolün az önce durdurduğu çağrı kullanıcıya sorulur.
+	if h.HookEventName == agents.GuardEvent {
+		decide := func(decision, reason string) {
+			writeHookOutput(w, h, map[string]any{"permissionDecision": decision, "permissionDecisionReason": reason})
+		}
 		if reason := s.manager.GuardSlackSend(h); reason != "" {
-			writeJSON(w, http.StatusOK, map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}})
+			decide("deny", reason)
+			return
+		}
+		if s.manager.AskDenied(h) {
+			decide("ask", "Otomatik izin kontrolü bunu durdurdu, kararı kullanıcı verir.")
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if h.HookEventName == agents.DeniedEvent {
+		if s.manager.NoteDenied(r.Context(), h) {
+			writeHookOutput(w, h, map[string]any{"retry": true})
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -130,20 +150,26 @@ func (s *Server) agentEventsAPI(w http.ResponseWriter, r *http.Request, rest []s
 	}
 	if reply != "" {
 		// İzleme komutu: Claude Code, 2xx JSON gövdesindeki additionalContext'i istemin yanına bağlama ekler.
-		writeJSON(w, http.StatusOK, map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": "UserPromptSubmit", "additionalContext": reply}})
+		writeHookOutput(w, h, map[string]any{"additionalContext": reply})
 		return
 	}
 	// Düşen aracın hatası bilinen bir hataysa çözümü ajana hatanın yanında ulaşır.
 	if note := s.manager.AgentLessons(h); note != "" {
-		writeJSON(w, http.StatusOK, map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": h.HookEventName, "additionalContext": note}})
+		writeHookOutput(w, h, map[string]any{"additionalContext": note})
 		return
 	}
 	// Kullanıcının Meydan'daki mesajı çalışan ajana kancanın yanıtıyla ulaşır.
 	if note := s.manager.LoungeInbox(h); note != "" {
-		writeJSON(w, http.StatusOK, map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": h.HookEventName, "additionalContext": note}})
+		writeHookOutput(w, h, map[string]any{"additionalContext": note})
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// writeHookOutput kancanın yanıtını, geldiği olayın adıyla Claude Code'un beklediği biçimde yazar.
+func writeHookOutput(w http.ResponseWriter, h agents.HookInput, fields map[string]any) {
+	fields["hookEventName"] = h.HookEventName
+	writeJSON(w, http.StatusOK, map[string]any{"hookSpecificOutput": fields})
 }
 
 // agentsAPI /api/agents yollarını sunar: liste, tek oturum, olaylar ve ekran görüntüsü.

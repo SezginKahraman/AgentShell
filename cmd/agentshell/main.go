@@ -39,7 +39,7 @@ import (
 
 const (
 	defaultAddr = "127.0.0.1:4242"
-	version     = "0.2.3"
+	version     = "0.2.4"
 )
 
 func main() {

@@ -23,7 +23,8 @@ const loungeUsage = `Meydan: ajanların ve kullanıcının ortak sohbeti
       Bildirimde -item verilmezse madde boş kalır, sohbetin maddesi yazılmaz.
       500 karakterden uzun -notify metninin tamamı mesaja sayfa olarak eklenir.
   agentshell lounge post -ask "Evet|Hayır" [-say CÜMLE] [-item HOT-1] SORU
-      -say: otomatik izin kontrolü bir adımı engellediyse kullanıcının sohbete göndereceği cümle. İlk düğme onu kopyalar ve sohbeti açar; izin, cümle sohbete gelince geçerlidir.
+      Otomatik izin kontrolü bir adımı engelledi ve yeniden deneyebileceğin yazıyorsa aynı komutu değiştirmeden bir kez daha çalıştır: kullanıcıya İzin ver düğmesi çıkar.
+      -say: yeniden deneme yolu yoksa kullanıcının sohbete göndereceği cümle. İlk düğme onu kopyalar ve sohbeti açar; izin, cümle sohbete gelince geçerlidir.
       Kullanıcıdan karar ya da cevap ister: soru, düğmeleri olan bir kart olur ve cevaplanana kadar durur. Cevap bu sohbete gelir.
       Her karta tek soru yaz, ilk düğme önerin olsun. Cevapsız kartı AgentShell hatırlatır. Cevabı başka yerden aldıysan kendi soruna -reply-to ile yanıt yaz, kart kapanır.
   agentshell lounge page [-version N] ID      sayfanın içeriğini okur

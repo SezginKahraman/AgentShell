@@ -48,6 +48,12 @@ type PermissionAsk struct {
 	Text string `json:"text"`
 	// Hidden doluysa metnin tamamı gösterilemiyordur ve sebebini söyler: böyle istek panelden reddedilir ama onaylanmaz, kullanıcı görmediğine izin vermesin.
 	Hidden string `json:"hidden,omitempty"`
+	// Stopped çağrıyı önce otomatik izin kontrolünün durdurduğunu söyler; kullanıcı bunu bilerek karar versin.
+	Stopped bool `json:"stopped,omitempty"`
+	// Dir komutun çalışacağı klasördür: göreli yol nereyi gösteriyor belli olsun.
+	Dir string `json:"dir,omitempty"`
+	// Helper isteyenin sohbetin alt ajanı olduğunu söyler.
+	Helper bool `json:"helper,omitempty"`
 
 	sessionID, agentID, transcript string
 	input                          any
@@ -59,6 +65,7 @@ type PermissionAsk struct {
 type permissions struct {
 	mu     sync.Mutex
 	asks   []*PermissionAsk
+	denied []*deniedCall
 	asking atomic.Bool
 }
 
@@ -96,7 +103,11 @@ func (m *Manager) AwaitPermission(ctx context.Context, h agents.HookInput) (allo
 	}
 	ask := &PermissionAsk{ID: NewID("perm"), Tool: h.ToolName, sessionID: h.SessionID, agentID: h.AgentID, transcript: h.TranscriptPath, at: time.Now(), answer: make(chan bool, 1)}
 	ask.input = toolInput(h.ToolInput)
-	note, text := permissionText(ask.input)
+	ask.Stopped, ask.Helper = m.permissions.stopped(h), h.AgentID != ""
+	if h.ToolName == "Bash" {
+		ask.Dir = visible(h.Cwd)
+	}
+	note, text := permissionText(ask.Tool, ask.input)
 	secrets := m.librarySecrets(ctx)
 	ask.Note, ask.Text = visible(agents.RedactText(note, secrets)), agents.RedactText(text, secrets)
 	if ask.Text != text {
@@ -143,13 +154,16 @@ func visible(text string) string {
 }
 
 // permissionText aracın girdisini kullanıcının okuyacağı hâle getirir: komutsa komutun kendisi, değilse girdinin tamamı.
-func permissionText(input any) (note, text string) {
+func permissionText(tool string, input any) (note, text string) {
 	fields, _ := input.(map[string]any)
 	rest := maps.Clone(fields)
-	if note, _ = fields["description"].(string); note != "" {
+	// description yalnız Bash'te açıklamadır; başka araçta yazılacak içeriktir ve metinde kalır.
+	command, _ := fields["command"].(string)
+	if tool == "Bash" {
+		note, _ = fields["description"].(string)
 		delete(rest, "description")
 	}
-	if command, _ := fields["command"].(string); command != "" && len(rest) == 1 {
+	if command != "" && len(rest) == 1 {
 		return note, command
 	}
 	var b strings.Builder
@@ -171,10 +185,14 @@ func (m *Manager) dropPermissions(match func(*PermissionAsk) bool) {
 	}
 }
 
-// NotePermissionEvent sohbetin olayından hangi isteğin kapandığını çıkarır: aracı çalışan ya da turu biten istek artık beklemiyordur.
+// NotePermissionEvent sohbetin olayından hangi isteğin kapandığını çıkarır: aracı çalışan ya da turu biten istek artık beklemiyordur. Ana sohbetin turu biterken
+// arka plandaki alt ajanın penceresi açık kalır, onun isteği durur.
 func (m *Manager) NotePermissionEvent(h agents.HookInput) {
 	switch h.HookEventName {
 	case "PostToolUse", "PostToolUseFailure":
+		if m.HasDenied(h.SessionID) {
+			m.permissions.dropDenied(deniedFrom(h).same)
+		}
 		if !m.permissions.waiting(h.SessionID) {
 			return
 		}
@@ -186,8 +204,18 @@ func (m *Manager) NotePermissionEvent(h agents.HookInput) {
 			found = true
 			return true
 		})
-	case "Stop", "UserPromptSubmit", "SessionStart", "SessionEnd":
-		m.dropPermissions(func(ask *PermissionAsk) bool { return ask.sessionID == h.SessionID })
+	case "Stop", "SubagentStop", "UserPromptSubmit", "SessionStart", "SessionEnd":
+		// Konuşma tur ortasında sıkıştırılınca da SessionStart gelir; hiçbir şey bitmemiştir. Kimliği olmayan SubagentStop ana sohbetin sayılmaz.
+		if h.Source == "compact" || h.HookEventName == "SubagentStop" && h.AgentID == "" {
+			return
+		}
+		whole := h.HookEventName == "SessionStart" || h.HookEventName == "SessionEnd"
+		ends := func(sessionID, agentID string) bool {
+			return sessionID == h.SessionID && (whole || agentID == h.AgentID)
+		}
+		m.dropPermissions(func(ask *PermissionAsk) bool { return ends(ask.sessionID, ask.agentID) })
+		// Tur bitince eski ret unutulur: kullanıcı sohbete izin yazdıysa kontrol onu görür ve ayrıca sorulmaz.
+		m.permissions.dropDenied(func(call *deniedCall) bool { return ends(call.sessionID, call.agentID) })
 	}
 }
 

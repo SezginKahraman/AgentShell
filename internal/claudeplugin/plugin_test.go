@@ -76,16 +76,18 @@ func TestWritePluginContent(t *testing.T) {
 		t.Fatalf("plugin.json = %v", manifest)
 	}
 	hooks := readJSON(t, filepath.Join(dir, "agentshell", "hooks", "hooks.json"))["hooks"].(map[string]any)
-	if len(hooks) != 11 {
-		t.Fatalf("%d olay, beklenen 11", len(hooks))
+	if len(hooks) != 12 {
+		t.Fatalf("%d olay, beklenen 12", len(hooks))
 	}
-	// Araç öncesi olay yalnız Slack'e yazan araçlarda gelir: her araç çağrısını yavaşlatmasın.
 	// İzin kancası kullanıcıyı bekler; ötekiler gibi 2 saniyede kesilmez.
 	if ask := hooks["PermissionRequest"].([]any)[0].(map[string]any)["hooks"].([]any)[0].(map[string]any); ask["url"] != url || ask["timeout"].(float64) < 3600 {
 		t.Fatalf("PermissionRequest = %v", ask)
 	}
-	if guard := hooks["PreToolUse"].([]any)[0].(map[string]any); guard["matcher"] != agents.SlackSendMatcher {
-		t.Fatalf("PreToolUse = %v", guard)
+	// Araç öncesi ve otomatik ret yalnız komutlarda ve MCP araçlarında gelir: dosya okuyan çağrıyı yavaşlatmasın.
+	for _, event := range []string{"PreToolUse", "PermissionDenied"} {
+		if guard := hooks[event].([]any)[0].(map[string]any); guard["matcher"] != "Bash|mcp__.*" {
+			t.Fatalf("%s = %v", event, guard)
+		}
 	}
 	for _, event := range agents.HookEvents {
 		groups, ok := hooks[event].([]any)

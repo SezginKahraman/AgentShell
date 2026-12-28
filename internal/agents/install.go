@@ -25,6 +25,16 @@ var HookEvents = []string{"SessionStart", "UserPromptSubmit", "PostToolUse", "Po
 const PermissionEvent = "PermissionRequest"
 
 const (
+	// GuardEvent araç çalışmadan önce, DeniedEvent otomatik izin kontrolü (auto mode) bir çağrıyı durdurunca gelen kancadır.
+	GuardEvent  = "PreToolUse"
+	DeniedEvent = "PermissionDenied"
+	// GuardMatcher ikisinin dinlendiği araçlardır: komutlar ve Slack dahil MCP araçları. Dosya okuyan ve düzenleyen çağrılar beklemez.
+	GuardMatcher = "Bash|mcp__.*"
+	// AskableDenial kullanıcıya sorulabilen tek ret gerekçesidir. Denetimi zayıflatma, yetkisiz erişim ve veri sızdırma gibi gerekçeler panelden açılmaz.
+	AskableDenial = "[Destructive or Unwanted Actions]"
+)
+
+const (
 	// HookPath AgentShell hook girdilerini tanıyan URL yoludur.
 	HookPath = "/api/agent-events/claude-code"
 	// hookTimeoutSeconds hook isteğinin zaman aşımıdır; hook Claude Code'u yavaşlatmamalı.

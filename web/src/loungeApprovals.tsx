@@ -5,6 +5,7 @@ import { shortDuration } from './agents'
 import type { AgentShellApi } from './api/client'
 import { inApp, openInApp } from './chatApp'
 import { ChatLink } from './chatLink'
+import { tildePath } from './chatPanel'
 import { GUARD_MS } from './loungeQuestions'
 import type { ChatApp, LoungeMember, PermissionAsk } from './types'
 import { useReadDelay } from './readDelay'
@@ -42,9 +43,11 @@ function PermissionRequest({ ask, api, lastAnswer, onDone }: { ask: PermissionAs
     onDone?.()
   }
   return <div className="mt-2 text-strong" role="group" aria-label={`${toolName(ask.tool)} izni`} data-testid="permission-request">
-    <p className="m-0 text-[15px] leading-6 whitespace-normal"><strong className="[overflow-wrap:anywhere]">{ask.tool}</strong> için izin istiyor</p>
+    <p className="m-0 text-[15px] leading-6 whitespace-normal"><strong className="[overflow-wrap:anywhere]">{ask.tool}</strong> için {ask.helper && 'alt ajan '}izin istiyor</p>
+    {ask.stopped && <p className="m-0 text-[14px] leading-5 whitespace-normal text-amber-text">Claude Code'un otomatik kontrolü bunu durdurdu. İzin verirsen çalışır, son karar senin.</p>}
     {ask.note && <p className="m-0 text-[14px] leading-5 whitespace-normal text-secondary">{ask.note}</p>}
     <pre className="mt-1 mb-0 rounded-md bg-inset px-2 py-1.5 font-mono text-[13px] leading-5 whitespace-pre-wrap [overflow-wrap:anywhere]">{open ? ask.text : lines.slice(0, SHORT_LINES).join('\n').slice(0, SHORT_CHARS)}</pre>
+    {ask.dir && <p className="mt-1 mb-0 text-[13px] leading-5 whitespace-normal text-muted [overflow-wrap:anywhere]">Klasör: {tildePath(ask.dir)}</p>}
     {ask.hidden && <p className="mt-1 mb-0 text-[14px] leading-5 whitespace-normal text-amber-text">{ask.hidden} İzni sohbetin kendi penceresinden verirsin.</p>}
     <div className="mt-2 flex flex-wrap gap-2">
       {!open && <button type="button" className={cn(button, buttonSmall, 'text-[15px]')} onClick={() => setOpen(true)}>Tamamını göster ({lines.length} satır)</button>}
@@ -89,7 +92,7 @@ export function BlockedNote({ member: { session_id: id, nickname, approval }, ap
   const requests = approval?.requests ?? []
   return <div className="mt-1 text-[14px] leading-5 whitespace-normal" data-testid="blocked-note">
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-red-text">
-      <span>{nickname} izin penceresinde bekliyor. Buraya yazdığın izin sayılmaz, mesajını izinden sonra okur.</span>
+      <span>{requests.length && requests.every(ask => ask.helper) ? `${nickname} sohbetinin alt ajanı izin bekliyor. Buraya yazdığın izin sayılmaz.` : `${nickname} izin penceresinde bekliyor. Buraya yazdığın izin sayılmaz, mesajını izinden sonra okur.`}</span>
       {needsApp(approval) && <ApprovalButton id={id} place={approval?.place} className="min-h-8 px-2.5" onOpenChat={onOpenChat} />}
       {!approval?.place && !requests.length && <button type="button" className={cn(button, buttonSmall, 'min-h-8 px-2.5')} onClick={() => onOpenChat(id)}>Sohbeti aç</button>}
     </div>

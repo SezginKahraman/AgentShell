@@ -285,12 +285,15 @@ describe('Meydan', () => {
 
   it('answers a permission dialog of VS Code from the page', async () => {
     const ask = (id: string, patch = {}) => ({ id, tool: 'Bash', note: 'Testleri koşar', text: `go test ./${id}`, ...patch })
-    const members = [{ ...demoLoungeMembers()[0], session_id: 'kod', nickname: 'Kod', state: 'needs_approval' as const, approval: { tool: 'Bash', detail: 'Testleri koşar', place: 'vscode' as const, requests: [ask('p1'), ask('p2'), ask('p3', { hidden: 'Tamamı buraya sığmadı.' }), ask('p4', { text: Array.from({ length: 30 }, (_, i) => `satır ${i}`).join('\n') })] } }]
+    const members = [{ ...demoLoungeMembers()[0], session_id: 'kod', nickname: 'Kod', state: 'needs_approval' as const, approval: { tool: 'Bash', detail: 'Testleri koşar', place: 'vscode' as const, requests: [ask('p1', { stopped: true, dir: '/Users/dev/projects/hotel' }), ask('p2'), ask('p3', { hidden: 'Tamamı buraya sığmadı.' }), ask('p4', { text: Array.from({ length: 30 }, (_, i) => `satır ${i}`).join('\n') })] } }]
     const { props } = renderPage({ onRefresh: vi.fn(), snapshot: { messages: [message(1, { kind: 'user', text: '@Kod evet', to: ['Kod'], seen_by: [] })], members } })
     expect(within(screen.getByTestId('blocked-note')).getAllByTestId('permission-request')).toHaveLength(4)
     fireEvent.click(screen.getByRole('button', { name: /1 izin: Kod/ }))
     const cards = within(screen.getByTestId('approval-kod')).getAllByTestId('permission-request').map(card => within(card))
     expect(cards[0].getByText('go test ./p1')).toBeInTheDocument()
+    expect(cards[0].getByText(/otomatik kontrolü bunu durdurdu/)).toBeInTheDocument()
+    expect(cards[1].queryByText(/otomatik kontrolü/)).toBeNull()
+    expect(cards[0].getByText('Klasör: ~/projects/hotel')).toBeInTheDocument()
     await allow(cards[0])
     await waitFor(() => expect(props.onRefresh).toHaveBeenCalled())
     fireEvent.click(cards[1].getByRole('button', { name: 'Reddet' }))

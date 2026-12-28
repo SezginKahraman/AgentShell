@@ -31,7 +31,7 @@ func (s *Server) awaitPermission(w http.ResponseWriter, r *http.Request, h agent
 	if !allow {
 		decision = map[string]string{"behavior": "deny", "message": "Kullanıcı AgentShell panelinden reddetti."}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": agents.PermissionEvent, "decision": decision}})
+	writeHookOutput(w, h, map[string]any{"decision": decision})
 }
 
 // permissionsAPI kullanıcının izin cevaplarıdır: POST /api/permissions/browser {key} tarayıcıyı tanıtır, POST /api/permissions/{id} {allow} isteği cevaplar.

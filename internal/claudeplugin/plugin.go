@@ -77,20 +77,18 @@ func marshalIndent(v any) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-// guardEvent araç çalışmadan önce gelir; yalnız Slack'e mesaj yazan araçlarda dinlenir (kopya mesaj denetimi).
-const guardEvent = "PreToolUse"
-
 // WritePlugin yerel pazar yerini ve eklentiyi dir altına yazar: .claude-plugin/marketplace.json,
-// agentshell/.claude-plugin/plugin.json, agentshell/hooks/hooks.json (dokuz olay ve izin penceresi matcher'sız, Slack gönderiminin öncesi matcher'lı, hookURL'ye http kancası)
+// agentshell/.claude-plugin/plugin.json, agentshell/hooks/hooks.json (dokuz olay ve izin penceresi matcher'sız, araç öncesi ve otomatik ret matcher'lı, hookURL'ye http kancası)
 // ve agentshell/commands/track.md, untrack.md. Aynı girdiyle yeniden yazmak aynı baytları üretir.
 func WritePlugin(dir, hookURL, version string) error {
 	entries := []hookEntry{{Type: "http", URL: hookURL, Timeout: hookTimeoutSeconds}}
-	hooks := map[string][]hookGroup{guardEvent: {{Matcher: agents.SlackSendMatcher, Hooks: entries}}}
+	guard := []hookGroup{{Matcher: agents.GuardMatcher, Hooks: entries}}
+	hooks := map[string][]hookGroup{agents.GuardEvent: guard, agents.DeniedEvent: guard}
 	for _, event := range agents.HookEvents {
 		hooks[event] = []hookGroup{{Hooks: entries}}
 	}
 	hooks[agents.PermissionEvent] = []hookGroup{{Hooks: []hookEntry{{Type: "http", URL: hookURL, Timeout: permissionTimeoutSeconds}}}}
-	order := append([]string{guardEvent, agents.PermissionEvent}, agents.HookEvents...)
+	order := append([]string{agents.GuardEvent, agents.DeniedEvent, agents.PermissionEvent}, agents.HookEvents...)
 	// Olay sırası sabit kalsın diye hooks.json elle sıralı yazılır (map anahtarları alfabetik olurdu).
 	var hooksJSON bytes.Buffer
 	hooksJSON.WriteString("{\n  \"hooks\": {\n")

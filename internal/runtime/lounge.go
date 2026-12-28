@@ -337,7 +337,12 @@ func (m *Manager) LoungeMembers(ctx context.Context) ([]LoungeMember, error) {
 	secrets := sync.OnceValue(func() []string { return m.librarySecrets(ctx) })
 	writers := map[string][]int{}
 	for _, session := range sessions {
-		state := domain.EffectiveAgentState(session, now)
+		state, since := domain.EffectiveAgentState(session, now), session.StateSince
+		// Arka plandaki alt ajanın izin penceresi ana sohbet boştayken de kullanıcıyı bekler.
+		asks := m.permissionAsks(session.ID)
+		if len(asks) > 0 {
+			state, since = domain.AgentNeedsApproval, asks[0].at
+		}
 		if state == domain.AgentDormant || state == domain.AgentEnded {
 			continue
 		}
@@ -352,7 +357,7 @@ func (m *Manager) LoungeMembers(ctx context.Context) ([]LoungeMember, error) {
 			return nil, nameErr
 		}
 		out = append(out, LoungeMember{SessionID: session.ID, Nickname: names[session.ID], Title: session.Title, WorkItem: session.WorkItem,
-			Repo: repoName(session.RepoRoot), Branch: session.Branch, State: state, StateSince: session.StateSince, LastEventAt: session.LastEventAt, App: appOf(session)})
+			Repo: repoName(session.RepoRoot), Branch: session.Branch, State: state, StateSince: since, LastEventAt: session.LastEventAt, App: appOf(session)})
 		if sources := m.chatSources.Load(); sources != nil && sources.Running != nil {
 			out[len(out)-1].Background = sources.Running(session.ID)
 		}
@@ -364,7 +369,7 @@ func (m *Manager) LoungeMembers(ctx context.Context) ([]LoungeMember, error) {
 		}
 		if state == domain.AgentNeedsApproval {
 			out[len(out)-1].Approval = approvalAsk(session, out[len(out)-1].App, secrets())
-			out[len(out)-1].Approval.Requests = m.permissionAsks(session.ID)
+			out[len(out)-1].Approval.Requests = asks
 		}
 		full, loadErr := m.store.AgentSession(ctx, session.ID)
 		if loadErr != nil {

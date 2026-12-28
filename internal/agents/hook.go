@@ -19,6 +19,7 @@ type HookInput struct {
 	SessionID        string          `json:"session_id"`
 	TranscriptPath   string          `json:"transcript_path"`
 	Cwd              string          `json:"cwd"`
+	PermissionMode   string          `json:"permission_mode"`
 	HookEventName    string          `json:"hook_event_name"`
 	PromptID         string          `json:"prompt_id"`
 	AgentID          string          `json:"agent_id"`
@@ -81,6 +82,7 @@ type hookWire struct {
 	SessionID        lenientString   `json:"session_id"`
 	TranscriptPath   lenientString   `json:"transcript_path"`
 	Cwd              lenientString   `json:"cwd"`
+	PermissionMode   lenientString   `json:"permission_mode"`
 	HookEventName    lenientString   `json:"hook_event_name"`
 	PromptID         lenientString   `json:"prompt_id"`
 	AgentID          lenientString   `json:"agent_id"`
@@ -109,7 +111,7 @@ func (h *HookInput) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*h = HookInput{
-		SessionID: string(w.SessionID), TranscriptPath: string(w.TranscriptPath), Cwd: string(w.Cwd), HookEventName: string(w.HookEventName),
+		SessionID: string(w.SessionID), TranscriptPath: string(w.TranscriptPath), Cwd: string(w.Cwd), PermissionMode: string(w.PermissionMode), HookEventName: string(w.HookEventName),
 		PromptID: string(w.PromptID), AgentID: string(w.AgentID), AgentType: string(w.AgentType), ToolName: string(w.ToolName),
 		ToolInput: w.ToolInput, ToolResponse: w.ToolResponse, ToolUseID: string(w.ToolUseID), DurationMS: int64(w.DurationMS),
 		MCPServer: string(w.MCPServer), Error: string(w.Error), Source: string(w.Source), Model: string(w.Model),

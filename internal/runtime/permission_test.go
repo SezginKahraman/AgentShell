@@ -9,15 +9,19 @@ import (
 )
 
 func TestPermissionTextShowsWhatWillRun(t *testing.T) {
-	if note, text := permissionText(map[string]any{"command": "rm -rf build", "description": "Temizler"}); note != "Temizler" || text != "rm -rf build" {
+	if note, text := permissionText("Bash", map[string]any{"command": "rm -rf build", "description": "Temizler"}); note != "Temizler" || text != "rm -rf build" {
 		t.Fatalf("komut = %q %q", note, text)
 	}
 	// Komutun yanındaki her alan görünür.
-	if _, text := permissionText(map[string]any{"command": "ls", "dangerouslyDisableSandbox": true}); !strings.Contains(text, "dangerouslyDisableSandbox") {
+	if _, text := permissionText("Bash", map[string]any{"command": "ls", "dangerouslyDisableSandbox": true}); !strings.Contains(text, "dangerouslyDisableSandbox") {
 		t.Fatalf("ek alan gizli kaldı: %q", text)
 	}
-	if _, text := permissionText(map[string]any{"file_path": "/p/a.go", "new_string": "<x>"}); !strings.Contains(text, "/p/a.go") || !strings.Contains(text, "<x>") {
+	if _, text := permissionText("Edit", map[string]any{"file_path": "/p/a.go", "new_string": "<x>"}); !strings.Contains(text, "/p/a.go") || !strings.Contains(text, "<x>") {
 		t.Fatalf("düzenleme = %q", text)
+	}
+	// Komut olmayan araçta description yazılacak içeriktir.
+	if note, text := permissionText("mcp__weg-jira__jira_update_issue", map[string]any{"key": "HOT-1", "description": "yeni metin"}); note != "" || !strings.Contains(text, "yeni metin") {
+		t.Fatalf("içerik notta kaldı: %q %q", note, text)
 	}
 }
 
@@ -25,7 +29,7 @@ func TestPermissionShowsHiddenCharactersAndExactNumbers(t *testing.T) {
 	if got := visible("ls \u202e fr\r\n\tson"); got != "ls \\u202e fr\\u000d\n\tson" {
 		t.Fatalf("görünmeyenler = %q", got)
 	}
-	if _, text := permissionText(toolInput([]byte(`{"id":9007199254740993}`))); !strings.Contains(text, "9007199254740993") {
+	if _, text := permissionText("mcp__x__y", toolInput([]byte(`{"id":9007199254740993}`))); !strings.Contains(text, "9007199254740993") {
 		t.Fatalf("sayı yuvarlandı: %q", text)
 	}
 }

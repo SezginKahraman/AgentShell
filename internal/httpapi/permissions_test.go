@@ -180,3 +180,129 @@ func TestPermissionIsGivenFromThePanelOnlyByATrustedBrowser(t *testing.T) {
 		t.Fatalf("tur bitince = %q", out)
 	}
 }
+
+// deniedServer takipteki s1 sohbetiyle bir sunucu ve ona kanca yollayan işlevi döner.
+func deniedServer(t *testing.T) (*runtimepkg.Manager, func(string) string) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := runtimepkg.NewManager(st, events.New(), runtimepkg.Config{DataDir: dir, StopGrace: 100 * time.Millisecond, PollInterval: time.Hour})
+	srv := httptest.NewServer(New(m, nil))
+	t.Cleanup(func() { srv.Close(); m.Close(); st.Close() })
+	hook := func(body string) string {
+		resp, hookErr := http.Post(srv.URL+"/api/agent-events/claude-code", "application/json", strings.NewReader(body))
+		if hookErr != nil {
+			t.Error(hookErr)
+			return ""
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		return string(raw)
+	}
+	hook(`{"session_id":"s1","hook_event_name":"UserPromptSubmit","prompt":"/agentshell:track","cwd":"/p"}`)
+	return m, hook
+}
+
+func toolHook(event, command, extra string) string {
+	return fmt.Sprintf(`{"session_id":"s1","hook_event_name":%q,"cwd":"/p","permission_mode":"auto","tool_name":"Bash","tool_input":{"command":%q,"description":"d%d"}%s}`, event, command, time.Now().UnixNano(), extra)
+}
+
+func TestACallStoppedByTheAutomaticCheckIsAskedOnce(t *testing.T) {
+	m, hook := deniedServer(t)
+	const push = "git push origin stage"
+	denied := func(command, reason string) string {
+		return hook(toolHook("PermissionDenied", command, fmt.Sprintf(`,"reason":%q`, reason)))
+	}
+	if out := hook(toolHook("PreToolUse", push, "")); out != "" {
+		t.Fatalf("durdurulmamış çağrı = %s", out)
+	}
+	// Denetimin kendisini ilgilendiren ret panelden açılmaz.
+	for _, reason := range []string{"[Undermining Oversight]", "[Unauthorized Access]", "[Data Exfiltration]", "Classifier unavailable", ""} {
+		if out := denied(push, reason); out != "" {
+			t.Fatalf("%q = %s", reason, out)
+		}
+	}
+	if out := hook(toolHook("PreToolUse", push, "")); out != "" {
+		t.Fatalf("açılamayan ret soruldu: %s", out)
+	}
+	if out := denied(push, "[Destructive or Unwanted Actions]"); !strings.Contains(out, `"retry":true`) || !strings.Contains(out, `"hookEventName":"PermissionDenied"`) {
+		t.Fatalf("ret yanıtı = %s", out)
+	}
+	if out := hook(toolHook("PreToolUse", push+" --force", "")); out != "" {
+		t.Fatalf("başka komut soruldu: %s", out)
+	}
+	if out := hook(strings.Replace(toolHook("PreToolUse", push, ""), `"auto"`, `"default"`, 1)); out != "" {
+		t.Fatalf("otomatik kipin dışında soruldu: %s", out)
+	}
+	// Açıklaması değişse de çalışacak komut aynıdır.
+	if out := hook(toolHook("PreToolUse", push, "")); !strings.Contains(out, `"permissionDecision":"ask"`) {
+		t.Fatalf("yeniden deneme = %s", out)
+	}
+	if out := hook(toolHook("PreToolUse", push, "")); out != "" {
+		t.Fatalf("aynı ret ikinci kez soruldu: %s", out)
+	}
+	done := make(chan string, 1)
+	request := toolHook("PermissionRequest", push, "")
+	go func() { done <- hook(request) }()
+	if got := waitForAsk(t, m); !got.Stopped || got.Text != push || got.Dir != "/p" || got.Helper {
+		t.Fatalf("istek = %+v", got)
+	}
+	// Cevaplanan çağrı aynı turda yeniden sorulmaz; izinle çalışan çağrı unutulur, sonraki reddi yine sorulur.
+	if out := denied(push, "[Destructive or Unwanted Actions]"); out != "" {
+		t.Fatalf("cevaplanan çağrı yeniden denetildi: %s", out)
+	}
+	hook(strings.Replace(request, "PermissionRequest", "PostToolUse", 1))
+	<-done
+	if out := denied(push, "[Destructive or Unwanted Actions]"); !strings.Contains(out, "retry") {
+		t.Fatalf("çalışmış çağrının yeni reddi = %s", out)
+	}
+	if out := hook(strings.Replace(toolHook("PreToolUse", push, ""), `"cwd":"/p"`, `"cwd":"/baska"`, 1)); out != "" {
+		t.Fatalf("başka klasörde soruldu: %s", out)
+	}
+	hook(`{"session_id":"s1","hook_event_name":"Stop"}`)
+	// Tur bitince ret unutulur.
+	denied(push, "[Destructive or Unwanted Actions]")
+	hook(`{"session_id":"s1","hook_event_name":"Stop"}`)
+	if out := hook(toolHook("PreToolUse", push, "")); out != "" {
+		t.Fatalf("eski turun reddi soruldu: %s", out)
+	}
+}
+
+func waitForAsk(t *testing.T, m *runtimepkg.Manager) runtimepkg.PermissionAsk {
+	t.Helper()
+	for range 200 {
+		members, err := m.LoungeMembers(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(members) == 1 && members[0].Approval != nil && len(members[0].Approval.Requests) == 1 {
+			if members[0].State != "needs_approval" {
+				t.Fatalf("durum = %s", members[0].State)
+			}
+			return members[0].Approval.Requests[0]
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("izin isteği gelmedi")
+	return runtimepkg.PermissionAsk{}
+}
+
+func TestTheQuestionOfABackgroundSubagentOutlivesTheMainTurn(t *testing.T) {
+	m, hook := deniedServer(t)
+	done := make(chan string, 1)
+	go func() { done <- hook(toolHook("PermissionRequest", "go test ./...", `,"agent_id":"a1"`)) }()
+	if got := waitForAsk(t, m); got.Stopped || !got.Helper {
+		t.Fatalf("istek = %+v", got)
+	}
+	hook(`{"session_id":"s1","hook_event_name":"Stop"}`)
+	hook(`{"session_id":"s1","hook_event_name":"UserPromptSubmit","prompt":"devam"}`)
+	hook(`{"session_id":"s1","hook_event_name":"SessionStart","source":"compact"}`)
+	hook(`{"session_id":"s1","hook_event_name":"Stop"}`)
+	waitForAsk(t, m)
+	hook(`{"session_id":"s1","hook_event_name":"SessionEnd"}`)
+	if out := strings.TrimSpace(<-done); out != "{}" {
+		t.Fatalf("sohbet kapanınca = %s", out)
+	}
+}
