@@ -2,6 +2,7 @@ import { ExternalLink, Maximize2, ZoomIn, ZoomOut } from 'lucide-react'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { cn } from './ui'
+import { useWidth } from './useWidth'
 
 // GraphCanvas katmanlı bir grafı çizer: düğümler katmanlara dizilir, kenarlar SVG yoludur (etiketli, düz/kesikli/noktalı, renkli). Yığın başlatma sırası
 // (topolojik katmanlar) ve madde ağı (sabit sütunlar) aynı bileşeni kullanır. Kapsayıcıdan genişse yatay kaydırılır. Her düğüm odaklanabilir bir öğedir
@@ -202,12 +203,14 @@ export function GraphCanvas({ nodes, edges, options, layerLabels, ariaLabel, tes
 
   // Yakınlaştırma (yalnız zoomable): düğmeler, Ctrl/Cmd + tekerlek ve iki parmakla sıkıştırma yakınlaştırır; sürükleyince kayar; "Sığdır" her şeyi görüntü alanına sığdırır.
   // Büyük ağ sığdırılmış başlar. Düğümler odaklanabilir kalır; odak görünüm dışına düşerse görünüm kaydırılır.
-  const viewportRef = useRef<HTMLDivElement>(null)
+  const [viewportRef, areaWidth] = useWidth(0)
   const [view, setView] = useState<GraphView>({ x: 0, y: 0, z: 1 })
   const viewRef = useRef(view)
   viewRef.current = view
   // Araç çubuğu görüntü alanının üstündedir: sığdırılan sahne onun altına yerleşir.
-  const viewportHeight = Math.max(240, Math.min(layout.height + TOOLBAR_HEIGHT, maxViewportHeight))
+  // Enine sığsın diye küçülen sahnenin altında boş alan kalmaz: yükseklik de aynı oranda kısalır.
+  const shrink = areaWidth > 0 ? fitView(layout, { width: areaWidth, height: Infinity }).z : 1
+  const viewportHeight = Math.round(Math.max(240, Math.min(layout.height * shrink + TOOLBAR_HEIGHT, maxViewportHeight)))
   const areaSize = () => { const el = viewportRef.current; return el && el.clientWidth > 0 ? { width: el.clientWidth, height: el.clientHeight } : null }
   const fit = useCallback(() => { const area = areaSize(); if (!area) return; const fitted = fitView({ width: layout.width, height: layout.height }, { width: area.width, height: area.height - TOOLBAR_HEIGHT }); setView({ ...fitted, y: fitted.y + TOOLBAR_HEIGHT }) }, [layout.width, layout.height])
   useEffect(() => { if (zoomable) fit() }, [zoomable, fit, viewportHeight])

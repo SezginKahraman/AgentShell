@@ -300,7 +300,8 @@ describe('item page integration', () => {
 
   it('opens the member panel from the cluster node and the MR panel from the Kod lane, one at a time', async () => {
     render(<WorkItemPage api={api(detail())} itemKey="HOT-100" now={now} />)
-    fireEvent.click(await screen.findByTestId('network-node-cluster:mr:related'))
+    fireEvent.click(await screen.findByTestId('work-network-show'))
+    fireEvent.click(screen.getByTestId('network-node-cluster:mr:related'))
     const panel = await screen.findByTestId('ref-panel')
     expect(panel).toHaveTextContent('5 MR')
     expect(within(panel).getAllByTestId(/^ref-detail-m\d$/)).toHaveLength(5)

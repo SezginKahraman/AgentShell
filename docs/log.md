@@ -64,3 +64,4 @@ timestamp: 2026-08-17T17:20:00Z
 - 2026-12-28: The item page starts with **Durum** and **Sıradaki**; task lists in pages show boxes; the note that sends a Slack draft back takes pictures ([how-to](how-to/lounge.md)).
 - 2026-12-28: The page of a work item starts with its own title; dates that do not exist are left out, and the phase and **Blokaj ekle** share one row.
 - 2026-12-28: A command that the automatic check of Claude Code stopped as destructive is asked in Meydan with **İzin ver**, and the question of a background subagent stays there when the main turn ends (plugin 0.2.4, [how-to](how-to/lounge.md)).
+- 2026-12-28: The links diagram of a work item starts closed under **Aktivite** and opens at a size that can be read.

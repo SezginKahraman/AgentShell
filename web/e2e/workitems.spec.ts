@@ -226,6 +226,7 @@ test('the item page draws the Bağlantılar network, the Yolculuk panel and the 
   await page.goto('/')
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Work items', exact: true }).click()
   await page.getByTestId('work-row-HOT-39734').click()
+  await page.getByTestId('work-network-show').click()
   const network = page.getByTestId('work-network')
   await expect(network).toBeVisible()
   await expect(network.getByTestId('work-network-legend')).toContainText('Bloklayan')
@@ -264,12 +265,13 @@ test('an item without relations shows the one-line empty network state', async (
   await expect(page.getByTestId('journey-jira')).toContainText('bilinmiyor')
 })
 
-test('graph nodes are links painted by type: Jira opens a new tab, a path is copied, a chat node opens the chat page, Aktivite sits under the graph', async ({ page, context }) => {
+test('graph nodes are links painted by type: Jira opens a new tab, a path is copied, a chat node opens the chat page, Aktivite sits above the graph', async ({ page, context }) => {
   await context.route('https://jira.example.com/**', route => route.fulfill({ contentType: 'text/html', body: '<title>Jira</title>' }))
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.goto('/')
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Work items', exact: true }).click()
   await page.getByTestId('work-row-HOT-38017').click()
+  await page.getByTestId('work-network-show').click()
   const network = page.getByTestId('work-network')
   const refNode = (text: string) => network.locator('[data-testid^="network-node-ref:"]').filter({ hasText: text })
   const shell = (node: ReturnType<typeof refNode>) => node.locator('xpath=..')
@@ -283,11 +285,11 @@ test('graph nodes are links painted by type: Jira opens a new tab, a path is cop
   await expect(chat.locator('xpath=..')).toHaveClass(/bg-orange-soft/)
   await expect(chat.getByTestId('claude-mark')).toBeVisible()
   await expect(network.getByTestId('palette-legend').getByTestId('palette-build')).toBeVisible()
-  // Durum ve Sıradaki grafiğin üstünde, ekranın içinde; Aktivite grafiğin altında.
+  // Durum, Sıradaki ve Aktivite grafiğin üstünde.
   const networkBox = await network.boundingBox()
   const activityBox = await page.getByTestId('work-activity').boundingBox()
   const recordBox = await page.getByTestId('record-status').boundingBox()
-  expect(activityBox!.y).toBeGreaterThan(networkBox!.y + networkBox!.height - 1)
+  expect(networkBox!.y).toBeGreaterThan(activityBox!.y + activityBox!.height - 1)
   expect(recordBox!.y + recordBox!.height).toBeLessThan(networkBox!.y + 1)
   await expect(page.locator('aside').getByRole('heading', { name: 'Aktivite' })).toHaveCount(0)
   await page.screenshot({ path: '/Users/sezgin.kahraman/AgentShell/.superpowers/sdd/2026-12-09-work-tracking/task-34-item.png', fullPage: true })
@@ -319,7 +321,8 @@ test('the item page has its own URL: reload keeps it, back returns to the board,
   await page.reload()
   await expect(page).toHaveURL(/\/work-items\/HOT-38017$/)
   await expect(page.getByTestId('work-item-title')).toContainText('HOT-38017')
-  // Sohbet düğümü /agents/{id}'ye gider; tarayıcı geri tuşu maddeye döner, sohbetin geri düğmesi de.
+  // Sohbet düğümü /agents/{id}'ye gider; tarayıcı geri tuşu maddeye döner, sohbetin geri düğmesi de. Açılan şema geri dönünce açık kalır.
+  await page.getByTestId('work-network-show').click()
   await page.locator('[data-testid^="network-node-chat:"]').first().click()
   await expect(page).toHaveURL(/\/agents\//)
   await expect(page.getByTestId('chat-page')).toBeVisible()
@@ -359,15 +362,15 @@ test('the item page lets the user pick an AgentShell phase, shows it next to the
   // Güncelleme satırı "Faz" yazar (kaynak kullanıcı).
   const update = page.getByTestId('work-activity').getByTestId('timeline-update').first()
   await expect(update).toContainText('Faz güncellendi')
-  // Yolculuk solda, Aktivite sağda, ikisi de grafiğin altında; Durum ve Sıradaki grafiğin üstünde.
+  // Yolculuk solda, Aktivite sağda, ikisi de Durum ve Sıradaki'nin altında; şema kapalı ve onların altında.
   const journey = await page.getByTestId('work-journey').boundingBox()
   const activity = await page.getByTestId('work-activity').boundingBox()
-  const network = await page.getByTestId('work-network').boundingBox()
+  const network = await page.getByTestId('work-network-closed').boundingBox()
   const record = await page.getByTestId('record-status').boundingBox()
   expect(journey!.x).toBeLessThan(activity!.x)
   expect(Math.abs(journey!.y - activity!.y)).toBeLessThan(2)
-  expect(journey!.y).toBeGreaterThan(network!.y + network!.height - 1)
-  expect(record!.y + record!.height).toBeLessThan(network!.y + 1)
+  expect(network!.y).toBeGreaterThan(journey!.y + journey!.height - 1)
+  expect(record!.y + record!.height).toBeLessThan(journey!.y + 1)
   await page.screenshot({ path: '/Users/sezgin.kahraman/AgentShell/.superpowers/sdd/2026-12-09-work-tracking/task-35-item.png', fullPage: true })
   // Tahta seçilen fazla gruplanır ve kartta iki faz yazar; boş seçenek Jira'ya döndürür.
   await page.getByTestId('page-back').click()
@@ -501,6 +504,7 @@ test('item dates show in the header and the Blokaj lane lists the blocked period
   await expect(page.getByTestId('journey-blocker').getByTestId('journey-blocked-period').last()).toContainText('devam')
   // Merkez düğümde MR bağlantısı olan madde "kod yok" demez.
   await page.goto('/work-items/HOT-41171')
+  await page.getByTestId('work-network-show').click()
   await expect(page.getByTestId('network-node-item')).toContainText('7 MR')
   await expect(page.getByTestId('network-node-item')).not.toContainText('kod yok')
 })
@@ -609,6 +613,7 @@ test('item steps: the stepper sits under the phase bar with the current step hig
 test('the network shows every node, nests children under their parent and zooms, pans and fits', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.goto('/work-items/HOT-40093')
+  await page.getByTestId('work-network-show').click()
   const network = page.getByTestId('work-network')
   const graph = network.getByTestId('work-network-graph')
   await expect(graph).toBeVisible()
@@ -666,8 +671,9 @@ test('the network shows every node, nests children under their parent and zooms,
 })
 
 test('a large network starts fitted and Sığdır returns to the fitted view', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.setViewportSize({ width: 600, height: 900 })
   await page.goto('/work-items/HOT-41171')
+  await page.getByTestId('work-network-show').click()
   const network = page.getByTestId('work-network')
   const level = async () => parseInt((await network.getByTestId('work-network-graph-zoom-level').textContent()) ?? '0')
   await expect(network.locator('[data-testid^="network-node-ref:"]')).toHaveCount(8) // yedi MR ve dört Jira kümelenir, geri kalanı ayrı düğüm
@@ -797,6 +803,7 @@ test('a three-link chain added in Linkler shows type badges, left-to-right colum
   await add('https://jira.example.com/browse/DEV-22078', 'DEV-22078', 'jira', 'SQL Request', 'Deployment')
   await expect(refs.getByTestId('record-ref-row').nth(1).getByTestId('ref-depends')).toHaveText('Şundan sonra: DEV-22072')
   // Ağ: tür rozeti, soldan sağa üç sütun ve "sonra" okları.
+  await page.getByTestId('work-network-show').click()
   const network = page.getByTestId('work-network')
   const node = (text: string) => network.locator('[data-testid^="network-node-ref:"]').filter({ hasText: text })
   await expect(node('DEV-22072').first()).toContainText('SQL Request')
@@ -864,6 +871,7 @@ test('the board filter survives opening an item and coming back (back control an
 test('a many-link item groups MRs and Jira links into clusters, and the cluster opens the member list', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.goto('/work-items/HOT-41171')
+  await page.getByTestId('work-network-show').click()
   const network = page.getByTestId('work-network')
   await expect(network.getByTestId('network-node-cluster:mr:related')).toContainText('7 MR')
   await expect(network.getByTestId('network-node-cluster:jira:related')).toContainText('4 Jira')
@@ -910,6 +918,7 @@ test('a seen MR event is shown in the MR details panel', async ({ page }) => {
 test('children are drawn once: a child that is a link carries the edge, an unknown child is readable', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.goto('/work-items/HOT-40093')
+  await page.getByTestId('work-network-show').click()
   const network = page.getByTestId('work-network')
   await expect(network.locator('[data-testid^="network-node-ref:"]').filter({ hasText: 'HOT-41695' })).toHaveCount(1)
   await expect(network.getByTestId('network-node-child:HOT-41695')).toHaveCount(0)

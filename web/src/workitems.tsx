@@ -15,7 +15,7 @@ import { PagesSection } from './loungePages'
 import type { PagesApi } from './loungePages'
 import { RefDetailsPanel } from './workRefPanel'
 import type { RefPanelState } from './workRefPanel'
-import { buildItemNetwork, daysText, refTreeOrder, journeyLanes, JourneyPanel, journeySummary, NetworkSection, REF_RELATION_LABEL, refRelation, reminderDraft } from './workNetwork'
+import { buildItemNetwork, daysText, refTreeOrder, journeyLanes, JourneyPanel, journeySummary, ItemNetworkPanel, REF_RELATION_LABEL, refRelation, reminderDraft } from './workNetwork'
 import type { AgentEvent, AgentSession, AgentState, BoardConversation, BoardGroup, BoardItem, PhaseDuration, TimelineEntry, WorkAgent, WorkBoard, WorkFieldChange, WorkGroupID, WorkItemConversation, WorkItemDetail, SprintOverride, WorkItemPatch, WorkPhase, WorkRef, WorkRefInput, WorkRefRelation, WorkRefKind, WorkStep, WorkStepStatus, WorkUpdateSource } from './types'
 import { button, buttonPrimary, buttonDangerSubtle, buttonSmall, card, cn, field as fieldControl, fieldSmall, modalControl, modalCopy, modalFoot, modalIcon, modalIconSafe, modalLabel, modalScrim, modalShell as baseModalShell, modalTitle, segmentItem, segmentItemActive, segmented } from './ui'
 
@@ -1062,7 +1062,7 @@ function PhaseSelector({ item, onChange }: { item: { agentshell_phase?: WorkPhas
   </div>
 }
 
-// ActivitySection Bağlantılar ağının hemen altındaki tam genişlikli Aktivite bölümüdür: konuşma süzgeci çipleri ve gün gün çizelge, daha eski olaylar sayfalanır.
+// ActivitySection Yolculuk'un yanındaki Aktivite bölümüdür: konuşma süzgeci çipleri ve gün gün çizelge, daha eski olaylar sayfalanır.
 function ActivitySection({ entries, itemKey, agents, session, onFilter, now, complete, hasMore, onMore, screenshotHref }: { entries: TimelineEntry[]; itemKey: string; agents: AgentSession[]; session: string; onFilter: (id: string) => void; now: Date; complete: boolean; hasMore: boolean; onMore: () => Promise<unknown>; screenshotHref?: (event: AgentEvent) => string }) {
   // Kayan alan boş kalmasın: ilk sayfa alanı doldurmuyorsa ve daha eski sayfa varsa kaynak tükenene ya da alan dolana kadar kendiliğinden okunur; kullanıcı aşağı
   // kaydırdıkça (alt kenara 240 px kala) sonraki sayfa gelir. "Daha eski olaylar" düğmesi yedek olarak altta kalır (ör. otomatik okuma hata verdiyse).
@@ -1207,12 +1207,12 @@ export function WorkItemPage({ api, itemKey, refreshToken = 0, onChanged, onOpen
       <PhaseSelector item={item} onChange={phase => save({ phase })} />
       <RecordBlocked blockedBy={detail.record.blocked_by} reason={item.blocked_reason ?? ''} blocked={item.blocked} blockerRef={detail.refs.find(ref => refRelation(ref) === 'blocked_by')} itemKey={item.key} itemTitle={item.title} save={save} />
       <StepsBar steps={detail.steps ?? []} />
-      <NetworkSection network={network} notice={notice} />
       {refPanel && <RefDetailsPanel state={refPanel} allRefs={detail.refs} conversations={detail.conversations} now={now} onClose={() => setRefPanel(null)} />}
       <div className="grid items-start gap-5 @[880px]:grid-cols-2 @[880px]:items-stretch" data-testid="work-journey-activity">
         <JourneyPanel lanes={lanes} summary={journeySummary(detail.journey, detail.refs)} onOpenRefs={(lane, focus) => setRefPanel({ title: `Merge request'ler (${lane.refs?.length ?? 0})`, refs: lane.refs ?? [], focus, event: lane.event })} />
         <ActivitySection entries={entries} itemKey={itemKey} agents={agents} session={session} onFilter={toggle} now={now} complete={!next} hasMore={!!next} onMore={more} screenshotHref={screenshotHref} />
       </div>
+      <ItemNetworkPanel key={`network-${item.key}`} network={network} notice={notice} />
       <div className="grid items-start gap-5 @[960px]:grid-cols-[minmax(0,1fr)_minmax(320px,380px)]">
         <div className="flex min-w-0 flex-col gap-5">
           <RecordText label="Açık konular" field="open_points" value={detail.record.open_points} save={save} rows={5} testid="record-open" />

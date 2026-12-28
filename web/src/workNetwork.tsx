@@ -10,7 +10,8 @@ import { boxClass, ClaudeMark, NODE_STYLES, PaletteLegend, refAppearance, refTyp
 import type { NodeType } from './palette'
 import { formatDay } from './sprints'
 import type { BlockedPeriod, JourneyEvent, WorkStep, WorkStepStatus, WorkItem, WorkItemConversation, WorkJourney, WorkRef } from './types'
-import { card, cn } from './ui'
+import { useKept } from './places'
+import { button, buttonSmall, card, cn } from './ui'
 
 // Madde sayfasının Bağlantılar ağı ve Yolculuk paneli: veri GET /api/work-items/{key} yanıtındandır (refs, conversations, children, parent_key, journey).
 
@@ -281,15 +282,33 @@ function LegendLine({ tone, dashed, dotted }: { tone: 'red' | 'grey' | 'purple' 
 
 const EMPTY_NETWORK_HINT = "Bir sohbete 'bu maddeyi neyin beklettiğini, ilişkili işleri ve baktığın dosyaları AgentShell'e linklerle yaz' diyebilirsin (blokaj için relation=blocked_by, owner ve since)."
 
+function NetworkHeading({ children }: { children?: ReactNode }) {
+  return <div className="min-w-0 flex-1">
+    <h3 className="m-0 text-[16px] leading-6 font-bold">Bağlantılar</h3>
+    <p className="m-0 text-[13px] leading-[19px] text-muted">Bu maddeyi neyin beklettiği, kimin üzerinde çalıştığı ve hangi işlerle ilişkili olduğu. {children}</p>
+  </div>
+}
+
+// NETWORK_MAX_HEIGHT açılan şemanın sınırıdır: yazılar okunacak boyda kalsın diye alan şemaya göre uzar, sayfa kaydırılır.
+const NETWORK_MAX_HEIGHT = 1100
+
+// ItemNetworkPanel madde sayfasındaki şemadır: kapalı başlar, geri dönünce bırakıldığı gibi durur. Bağlantısı olmayan maddede açılacak bir şey yoktur.
+export function ItemNetworkPanel({ network, notice }: { network: ItemNetwork; notice?: string }) {
+  const [open, setOpen] = useKept('work-network', false)
+  if (open || !network.hasRelations) return <NetworkSection network={network} notice={notice} onClose={network.hasRelations ? () => setOpen(false) : undefined} />
+  return <section className={cn(card, 'flex flex-wrap items-center justify-between gap-3 px-6 py-4')} data-testid="work-network-closed">
+    <NetworkHeading />
+    <button type="button" className={cn(button, buttonSmall)} data-testid="work-network-show" onClick={() => setOpen(true)}>Şemayı göster</button>
+  </section>
+}
+
 // NetworkSection "Bağlantılar" bölümüdür: açıklama, gösterge (renkler ve çizgiler), ağ ya da tek satırlık boş durum. notice kopyalama gibi bir eylemin kısa geri bildirimidir.
-export function NetworkSection({ network, notice }: { network: ItemNetwork; notice?: string }) {
+export function NetworkSection({ network, notice, onClose }: { network: ItemNetwork; notice?: string; onClose?: () => void }) {
   return <section className={cn(card, 'flex flex-col gap-3 px-6 py-5')} data-testid="work-network">
-    <div className="flex flex-wrap items-start justify-between gap-3">
-      <div className="min-w-0">
-        <h3 className="m-0 text-[16px] leading-6 font-bold">Bağlantılar</h3>
-        <p className="m-0 text-[13px] leading-[19px] text-muted">Bu maddeyi neyin beklettiği, kimin üzerinde çalıştığı ve hangi işlerle ilişkili olduğu. Düğümlere tıklayınca ilgili sayfa açılır. Ctrl/Cmd + tekerlek ya da sıkıştırarak yakınlaştır, sürükleyerek kaydır, "Sığdır" ile hepsini gör.</p>
-      </div>
+    <div className="flex items-start justify-between gap-3">
+      <NetworkHeading>Düğümlere tıklayınca ilgili sayfa açılır. Ctrl/Cmd + tekerlek ya da sıkıştırarak yakınlaştır, sürükleyerek kaydır, "Sığdır" ile hepsini gör.</NetworkHeading>
       {notice && <span className="rounded-full bg-green-soft px-2.5 py-0.5 text-[12px] leading-5 font-semibold text-green-strong" role="status" data-testid="work-network-notice">{notice}</span>}
+      {onClose && <button type="button" className={cn(button, buttonSmall)} data-testid="work-network-hide" onClick={onClose}>Gizle</button>}
     </div>
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2" data-testid="work-network-legend">
       <PaletteLegend />
@@ -304,7 +323,7 @@ export function NetworkSection({ network, notice }: { network: ItemNetwork; noti
       </div>
     </div>
     {network.hasRelations
-      ? <GraphCanvas testId="work-network-graph" ariaLabel="Madde bağlantı ağı" nodes={network.nodes} edges={network.edges} options={{ direction: 'right', nodeWidth: 232, nodeHeight: 84, gapMain: 190, gapCross: 14, padding: 20 }} zoomable />
+      ? <GraphCanvas testId="work-network-graph" ariaLabel="Madde bağlantı ağı" nodes={network.nodes} edges={network.edges} options={{ direction: 'right', nodeWidth: 232, nodeHeight: 84, gapMain: 130, gapCross: 14, padding: 20 }} zoomable maxViewportHeight={NETWORK_MAX_HEIGHT} />
       : <div className="flex items-center gap-1 text-[13px] leading-[19px] text-faint" data-testid="work-network-empty">Henüz bağlantı yok<InfoTip text={EMPTY_NETWORK_HINT} label="Bağlantılar nasıl eklenir" testId="work-network-hint" /></div>}
   </section>
 }

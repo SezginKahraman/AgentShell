@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { buildItemNetwork, codeLine, journeyLanes, NetworkSection, reminderDraft } from './workNetwork'
+import { buildItemNetwork, codeLine, ItemNetworkPanel, journeyLanes, NetworkSection, reminderDraft } from './workNetwork'
 import { WorkItemPage } from './workitems'
 import type { WorkAgent, WorkItemConversation, WorkItemDetail, WorkItemPatch, WorkRef } from './types'
 
@@ -112,6 +112,21 @@ describe('NetworkSection', () => {
   })
 })
 
+describe('ItemNetworkPanel', () => {
+  it('starts closed, opens and closes the diagram, and has nothing to open without a link', () => {
+    const { unmount } = render(<ItemNetworkPanel network={network({ refs: [ref({ label: 'B', url: 'https://b', relation: 'blocked_by', kind: 'jira' })] })} />)
+    expect(screen.queryByTestId('work-network-graph')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Şemayı göster' }))
+    expect(screen.getByTestId('work-network-graph')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Gizle' }))
+    expect(screen.queryByTestId('work-network-graph')).not.toBeInTheDocument()
+    unmount()
+    render(<ItemNetworkPanel network={network()} />)
+    expect(screen.getByTestId('work-network-empty')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Gizle' })).toBeNull()
+  })
+})
+
 describe('journeyLanes', () => {
   const base = { item: { status: 'In Development', blocked: false, blocked_reason: undefined as string | undefined }, refs: [] as WorkRef[], blockedBy: '', now }
 
@@ -171,7 +186,7 @@ describe('item page: network, journey and the blocked banner', () => {
   it('draws the network with the blocker, the analysis card, the chat and the family, and the Yolculuk panel', async () => {
     const api = apiFor(detail())
     render(<WorkItemPage api={api} itemKey="HOT-5" onOpenChat={() => undefined} titleOf={key => (key === 'HOT-7' ? 'Wingie WhatsApp' : undefined)} now={now} />)
-    expect(await screen.findByTestId('work-network-graph')).toBeInTheDocument()
+    fireEvent.click(await screen.findByTestId('work-network-show'))
     expect(screen.getByTestId('network-node-item')).toHaveTextContent('Jira: In Development')
     expect(screen.getByTestId('network-node-item')).toHaveTextContent('MR açtı: hotel !7840')
     expect(screen.getByTestId('network-node-chat:chat-a')).toHaveTextContent('WhatsApp şablonları')

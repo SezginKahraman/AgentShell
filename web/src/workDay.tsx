@@ -23,6 +23,7 @@ import { asksOf } from './waiting'
 import { dayOf, isToday, longDay, shiftDay, whenLabel } from './when'
 import type { Ask } from './waiting'
 import { button, buttonSmall, card, cn, iconButtonGhost, modalScrim, modalShell, modalTitle } from './ui'
+import { useWidth } from './useWidth'
 
 const MINUTE = 60_000
 // Mesai dışı boşsa çizelge bu saatleri gösterir; iş ya da hatırlatma taşarsa genişler.
@@ -58,18 +59,6 @@ export function placeAlarms(alarms: DayAlarm[], position: (at: number) => number
     out.push({ ...mark, label })
   }
   return out
-}
-
-function useWidth(fallback: number) {
-  const ref = useRef<HTMLDivElement>(null)
-  const [width, setWidth] = useState(fallback)
-  useEffect(() => {
-    if (!ref.current || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width || fallback))
-    observer.observe(ref.current)
-    return () => observer.disconnect()
-  }, [fallback])
-  return [ref, width] as const
 }
 
 type AskApi = Pick<AgentShellApi, 'answerQuestion' | 'uploadFile' | 'actFollowUp' | 'decidePermission' | 'decideLoungeReply' | 'setReplyPriority'> & MyReminderApi
