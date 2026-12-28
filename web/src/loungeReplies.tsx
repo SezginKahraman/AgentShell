@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import { Check, ChevronRight, MessageSquareReply, PencilLine, X } from 'lucide-react'
 import type { AgentShellApi } from './api/client'
+import { AnswerBox, quoteText, useAttachments, withFiles } from './attachments'
 import { shortDuration } from './agents'
 import { GUARD_MS } from './loungeQuestions'
 import type { LoungeReply, ReplyPriority } from './types'
@@ -19,7 +20,7 @@ export function replyStateText(reply: LoungeReply, now = Date.now()): string {
   switch (reply.status) {
     case 'drafting': return 'Ajan taslağı hazırlıyor'
     case 'ready': return 'Onayını bekliyor'
-    case 'revise': return `Düzeltme istedin: ${reply.note}${age(reply, now) > STUCK_MS ? ' · yeni taslak hâlâ gelmedi' : ''}`
+    case 'revise': return `Düzeltme istedin: ${quoteText(reply.note ?? '')}${age(reply, now) > STUCK_MS ? ' · yeni taslak hâlâ gelmedi' : ''}`
     case 'approved': return age(reply, now) > UNCOLLECTED_MS ? 'Onayladın ama Slack ajanı almadı. Slack sohbetinin açık ve beklemede olduğuna bak.' : 'Onayladın, Slack ajanının almasını bekliyor'
     case 'sending': return age(reply, now) > STUCK_MS ? "Slack ajanı aldı ama sonucu bildirmedi. Slack'e bak; gitmediyse yeniden gönder." : 'Slack ajanı gönderiyor'
     case 'sent': return 'Gönderildi'
@@ -33,7 +34,7 @@ export const isOpenReply = (reply: LoungeReply) => reply.status !== 'sent' && re
 // needsUser kartta sıranın kullanıcıda olduğunu söyler.
 export const needsUser = (reply: LoungeReply, now = Date.now()) => reply.status === 'ready' || reply.status === 'failed' || (reply.status === 'sending' && age(reply, now) > STUCK_MS) || (reply.status === 'approved' && age(reply, now) > UNCOLLECTED_MS)
 
-type ReplyApi = Pick<AgentShellApi, 'decideLoungeReply' | 'setReplyPriority'>
+type ReplyApi = Pick<AgentShellApi, 'decideLoungeReply' | 'uploadFile' | 'setReplyPriority'>
 type Decision = 'approve' | 'revise' | 'reject'
 
 const PRIORITIES: { id: ReplyPriority; label: string; bar: string; text: string }[] = [
@@ -49,6 +50,7 @@ export function ReplyCard({ reply, author, api, locked = false, onOpenItem, onRe
   const [text, setText] = useState(reply.draft ?? '')
   const [edited, setEdited] = useState(false)
   const [note, setNote] = useState<string | null>(null)
+  const attachments = useAttachments(file => api.uploadFile(file))
   // Taslak bekleyen kart tek satırdır; kullanıcı beklemeden kendisi yazmak isterse açılır.
   const [own, setOwn] = useState(false)
   // decided karar verilen hâlin zamanıdır: kart yenilenene dek düğmeler kapalı kalır, ikinci tık ikinci karar olmaz.
@@ -72,8 +74,11 @@ export function ReplyCard({ reply, author, api, locked = false, onOpenItem, onRe
   const act = async (action: Decision, input: { text?: string; note?: string; known?: number } = {}) => {
     if (busy || locked) return
     setDecided(reply.updated_at); setError('')
-    try { await api.decideLoungeReply(reply.id, action, { seen: reply.updated_at, ...input }); setNote(null); if (action === 'revise') setEdited(false); onDecided?.(action) } catch (cause) { setDecided(''); onRefused?.(); setError(cause instanceof Error ? cause.message : 'İşlem tamamlanamadı') }
+    try { await api.decideLoungeReply(reply.id, action, { seen: reply.updated_at, ...input }); setNote(null); if (action === 'revise') { setEdited(false); attachments.clear() } onDecided?.(action) } catch (cause) { setDecided(''); onRefused?.(); setError(cause instanceof Error ? cause.message : 'İşlem tamamlanamadı') }
   }
+  const wish = withFiles(note ?? '', attachments.files)
+  const wishReady = !!wish && !attachments.uploading
+  const revise = () => { if (wishReady) void act('revise', { note: wish, text }) }
   const editable = reply.status === 'drafting' || reply.status === 'ready' || reply.status === 'revise' || reply.status === 'failed' || (reply.status === 'sending' && needsUser(reply))
   if (reply.status === 'drafting' && !own) return <article className={cn(card, 'flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-[15px] leading-6')} data-testid={`reply-card-${reply.id}`} data-status={reply.status}>
     <MessageSquareReply className="size-[18px] text-muted" aria-hidden="true" /><strong>{reply.person || 'Slack'}</strong>{reply.channel && <span className="text-secondary">{reply.channel}</span>}
@@ -99,10 +104,10 @@ export function ReplyCard({ reply, author, api, locked = false, onOpenItem, onRe
         <ul className="m-0 mt-1 max-h-[18vh] list-none overflow-y-auto p-0">{recent.map(send => <li key={send.id} className="[overflow-wrap:anywhere]"><strong>{clock(send.at)}, {send.by}:</strong> {send.text}</li>)}</ul>
       </div>}
       {newDraft && <button type="button" className="mt-1 cursor-pointer border-0 bg-transparent p-0 text-[14px] font-semibold text-blue-text hover:underline" onClick={() => { shown.current = ''; setEdited(false) }}>Ajan yeni taslak yazdı, onu göster</button>}
-      {note != null && <input autoFocus aria-label="Ne değişsin?" value={note} maxLength={4000} placeholder="Ne değişsin? Örnek: daha kısa yaz, tarih verme" className={cn(field, 'mt-2 w-full text-[15px]')} onChange={event => setNote(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && note.trim()) void act('revise', { note, text }); if (event.key === 'Escape') { event.stopPropagation(); setNote(null) } }} />}
+      {note != null && <div className="mt-2"><AnswerBox label="Ne değişsin?" placeholder="Ne değişsin? Örnek: daha kısa yaz, tarih verme. Görsel yapıştırabilirsin." value={note} onChange={setNote} attachments={attachments} onSend={revise} onCancel={() => setNote(null)} /></div>}
       <footer className="mt-3 flex flex-wrap items-center gap-2">
         <button type="button" className={cn(button, buttonPrimary)} data-approve disabled={busy || locked || fresh || !text.trim()} onClick={() => void act('approve', { text, known })}><Check />{locked ? 'Yeni cevap, önce oku' : fresh ? 'Yeni taslak geldi, oku' : recent.length ? 'Yine de gönder' : reply.status === 'failed' || reply.status === 'sending' ? 'Yeniden gönder' : 'Onayla ve gönder'}</button>
-        {(reply.status === 'ready' || reply.status === 'revise' || reply.status === 'failed') && <button type="button" className={button} disabled={busy || (note != null && !note.trim())} onClick={() => note == null ? setNote('') : void act('revise', { note, text })}><PencilLine />{note == null ? 'Düzelttir' : 'Ajana yolla'}</button>}
+        {(reply.status === 'ready' || reply.status === 'revise' || reply.status === 'failed') && <button type="button" className={button} disabled={busy || (note != null && !wishReady)} onClick={() => note == null ? setNote('') : revise()}><PencilLine />{note == null ? 'Düzelttir' : 'Ajana yolla'}</button>}
         <button type="button" className={cn(button, buttonDangerSubtle)} disabled={busy || locked} onClick={() => void act('reject')}><X />Cevap verme</button>
         {author && <span className="ml-auto text-[14px] text-muted">Taslak: {author}</span>}
       </footer>

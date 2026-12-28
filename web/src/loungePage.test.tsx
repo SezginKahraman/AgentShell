@@ -685,7 +685,7 @@ describe('Meydan', () => {
 describe('ReplyCard', () => {
   afterEach(cleanup)
   const show = (patch = {}) => {
-    const api = { decideLoungeReply: vi.fn(async () => undefined), setReplyPriority: vi.fn(async () => undefined) }
+    const api = { decideLoungeReply: vi.fn(async () => undefined), setReplyPriority: vi.fn(async () => undefined), uploadFile: vi.fn(async (file: File) => `/data/files/0a1b2c3d/${file.name}`) }
     const reply = { ...demoLoungeReplies()[0], ...patch }
     return { api, reply, ...render(<ReplyCard reply={reply} api={api} onOpenItem={vi.fn()} />) }
   }
@@ -726,6 +726,19 @@ describe('ReplyCard', () => {
     fireEvent.change(screen.getByLabelText('Ne değişsin?'), { target: { value: 'daha kısa' } })
     fireEvent.click(screen.getByRole('button', { name: 'Ajana yolla' }))
     await waitFor(() => expect(api.decideLoungeReply).toHaveBeenCalledWith(1, 'revise', { seen: reply.updated_at, note: 'daha kısa', text: reply.draft }))
+  })
+
+  it('sends a pasted picture along with what to change', async () => {
+    const { api, reply } = show()
+    fireEvent.click(screen.getByRole('button', { name: 'Düzelttir' }))
+    fireEvent.paste(screen.getByLabelText('Ne değişsin?'), { clipboardData: { files: [new File(['x'], 'image.png')], getData: () => '' } })
+    await screen.findByRole('button', { name: 'image.png görselini büyüt' })
+    fireEvent.change(screen.getByLabelText('Ne değişsin?'), { target: { value: 'buna göre yaz' } })
+    fireEvent.keyDown(screen.getByLabelText('Ne değişsin?'), { key: 'Enter' })
+    await waitFor(() => expect(api.decideLoungeReply).toHaveBeenCalledWith(1, 'revise', { seen: reply.updated_at, note: 'buna göre yaz\nEkli dosya: /data/files/0a1b2c3d/image.png', text: reply.draft }))
+    cleanup()
+    show({ status: 'revise', note: 'buna göre yaz\nEkli dosya: /data/files/0a1b2c3d/image.png' })
+    expect(screen.getByTestId('reply-state')).toHaveTextContent('Düzeltme istedin: buna göre yaz · image.png')
   })
 
   it('lets the user change the priority', () => {
@@ -771,7 +784,7 @@ describe('ReplyCard', () => {
   it('reads the card again when the decision was refused, and opens the buttons', async () => {
     const onRefused = vi.fn()
     const reply = demoLoungeReplies()[0]
-    render(<ReplyCard reply={reply} api={{ decideLoungeReply: vi.fn(async () => { throw new Error('kart bu arada değişti') }), setReplyPriority: vi.fn() }} onRefused={onRefused} onOpenItem={vi.fn()} />)
+    render(<ReplyCard reply={reply} api={{ decideLoungeReply: vi.fn(async () => { throw new Error('kart bu arada değişti') }), setReplyPriority: vi.fn(), uploadFile: vi.fn() }} onRefused={onRefused} onOpenItem={vi.fn()} />)
     fireEvent.click(screen.getByRole('button', { name: 'Onayla ve gönder' }))
     expect((await screen.findByRole('alert')).textContent).toContain('değişti')
     expect(onRefused).toHaveBeenCalledTimes(1)

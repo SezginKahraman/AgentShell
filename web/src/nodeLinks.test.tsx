@@ -175,12 +175,12 @@ describe('Aktivite placement', () => {
     updateWorkItem: vi.fn(async (_key: string, _patch: WorkItemPatch) => detail),
   })
 
-  it('sits directly under the graph, above the record sections, and not in the right column', async () => {
+  it('sits directly under the graph, above the longer record sections, and not in the right column', async () => {
     render(<WorkItemPage api={api()} itemKey="HOT-5" now={now} />)
     const activity = await screen.findByTestId('work-activity')
     const graph = screen.getByTestId('work-network')
     expect(graph.compareDocumentPosition(activity) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    for (const id of ['record-status', 'record-next', 'record-open', 'record-details', 'record-refs', 'work-conversations']) {
+    for (const id of ['record-open', 'record-details', 'record-refs', 'work-conversations']) {
       expect(activity.compareDocumentPosition(screen.getByTestId(id)) & Node.DOCUMENT_POSITION_FOLLOWING, id).toBeTruthy()
     }
     expect(activity.closest('aside')).toBeNull()

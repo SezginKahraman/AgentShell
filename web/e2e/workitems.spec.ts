@@ -283,12 +283,12 @@ test('graph nodes are links painted by type: Jira opens a new tab, a path is cop
   await expect(chat.locator('xpath=..')).toHaveClass(/bg-orange-soft/)
   await expect(chat.getByTestId('claude-mark')).toBeVisible()
   await expect(network.getByTestId('palette-legend').getByTestId('palette-build')).toBeVisible()
-  // Aktivite grafiğin hemen altında, tam genişlikte; kayıt bölümleri onun altında.
+  // Durum ve Sıradaki grafiğin üstünde, ekranın içinde; Aktivite grafiğin altında.
   const networkBox = await network.boundingBox()
   const activityBox = await page.getByTestId('work-activity').boundingBox()
   const recordBox = await page.getByTestId('record-status').boundingBox()
   expect(activityBox!.y).toBeGreaterThan(networkBox!.y + networkBox!.height - 1)
-  expect(recordBox!.y).toBeGreaterThan(activityBox!.y + activityBox!.height - 1)
+  expect(recordBox!.y + recordBox!.height).toBeLessThan(networkBox!.y + 1)
   await expect(page.locator('aside').getByRole('heading', { name: 'Aktivite' })).toHaveCount(0)
   await page.screenshot({ path: '/Users/sezgin.kahraman/AgentShell/.superpowers/sdd/2026-12-09-work-tracking/task-34-item.png', fullPage: true })
   // Jira düğümü Enter ile yeni sekmede Jira adresini açar.
@@ -359,7 +359,7 @@ test('the item page lets the user pick an AgentShell phase, shows it next to the
   // Güncelleme satırı "Faz" yazar (kaynak kullanıcı).
   const update = page.getByTestId('work-activity').getByTestId('timeline-update').first()
   await expect(update).toContainText('Faz güncellendi')
-  // Yolculuk solda, Aktivite sağda, ikisi de grafiğin altında; kayıt bölümleri aşağıda.
+  // Yolculuk solda, Aktivite sağda, ikisi de grafiğin altında; Durum ve Sıradaki grafiğin üstünde.
   const journey = await page.getByTestId('work-journey').boundingBox()
   const activity = await page.getByTestId('work-activity').boundingBox()
   const network = await page.getByTestId('work-network').boundingBox()
@@ -367,7 +367,7 @@ test('the item page lets the user pick an AgentShell phase, shows it next to the
   expect(journey!.x).toBeLessThan(activity!.x)
   expect(Math.abs(journey!.y - activity!.y)).toBeLessThan(2)
   expect(journey!.y).toBeGreaterThan(network!.y + network!.height - 1)
-  expect(record!.y).toBeGreaterThan(Math.max(journey!.y + journey!.height, activity!.y + activity!.height) - 1)
+  expect(record!.y + record!.height).toBeLessThan(network!.y + 1)
   await page.screenshot({ path: '/Users/sezgin.kahraman/AgentShell/.superpowers/sdd/2026-12-09-work-tracking/task-35-item.png', fullPage: true })
   // Tahta seçilen fazla gruplanır ve kartta iki faz yazar; boş seçenek Jira'ya döndürür.
   await page.getByTestId('page-back').click()

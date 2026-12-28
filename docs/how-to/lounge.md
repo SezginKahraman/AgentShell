@@ -102,7 +102,7 @@ The **Slack** tab in the right column is an inbox: who wrote, when and what. The
 
 The inbox is sorted by priority: **Yüksek**, **Orta**, **Düşük**. The agent that opens the card sets it (`agentshell lounge reply priority ID high`); change it in the card and the agent cannot change it back.
 
-An answer card shows the message, the draft and three buttons. **Onayla ve gönder** sends exactly the text in the box. **Düzelttir** sends your note to the agent. **Cevap verme** closes the card and tells the Slack conversation that nothing will be sent. The conversation that follows Slack has to be told once to use the cards; `agentshell lounge` lists the commands.
+An answer card shows the message, the draft and three buttons. **Onayla ve gönder** sends exactly the text in the box. **Düzelttir** sends your note to the agent; you can paste a picture into it. **Cevap verme** closes the card and tells the Slack conversation that nothing will be sent. The conversation that follows Slack has to be told once to use the cards; `agentshell lounge` lists the commands.
 
 A red **gönderilemedi** means a technical error; you can send the card again. When the agent leaves a message out on purpose, for example because the text is no longer true, the card closes by itself: it is under **Kapananlar** as **Vazgeçildi** with the reason, and it cannot be sent. If you had approved it, you get a notification.
 

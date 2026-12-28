@@ -180,7 +180,11 @@ func printReplyDecision(r domain.LoungeReply) {
 		out["decision"], out["then"] = "CEVAP VERİLMEYECEK", "Slack'e bir şey gönderme; bu mesajı bekleyenlerden çıkar"
 	case domain.ReplyRevise:
 		out["decision"], out["change"] = "DÜZELTME İSTENDİ", r.Note
-		out["then"] = fmt.Sprintf("%s lounge reply draft %d \"yeni metin\"", self, r.ID)
+		then := fmt.Sprintf("%s lounge reply draft %d \"yeni metin\"", self, r.ID)
+		if strings.Contains(r.Note, domain.FileLinePrefix) {
+			then = "change sonundaki \"" + strings.TrimSpace(domain.FileLinePrefix) + "\" yollarını kullanıcı ekledi: önce Read ile aç, taslağı başka bir sohbet yazıyorsa yolları ona da ilet. Sonra: " + then
+		}
+		out["then"] = then
 	case domain.ReplyApproved:
 		out["decision"] = "KULLANICI PANELDE ONAYLADI"
 		out["then"] = fmt.Sprintf("text alanını değiştirmeden gönder, sonra: %s lounge reply sent %d (teknik hatada: %s lounge reply failed %d \"sebep\"; metin geçersiz kaldıysa gönderme: %s lounge reply withdraw %d \"sebep\")", self, r.ID, self, r.ID, self, r.ID)

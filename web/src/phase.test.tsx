@@ -72,14 +72,15 @@ describe('item page phase', () => {
     await waitFor(() => expect(api.updateWorkItem).toHaveBeenLastCalledWith('HOT-1', { phase: '' }))
   })
 
-  it('puts Yolculuk left of Aktivite under the graph, two columns from 1200 px, and the record sections below', async () => {
+  it('puts Yolculuk left of Aktivite under the graph, two columns from 1200 px, with Durum above them and the other sections below', async () => {
     render(<WorkItemPage api={apiFor(detail())} itemKey="HOT-1" now={now} />)
     const pair = await screen.findByTestId('work-journey-activity')
     expect(pair.className).toContain('@[880px]:grid-cols-2')
     expect(Array.from(pair.children).map(child => child.getAttribute('data-testid'))).toEqual(['work-journey', 'work-activity'])
     const follows = (a: HTMLElement, b: HTMLElement) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
     expect(follows(screen.getByTestId('work-network'), pair)).toBe(true)
-    for (const id of ['record-status', 'record-refs', 'work-conversations']) expect(follows(pair, screen.getByTestId(id)), id).toBe(true)
+    expect(follows(screen.getByTestId('record-status'), screen.getByTestId('work-network'))).toBe(true)
+    for (const id of ['record-refs', 'work-conversations']) expect(follows(pair, screen.getByTestId(id)), id).toBe(true)
     expect(screen.getByTestId('work-journey').closest('aside')).toBeNull()
   })
 

@@ -2,12 +2,12 @@ import { useState } from 'react'
 import type { RefObject } from 'react'
 import { Check, Send } from 'lucide-react'
 import type { AgentShellApi } from './api/client'
-import { AttachButton, AttachmentTray, DropHint, quoteText, takesFiles, useAttachments, withFiles } from './attachments'
+import { AnswerBox, quoteText, useAttachments, withFiles } from './attachments'
 import { shortDuration } from './agents'
 import { inApp, openInApp } from './chatApp'
 import { ChatLink } from './chatLink'
 import type { ChatApp, LoungeMessage } from './types'
-import { button, buttonPrimary, buttonSmall, chip, cn, field } from './ui'
+import { button, buttonPrimary, buttonSmall, chip, cn } from './ui'
 
 type QuestionApi = Pick<AgentShellApi, 'answerQuestion' | 'uploadFile'>
 
@@ -53,15 +53,9 @@ export function QuestionActions({ item, app, api, lastAnswer, onDone }: { app?: 
     {say && <div className="mb-2 rounded-lg bg-inset px-3 py-2 text-[14px] leading-5"><span className="font-semibold text-muted">Sohbete göndereceğin cümle</span><p className="m-0 select-all text-strong [overflow-wrap:anywhere]">{say}</p></div>}
     {told && <p role="status" className="mt-0 mb-2 text-[14px] leading-5 font-semibold text-green-strong">{told === 'copied' ? `Kopyalandı. ${inApp(app) ? 'Açılan sohbette' : 'Sohbetin penceresinde'} ⌘V yap, Enter'a bas.` : "Kopyalanamadı. Cümleyi seçip kopyala, sohbete yapıştır, Enter'a bas."} İzin o zaman geçerli olur.</p>}
     {writing
-      ? <form {...attachments.zone} className="relative flex flex-col gap-2" onSubmit={event => { event.preventDefault(); write() }}>
-        <DropHint attachments={attachments} />
-        <AttachmentTray attachments={attachments} />
-        <div className="flex items-end gap-2">
-          <AttachButton attachments={attachments} className="size-9 shrink-0" />
-          <textarea {...takesFiles} autoFocus rows={1} aria-label="Cevabın" value={text} placeholder="Cevabını yaz, görsel yapıştırabilirsin" className={cn(field, 'h-auto max-h-[30vh] min-h-9 min-w-0 flex-1 resize-none px-2.5 py-1.5 text-[15px] leading-[22px] [field-sizing:content]')} onChange={event => setText(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setWriting(false) } if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); write() } }} />
-          <button type="submit" aria-label="Cevabı gönder" className={cn(button, buttonSmall, buttonPrimary, 'min-h-9')} disabled={!written || attachments.uploading}><Send /></button>
-        </div>
-      </form>
+      ? <AnswerBox label="Cevabın" placeholder="Cevabını yaz, görsel yapıştırabilirsin" value={text} onChange={setText} attachments={attachments} onSend={write} onCancel={() => setWriting(false)}>
+        <button type="button" aria-label="Cevabı gönder" className={cn(button, buttonSmall, buttonPrimary, 'min-h-9')} disabled={!written || attachments.uploading} onClick={write}><Send /></button>
+      </AnswerBox>
       : <div className="flex flex-wrap gap-2">
         {question.options.map((option, index) => <button key={option} type="button" className={cn(button, buttonSmall, 'text-[15px]', index === 0 && buttonPrimary)} onClick={() => void (say && index === 0 ? sayIt() : send(option))}>{option}</button>)}
         <button type="button" className={cn(button, buttonSmall, 'text-[15px]')} onClick={() => setWriting(true)}>Yaz</button>

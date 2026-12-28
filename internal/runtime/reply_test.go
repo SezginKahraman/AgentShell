@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -413,5 +414,26 @@ func TestWithdrawnReplyCannotBeSentAgainUntilThereIsANewDraft(t *testing.T) {
 	}
 	if card, err = m.DraftReply(ctx, card.ID, "canlıya çıktı", ""); err != nil || card.Status != domain.ReplyReady || card.Note != "" {
 		t.Fatalf("yeni taslak onaya düşmedi: %+v %v", card, err)
+	}
+}
+
+func TestReviseNoteCarriesFilesAndHasNoLimit(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{DataDir: t.TempDir()})
+	ctx := context.Background()
+	card, err := m.AddReply(ctx, slackMessage("9.9"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if card, err = m.DraftReply(ctx, card.ID, "taslak", "slack"); err != nil {
+		t.Fatal(err)
+	}
+	file := domain.FileLinePrefix + filepath.Join(m.FilesDir(), "0a1b2c3d", "ekran.png")
+	note := strings.Repeat("uzun not ", 600) + "API_TOKEN=cokgizli1\n" + file
+	if card, err = m.DecideReply(ctx, card.ID, "revise", "taslak", note, 0, card.UpdatedAt); err != nil {
+		t.Fatal(err)
+	}
+	saved, _ := s.Reply(ctx, card.ID)
+	if !strings.HasSuffix(saved.Note, file) || strings.Contains(saved.Note, "cokgizli1") {
+		t.Fatalf("not = …%q", saved.Note[len(saved.Note)-120:])
 	}
 }

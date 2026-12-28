@@ -62,7 +62,8 @@ function renderList(lines: ListLine[], start: number, depth: number, prefix: str
       i = next
       continue
     }
-    items.push(<li key={`${prefix}-${i}`}>{renderInline(lines[i].text, `${prefix}-${i}`)}</li>)
+    const task = /^\[([ xX])\]\s+(.*)$/.exec(lines[i].text), done = task?.[1].toLowerCase() === 'x'
+    items.push(<li key={`${prefix}-${i}`} className={task ? 'relative list-none' : undefined}>{task && <span role="img" aria-label={done ? 'Yapıldı' : 'Yapılacak'} className={cn('absolute top-[.35em] -left-5 flex size-[1em] items-center justify-center rounded-[3px] border border-line-strong text-[.95em] leading-none', done && 'border-green-strong font-bold text-green-strong')}>{done && '✓'}</span>}{renderInline(task ? task[2] : lines[i].text, `${prefix}-${i}`)}</li>)
     i++
   }
   const Tag = ordered ? 'ol' : 'ul'

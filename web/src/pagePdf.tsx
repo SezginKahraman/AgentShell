@@ -7,13 +7,15 @@ import { Markdown, renderMarkdown } from './markdown'
 import type { LoungePage } from './types'
 
 // Kâğıt düzeni: başlık kendi metninden, satır ve şema ortasından ayrılmaz; şema tek sayfaya sığar.
+// Tablo bir piksel dardır: kâğıdın kenarına gelen sağ çizgisi yarım basılırdı.
 const PRINT = `@page { size: A4; margin: 16mm 14mm }
 html, body { background: #fff !important; min-width: 0; min-height: 0 }
 [role="heading"], header { break-after: avoid }
 tr, figure, blockquote { break-inside: avoid }
 pre { white-space: pre-wrap !important }
-figure { margin: 12px 0; text-align: center }
-figure img { max-width: 100%; max-height: 235mm; width: auto; height: auto }`
+figure { margin: 12px 0 }
+table { width: calc(100% - 1px) }
+figure img { margin: 0 auto; max-width: 100%; max-height: 235mm; width: auto; height: auto }`
 
 const panelStyles = () => [...document.styleSheets].map(sheet => { try { return [...sheet.cssRules].map(rule => rule.cssText).join('\n') } catch { return '' } }).join('\n')
 

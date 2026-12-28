@@ -754,7 +754,7 @@ export function RecordText({ label, field, value, save, rows = 4, collapsible = 
   const [open, setOpen] = useState(!collapsible)
   const cell = field === 'status_note' || field === 'next_step'
   const heading = cell
-    ? <h3 className={cn('m-0 flex items-center gap-1.5 text-[12px] leading-[18px] font-bold tracking-[.04em] uppercase', field === 'next_step' ? 'text-green-strong' : 'text-muted')}>{field === 'next_step' && <ArrowRight className="size-3.5" aria-hidden="true" />}{label}</h3>
+    ? <h3 className={cn('m-0 flex items-center gap-1.5 text-[14px] leading-5 font-bold', field === 'next_step' ? 'text-green-strong' : 'text-muted')}>{field === 'next_step' && <ArrowRight className="size-3.5" aria-hidden="true" />}{label}</h3>
     : <h3 className="m-0 text-[16px] leading-6 font-bold">{label}</h3>
   return <div className={cn('flex flex-col gap-2', cell ? 'px-6 py-5' : cn(card, 'px-6 py-5'), className)} data-testid={testid}>
     <div className="flex items-center justify-between gap-2">
@@ -771,12 +771,12 @@ export function RecordText({ label, field, value, save, rows = 4, collapsible = 
           <SectionEditorButtons busy={section.busy} onCancel={() => { section.setEditing(false); section.setError('') }} testid={testid} />
         </form>
       : value
-        ? (open ? <Markdown text={value} className="text-[14px] leading-[21px]" /> : <div className="text-[13px] leading-[19px] text-muted">Gizli · {value.length} karakter</div>)
+        ? (open ? <Markdown text={value} className={cell ? 'text-[16px] leading-6' : 'text-[14px] leading-[21px]'} /> : <div className="text-[13px] leading-[19px] text-muted">Gizli · {value.length} karakter</div>)
         : <div className="flex items-center gap-1 text-[13px] leading-[19px] text-faint" data-testid={`${testid}-empty`}>Henüz yazılmadı<InfoTip text={EMPTY_HINT} label={`${label} nasıl dolar`} /></div>}
   </div>
 }
 
-// RecordBlocked blokaj bandıdır: yalnız madde bloklu olduğunda (ya da düzenlenirken) görünür. Bloklu değilken yalnız küçük bir "Blokaj ekle" bağlantısı kalır.
+// RecordBlocked blokaj bandıdır: yalnız madde bloklu olduğunda (ya da düzenlenirken) görünür, doluyken kaydın en üstüne çıkar. Bloklu değilken yalnız küçük bir "Blokaj ekle" bağlantısı kalır.
 // kim (anahtar, rol ya da ekip) ve neden alanları ikisi de boşaltılırsa blokaj kalkar.
 export function RecordBlocked({ blockedBy, reason, blocked = false, blockerRef, itemKey = '', itemTitle = '', save }: { blockedBy: string; reason: string; blocked?: boolean; blockerRef?: WorkRef; itemKey?: string; itemTitle?: string; save: SaveFn }) {
   const section = useSection(save)
@@ -796,7 +796,7 @@ export function RecordBlocked({ blockedBy, reason, blocked = false, blockerRef, 
     window.setTimeout(() => setToast(''), 3500)
   }
   if (!filled && !section.editing) return <div><button type="button" className={editLink} data-testid="record-blocked-add" onClick={() => { setBy(''); setWhy(''); section.setEditing(true) }}>+ Blokaj ekle</button></div>
-  return <div className={cn(filled ? 'rounded-xl border border-red-border bg-red-soft px-5 py-4' : cn(card, 'px-5 py-3'))} data-testid="record-blocked">
+  return <div className={cn(filled ? 'order-first rounded-xl border border-red-border bg-red-soft px-5 py-4' : cn(card, 'px-5 py-3'))} data-testid="record-blocked">
     <div className="flex items-center justify-between gap-2">
       <span className={cn('flex items-center gap-2 text-[12px] leading-[18px] font-bold tracking-[.04em] uppercase', filled ? 'text-red-text' : 'text-muted')}>{filled && <OctagonAlert className="size-4" aria-hidden="true" />}Kim blokluyor</span>
       {!section.editing && <button type="button" className={editLink} data-testid="record-blocked-edit" onClick={() => { setBy(blockedBy); setWhy(reason); section.setEditing(true) }}>Düzenle</button>}
@@ -1196,10 +1196,14 @@ export function WorkItemPage({ api, itemKey, refreshToken = 0, onChanged, onOpen
       </div>
     </header>
     <PhaseBar phase={item.phase} durations={detail.phase_durations} labels />
-    <PhaseSelector item={item} onChange={phase => save({ phase })} />
-    <StepsBar steps={detail.steps ?? []} />
     <div className="flex flex-col gap-5" data-testid="work-record">
+      <section className={cn(card, 'grid grid-cols-1 overflow-hidden @[640px]:grid-cols-2')}>
+        <RecordText label="Durum" field="status_note" value={detail.record.status_note} save={save} testid="record-status" />
+        <RecordText label="Sıradaki" field="next_step" value={detail.record.next_step} save={save} rows={3} testid="record-next" className="border-t border-line-soft bg-green-soft/40 @[640px]:border-t-0 @[640px]:border-l" />
+      </section>
+      <PhaseSelector item={item} onChange={phase => save({ phase })} />
       <RecordBlocked blockedBy={detail.record.blocked_by} reason={item.blocked_reason ?? ''} blocked={item.blocked} blockerRef={detail.refs.find(ref => refRelation(ref) === 'blocked_by')} itemKey={item.key} itemTitle={item.title} save={save} />
+      <StepsBar steps={detail.steps ?? []} />
       <NetworkSection network={network} notice={notice} />
       {refPanel && <RefDetailsPanel state={refPanel} allRefs={detail.refs} conversations={detail.conversations} now={now} onClose={() => setRefPanel(null)} />}
       <div className="grid items-start gap-5 @[880px]:grid-cols-2 @[880px]:items-stretch" data-testid="work-journey-activity">
@@ -1208,10 +1212,6 @@ export function WorkItemPage({ api, itemKey, refreshToken = 0, onChanged, onOpen
       </div>
       <div className="grid items-start gap-5 @[960px]:grid-cols-[minmax(0,1fr)_minmax(320px,380px)]">
         <div className="flex min-w-0 flex-col gap-5">
-          <section className={cn(card, 'grid grid-cols-1 overflow-hidden @[640px]:grid-cols-2')}>
-            <RecordText label="Durum" field="status_note" value={detail.record.status_note} save={save} testid="record-status" />
-            <RecordText label="Sıradaki" field="next_step" value={detail.record.next_step} save={save} rows={3} testid="record-next" className="border-t border-line-soft bg-green-soft/40 @[640px]:border-t-0 @[640px]:border-l" />
-          </section>
           <RecordText label="Açık konular" field="open_points" value={detail.record.open_points} save={save} rows={5} testid="record-open" />
           <RecordText label="Ayrıntılar" field="details" value={detail.record.details} save={save} rows={10} collapsible testid="record-details" />
         </div>

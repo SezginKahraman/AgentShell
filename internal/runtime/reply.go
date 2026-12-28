@@ -95,7 +95,7 @@ const ReplyStuckAfter = 10 * time.Minute
 // çağırır. known kullanıcının kartta gördüğü son gönderimin kimliğidir: görmediği bir mesaj gittiyse onay kabul edilmez. seen kullanıcının gördüğü kartın updated_at değeridir; kart o arada değiştiyse karar kabul edilmez (çift tık, ikinci sekme, yeni taslak).
 func (m *Manager) DecideReply(ctx context.Context, id int64, action, text, note string, known int64, seen time.Time) (domain.LoungeReply, error) {
 	text, note = strings.TrimSpace(text), strings.TrimSpace(note)
-	if err := (domain.LoungeReply{ChannelID: "x", MessageTS: "x", Message: "x", Draft: text, Note: note}).Validate(); err != nil {
+	if err := (domain.LoungeReply{ChannelID: "x", MessageTS: "x", Message: "x", Draft: text}).Validate(); err != nil {
 		return domain.LoungeReply{}, errors.Join(ErrLoungeInvalid, err)
 	}
 	now := time.Now()
@@ -127,6 +127,10 @@ func (m *Manager) DecideReply(ctx context.Context, id int64, action, text, note 
 	case "revise":
 		if note == "" {
 			return reply, errors.Join(ErrLoungeInvalid, errors.New("ne değişsin, bir cümle yaz"))
+		}
+		// Not Slack'e değil ajana gider: Meydan mesajı gibi dosya taşıyabilir ve uzunluk sınırı yoktur.
+		if note, err = m.maskUserText(note, m.librarySecrets(ctx)); err != nil {
+			return reply, err
 		}
 		var edited *string
 		if text != "" {

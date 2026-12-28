@@ -33,6 +33,11 @@ describe('Markdown', () => {
     expect(screen.getByTestId('markdown')).toHaveTextContent('kötü ve yol ve Takip Panosu')
   })
 
+  it('draws a task list as boxes', () => {
+    render(<Markdown text={'- [ ] Platform **boş** mu?\n- [x] Yetki verildi\n- [a] değil'} />)
+    expect(screen.getAllByRole('listitem').map(item => item.textContent)).toEqual(['Platform boş mu?', '✓Yetki verildi', '[a] değil'])
+    expect(screen.getAllByRole('img').map(box => box.getAttribute('aria-label'))).toEqual(['Yapılacak', 'Yapıldı'])
+  })
   it('renders bold, italic, code, headings, nested lists, tables and code fences', () => {
     const text = ['## Başlık', '', '**kalın** ve *italik* ve `kod`', '- bir', '  - iç', '- iki', '', '1. ilk', '2. ikinci', '', '| A | B |', '|---|---|', '| x | **y** |', '', '```', '# kod içi', '<b>ham</b>', '```', '', '> alıntı'].join('\n')
     const { container } = render(<Markdown text={text} />)

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { ClipboardEvent, DragEvent, ReactNode, RefObject, SyntheticEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { FileText, LoaderCircle, Paperclip, X } from 'lucide-react'
-import { cn, iconButtonGhost, modalScrim } from './ui'
+import { cn, field, iconButtonGhost, modalScrim } from './ui'
 
 // Attachment yazı kutusuna eklenen dosyadır. path sunucunun kaydettiği yoldur; yükleme bitene dek boştur.
 export interface Attachment { key: number; name: string; path?: string }
@@ -102,6 +102,22 @@ export function AttachButton({ attachments, className }: { attachments: Attachme
 // DropHint sürüklenen dosya bırakılabileceği yerin üstündeyken görünür; zone verilen kutunun (relative) içine konur, sayfayı kaydırmaz.
 export function DropHint({ attachments }: { attachments: Attachments }) {
   return attachments.over && <div className="pointer-events-none absolute inset-2 z-10 flex items-center justify-center rounded-xl border-2 border-dashed border-blue bg-blue-soft/90 text-[16px] font-semibold text-blue-text">Bırakınca mesaja eklenir</div>
+}
+
+// AnswerBox karttaki küçük yazı kutusudur (soru cevabı, düzeltme isteği): dosya alır, yazdıkça büyür, Enter gönderir. children kutunun yanındaki düğmedir.
+export function AnswerBox({ label, placeholder, value, onChange, attachments, onSend, onCancel, children }: { label: string; placeholder: string; value: string; onChange: (value: string) => void; attachments: Attachments; onSend: () => void; onCancel: () => void; children?: ReactNode }) {
+  return <div {...attachments.zone} className="relative flex flex-col gap-2">
+    <DropHint attachments={attachments} />
+    <AttachmentTray attachments={attachments} />
+    <div className="flex items-end gap-2">
+      <AttachButton attachments={attachments} className="size-9 shrink-0" />
+      <textarea {...takesFiles} autoFocus rows={1} aria-label={label} value={value} placeholder={placeholder} className={cn(field, 'h-auto max-h-[30vh] min-h-9 min-w-0 flex-1 resize-none px-2.5 py-1.5 text-[15px] leading-[22px] [field-sizing:content]')} onChange={event => onChange(event.target.value)} onKeyDown={event => {
+        if (event.key === 'Escape') { event.stopPropagation(); onCancel() }
+        if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); onSend() }
+      }} />
+      {children}
+    </div>
+  </div>
 }
 
 // AttachmentTray gönderilmeyi bekleyen dosyalardır.
