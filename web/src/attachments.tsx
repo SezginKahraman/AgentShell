@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { ClipboardEvent, DragEvent, ReactNode, RefObject } from 'react'
+import type { ClipboardEvent, DragEvent, ReactNode, RefObject, SyntheticEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { FileText, LoaderCircle, Paperclip, X } from 'lucide-react'
 import { cn, iconButtonGhost, modalScrim } from './ui'
@@ -15,7 +15,7 @@ const IMAGE = /\.(png|jpe?g|gif|webp)$/
 const MAX_FILES = 10
 const MAX_BYTES = 25 << 20
 
-const sentFile = (path: string): SentFile | null => {
+export const sentFile = (path: string): SentFile | null => {
   const match = PATH.exec(path)
   return match && { path, name: match[2], href: `/api/files/${match[1]}/${match[2]}` }
 }
@@ -45,6 +45,10 @@ export function clipboardFiles(data: Pick<DataTransfer, 'files' | 'getData'>): F
   return files.every(file => file.name === 'image.png') && data.getData('text/plain').trim() ? [] : files
 }
 
+// takesFiles yapıştırılan dosyayı mesajına alan yazı kutusuna verilir. Aynı alandaki başka bir kutu (arama, red gerekçesi) dosya almaz.
+export const takesFiles = { 'data-takes-files': true }
+const inOtherField = (target: Element) => !!target.closest('input, textarea') && !target.closest('[data-takes-files]')
+
 let nextKey = 0
 
 // useAttachments yazı kutusunun dosyalarını tutar: eklenen dosya hemen yüklenir. kept verilirse yüklenenler sayfadan çıkınca da kalır.
@@ -67,18 +71,20 @@ export function useAttachments(upload: (file: File) => Promise<string>, { kept, 
     }
   }
   const leave = () => setOver(false)
+  // mine olay bu kutunun mu: içteki bir kutu almışsa ya da üstte açılan bir pencereden geliyorsa (React onu da buraya taşır) değildir.
+  const mine = (event: SyntheticEvent) => !event.defaultPrevented && event.currentTarget.contains(event.target as Node)
   return {
     files, error, over, disabled, add,
     uploading: files.some(file => !file.path),
     remove: (key: number) => setFiles(current => current.filter(file => file.key !== key)),
     // Gönderim sürerken sayfadan çıkılırsa etki çalışmaz; giden dosya kutuya geri gelmesin diye saklanan da burada boşalır.
     clear: () => { setFiles([]); setError(''); if (kept) kept.current.files = [] },
-    // zone yapıştırmayı ve sürükleyip bırakmayı alan kutuya verilir.
+    // zone yapıştırmayı ve sürükleyip bırakmayı alan kutuya verilir. İç içe kutularda dosya en içtekine gider.
     zone: {
-      onPaste: (event: ClipboardEvent) => { const pasted = clipboardFiles(event.clipboardData); if (pasted.length) { event.preventDefault(); add(pasted) } },
-      onDragOver: (event: DragEvent) => { if (event.dataTransfer.types.includes('Files')) { event.preventDefault(); if (!disabled) setOver(true) } },
+      onPaste: (event: ClipboardEvent) => { if (!mine(event) || inOtherField(event.target as Element)) return; const pasted = clipboardFiles(event.clipboardData); if (pasted.length) { event.preventDefault(); add(pasted) } },
+      onDragOver: (event: DragEvent) => { if (!mine(event)) { leave(); return } if (event.dataTransfer.types.includes('Files')) { event.preventDefault(); if (!disabled) setOver(true) } },
       onDragLeave: (event: DragEvent) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) leave() },
-      onDrop: (event: DragEvent) => { leave(); if (event.dataTransfer.files.length) { event.preventDefault(); add([...event.dataTransfer.files]) } },
+      onDrop: (event: DragEvent) => { leave(); if (mine(event) && event.dataTransfer.files.length) { event.preventDefault(); add([...event.dataTransfer.files]) } },
     },
   }
 }

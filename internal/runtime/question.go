@@ -36,7 +36,9 @@ func (m *Manager) AnswerQuestion(ctx context.Context, id int64, text string) (in
 	if asked.SessionID == "" || !m.agent.isTracked(asked.SessionID) {
 		return 0, errors.Join(ErrLoungeInvalid, errors.New("soran sohbet takipte değil, cevabı o sohbete yaz"))
 	}
-	text = agents.RedactText(text, m.librarySecrets(ctx))
+	if text, err = m.maskUserText(text, m.librarySecrets(ctx)); err != nil {
+		return 0, err
+	}
 	moved, err := m.store.MoveQuestion(ctx, id, domain.QuestionOpen, domain.QuestionAnswered, text)
 	if err != nil {
 		return 0, err

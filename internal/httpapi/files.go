@@ -33,15 +33,11 @@ func (s *Server) filesAPI(w http.ResponseWriter, r *http.Request, rest []string)
 }
 
 func (s *Server) saveFile(w http.ResponseWriter, r *http.Request) {
-	random := make([]byte, 4)
-	_, _ = rand.Read(random)
-	name := domain.CleanFileName(r.URL.Query().Get("name"))
-	dir := filepath.Join(s.manager.FilesDir(), hex.EncodeToString(random))
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	path, err := s.newFilePath(r.URL.Query().Get("name"))
+	if err != nil {
 		fail(w, err)
 		return
 	}
-	path := filepath.Join(dir, name)
 	size, err := writeUpload(path, http.MaxBytesReader(w, r.Body, fileMaxBytes))
 	var tooBig *http.MaxBytesError
 	switch {
@@ -55,7 +51,15 @@ func (s *Server) saveFile(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusCreated, map[string]any{"path": path})
 		return
 	}
-	_ = os.RemoveAll(dir)
+	_ = os.RemoveAll(filepath.Dir(path))
+}
+
+// newFilePath name için kendi klasöründe yeni bir yol açar; dosyayı çağıran yazar.
+func (s *Server) newFilePath(name string) (string, error) {
+	random := make([]byte, 4)
+	_, _ = rand.Read(random)
+	dir := filepath.Join(s.manager.FilesDir(), hex.EncodeToString(random))
+	return filepath.Join(dir, domain.CleanFileName(name)), os.MkdirAll(dir, 0o700)
 }
 
 func writeUpload(path string, body io.Reader) (int64, error) {

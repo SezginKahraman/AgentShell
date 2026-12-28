@@ -10,7 +10,7 @@ import type { LoungeMessage, LoungePage as Page } from './types'
 // Çizim gerçek mermaid ile yapılır; yalnız yükleme yolu (script etiketi) jsdom'da çalışmaz.
 vi.mock('./mermaidEngine', () => ({ loadMermaid: async () => (await import('mermaid')).default }))
 
-const pagesApi = (patch: Partial<Page> = {}) => ({ loungePages: vi.fn(async () => [demoPage()]), loungePage: vi.fn(async (_id: number, version?: number) => ({ ...demoPage(version), ...patch })), deleteLoungePage: vi.fn(async () => undefined) })
+const pagesApi = (patch: Partial<Page> = {}) => ({ loungePages: vi.fn(async () => [demoPage()]), loungePage: vi.fn(async (_id: number, version?: number) => ({ ...demoPage(version), ...patch })), deleteLoungePage: vi.fn(async () => undefined), loungePagePDF: vi.fn(async (_id: number, _html: string) => '/d/files/0a1b2c3d/yatak-tipi.pdf') })
 const svgOf = (image: HTMLElement) => decodeURIComponent((image as HTMLImageElement).src.replace(/^data:image\/svg\+xml;charset=utf-8,/, ''))
 
 afterEach(cleanup)
@@ -70,6 +70,25 @@ describe('PagesDialog', () => {
     await waitFor(() => expect(within(dialog).getAllByRole('row')).toHaveLength(4))
     fireEvent.click(within(dialog).getByRole('button', { name: 'Kaynağı göster' }))
     expect(dialog).toHaveTextContent('```mermaid')
+  })
+  it('downloads the shown version as a PDF with light drawings', async () => {
+    document.documentElement.dataset.theme = 'dark'
+    const api = pagesApi(), links: string[] = []
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { links.push(`${this.getAttribute('href')} ${this.download}`) })
+    render(<PagesDialog view={1} api={api} onView={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'PDF indir' }))
+    await waitFor(() => expect(links).toEqual(['/api/files/0a1b2c3d/yatak-tipi.pdf yatak-tipi.pdf']))
+    const [id, html] = api.loungePagePDF.mock.calls[0]
+    const paper = new DOMParser().parseFromString(html, 'text/html')
+    expect(id).toBe(1)
+    expect(paper.documentElement.dataset.theme).toBe('light')
+    expect(paper.querySelector('h1')!.textContent).toBe('Yatak tipi seçimi nasıl akıyor')
+    expect(paper.querySelectorAll('tr')).toHaveLength(4)
+    expect(paper.querySelector('figure img')!.getAttribute('src')).toMatch(/^data:image\/svg/)
+    expect(paper.querySelector('button, script')).toBeNull()
+    api.loungePagePDF.mockRejectedValueOnce(new Error('Chrome yok'))
+    fireEvent.click(await screen.findByRole('button', { name: 'PDF indir' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Chrome yok')
   })
   it('reads the page again when a new version arrives', async () => {
     const api = pagesApi()

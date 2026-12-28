@@ -9,7 +9,7 @@ const drawings = new Map<string, Promise<Drawing | Failure>>()
 const MAX_DRAWINGS = 100
 
 // draw şemayı resme çevirir. Sonuç <img> içinde gösterilir: içindeki hiçbir şey çalışmaz, dışarıdan bir şey yüklenmez.
-function draw(source: string, dark: boolean): Promise<Drawing | Failure> {
+export function draw(source: string, dark: boolean): Promise<Drawing | Failure> {
   const key = `${dark ? 'd' : 'l'}${source}`
   const known = drawings.get(key)
   if (known) return known

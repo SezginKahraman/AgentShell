@@ -122,6 +122,8 @@ export interface AgentShellApi {
   // version sıfırsa son sürüm döner.
   loungePage(id: number, version?: number): Promise<LoungePage>
   deleteLoungePage(id: number): Promise<void>
+  // loungePagePDF panelin çizdiği belgeyi PDF'e çevirir ve dosyanın bu makinedeki yolunu döner.
+  loungePagePDF(id: number, html: string): Promise<string>
   decideLoungeReply(id: number, action: 'approve' | 'revise' | 'reject', input: { seen: string; known?: number; text?: string; note?: string }): Promise<void>
   setReplyPriority(id: number, priority: ReplyPriority): Promise<void>
   setLoungeNotifications(enabled: boolean): Promise<void>
@@ -456,6 +458,7 @@ export class HttpApi implements AgentShellApi {
   async deleteLoungeMessage(id: number) { await request(`/api/lounge/messages/${id}`, { method: 'DELETE' }) }
   async loungePages() { return (await request<{ pages?: LoungePage[] }>('/api/lounge/pages')).pages ?? [] }
   loungePage(id: number, version = 0) { return request<LoungePage>(`/api/lounge/pages/${id}${version ? `?version=${version}` : ''}`) }
+  async loungePagePDF(id: number, html: string) { return (await request<{ path: string }>(`/api/lounge/pages/${id}/pdf`, { method: 'POST', body: html, headers: { 'Content-Type': 'text/html; charset=utf-8' } })).path }
   async deleteLoungePage(id: number) { await request(`/api/lounge/pages/${id}`, { method: 'DELETE' }) }
   async decideLoungeReply(id: number, action: 'approve' | 'revise' | 'reject', input: { seen: string; known?: number; text?: string; note?: string }) { await request(`/api/lounge/replies/${id}/decide`, { method: 'POST', body: JSON.stringify({ action, ...input }) }) }
   async setReplyPriority(id: number, priority: ReplyPriority) { await request(`/api/lounge/replies/${id}/priority`, { method: 'POST', body: JSON.stringify({ priority }) }) }

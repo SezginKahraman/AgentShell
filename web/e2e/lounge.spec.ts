@@ -345,3 +345,22 @@ test('an own reminder is set from one sentence in Meydan and shows on the calend
   await page.getByTestId('alarm-dialog').getByRole('button', { name: 'Vazgeç' }).click()
   await expect(page.getByTestId('alarm-benim-1')).toHaveCount(0)
 })
+
+test('a picture pasted into the answer of a question stays in that answer, and a page is saved as a PDF', async ({ page }) => {
+  await page.goto('/lounge')
+  const card = page.getByLabel('Meydan sohbeti').getByTestId(/^question-actions-/).first() // sohbet alanı yapıştırmayı kendisi de dinler
+  await card.getByRole('button', { name: 'Yaz', exact: true }).click()
+  await card.getByLabel('Cevabın').evaluate(box => {
+    const data = new DataTransfer()
+    data.items.add(new File([new Uint8Array([1])], 'ekran.png', { type: 'image/png' }))
+    box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+  })
+  await expect(card.getByTestId('attachment')).toHaveCount(1)
+  await expect(page.getByTestId('attachment')).toHaveCount(1)
+  await card.getByLabel('Cevabı gönder').click()
+  await expect(page.getByText('Cevabın: ekran.png').first()).toBeVisible()
+  await page.getByTestId('page-card').first().click()
+  const download = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'PDF indir' }).click()
+  expect((await download).suggestedFilename()).toBe('sayfa.pdf')
+})

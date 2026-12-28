@@ -995,6 +995,7 @@ export class DemoApi implements AgentShellApi {
   private loungePageGone = false
   async loungePages() { return this.loungePageGone ? [] : [{ ...demoPage(), content: undefined, versions: undefined }] }
   async loungePage(_id: number, version = 0) { if (this.loungePageGone) throw new Error('not found'); return demoPage(version) }
+  async loungePagePDF(id: number) { return `/demo/files/${id.toString(16).padStart(8, '0')}/sayfa.pdf` }
   async deleteLoungePage() {
     this.loungePageGone = true
     this.loungeMessages = this.loungeMessages.map(item => ({ ...item, page: undefined }))

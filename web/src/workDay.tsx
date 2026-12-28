@@ -72,7 +72,7 @@ function useWidth(fallback: number) {
   return [ref, width] as const
 }
 
-type AskApi = Pick<AgentShellApi, 'answerQuestion' | 'actFollowUp' | 'decidePermission' | 'decideLoungeReply' | 'setReplyPriority'> & MyReminderApi
+type AskApi = Pick<AgentShellApi, 'answerQuestion' | 'uploadFile' | 'actFollowUp' | 'decidePermission' | 'decideLoungeReply' | 'setReplyPriority'> & MyReminderApi
 
 export interface WorkDayProps {
   api: Pick<AgentShellApi, 'workDay' | 'dayWork'> & AskApi

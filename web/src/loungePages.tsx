@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { FileText, Trash2, Workflow, X } from 'lucide-react'
+import { Download, FileText, LoaderCircle, Trash2, Workflow, X } from 'lucide-react'
 import type { AgentShellApi } from './api/client'
 import { Diagram, DiagramThumb } from './diagram'
 import { Markdown } from './markdown'
+import { downloadPagePDF } from './pagePdf'
 import type { LoungePage, LoungePageRef } from './types'
 import { button, buttonDanger, buttonSmall, card, chip, cn, field, fieldSmall, iconButtonGhost, modalScrim, modalShell } from './ui'
 
-export type PagesApi = Pick<AgentShellApi, 'loungePage' | 'loungePages' | 'deleteLoungePage'>
+export type PagesApi = Pick<AgentShellApi, 'loungePage' | 'loungePages' | 'deleteLoungePage' | 'loungePagePDF'>
 // PageView pencerede ne göründüğüdür: tek sayfa, bütün sayfaların listesi ya da hiçbiri.
 export type PageView = number | 'all' | null
 
@@ -77,6 +78,7 @@ function PageBody({ id, latest, api, onClose, onOpenItem, onProblem }: { id: num
   const [version, setVersion] = useState(0)
   const [source, setSource] = useState(false)
   const [removing, setRemoving] = useState(false)
+  const [printing, setPrinting] = useState(false)
   const [error, setError] = useState('')
   useEffect(() => {
     let current = true
@@ -85,6 +87,10 @@ function PageBody({ id, latest, api, onClose, onOpenItem, onProblem }: { id: num
   }, [api, id, version, latest])
   const remove = async () => {
     try { await api.deleteLoungePage(id); onClose() } catch (cause) { setError(cause instanceof Error ? cause.message : 'Sayfa silinemedi') }
+  }
+  const download = async (shown: LoungePage) => {
+    setPrinting(true); setError('')
+    try { await downloadPagePDF(shown, api) } catch (cause) { setError(cause instanceof Error ? cause.message : 'PDF hazırlanamadı') } finally { setPrinting(false) }
   }
   const old = !!page && page.version < page.latest
   return <>
@@ -99,7 +105,7 @@ function PageBody({ id, latest, api, onClose, onOpenItem, onProblem }: { id: num
         <span className="ml-auto flex items-center gap-2">
           {removing
             ? <><span className="text-red-text">Bütün sürümleri silinsin mi?</span><button type="button" className={cn(button, buttonSmall, buttonDanger)} onClick={() => void remove()}>Sil</button><button type="button" className={cn(button, buttonSmall)} onClick={() => setRemoving(false)}>Vazgeç</button></>
-            : <><button type="button" className={cn(button, buttonSmall)} aria-pressed={source} onClick={() => setSource(value => !value)}>{source ? 'Sayfayı göster' : 'Kaynağı göster'}</button><button type="button" className={iconButtonGhost} aria-label="Sayfayı sil" title="Sayfayı sil" onClick={() => setRemoving(true)}><Trash2 /></button></>}
+            : <><button type="button" className={cn(button, buttonSmall)} disabled={printing} onClick={() => void download(page)}>{printing ? <LoaderCircle className="animate-spin" /> : <Download />}{printing ? 'Hazırlanıyor…' : 'PDF indir'}</button><button type="button" className={cn(button, buttonSmall)} aria-pressed={source} onClick={() => setSource(value => !value)}>{source ? 'Sayfayı göster' : 'Kaynağı göster'}</button><button type="button" className={iconButtonGhost} aria-label="Sayfayı sil" title="Sayfayı sil" onClick={() => setRemoving(true)}><Trash2 /></button></>}
         </span>
       </div>
       {old && <p className="mt-3 mb-0 rounded-lg bg-amber-soft px-3 py-2 text-[15px] text-amber-text">Eski bir sürüme bakıyorsun. <button type="button" className="cursor-pointer border-0 bg-transparent p-0 font-semibold text-amber-text underline" onClick={() => setVersion(0)}>Son sürümü göster</button></p>}

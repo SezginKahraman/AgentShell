@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AttachButton, AttachmentTray, clipboardFiles, DropHint, MessageFiles, quoteText, splitFiles, useAttachments, withFiles } from './attachments'
+import { createPortal } from 'react-dom'
+import { AttachButton, AttachmentTray, clipboardFiles, DropHint, MessageFiles, quoteText, splitFiles, takesFiles, useAttachments, withFiles } from './attachments'
 import { NoticeBanner } from './noticeBanner'
 
 const png = 'Ekli dosya: /Users/u/.agentshell/files/0a1b2c3d/ekran.png', pdf = 'Ekli dosya: /Users/u/.agentshell/files/0a1b2c3e/rapor.pdf'
@@ -47,6 +48,18 @@ describe('attachments', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('en çok 10')
     await act(async () => undefined)
     expect(screen.getAllByTestId('attachment')).toHaveLength(10)
+  })
+
+  it('takes a paste of its own message box, not of a search field or a window opened over it', async () => {
+    const upload = vi.fn(async () => '/d/files/0a1b2c3d/image.png')
+    const Area = () => <div {...useAttachments(upload).zone}><input aria-label="ara" /><textarea aria-label="mesaj" {...takesFiles} />{createPortal(<textarea aria-label="pencere" {...takesFiles} />, document.body)}</div>
+    render(<Area />)
+    const paste = (label: string) => fireEvent.paste(screen.getByLabelText(label), { clipboardData: { files: [new File(['x'], 'image.png')], getData: () => '' } })
+    paste('ara'); paste('pencere')
+    expect(upload).not.toHaveBeenCalled()
+    paste('mesaj')
+    await act(async () => undefined)
+    expect(upload).toHaveBeenCalledTimes(1)
   })
 
   it('opens a picture large before it is sent', async () => {

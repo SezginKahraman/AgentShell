@@ -4,7 +4,7 @@ import { Check, ChevronLeft, ChevronRight, Copy, MessageSquarePlus, Monitor, Moo
 import { agentTitle, clientLabel, stateText } from './agents'
 import { inApp, openInApp, openLabel } from './chatApp'
 import type { AgentShellApi } from './api/client'
-import { AttachButton, AttachmentTray, DropHint, MessageFiles, splitFiles, useAttachments, withFiles } from './attachments'
+import { AttachButton, AttachmentTray, DropHint, MessageFiles, splitFiles, takesFiles, useAttachments, withFiles } from './attachments'
 import type { Attachments } from './attachments'
 import { pickFolder } from './agentRequest'
 import type { AgentRequest } from './agentRequest'
@@ -500,7 +500,7 @@ function ChatView({ api, agent, backLabel = 'Agents', onBack, onDetails, onOpenI
               </div>}
               <div className={cn('flex flex-col gap-2 rounded-2xl px-4 py-3', elsewhere ? 'border border-line-soft bg-inset' : 'border border-line bg-surface shadow-[0_1px_2px_rgba(0,0,0,.04)] focus-within:border-blue focus-within:shadow-[0_0_0_3px_var(--blue-soft)]')}>
                 <AttachmentTray attachments={attachments} />
-                <textarea className="resize-none border-0 bg-transparent text-[15px] leading-[22px] text-strong outline-none placeholder:text-faint disabled:cursor-not-allowed" rows={2} placeholder={elsewhere ? 'Başka yerde açık olduğu için kapalı' : 'Mesaj yaz (Enter gönderir, Shift+Enter satır ekler)'} aria-label="Mesaj" data-testid="chat-input" value={text} disabled={elsewhere} onChange={event => setText(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send() } }} />
+                <textarea {...takesFiles} className="resize-none border-0 bg-transparent text-[15px] leading-[22px] text-strong outline-none placeholder:text-faint disabled:cursor-not-allowed" rows={2} placeholder={elsewhere ? 'Başka yerde açık olduğu için kapalı' : 'Mesaj yaz (Enter gönderir, Shift+Enter satır ekler)'} aria-label="Mesaj" data-testid="chat-input" value={text} disabled={elsewhere} onChange={event => setText(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send() } }} />
                 <div className="flex items-center justify-between gap-2">
                   <span className="flex min-w-0 items-center gap-3">
                     <AttachButton attachments={attachments} className="-ml-2" />
@@ -596,7 +596,7 @@ export function NewChatDialog({ api, workItemKey: givenKey, request, attachments
       <label className={cn(modalLabel, 'mt-0')}>İzin kipi<select className={modalControl} data-testid="new-chat-mode" value={mode} onChange={event => setMode(event.target.value)}>{CHAT_MODES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
     </div>
     <label className={modalLabel}>İlk mesaj
-      <textarea className={cn(modalControl, 'h-auto min-h-24 py-2.5')} data-testid="new-chat-prompt" value={prompt} autoFocus={!!workItemKey} onChange={event => { setPrompt(event.target.value); setError('') }} />
+      <textarea {...takesFiles} className={cn(modalControl, 'h-auto min-h-24 py-2.5')} data-testid="new-chat-prompt" value={prompt} autoFocus={!!workItemKey} onChange={event => { setPrompt(event.target.value); setError('') }} />
     </label>
     <div className="mt-2 flex items-start gap-2"><AttachButton attachments={attachments} /><AttachmentTray attachments={attachments} className="min-w-0 flex-1" /></div>
     {workItemKey && <p className="m-0 mt-1.5 text-[13px] text-muted">Sohbet <strong className="font-mono text-ink">{workItemKey}</strong> maddesine bağlanır.</p>}

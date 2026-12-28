@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -184,5 +185,21 @@ func TestPermissionCardClosesWhenTheUserSaysItInTheChat(t *testing.T) {
 	}
 	if note := m.LoungeInbox(hook("s1", "Stop")); note != "" {
 		t.Fatalf("cümleyi alan sohbete cevap bir daha gitti: %s", note)
+	}
+}
+
+func TestAnswerKeepsTheAttachedFile(t *testing.T) {
+	m, s, _ := questionManager(t)
+	id := askQuestion(t, m, "s1", "Hangi görsel?", "İlki")
+	file := domain.FileLinePrefix + filepath.Join(m.FilesDir(), "0a1b2c3d", "ekran-goruntusu-2026-12-28.png")
+	if _, err := m.AnswerQuestion(context.Background(), id, "bu API_TOKEN=cokgizli1\n"+file); err != nil {
+		t.Fatal(err)
+	}
+	note := m.LoungeInbox(hook("s1", "PostToolUse"))
+	if !strings.Contains(note, file) || strings.Contains(note, "cokgizli1") {
+		t.Fatalf("not = %q", note)
+	}
+	if last := lounge(t, s); !strings.HasSuffix(last[len(last)-1].Text, file) {
+		t.Fatalf("mesaj = %q", last[len(last)-1].Text)
 	}
 }

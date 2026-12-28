@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -379,5 +380,30 @@ func TestOnlyTheDashboardSeesAndAddsOpenChats(t *testing.T) {
 	}
 	if _, panel = panelDo(t, srv, http.MethodGet, "/api/lounge", nil, nil); !strings.Contains(string(panel), `"open_chats":[]`) || !strings.Contains(string(panel), `"session_id":"acik"`) {
 		t.Fatalf("%s", panel)
+	}
+}
+
+func TestLoungePageDownloadsAsPDF(t *testing.T) {
+	srv, _, _ := chatServer(t)
+	if code := postRaw(t, srv.URL+"/api/lounge/messages", `{"text":"bak","page":{"title":"Ödeme akışı","content":"b"}}`); code != http.StatusCreated {
+		t.Fatalf("sayfa: %d", code)
+	}
+	if code := postRaw(t, srv.URL+"/api/lounge/pages/1/pdf", "<h1>x</h1>"); code != http.StatusForbidden {
+		t.Fatalf("panel dışından: %d", code)
+	}
+	if code, _ := panelDo(t, srv, http.MethodPost, "/api/lounge/pages/99/pdf", "x", nil); code != http.StatusNotFound {
+		t.Fatalf("olmayan sayfa: %d", code)
+	}
+	code, body := panelDo(t, srv, http.MethodPost, "/api/lounge/pages/1/pdf", "<h1>x</h1>", nil)
+	if code == http.StatusUnprocessableEntity && strings.Contains(string(body), "kurulu olmalı") {
+		t.Skip("bu makinede Chrome yok")
+	}
+	var made struct{ Path string }
+	if err := json.Unmarshal(body, &made); code != http.StatusCreated || err != nil || filepath.Base(made.Path) != "odeme-akisi.pdf" {
+		t.Fatalf("%d %s", code, body)
+	}
+	folder := filepath.Base(filepath.Dir(made.Path))
+	if code, file := panelDo(t, srv, http.MethodGet, "/api/files/"+folder+"/odeme-akisi.pdf", nil, nil); code != http.StatusOK || !strings.HasPrefix(string(file), "%PDF-") {
+		t.Fatalf("indirme: %d, %d bayt", code, len(file))
 	}
 }

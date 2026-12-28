@@ -3,7 +3,10 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -11,6 +14,7 @@ import (
 
 	"github.com/agentshell/agentshell/internal/domain"
 	"github.com/agentshell/agentshell/internal/events"
+	"github.com/agentshell/agentshell/internal/pdf"
 	runtimepkg "github.com/agentshell/agentshell/internal/runtime"
 	"github.com/agentshell/agentshell/internal/store"
 )
@@ -276,6 +280,8 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 		s.loungeWait(w, r)
 	case len(rest) <= 2 && rest[0] == "pages":
 		s.loungePages(w, r, rest[1:])
+	case len(rest) == 3 && rest[0] == "pages" && rest[2] == "pdf":
+		s.loungePagePDF(w, r, rest[1])
 	case len(rest) == 3 && rest[0] == "questions" && rest[2] == "answer":
 		if r.Method != http.MethodPost {
 			method(w)
@@ -396,6 +402,47 @@ func (s *Server) loungePages(w http.ResponseWriter, r *http.Request, rest []stri
 	default:
 		method(w)
 	}
+}
+
+const (
+	pdfMaxHTML = 16 << 20
+	// pdfKeep hazırlanan dosyanın indirilmek için beklediği süredir.
+	pdfKeep = 10 * time.Minute
+)
+
+// loungePagePDF POST /api/lounge/pages/{id}/pdf: panelin çizdiği sayfayı (gövde HTML) PDF'e çevirir ve indirileceği yolu verir.
+func (s *Server) loungePagePDF(w http.ResponseWriter, r *http.Request, id string) {
+	if r.Method != http.MethodPost {
+		method(w)
+		return
+	}
+	if !s.dashboardOnly(w, r) {
+		return
+	}
+	pageID, _ := strconv.ParseInt(id, 10, 64)
+	page, err := s.store.LoungePage(r.Context(), pageID, 0)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	html, err := io.ReadAll(http.MaxBytesReader(w, r.Body, pdfMaxHTML))
+	if err != nil || len(html) == 0 {
+		writeError(w, http.StatusBadRequest, "Sayfa PDF için okunamadı")
+		return
+	}
+	path, err := s.newFilePath(page.Title + ".pdf")
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	drop := func() { _ = os.RemoveAll(filepath.Dir(path)) }
+	if err = pdf.Print(r.Context(), html, path); err != nil {
+		drop()
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	time.AfterFunc(pdfKeep, drop)
+	writeJSON(w, http.StatusCreated, map[string]any{"path": path})
 }
 
 // loungeWaitMax tek bir bekleme isteğinin en uzun süresidir; komut satırı süre dolunca yeniden sorar.

@@ -107,7 +107,7 @@ export function renderMarkdown(source: string, options: MarkdownOptions = {}): R
       const rows: string[][] = []
       i += 2
       while (i < lines.length && lines[i].trim() !== '' && TABLE_ROW.test(lines[i])) rows.push(cells(lines[i++]))
-      out.push(<div key={key} className={cn('my-1.5 overflow-auto', page && 'my-3')}><table className={cn('w-full border-collapse text-[12px]', page && 'text-[15px] leading-[22px] [&_td]:px-3 [&_td]:py-2 [&_th]:px-3 [&_th]:py-2')}><thead><tr>{head.map((cell, c) => <th key={c} className="border border-line bg-table px-2 py-1 text-left font-semibold">{renderInline(cell, `${key}h${c}`)}</th>)}</tr></thead><tbody>{rows.map((row, r) => <tr key={r}>{row.map((cell, c) => <td key={c} className="border border-line px-2 py-1 align-top">{renderInline(cell, `${key}r${r}c${c}`)}</td>)}</tr>)}</tbody></table></div>)
+      out.push(<div key={key} className={cn('my-1.5 overflow-auto print:overflow-visible', page && 'my-3')}><table className={cn('w-full border-collapse text-[12px]', page && 'text-[15px] leading-[22px] [&_td]:px-3 [&_td]:py-2 [&_th]:px-3 [&_th]:py-2')}><thead><tr>{head.map((cell, c) => <th key={c} className="border border-line bg-table px-2 py-1 text-left font-semibold">{renderInline(cell, `${key}h${c}`)}</th>)}</tr></thead><tbody>{rows.map((row, r) => <tr key={r}>{row.map((cell, c) => <td key={c} className="border border-line px-2 py-1 align-top">{renderInline(cell, `${key}r${r}c${c}`)}</td>)}</tr>)}</tbody></table></div>)
       continue
     }
     if (LIST_LINE.test(line)) {

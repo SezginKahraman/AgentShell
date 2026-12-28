@@ -60,3 +60,4 @@ timestamp: 2026-08-17T17:20:00Z
 - 2026-12-25: The Mac app keeps its permission key in its own store and does not ask the Keychain, so **İzin ver** works there too.
 - 2026-12-28: The calendar tells on hover what was asked, answered and done in a part, and every page has a link back to where you came from, as you left it ([how-to](how-to/work-calendar.md)).
 - 2026-12-28: Your messages in Meydan have no length limit ([how-to](how-to/lounge.md)). Commit lines take their text from the repository, also for `git commit -q -F file`.
+- 2026-12-28: Meydan pages can be saved as a PDF, and an answer to a question takes pictures and files ([how-to](how-to/lounge.md)).

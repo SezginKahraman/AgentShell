@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import type { ComponentProps, PointerEvent } from 'react'
+import { takesFiles } from './attachments'
 import { cn, field } from './ui'
 
 const BOX_MIN = 48
@@ -38,6 +39,6 @@ export function MentionBox({ value, split, kindOf, inputRef, height = BOX_MIN, .
       const mark = index % 2 ? kindOf(part) : undefined // tek sıradakiler yakalanan etiketlerdir, aradakiler düz metin
       return mark ? <mark key={index} className={cn('rounded text-transparent', mark)}>{part}</mark> : part
     })}{'\u200b'}</div>
-    <textarea {...props} ref={inputRef} value={value} className={cn(field, text, 'absolute inset-0 block h-full resize-none break-words bg-transparent')} onScroll={event => { if (back.current) back.current.scrollTop = event.currentTarget.scrollTop }} />
+    <textarea {...props} {...takesFiles} ref={inputRef} value={value} className={cn(field, text, 'absolute inset-0 block h-full resize-none break-words bg-transparent')} onScroll={event => { if (back.current) back.current.scrollTop = event.currentTarget.scrollTop }} />
   </div>
 }
