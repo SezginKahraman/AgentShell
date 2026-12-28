@@ -41,6 +41,8 @@ type LoungeMessage struct {
 	Text     string `json:"text"`
 	WorkItem string `json:"work_item,omitempty"`
 	ReplyTo  int64  `json:"reply_to,omitempty"`
+	// AnswersUser ajanın kullanıcının mesajına verdiği cevaptır. Soru kartı sayılmaz: o kendi yolundan bildirilir ve bekleyenlerde durur.
+	AnswersUser bool `json:"-"`
 	// EventKind yalnız event satırlarında doludur (mr, tag, deploy, jira_transition).
 	EventKind string `json:"event_kind,omitempty"`
 	// Page mesajın eklediği ya da güncellediği sayfadır; sayfa silindiyse boştur.

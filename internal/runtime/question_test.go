@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -201,5 +202,47 @@ func TestAnswerKeepsTheAttachedFile(t *testing.T) {
 	}
 	if last := lounge(t, s); !strings.HasSuffix(last[len(last)-1].Text, file) {
 		t.Fatalf("mesaj = %q", last[len(last)-1].Text)
+	}
+}
+
+func TestAnswersUserMarksOnlyAnswersToTheUser(t *testing.T) {
+	m, s, notices := questionManager(t)
+	ctx := context.Background()
+	post := func(kind string, replyTo int64, question *domain.LoungeQuestion) int64 {
+		t.Helper()
+		id, err := m.PostLounge(ctx, domain.LoungeMessage{Kind: kind, Text: "metin", ReplyTo: replyTo, Question: question})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if kind == domain.LoungeKindAgent {
+			if err = s.BindLoungeMessage(ctx, id, "s1", ""); err != nil {
+				t.Fatal(err)
+			}
+			m.notifyAnswer(ctx, id)
+			m.settleQuestion(ctx, id)
+		}
+		return id
+	}
+	asked := post(domain.LoungeKindUser, 0, nil)
+	info := post(domain.LoungeKindAgent, 0, nil)
+	answer := post(domain.LoungeKindAgent, asked, nil)
+	post(domain.LoungeKindAgent, info, nil)
+	question := post(domain.LoungeKindAgent, asked, &domain.LoungeQuestion{Options: []string{"Evet"}})
+	post(domain.LoungeKindUser, answer, nil)
+	list, err := s.LoungeMessages(ctx, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, msg := range list {
+		if msg.AnswersUser != (msg.ID == answer) {
+			t.Errorf("mesaj %d: AnswersUser = %v", msg.ID, msg.AnswersUser)
+		}
+	}
+	if ids, idsErr := s.AnswersToUser(ctx, 50); idsErr != nil || len(ids) != 1 || ids[0] != answer {
+		t.Errorf("cevaplar = %v, %v", ids, idsErr)
+	}
+	// Soru kartıyla verilen cevap tek kez, soru olarak bildirilir.
+	if len(*notices) != 2 || !strings.HasSuffix((*notices)[0].Title, "cevap verdi") || !strings.HasSuffix((*notices)[1].Title, "soruyor") || !strings.HasSuffix((*notices)[1].URL, fmt.Sprintf("=%d", question)) {
+		t.Fatalf("bildirimler = %+v", *notices)
 	}
 }

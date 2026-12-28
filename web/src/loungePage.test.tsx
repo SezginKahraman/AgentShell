@@ -36,10 +36,22 @@ describe('Meydan', () => {
     expect(mergeMessages([message(1)], page)).toEqual(page)
   })
 
-  it('counts only agent messages after the last seen one', () => {
-    expect(loungeUnread([message(1), message(2), message(3, { kind: 'user' }), message(4, { kind: 'event' })], 1)).toBe(1)
-    writeLoungeSeen(7)
-    expect(readLoungeSeen()).toBe(7)
+  it('counts only the answers to the user that were not on the screen', () => {
+    const lounge = { messages: [message(6), message(7)], members: [], answers: [7, 5, 1] }
+    expect(loungeUnread(lounge, { upTo: 1, missed: [] })).toBe(2)
+    // Görülmemiş eski bir bilgi satırı, sonradan okunan cevapları saydırmaz.
+    expect(loungeUnread(lounge, { upTo: 7, missed: [2] })).toBe(0)
+    expect(loungeUnread(lounge, { upTo: 7, missed: [2, 5] })).toBe(1)
+    expect(loungeUnread(lounge, { upTo: 0, missed: [] })).toBe(0)
+    expect(loungeUnread(null, { upTo: 1, missed: [] })).toBe(0)
+  })
+
+  it('keeps what was seen and reads the old record, a single number', () => {
+    expect(readLoungeSeen()).toEqual({ upTo: 0, missed: [] })
+    localStorage.setItem('agentshell.lounge.seen', '7')
+    expect(readLoungeSeen()).toEqual({ upTo: 7, missed: [] })
+    writeLoungeSeen({ upTo: 9, missed: [8] })
+    expect(readLoungeSeen()).toEqual({ upTo: 9, missed: [8] })
   })
 
   it('links addresses, names and item keys but never renders HTML', () => {
@@ -57,7 +69,7 @@ describe('Meydan', () => {
     expect(screen.getAllByTestId('lounge-event')).toHaveLength(2)
     expect(screen.getByText('Sen')).toBeTruthy()
     expect(screen.getAllByText('doğrulanmadı')).toHaveLength(1)
-    expect(props.onSeen).toHaveBeenCalledWith(14)
+    expect(props.onSeen).toHaveBeenCalledWith({ upTo: 14, missed: [] })
     fireEvent.click(screen.getByLabelText('Otomatik satırlar'))
     expect(screen.queryAllByTestId('lounge-event')).toHaveLength(0)
   })
@@ -161,6 +173,37 @@ describe('Meydan', () => {
     expect(screen.queryByRole('button', { name: 'Daha eski mesajlar' })).toBeNull()
   })
 
+  // Yüz satırlık ekranda rolle aramak yavaştır: düğme metninden bulunur.
+  const missedAnswer = (lounge: () => Promise<{ messages: LoungeMessage[]; members: [] }>) => {
+    writeLoungeSeen({ upTo: 110, missed: [5] })
+    return renderPage({ snapshot: { messages: Array.from({ length: 100 }, (_, index) => message(index + 11)), members: [], answers: [5] }, api: { lounge: vi.fn(lounge), postLounge: vi.fn(), renameLounge: vi.fn(), ...rest() } })
+  }
+
+  it('opens older pages until an unseen answer is there', async () => {
+    const { props } = missedAnswer(async () => ({ messages: [message(4), message(5)], members: [] }))
+    expect(await screen.findByText('mesaj 5')).toBeTruthy()
+    expect(props.api.lounge).toHaveBeenCalledTimes(1)
+    expect(props.onSeen).toHaveBeenLastCalledWith({ upTo: 110, missed: [5] })
+    fireEvent.click(screen.getByText('HızlıMartı yazdı'))
+    expect(props.onSeen).toHaveBeenLastCalledWith({ upTo: 110, missed: [] })
+  })
+
+  it('does not repeat an older page that could not be read', async () => {
+    const { props } = missedAnswer(async () => { throw new Error('okunamadı') })
+    expect(await screen.findByText('okunamadı')).toBeTruthy()
+    expect(props.api.lounge).toHaveBeenCalledTimes(1)
+  })
+
+  it('can load older pages again after a gap longer than a page', async () => {
+    const page = (from: number) => Array.from({ length: 100 }, (_, index) => message(index + from))
+    const lounge = vi.fn(async () => ({ messages: [message(10)], members: [] }))
+    const { props, rerender } = renderPage({ snapshot: { messages: page(11), members: [] }, api: { lounge, postLounge: vi.fn(), renameLounge: vi.fn(), ...rest() } })
+    fireEvent.click(screen.getByText('Daha eski mesajlar'))
+    await waitFor(() => expect(screen.queryByText('Daha eski mesajlar')).toBeNull())
+    rerender(<LoungePage {...props} snapshot={{ messages: page(300), members: [], answers: [250] }} />)
+    await waitFor(() => expect(lounge).toHaveBeenLastCalledWith(300))
+  })
+
   it('leads through the messages that were not on the screen, one by one', () => {
     const first = [message(1), message(2)]
     const { props, rerender } = renderPage({ snapshot: { messages: first, members: [] } })
@@ -169,14 +212,14 @@ describe('Meydan', () => {
     stream.scrollTop = 100
     fireEvent.scroll(stream)
     rerender(<LoungePage {...props} snapshot={{ messages: [...first, message(3), message(4), message(5, { kind: 'user', session_id: undefined })], members: [] }} />)
-    expect(props.onSeen).toHaveBeenLastCalledWith(2)
+    expect(props.onSeen).toHaveBeenLastCalledWith({ upTo: 5, missed: [3, 4] })
     const marked = () => screen.getAllByTestId('lounge-message').filter(line => line.className.includes('bg-amber-soft')).map(line => line.dataset.message)
     fireEvent.click(screen.getByRole('button', { name: '2 yeni mesaj' }))
-    expect(props.onSeen).toHaveBeenLastCalledWith(3)
+    expect(props.onSeen).toHaveBeenLastCalledWith({ upTo: 5, missed: [4] })
     expect(marked()).toEqual(['3'])
     fireEvent.click(screen.getByRole('button', { name: 'HızlıMartı yazdı' }))
     expect(marked()).toEqual(['4'])
-    expect(props.onSeen).toHaveBeenLastCalledWith(5)
+    expect(props.onSeen).toHaveBeenLastCalledWith({ upTo: 5, missed: [] })
     expect(screen.queryByRole('button', { name: /yazdı|yeni mesaj/ })).toBeNull()
   })
 

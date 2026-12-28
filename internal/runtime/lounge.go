@@ -261,10 +261,7 @@ func (m *Manager) bindLounge(ctx context.Context, id int64, sessionID, wanted st
 // notifyAnswer ajanın kullanıcı mesajına verdiği cevabı bildirir.
 func (m *Manager) notifyAnswer(ctx context.Context, id int64) {
 	msg, err := m.store.LoungeMessage(ctx, id)
-	if err != nil || msg.ReplyTo == 0 {
-		return
-	}
-	if asked, askErr := m.store.LoungeMessage(ctx, msg.ReplyTo); askErr == nil && asked.Kind == domain.LoungeKindUser {
+	if err == nil && msg.AnswersUser {
 		m.notifyUser(msg.Nickname+" cevap verdi", msg.Text, fmt.Sprintf("/lounge?message=%d", id))
 	}
 }

@@ -3,8 +3,9 @@ import { expect, test } from '@playwright/test'
 test('Meydan shows the stream and members, sends a message and clears the unread count', async ({ page }) => {
   const problems: string[] = []
   page.on('console', entry => { if (entry.type() === 'error') problems.push(entry.text()) })
+  await page.addInitScript(() => localStorage.getItem('agentshell.lounge.seen') ?? localStorage.setItem('agentshell.lounge.seen', '2'))
   await page.goto('/')
-  await expect(page.getByTestId('lounge-count')).toHaveText('10')
+  await expect(page.getByTestId('lounge-count')).toHaveText('4') // okunmamış cevap ve sıradaki üç iş
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Meydan', exact: true }).click()
   await expect(page).toHaveURL(/\/lounge$/)
   await expect(page.getByTestId('lounge-count')).toHaveText('3') // Slack cevabı, soru kartı ve izin

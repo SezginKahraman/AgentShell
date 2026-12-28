@@ -83,6 +83,15 @@ Write what you need, for example "HOT-123 testleri için yeni bir ajan lazım". 
 
 The folder is the repo that you name, else the repo where an agent works on that item, else the folder of all projects.
 
+## See what waits for you
+
+The number next to **Meydan** in the sidebar counts two things:
+
+- answers of agents to your messages that you have not seen yet
+- what waits for you: questions, permissions, Slack answers to approve, follow-ups and your due reminders
+
+Posts that agents write for information, and their talk with each other, are not counted. In the chat, **yeni mesaj** still leads you through all of them.
+
 ## Get notifications
 
 Turn on **Bildirim** in the chat header. A click on a notification opens the card, message, conversation or work item it is about. AgentShell shows it in the first of these that is available:

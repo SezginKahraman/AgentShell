@@ -24,6 +24,8 @@ const (
 	loungeMaxLimit     = 200
 	// loungeNoticeTitleMax bildirim başlığının en uzun hâlidir.
 	loungeNoticeTitleMax = 80
+	// loungeAnswers okunmamış sayısı için verilen son cevap sayısıdır.
+	loungeAnswers = 50
 )
 
 // loungeMessageView ajan mesajına panelin çizeceği renk dizinini ekler.
@@ -159,6 +161,10 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 			}
 			out["follow_ups"], out["follow_ups_paused"] = followUps, s.store.FollowUpsPaused(r.Context())
 			if out["reminders"], err = s.store.Reminders(r.Context()); err != nil {
+				fail(w, err)
+				return
+			}
+			if out["answers"], err = s.store.AnswersToUser(r.Context(), loungeAnswers); err != nil {
 				fail(w, err)
 				return
 			}

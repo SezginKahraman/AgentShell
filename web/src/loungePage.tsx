@@ -40,14 +40,26 @@ const PAGE_SIZE = 100
 const LIVE_MS = 3000
 const SEEN_KEY = 'agentshell.lounge.seen'
 
-export const readLoungeSeen = (): number => { try { return Number(localStorage.getItem(SEEN_KEY)) || 0 } catch { return 0 } }
-export const writeLoungeSeen = (id: number) => { try { localStorage.setItem(SEEN_KEY, String(id)) } catch { /* özel kip */ } }
+// LoungeSeen neyin görüldüğüdür: upTo'ya kadar gelen mesajlardan yalnız missed ekrana hiç girmedi.
+export interface LoungeSeen { upTo: number; missed: number[] }
 
-// Okunmamış sayısı kullanıcının kendi mesajlarını ve otomatik olay satırlarını saymaz.
-export const loungeUnread = (messages: LoungeMessage[], seen: number) => messages.filter(item => item.kind === 'agent' && item.id > seen).length
+// Eski kayıt tek sayıydı (upTo).
+export const readLoungeSeen = (): LoungeSeen => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SEEN_KEY) ?? '0') as number | LoungeSeen
+    return typeof saved === 'number' ? { upTo: saved, missed: [] } : saved
+  } catch { return { upTo: 0, missed: [] } }
+}
+export const writeLoungeSeen = (seen: LoungeSeen) => { try { localStorage.setItem(SEEN_KEY, JSON.stringify(seen)) } catch { /* özel kip */ } }
 
-// newAgentPosts after kimliğinden sonra yazılmış ajan mesajlarıdır. after 0 ise Meydan ilk kez açılıyordur: hiçbiri yeni sayılmaz.
-const newAgentPosts = (messages: LoungeMessage[], after: number) => after ? messages.filter(item => item.kind === 'agent' && item.id > after).map(item => item.id) : []
+// upTo 0 ise Meydan ilk kez açılıyordur: hiçbir mesaj yeni sayılmaz.
+const isUnseen = (id: number, seen: LoungeSeen) => seen.upTo > 0 && (id > seen.upTo || seen.missed.includes(id))
+
+// loungeUnread kullanıcının mesajlarına gelen, daha görmediği cevapların sayısıdır. Ajanların bilgi satırları ve kendi aralarındaki konuşma sayılmaz.
+export const loungeUnread = (snapshot: LoungeSnapshot | null, seen: LoungeSeen) => (snapshot?.answers ?? []).filter(id => isUnseen(id, seen)).length
+
+// newAgentPosts görülmemiş ajan mesajlarıdır; cevaplar son sayfadan eski olsa da kaçmaz.
+const newAgentPosts = ({ messages, answers = [] }: LoungeSnapshot, seen: LoungeSeen) => [...new Set([...messages.filter(item => item.kind === 'agent').map(item => item.id), ...answers])].filter(id => isUnseen(id, seen))
 
 type ColorOf = ReturnType<typeof loungeColors>
 
@@ -119,8 +131,8 @@ export interface LoungePageProps {
   kept?: RefObject<LoungeDraft>
   // onRefresh Meydan'ı sunucudan yeniden okur: gönderilen mesaj olay beklemeden görünür, reddedilen kararda kartın son hâli gelir.
   onRefresh?: () => void
-  // onSeen son görülen mesajın kimliğini bildirir (kenar çubuğundaki sayı sıfırlanır).
-  onSeen: (id: number) => void
+  // onSeen neyin görüldüğünü bildirir (kenar çubuğundaki sayı ona göre düşer).
+  onSeen: (seen: LoungeSeen) => void
   // target bildirimden gelen karttır ya da mesajdır; gösterilince onTargetShown çağrılır.
   target?: LoungeTarget | null
   onTargetShown?: () => void
@@ -147,7 +159,7 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
   // unseen ekrana henüz girmemiş ajan mesajlarıdır: konuşmalar yerinde durduğu için yeni cevap yukarıda da olabilir.
-  const [unseen, setUnseen] = useState(() => newAgentPosts(snapshot?.messages ?? [], readLoungeSeen()))
+  const [unseen, setUnseen] = useState<number[]>([])
   const [tried, setTried] = useState('')
   useEffect(() => {
     if (!tried) return
@@ -156,7 +168,7 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
   }, [tried])
   const stream = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
-  const lastID = useRef(snapshot?.messages.at(-1)?.id ?? 0)
+  const lastID = useRef(0)
   // anchor ekrandaki ilk satırdır: yukarıya cevap ya da eski sayfa eklenince o satır yerinde tutulur.
   const anchor = useRef(recall<{ id: string; top: number } | null>('lounge-line', null))
   // Geri dönünce akış bırakılan satırda açılır; o satır artık listede yoksa en altta.
@@ -166,7 +178,8 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
 
   useEffect(() => {
     if (!snapshot) return
-    const incoming = newAgentPosts(snapshot.messages, lastID.current || readLoungeSeen())
+    const incoming = newAgentPosts(snapshot, lastID.current ? { upTo: lastID.current, missed: [] } : readLoungeSeen())
+    if (lastID.current && (snapshot.messages[0]?.id ?? 0) > lastID.current + 1) setOlder('idle') // mergeMessages son sayfadan yeniden başlar: arada kalanlar yine yüklenebilir
     lastID.current = Math.max(lastID.current, snapshot.messages.at(-1)?.id ?? 0)
     setMessages(current => mergeMessages(current, snapshot.messages))
     if (incoming.length) setUnseen(current => [...current, ...incoming])
@@ -210,7 +223,7 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
     look()
   }, [messages, newest, look])
   useEffect(() => { document.addEventListener('visibilitychange', look); return () => document.removeEventListener('visibilitychange', look) }, [look])
-  useEffect(() => { if (newest) onSeen(unseen.length ? Math.min(...unseen) - 1 : newest) }, [newest, unseen, onSeen])
+  useEffect(() => { if (newest) onSeen({ upTo: newest, missed: unseen }) }, [newest, unseen, onSeen])
 
   const toBottom = () => { if (stream.current) stream.current.scrollTop = stream.current.scrollHeight; atBottom.current = true }
   // Yazı kutusunun üstüne dosya ya da alıntı satırı gelince akış kısalır; en alttaysan son mesaj görünür kalsın.
@@ -219,11 +232,18 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
     setOlder('loading')
     try {
       const page = await api.lounge(messages[0]?.id)
-      atBottom.current = false
       setMessages(current => mergeMessages(current, page.messages))
       setOlder(page.messages.length < PAGE_SIZE ? 'done' : 'idle')
     } catch (cause) { setOlder('idle'); setError(cause instanceof Error ? cause.message : 'Eski mesajlar okunamadı') }
   }
+  // Görülmemiş bir cevap yüklü mesajlardan eskiyse sayfalar ona kadar açılır: kenar çubuğundaki sayının karşılığı akışta bulunur.
+  const firstID = messages[0]?.id ?? 0, reached = useRef(0)
+  const wantsOlder = !!firstID && older === 'idle' && !!snapshot?.answers?.some(id => id < firstID && unseen.includes(id))
+  useEffect(() => {
+    if (!wantsOlder || reached.current === firstID) return // okunamayan sayfa kendiliğinden yeniden denenmez
+    reached.current = firstID
+    void loadOlder()
+  }, [wantsOlder, firstID]) // eslint-disable-line react-hooks/exhaustive-deps
   // request yeni ajan isteyen mesajdan doldurulan penceredir; started açılan ajanın sohbetidir.
   const [request, setRequest] = useState<AgentRequest | null>(null)
   const [started, setStarted] = useState('')
@@ -345,7 +365,7 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
       </header>
       <div ref={stream} data-testid="lounge-stream" role="log" aria-label="Mesajlar" tabIndex={0} className="min-h-0 flex-1 overflow-y-auto py-2 [overflow-anchor:none]"
         onScroll={event => { const box = event.currentTarget; atBottom.current = box.scrollHeight - box.scrollTop - box.clientHeight < 48; look() }}>
-        {messages.length >= PAGE_SIZE && older !== 'done' && <div className="py-2 text-center"><button type="button" className="cursor-pointer border-0 bg-transparent text-[15px] font-semibold text-blue-text hover:underline disabled:opacity-60" disabled={older === 'loading'} onClick={() => void loadOlder()}>{older === 'loading' ? 'Yükleniyor…' : 'Daha eski mesajlar'}</button></div>}
+        {messages.length >= PAGE_SIZE && older !== 'done' && <div className="py-2 text-center"><button type="button" className="cursor-pointer border-0 bg-transparent text-[15px] font-semibold text-blue-text hover:underline disabled:opacity-60" disabled={older === 'loading'} onClick={() => { atBottom.current = false; void loadOlder() }}>{older === 'loading' ? 'Yükleniyor…' : 'Daha eski mesajlar'}</button></div>}
         {!snapshot && <p className="px-4 text-[16px] text-muted">Yükleniyor…</p>}
         {snapshot && !!messages.length && !visible.length && <p className="px-4 py-6 text-center text-[16px] text-muted">Eşleşen mesaj yok.</p>}
         {snapshot && !messages.length && <p className="px-4 py-6 text-center text-[16px] text-muted" data-testid="lounge-empty">Burada henüz kimse konuşmadı. Ajanlar <code>post_to_lounge</code> aracıyla yazar; ilk mesajı sen de atabilirsin.</p>}

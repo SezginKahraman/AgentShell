@@ -49,7 +49,7 @@ export const demoLounge = (): LoungeMessage[] => [
   say(4, 52, SHELL, 'AgentShell', 3, 'AgentShell tarafında kenar çubuğunu topluyorum, kimsenin reposuna dokunmuyorum.'),
   say(5, 31, YATAK, 'Yatak tipi seçimi', 0, 'MR açtı: hotel !7840', { kind: 'event', event_kind: 'mr', work_item: 'HOT-38017' }),
   { id: 6, at: ago(28), kind: 'user', nickname: '', verified: true, color: 0, text: '@OTS migration işin bitince haber ver, stage tag ondan sonra.', to: ['OTS migration'], seen_by: ['OTS migration'] },
-  say(7, 26, OTS, 'OTS migration', 1, 'Tamam, 10 dakikaya biter. Testler koşuyor.', { work_item: 'HOT-38017' }),
+  say(7, 26, OTS, 'OTS migration', 1, 'Tamam, 10 dakikaya biter. Testler koşuyor.', { work_item: 'HOT-38017', reply_to: 6 }),
   say(8, 9, YATAK, 'Yatak tipi seçimi', 0, "Stage'e deploy etti: stage-deployer #1288 ✓", { kind: 'event', event_kind: 'deploy', work_item: 'HOT-38017' }),
   say(9, 8, OTS, 'OTS migration', 1, 'Migration hazır. Dosyayı hotel-admin reposuna yazayım mı? Önerim evet.', { work_item: 'HOT-38017', question: { options: ['Evet', 'Hayır'], status: 'open' } }),
   say(10, 3, '', 'cursor_1', 5, 'Selam, ben Cursor tarafından bakıyorum.', { verified: false, session_id: undefined }),

@@ -16,7 +16,7 @@ import { NoticeBanner } from './noticeBanner'
 import { VersionBanner } from './versionBanner'
 import { Keys, modKey, ShortcutsDialog } from './shortcuts'
 import { askNoticePermission, loungeTarget, noticePermission, showNotice } from './notices'
-import { LoungePage, type LoungeDraft, type WaitingItem, loungeUnread, readLoungeSeen, writeLoungeSeen } from './loungePage'
+import { LoungePage, type LoungeDraft, type LoungeSeen, type WaitingItem, loungeUnread, readLoungeSeen, writeLoungeSeen } from './loungePage'
 import { UndoToast } from './untrack'
 import type { UndoState, UntrackFn } from './untrack'
 import { asksOf } from './waiting'
@@ -2012,7 +2012,7 @@ export default function App() {
   const askNotices = () => void askNoticePermission().then(setNotices)
   // Hedef bir kez gösterilir: adres sadeleşir, yenileyince pencere yeniden açılmaz.
   const dropTarget = useCallback(() => { setTarget(null); window.history.replaceState(window.history.state, '', window.location.pathname) }, [])
-  const markLoungeSeen = useCallback((id: number) => setLoungeSeen(current => { if (id <= current) return current; writeLoungeSeen(id); return id }), [])
+  const markLoungeSeen = useCallback((seen: LoungeSeen) => { writeLoungeSeen(seen); setLoungeSeen(seen) }, [])
   // Okunamayan Meydan paneli bozmaz: eldeki mesajlar kalır, sonraki olay yeniden dener.
   const reloadLounge = useMemo(() => createSingleFlight(async () => { if (api) try { setLounge(await api.lounge()) } catch { /* sonraki olay */ } }), [api])
   useEffect(() => { if (!api || runtime?.status === 'stopped') return; reload(); void reloadLounge(); const soonPending = createDebounced(() => void reloadPending(), EVENT_DEBOUNCE_MS); const soonLounge = createDebounced(() => void reloadLounge(), EVENT_DEBOUNCE_MS); const off = api.subscribe(event => {
@@ -2351,7 +2351,7 @@ export default function App() {
   // calendarProps takvimin iki yerinde, sayfada ve Meydan'daki pencerede aynıdır.
   const calendarProps = { projectID: workspaceID ?? undefined, lounge, agents, titleOf, onOpenItem: openWorkItem, onRefresh: reloadLounge }
   return <ConnectorPageContext.Provider value={() => openMarketplace('installed')}><div className={cn('app-shell group/shell min-h-screen', `runtime-${runtime?.status ?? 'loading'}`, sidebarOpen ? 'sidebar-pinned' : 'sidebar-collapsed')} data-testid="app-shell">
-    <Sidebar onShortcuts={() => setShortcutsOpen(true)} loungeCount={loungeUnread(lounge?.messages ?? [], loungeSeen) + asksOf(lounge, Date.now()).length} agentCount={activeAgentCount(agents)} workCount={board?.waiting_count ?? 0} page={page} setPage={setPage} open={sidebar} close={() => setSidebar(false)} runtime={runtime} mode={api?.mode ?? 'live'} pinned={sidebarOpen} onTogglePin={toggleSidebarPin} data={data} workspaceID={workspaceID} onWorkspace={id => setWorkspace(id)} onNewWorkspace={() => setWorkspaceCreateOpen(true)} onManageWorkspaces={() => setWorkspaceManageOpen(true)} marketRest={marketRest} pendingInstalls={pendingInstalls.length} pendingApprovals={pendingApprovals.length} onMarketplace={openMarketplace} />
+    <Sidebar onShortcuts={() => setShortcutsOpen(true)} loungeCount={loungeUnread(lounge, loungeSeen) + asksOf(lounge, Date.now()).length} agentCount={activeAgentCount(agents)} workCount={board?.waiting_count ?? 0} page={page} setPage={setPage} open={sidebar} close={() => setSidebar(false)} runtime={runtime} mode={api?.mode ?? 'live'} pinned={sidebarOpen} onTogglePin={toggleSidebarPin} data={data} workspaceID={workspaceID} onWorkspace={id => setWorkspace(id)} onNewWorkspace={() => setWorkspaceCreateOpen(true)} onManageWorkspaces={() => setWorkspaceManageOpen(true)} marketRest={marketRest} pendingInstalls={pendingInstalls.length} pendingApprovals={pendingApprovals.length} onMarketplace={openMarketplace} />
     <main className={cn('main ml-0 min-h-screen min-[881px]:group-[.sidebar-pinned]/shell:ml-60 min-[881px]:group-[.sidebar-collapsed]/shell:ml-16', chatFull && 'flex h-screen flex-col')}>
       {!chatFull && <PageHeader
         hideTitle={page === 'agents' || workItemKey !== ''}

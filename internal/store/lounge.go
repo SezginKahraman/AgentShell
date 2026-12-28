@@ -16,8 +16,11 @@ const LoungeRetention = 5000
 
 // loungeName bir sohbetin Meydan'daki adıdır: kullanıcının verdiği ad, sohbetin başlığı, yoksa takma adı. Sorguda u, s ve n takma adlı tablolar bağlanır.
 const loungeName = `COALESCE(u.name,''),COALESCE(s.title,''),COALESCE(n.nickname,'')`
-const loungeCols = `m.id,m.at,m.kind,m.session_id,` + loungeName + `,m.nickname,m.text,m.work_item,m.reply_to,m.event_kind,m.targets,m.page_version,COALESCE(p.id,0),COALESCE(p.title,''),COALESCE(p.version,0),COALESCE(p.diagrams,0),COALESCE(p.preview,''),COALESCE(q.options,''),COALESCE(q.status,''),COALESCE(q.answer,''),COALESCE(q.say_in_chat,'')`
-const loungeFrom = ` FROM lounge_messages m LEFT JOIN lounge_names u ON u.session_id=m.session_id LEFT JOIN agent_sessions s ON s.id=m.session_id LEFT JOIN lounge_nicks n ON n.session_id=m.session_id LEFT JOIN lounge_pages p ON p.id=m.page_id LEFT JOIN lounge_questions q ON q.message_id=m.id`
+
+// answersUser bkz. domain.LoungeMessage.AnswersUser.
+const answersUser = `(m.kind='agent' AND q.message_id IS NULL AND COALESCE(r.kind,'')='user')`
+const loungeCols = `m.id,m.at,m.kind,m.session_id,` + loungeName + `,m.nickname,m.text,m.work_item,m.reply_to,m.event_kind,m.targets,m.page_version,COALESCE(p.id,0),COALESCE(p.title,''),COALESCE(p.version,0),COALESCE(p.diagrams,0),COALESCE(p.preview,''),COALESCE(q.options,''),COALESCE(q.status,''),COALESCE(q.answer,''),COALESCE(q.say_in_chat,''),` + answersUser
+const loungeFrom = ` FROM lounge_messages m LEFT JOIN lounge_names u ON u.session_id=m.session_id LEFT JOIN agent_sessions s ON s.id=m.session_id LEFT JOIN lounge_nicks n ON n.session_id=m.session_id LEFT JOIN lounge_pages p ON p.id=m.page_id LEFT JOIN lounge_questions q ON q.message_id=m.id LEFT JOIN lounge_messages r ON r.id=m.reply_to`
 
 // loungeDisplayName sırayla kullanıcının verdiği adı, başlığın kısa hâlini ve takma adı dener.
 func loungeDisplayName(given, title, nick string) string {
@@ -68,6 +71,24 @@ func (s *Store) LoungeMessages(ctx context.Context, before int64, limit int) ([]
 	return s.loungeMessages(ctx, `ORDER BY m.id DESC LIMIT ?`, limit)
 }
 
+// AnswersToUser kullanıcının mesajlarına verilmiş son cevapların kimlikleridir, yeniden eskiye.
+func (s *Store) AnswersToUser(ctx context.Context, limit int) ([]int64, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT m.id`+loungeFrom+` WHERE `+answersUser+` ORDER BY m.id DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []int64{}
+	for rows.Next() {
+		var id int64
+		if err = rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
 // loungeMessages yeniden eskiye sıralayan bir sorgunun sonucunu eskiden yeniye verir.
 func (s *Store) loungeMessages(ctx context.Context, tail string, args ...any) ([]domain.LoungeMessage, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT `+loungeCols+loungeFrom+` `+tail, args...)
@@ -82,7 +103,7 @@ func (s *Store) loungeMessages(ctx context.Context, tail string, args ...any) ([
 		var at, targets, given, title, nick, options string
 		var question domain.LoungeQuestion
 		if err = rows.Scan(&m.ID, &at, &m.Kind, &m.SessionID, &given, &title, &nick, &m.Nickname, &m.Text, &m.WorkItem, &m.ReplyTo, &m.EventKind, &targets,
-			&page.Version, &page.ID, &page.Title, &page.Latest, &page.Diagrams, &page.Preview, &options, &question.Status, &question.Answer, &question.SayInChat); err != nil {
+			&page.Version, &page.ID, &page.Title, &page.Latest, &page.Diagrams, &page.Preview, &options, &question.Status, &question.Answer, &question.SayInChat, &m.AnswersUser); err != nil {
 			return nil, err
 		}
 		if page.ID != 0 { // silinen sayfanın mesajı kalır
