@@ -131,6 +131,8 @@ final class IslandModel: ObservableObject {
     @Published var notch = NSSize(width: 185, height: 32)
 
     var current: Ask? { asks.first { $0.id == currentID } }
+    // calling başka bir karta bakılırken gelen acil iştir: çentiğin yanında ona geçen düğme çıkar.
+    var calling: Ask? { current?.urgent == true ? nil : asks.first { $0.urgent == true } }
     // count tek listeli kart kalınca satırlarının sayısıdır, yoksa kaç iş olduğu.
     var count: Int { asks.count == 1 ? asks[0].rows?.count ?? 1 : asks.count }
 
@@ -138,14 +140,16 @@ final class IslandModel: ObservableObject {
     var wing: CGFloat { asks.contains { $0.urgent == true } ? 46 : 34 }
 
     var answer: (Answer) -> Void = { _ in }
-    var skip: () -> Void = {}
+    // step oklarla önceki ya da sonraki karta, go verilen karta geçer.
+    var step: (Int) -> Void = { _ in }
+    var go: (Ask) -> Void = { _ in }
     var openPanel: () -> Void = {}
     var openURL: (String) -> Void = { _ in }
 }
 
 private let ink = Color.white, soft = Color.white.opacity(0.62), green = Color(red: 0.2, green: 0.78, blue: 0.35), red = Color(red: 1, green: 0.42, blue: 0.4), amber = Color(red: 1, green: 0.78, blue: 0.35), blue = Color(red: 0.45, green: 0.72, blue: 1)
 private let codeFont = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular), textFont = NSFont.systemFont(ofSize: 14)
-private let islandWidth: CGFloat = 560, inset: CGFloat = 22, blockInset: CGFloat = 10, rowHeight: CGFloat = 96
+private let islandWidth: CGFloat = 620, inset: CGFloat = 48, blockInset: CGFloat = 10, rowHeight: CGFloat = 96
 
 private extension Ask.Kind {
     var icon: String {
@@ -162,6 +166,16 @@ private extension Ask.Kind {
         case .permission: return red
         case .window, .question, .reply: return amber
         case .followUps, .reminder, .reviews: return blue
+        }
+    }
+    // arrived başka karta bakılırken çıkan düğmenin yazısıdır.
+    var arrived: String {
+        switch self {
+        case .permission: return "İzin geldi"
+        case .window: return "Ajan bekliyor"
+        case .question: return "Soru geldi"
+        case .reply: return "Acil Slack"
+        case .reminder, .followUps, .reviews: return "Yeni iş"
         }
     }
     // stops ajanın durup beklediğini söyler: yalnız o zaman simge yanıp söner.
@@ -230,7 +244,7 @@ struct AskCard: View {
                 Text(ask.rows != nil ? ask.text : ask.who).font(.system(size: 16, weight: .bold)).foregroundColor(ink).lineLimit(1)
                 if let item = ask.work_item { Text(item).font(.system(size: 12, weight: .semibold)).foregroundColor(soft).padding(.horizontal, 7).padding(.vertical, 2).background(Capsule().fill(Color.white.opacity(0.12))) }
                 Spacer(minLength: 0)
-                if model.asks.count > 1 { link("Sıradaki · \(model.asks.count) iş", 13) { model.skip() }.disabled(model.busy) }
+                if model.asks.count > 1, let at = model.asks.firstIndex(where: { $0.id == ask.id }) { Text("\(at + 1) / \(model.asks.count)").font(.system(size: 13, weight: .medium).monospacedDigit()).foregroundColor(soft) }
             }
             content
             if !model.note.isEmpty { Small(text: model.note, color: model.failed ? red : amber) }
@@ -242,6 +256,17 @@ struct AskCard: View {
             }
         }
         .padding(.horizontal, inset).padding(.top, 6).padding(.bottom, 16)
+        .overlay(alignment: .leading) { arrow("chevron.left", "Önceki", -1) }
+        .overlay(alignment: .trailing) { arrow("chevron.right", "Sonraki", 1) }
+    }
+
+    // arrow kartın kenarındaki oktur; düğmelerden uzakta, hep aynı yanda durur.
+    @ViewBuilder private func arrow(_ icon: String, _ name: String, _ by: Int) -> some View {
+        if model.asks.count > 1 {
+            Button { model.step(by) } label: {
+                Image(systemName: icon).font(.system(size: 16, weight: .bold)).foregroundColor(ink).frame(width: 30, height: 64).background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.12))).frame(width: inset, height: 110).contentShape(Rectangle())
+            }.buttonStyle(.plain).disabled(model.busy).help(name).accessibilityLabel(name)
+        }
     }
 
     @ViewBuilder private var content: some View {
@@ -355,6 +380,11 @@ struct IslandView: View {
             HStack(spacing: 0) {
                 ZStack { if let kind = model.asks.first?.kind { Sign(kind: kind).id(kind) } }.frame(width: model.wing)
                 Spacer(minLength: 0)
+                if model.stage == .open, let ask = model.calling {
+                    Button { model.go(ask) } label: {
+                        Text("\(ask.kind.arrived) ›").font(.system(size: 13, weight: .bold)).foregroundColor(.black).padding(.horizontal, 10).frame(height: 22).background(Capsule().fill(ask.kind.color)).contentShape(Rectangle())
+                    }.buttonStyle(.plain).disabled(model.busy).help(ask.headline)
+                }
                 Text("\(model.count)").font(.system(size: 14, weight: .bold).monospacedDigit()).foregroundColor(ink).frame(width: model.wing)
             }.frame(height: model.notch.height)
             if let ask = model.current {
@@ -388,6 +418,8 @@ final class Island {
     var pointer: () -> NSPoint = { NSEvent.mouseLocation }
     private var hovering = false
     private var lookTimer: Timer?, hoverTimer: Timer?, peekTimer: Timer?, waryTimer: Timer?
+    // readDrafts Slack kartlarında kullanıcıya en son gösterilen taslaktır.
+    private var readDrafts: [String: String] = [:]
     // lastKind ada açıldığından beri en son gösterilen kartın türüdür.
     private var shownAt = 0.0, lastKind: Ask.Kind?
     // held cevap yoldayken gelen listedir: o sırada ada değişmez, tanıtma sorusunun kodu ekranda kalsın.
@@ -419,9 +451,14 @@ final class Island {
                 if !self.hovering { self.hover(false) }
             }
         }
-        model.skip = { [weak self] in
+        model.step = { [weak self] by in
             guard let self, let at = self.model.asks.firstIndex(where: { $0.id == self.model.currentID }) else { return }
-            self.show(self.model.asks[(at + 1) % self.model.asks.count])
+            self.model.go(self.model.asks[(at + by + self.model.asks.count) % self.model.asks.count])
+        }
+        // Kullanıcının kendi geçtiği kartta düğmeler beklemez.
+        model.go = { [weak self] ask in
+            self?.lastKind = nil
+            self?.show(ask)
         }
         model.openPanel = { [weak self] in
             guard let path = self?.model.current?.panel else { return }
@@ -460,6 +497,7 @@ final class Island {
         guard asks != model.asks else { return }
         let before = model.current
         model.asks = asks
+        readDrafts = readDrafts.filter { id, _ in asks.contains { $0.id == id } }
         guard let first = asks.first else {
             lookTimer?.invalidate()
             lookTimer = nil
@@ -473,8 +511,8 @@ final class Island {
         if model.current == nil || model.stage == .resting { show(first) }
         // Okunan kart yerinde değiştiyse (yeni taslak, düşen ya da yer değiştiren MR) tık yeniden bekler.
         if let before, let now = model.current, now.id == before.id, now != before {
-            settle(changed: now.reply?.draft != before.reply?.draft)
-            if model.wary { say("Taslak değişti, yeniden oku.") }
+            settle()
+            place(animated: true)
         }
         if let fresh, model.stage != .open {
             show(fresh)
@@ -502,12 +540,15 @@ final class Island {
         place(animated: true)
     }
 
-    private func settle(changed: Bool = false) {
+    private func settle() {
         shownAt = ProcessInfo.processInfo.systemUptime
         waryTimer?.invalidate()
-        guard model.stage == .open, let kind = model.current?.kind else { return model.wary = false }
-        model.wary = changed || ((kind == .reply || kind == .question) && lastKind != nil && lastKind != kind)
-        lastKind = kind
+        guard model.stage == .open, let ask = model.current else { return model.wary = false }
+        // Okunduktan sonra değişen taslak uyarır: kart ekrandayken de, okla başka karta gidip dönünce de.
+        let changed = ask.reply.map { reply in readDrafts.updateValue(reply.draft ?? "", forKey: ask.id).map { $0 != reply.draft ?? "" } ?? false } ?? false
+        if changed { (model.note, model.failed) = ("Taslak değişti, yeniden oku.", false) }
+        model.wary = changed || ((ask.kind == .reply || ask.kind == .question) && lastKind != nil && lastKind != ask.kind)
+        lastKind = ask.kind
         guard model.wary else { return }
         waryTimer = Timer.scheduledTimer(withTimeInterval: Self.warySettle, repeats: false) { [weak self] _ in self?.model.wary = false }
     }

@@ -8,7 +8,7 @@ tags: [mac, notifications, ui]
 
 # Use the Mac app
 
-The app shows the dashboard in its own window and sends the notifications of AgentShell under its own name. It does not start or stop the server.
+The app shows the dashboard in its own window and sends the notifications of AgentShell under its own name. It starts the server when it is not running, and never stops it.
 
 1. Run `mac/build.sh`. It needs the Xcode command line tools and writes `bin/AgentShell.app`.
 2. Move the app to **Applications** and open it.
@@ -29,6 +29,7 @@ What waits for you is at the notch of the screen: a sign on the left for the mos
 | Merge requests that wait for your approval | blue | a list: **Aç**, **Baktım** |
 
 - Permissions, questions and Slack answers with high priority show their name for five seconds when they come. The rest only counts.
+- The arrows at the two sides go to the previous and the next card. When something urgent comes while you look at another card, a button next to the notch (for example **İzin geldi**) goes to it.
 - It never takes the keyboard, so you can go on writing in another app. It also shows over full-screen apps.
 - Buttons work at once, but not in the first 0.4 seconds of a card, so that a double click does not answer the next one. A Slack answer that follows something else waits 1.2 seconds.
 - **Panelde aç** opens the same thing in the dashboard. A Slack answer is changed there, and a question that needs reading is answered there.
@@ -41,7 +42,8 @@ What waits for you is at the notch of the screen: a sign on the left for the mos
 
 - Closing the window keeps the app running, so notifications still arrive and the notch still works. **Cmd+Q** ends it.
 - While the server is down the window says so and loads the dashboard when it is back.
-- The app starts when you log in, without its window. **AgentShell > Mac Açılınca Başlat** turns that off. The server does not start by itself.
+- The app starts when you log in, without its window. **AgentShell > Mac Açılınca Başlat** turns that off.
+- When the app opens and the server does not answer, the app starts the server once, with the environment of your login shell. Its output goes to `~/.agentshell/server.log`. The server goes on when you quit the app. If you stop the server later, the app does not start it again; **AgentShell > Sunucuyu Başlat** does. It opens the last build, so do not use it while a new one is being built.
 - Links to other sites open in your browser. **Görünüm > Tarayıcıda Aç** opens the current page there.
 - The app is signed for this Mac only. macOS may ask for the notification permission again after a new build.
 - `AGENTSHELL_URL` changes the address of the server.

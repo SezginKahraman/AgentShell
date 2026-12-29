@@ -1,4 +1,4 @@
-// AgentShell'in Mac uygulaması: paneli kendi penceresinde açar ve bildirimleri kendi adıyla gösterir. Sunucuyu başlatmaz, durdurmaz.
+// AgentShell'in Mac uygulaması: paneli kendi penceresinde açar ve bildirimleri kendi adıyla gösterir. Açılırken sunucu yoksa onu başlatır, hiç durdurmaz.
 import AppKit
 import ServiceManagement
 import UserNotifications
@@ -119,6 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let atLogin = event?.eventID == kAEOpenApplication && event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
         if !atLogin { showWindow() }
         startAtLogin()
+        startServerIfDown()
         loadPanel()
 
         let center = UNUserNotificationCenter.current()
@@ -247,6 +248,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if (try? SMAppService.mainApp.register()) != nil { UserDefaults.standard.set(true, forKey: "loginItemSet") }
     }
 
+    // startServerIfDown sunucu yanıt vermiyorsa onu bir kez, uygulama açılırken başlatır. Sonradan durursa dokunmaz: kullanıcı durdurmuş ya da güncelliyor olabilir.
+    @objc private func startServerIfDown() {
+        guard let serverBinary else { return }
+        URLSession.shared.dataTask(with: panelRequest("/api/runtime")) { _, _, error in
+            if (error as NSError?)?.code == NSURLErrorCannotConnectToHost { DispatchQueue.main.async { launchServer(serverBinary) } }
+        }.resume()
+    }
+
     @objc private func toggleLogin() {
         do {
             if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() } else { try SMAppService.mainApp.register() }
@@ -255,6 +264,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(startServerIfDown) { return !linked && serverBinary != nil }
         if item.action == #selector(toggleLogin) { item.state = SMAppService.mainApp.status == .enabled ? .on : .off }
         return true
     }
@@ -380,7 +390,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         webView.loadHTMLString("""
         <meta name="color-scheme" content="light dark"><body style="font:16px/1.6 -apple-system;display:grid;place-items:center;height:90vh;margin:0">
         <div style="max-width:460px"><h1 style="font-size:22px;margin:0 0 8px">AgentShell sunucusu kapalı</h1>
-        <p>Açılınca panel kendiliğinden gelir. Başlatmak için:</p><code>~/AgentShell/bin/agentshell server</code></div>
+        <p>Açılınca panel kendiliğinden gelir. Başlatmak için menüden AgentShell &gt; Sunucuyu Başlat'ı seç. Yine açılmazsa sebebi ~/.agentshell/server.log dosyasındadır.</p></div>
         """, baseURL: nil)
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { if !self.loaded { self.loadPanel() } }
     }
@@ -460,7 +470,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             item.submenu = menu
             bar.addItem(item)
         }
-        add("AgentShell", [("Bildirim Ayarları", #selector(openNotificationSettings), ""), ("Mac Açılınca Başlat", #selector(toggleLogin), ""), ("AgentShell'i Gizle", #selector(NSApplication.hide(_:)), "h"), ("AgentShell'den Çık", #selector(NSApplication.terminate(_:)), "q")])
+        add("AgentShell", [("Bildirim Ayarları", #selector(openNotificationSettings), ""), ("Mac Açılınca Başlat", #selector(toggleLogin), ""), ("Sunucuyu Başlat", #selector(startServerIfDown), ""), ("AgentShell'i Gizle", #selector(NSApplication.hide(_:)), "h"), ("AgentShell'den Çık", #selector(NSApplication.terminate(_:)), "q")])
         add("Düzen", [("Geri Al", Selector(("undo:")), "z"), ("Yinele", Selector(("redo:")), "Z"), ("Kes", #selector(NSText.cut(_:)), "x"), ("Kopyala", #selector(NSText.copy(_:)), "c"), ("Yapıştır", #selector(NSText.paste(_:)), "v"), ("Tümünü Seç", #selector(NSText.selectAll(_:)), "a")])
         add("Görünüm", [("Yenile", #selector(reload), "r"), ("Geri", #selector(WKWebView.goBack(_:)), "["), ("İleri", #selector(WKWebView.goForward(_:)), "]"), ("Büyüt", #selector(zoomIn), "+"), ("Küçült", #selector(zoomOut), "-"), ("Gerçek Boyut", #selector(zoomReset), "0"), ("Tarayıcıda Aç", #selector(openInBrowser), "O")])
         add("Pencere", [("Kapat", #selector(NSWindow.performClose(_:)), "w"), ("Simge Durumuna Küçült", #selector(NSWindow.performMiniaturize(_:)), "m")])
