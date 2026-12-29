@@ -33,8 +33,8 @@ export function useNewVersion(signal: number): string {
   return stale
 }
 
-// midWork yenileyince kaybolacak bir şey olduğunu söyler: dolu yazı kutusu, açık pencere ya da data-unsaved ile işaretli yer (eklenen dosya, seçilmiş cevap, yolda olan izin).
-const midWork = () => !!document.querySelector('[role=dialog], [role=alertdialog], [data-unsaved]') || [...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('textarea, input:not([type=search], [type=checkbox], [type=radio])')].some(box => box.value.trim() !== '')
+// midWork sayfa yenilenince ya da root kapanınca kaybolacak bir şey olduğunu söyler: dolu yazı kutusu, açık pencere ya da data-unsaved ile işaretli yer (eklenen dosya, seçilmiş cevap, yolda olan izin).
+export const midWork = (root: ParentNode = document) => !!root.querySelector('[role=dialog], [role=alertdialog], [data-unsaved]') || [...root.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('textarea, input:not([type=search], [type=checkbox], [type=radio])')].some(box => box.value.trim() !== '')
 
 // firstReload aynı derleme için ikinci kez kendiliğinden yenilenmeyi önler: önbellek eski sayfayı verirse panel döngüye girmesin.
 function firstReload(version: string): boolean {

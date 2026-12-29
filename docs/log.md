@@ -68,4 +68,4 @@ timestamp: 2026-08-17T17:20:00Z
 - 2026-12-28: The number next to **Meydan** counts only unseen answers to your messages and what waits for you; an answer that is also a question is notified once ([how-to](how-to/lounge.md)).
 - 2026-12-28: What you saw in Meydan is kept on the server, so the Mac app and all browser tabs agree on it ([how-to](how-to/lounge.md)).
 - 2026-12-28: Updated the permission rows in Meydan: every request has allow, refuse and open-in-app, and the whole command is shown on request.
-- 2026-12-29: The permission tab and the Meydan menu item blink while an agent waits, and an open window loads a new version by itself.
+- 2026-12-29: The permission tab opens by itself for a new request, the Meydan menu item blinks while an agent waits, and an open window loads a new version by itself.

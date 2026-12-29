@@ -1,4 +1,7 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
+
+// showAgents bekleyen izin yüzünden İzinler'de açılan sağ sütunu ajan listesine döndürür.
+const showAgents = (page: Page) => page.getByRole('tab', { name: /Ajanlar/ }).click()
 
 test('Meydan shows the stream and members, sends a message and clears the unread count', async ({ page }) => {
   const problems: string[] = []
@@ -9,6 +12,7 @@ test('Meydan shows the stream and members, sends a message and clears the unread
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Meydan', exact: true }).click()
   await expect(page).toHaveURL(/\/lounge$/)
   await expect(page.getByTestId('lounge-count')).toHaveText('3') // Slack cevabı, soru kartı ve izin
+  await showAgents(page)
   await expect(page.getByTestId('lounge-member')).toHaveCount(3)
   await page.getByTestId('lounge-member').first().getByTitle('@Yatak tipi seçimi yaz').click()
   await page.getByLabel('Meydana yaz').pressSequentially('eline sağlık')
@@ -148,6 +152,7 @@ test('the message box grows with the text and keeps the height the user dragged'
 test('clicking an agent opens its chat; going back keeps the unfinished message', async ({ page }) => {
   await page.goto('/lounge')
   await page.getByLabel('Meydana yaz').fill('yarım kalan mesaj')
+  await showAgents(page)
   await page.getByTestId('lounge-member').first().getByTestId('agent-bot').click()
   await expect(page).toHaveURL(/\/agents\/.+/)
   await page.getByRole('button', { name: 'Meydan', exact: true }).last().click()
@@ -204,6 +209,7 @@ test('unseen messages above the screen are reached one by one', async ({ page })
 
 test('a closed chat is mentioned from the end of the list', async ({ page }) => {
   await page.goto('/lounge')
+  await showAgents(page)
   await page.getByTestId('closed-chats').getByRole('button', { name: '@Nexo yaz' }).click()
   await expect(page.getByLabel('Meydana yaz')).toHaveValue('@Nexo ')
   await page.getByRole('button', { name: 'Nexo sohbetini listeden çıkar' }).click({ force: true })
@@ -212,6 +218,7 @@ test('a closed chat is mentioned from the end of the list', async ({ page }) => 
 
 test('an open chat joins the list with one click', async ({ page }) => {
   await page.goto('/lounge')
+  await showAgents(page)
   const members = page.getByTestId('lounge-member')
   await expect(members.first()).toBeVisible()
   const before = await members.count()
@@ -327,8 +334,7 @@ test('a permission dialog of VS Code is answered in Meydan with one click', asyn
   await expect(nav).toHaveClass(/ask-blink/) // başka sayfadayken de fark edilir
   await nav.click()
   await expect(nav).not.toHaveClass(/ask-blink/)
-  await page.getByRole('button', { name: /1 izin: OTS migration/ }).click()
-  const ask = page.getByTestId('approval-inbox').getByTestId('permission-request')
+  const ask = page.getByTestId('approval-inbox').getByTestId('permission-request') // bölme kendiliğinden açılır
   await expect(ask).toContainText('php -l src/Migrations/Version20261224.php')
   await expect(ask).not.toContainText('demo-parola')
   await expect(ask.getByRole('button', { name: "VS Code'da gör" })).toBeVisible()

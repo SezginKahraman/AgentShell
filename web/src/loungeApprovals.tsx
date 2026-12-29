@@ -63,8 +63,8 @@ function PermissionRequest({ ask, member: { session_id: id, approval }, api, las
     {ask.extra && <p className="mt-1 mb-0 text-[13px] leading-5 whitespace-normal text-muted [overflow-wrap:anywhere]">Ayarlar: {ask.extra}</p>}
     {ask.dir && <p className="mt-1 mb-0 text-[13px] leading-5 whitespace-normal text-muted [overflow-wrap:anywhere]">Klasör: {tildePath(ask.dir)}</p>}
     <div className="mt-2 flex flex-wrap gap-2">
-      <button type="button" className={cn(button, buttonSmall, buttonPrimary, 'text-[15px]')} disabled={busy || !ready} onClick={() => void decide(true)}><Check /> İzin ver</button>
-      <button type="button" className={cn(button, buttonSmall, buttonDanger, 'text-[15px]')} disabled={busy} onClick={() => void decide(false)}><X /> Reddet</button>
+      <button type="button" className={cn(button, buttonSmall, buttonPrimary, 'text-[15px]', ready && 'ask-ready')} disabled={busy || !ready} onClick={() => void decide(true)}><Check /> İzin ver</button>
+      <button type="button" className={cn(button, buttonSmall, buttonDanger, 'text-[15px]')} disabled={busy || !ready} onClick={() => void decide(false)}><X /> Reddet</button>
       <AppButton id={id} place={approval?.place} onOpenChat={onOpenChat} />
     </div>
     {code && <p className="mt-1 mb-0 text-[14px] leading-5 whitespace-normal text-amber-text" role="status">Mac'inde bir pencere açıldı. Orada <strong>{code}</strong> yazıyorsa Evet'e bas; bu yalnız bir kez sorulur.</p>}

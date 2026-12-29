@@ -5,6 +5,7 @@ import { buildFeed, groupMessages, loungeColors, replyTree, stepDigest } from '.
 import { deliveryText, LoungePage, LoungeText, loungeUnread, mergeMessages, readLoungeSeen, silentText, writeLoungeSeen } from './loungePage'
 import type { LoungePageProps } from './loungePage'
 import { ReplyCard, replyStateText } from './loungeReplies'
+import { forgetAll, keep } from './places'
 import type { LoungeMessage } from './types'
 
 const message = (id: number, patch: Partial<LoungeMessage> = {}): LoungeMessage => ({ id, at: new Date(2026, 11, 22, 10, id % 60).toISOString(), kind: 'agent', session_id: 's1', nickname: 'HızlıMartı', verified: true, text: `mesaj ${id}`, color: 1, ...patch })
@@ -22,7 +23,8 @@ const renderPage = (patch: Partial<LoungePageProps> = {}) => {
 }
 
 describe('Meydan', () => {
-  beforeEach(() => localStorage.clear())
+  // Demo verisindeki izin görülmüş sayılır: testler sağ sütunu ajan listesiyle bulur.
+  beforeEach(() => { localStorage.clear(); forgetAll(); keep('lounge-asks', ['perm-1']) })
   afterEach(cleanup)
 
   it('merges pages by id and lets the newer copy win', () => {
@@ -354,7 +356,9 @@ describe('Meydan', () => {
       { ...base, session_id: 'masaustu', nickname: 'Masaüstü', approval: { tool: 'Edit', place: 'desktop' } },
     ] } })
     const tab = screen.getByRole('tab', { name: /İzinler/ })
-    expect(tab).toHaveClass('ask-blink') // açılana kadar yanıp söner
+    expect(tab).toHaveAttribute('aria-selected', 'true') // yeni izin gelince bölme kendiliğinden açılır
+    fireEvent.click(screen.getByRole('tab', { name: /Kim ne yapıyor/ }))
+    expect(tab).toHaveClass('ask-blink') // başka sekmedeyken yanıp söner
     fireEvent.click(screen.getByRole('button', { name: /5 izin: Kod \+4/ }))
     expect(tab).toHaveAttribute('aria-selected', 'true')
     expect(tab).not.toHaveClass('ask-blink')
@@ -369,6 +373,44 @@ describe('Meydan', () => {
     fireEvent.click(row('panel').getByRole('button', { name: 'İzin ver' }))
     expect(props.onOpenChat).toHaveBeenCalledWith('panel')
     expect(row('diger').queryByRole('button', { name: /izin ver/i })).toBeNull()
+  })
+
+  it('opens the permissions for a new request, returns to the old tab and never hides a half written text', () => {
+    const base = { ...demoLoungeMembers()[0], state: 'needs_approval' as const }
+    const snapshot = (...ids: string[]) => ({ messages: [message(1)], members: [ids.length ? { ...base, approval: { tool: 'Bash', place: 'vscode' as const, requests: ids.map(id => ({ id, tool: 'Bash', text: `ls ${id}` })) } } : { ...base, state: 'working' as const }] })
+    const { props, rerender } = renderPage({ snapshot: snapshot() })
+    const show = (...ids: string[]) => rerender(<LoungePage {...props} snapshot={snapshot(...ids)} />)
+    expect(screen.queryByTestId('approval-inbox')).toBeNull()
+    show('a')
+    expect(screen.getByTestId('approval-inbox')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('tab', { name: /Kim ne yapıyor/ }))
+    show('a')
+    expect(screen.queryByTestId('approval-inbox')).toBeNull() // aynı istek yeniden açmaz
+    show('a', 'b')
+    expect(screen.getByTestId('approval-inbox')).toBeInTheDocument()
+    show()
+    expect(screen.queryByTestId('approval-inbox')).toBeNull()
+    expect(screen.getByTestId('lounge-member')).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('reminder-strip'))
+    const box = screen.getByLabelText('Bana hatırlat')
+    fireEvent.change(box, { target: { value: '15:00 ekibe dön' } })
+    show('c')
+    expect(screen.queryByTestId('approval-inbox')).toBeNull()
+    expect(screen.getByLabelText('Bana hatırlat')).toHaveValue('15:00 ekibe dön')
+    expect(screen.getByRole('button', { name: /1 izin/ })).toHaveClass('ask-blink')
+  })
+
+  it('ignores a click that lands on the next request because the one above was answered elsewhere', async () => {
+    const base = { ...demoLoungeMembers()[0], state: 'needs_approval' as const }
+    const snapshot = (...ids: string[]) => ({ messages: [message(1)], members: [{ ...base, approval: { tool: 'Bash', place: 'vscode' as const, requests: ids.map(id => ({ id, tool: 'Bash', text: `ls ${id}` })) } }] })
+    const { props, rerender } = renderPage({ snapshot: snapshot('a', 'b') })
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'İzin ver' })[1]).toBeEnabled(), { timeout: 3000 })
+    rerender(<LoungePage {...props} snapshot={snapshot('b')} />)
+    fireEvent.click(screen.getByRole('button', { name: 'İzin ver' }))
+    expect(props.api.decidePermission).not.toHaveBeenCalled()
+    await new Promise(resolve => setTimeout(resolve, 1050))
+    fireEvent.click(screen.getByRole('button', { name: 'İzin ver' }))
+    expect(props.api.decidePermission).toHaveBeenCalledWith('b', true, expect.any(Function))
   })
 
   it('answers a permission dialog of VS Code from the page', async () => {

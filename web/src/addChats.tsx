@@ -53,7 +53,7 @@ function ChatPicker({ api, now, onAdded, onClose }: { api: ChatApi; now: number;
   const wanted = fold(query.trim())
   const shown = (chats ?? []).filter(chat => fold(`${nameOf(chat)} ${names[chat.id] ?? ''} ${chat.cwd}`).includes(wanted))
   const groups = [{ title: 'Açık', items: shown.filter(chat => !chat.closed) }, { title: 'Kapalı', items: shown.filter(chat => chat.closed) }]
-  return <div data-testid="chat-picker">
+  return <div data-testid="chat-picker" data-unsaved={chats?.some(chat => names[chat.id]) || undefined}>
     <div className="mb-2 flex items-center gap-1"><button type="button" aria-label="Listeye dön" title="Listeye dön (Esc)" className={iconButtonGhost} onClick={onClose}><ArrowLeft /></button>
       <input autoFocus aria-label="Sohbet ara" value={query} placeholder="Ada ya da klasöre göre ara" className={cn(field, 'h-9 min-w-0 flex-1 px-2.5 text-[15px]')} onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') onClose() }} />
     </div>

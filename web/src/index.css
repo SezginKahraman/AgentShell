@@ -324,8 +324,11 @@ select:not([multiple]):not([size]) {
 /* ask-blink izin bekleyen ajanı gösteren düğmedir: ajan durmuştur, kullanıcı başka yere bakarken de fark etmeli. */
 @keyframes ask-blink { 0%, 45% { background-color: var(--red); color: var(--surface) } 55%, 100% { background-color: var(--red-soft); color: var(--red-text) } }
 .ask-blink { background-color: var(--red); color: var(--surface); animation: ask-blink 1.2s ease-in-out infinite }
+/* ask-ready İzin ver düğmesi basılabilir olunca üç kez parlar, sonra durur. */
+@keyframes ask-ready { 0%, 100% { box-shadow: 0 0 0 0 transparent } 50% { background-color: var(--surface); color: var(--green-strong); box-shadow: 0 0 0 4px var(--accent) } }
+.ask-ready { animation: ask-ready .8s ease-in-out 3 }
 @media (prefers-reduced-motion: reduce) {
-  .working-dots i, .working-text, .ask-blink { animation: none }
+  .working-dots i, .working-text, .ask-blink, .ask-ready { animation: none }
   .reply-arrive { animation: none }
   .agbot-bob, .agbot-bob-fast, .agbot-blink, .agbot-halo, .agbot-breathe, .agbot-look, .agbot-zz, .agbot-pulse, .agcard:hover .agbot-hop { animation: none }
   .agcard { transition: none }
