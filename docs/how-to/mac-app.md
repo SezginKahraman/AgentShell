@@ -22,7 +22,7 @@ What waits for you is at the notch of the screen: a sign on the left for the mos
 |---|---|---|
 | A permission | red hand, blinks | **İzin ver**, **Reddet** |
 | A question or a plan in VS Code or Claude Desktop | amber, blinks | opens the conversation in its app |
-| A question card of an agent | amber | its buttons |
+| A question card of an agent | amber | its buttons, or your own answer in the box |
 | A Slack answer | amber | **Onayla ve gönder**, **Cevap verme** |
 | A reminder | blue | **Tamam**, **1 saat ertele** |
 | Results of follow-ups that are left to you | blue | a list: **Aç**, **Kapat** |
@@ -30,7 +30,8 @@ What waits for you is at the notch of the screen: a sign on the left for the mos
 
 - Permissions, questions and Slack answers with high priority show their name for five seconds when they come. The rest only counts.
 - The arrows at the two sides go to the previous and the next card. When something urgent comes while you look at another card, a button next to the notch (for example **İzin geldi**) goes to it.
-- It never takes the keyboard, so you can go on writing in another app. It also shows over full-screen apps.
+- To write your own answer to a question, click the box. **Enter** sends it, **Shift+Enter** starts a new line, and **Esc** or **Vazgeç** goes back to the buttons and keeps your text. The card stays open while you write, also when the pointer leaves it. Pictures can only be added in the dashboard.
+- It takes the keyboard only while you write in that box, and then gives it back to the app you were in. It also shows over full-screen apps.
 - Buttons work at once, but not in the first 0.4 seconds of a card, so that a double click does not answer the next one. A Slack answer that follows something else waits 1.2 seconds.
 - **Panelde aç** opens the same thing in the dashboard. A Slack answer is changed there, and a question that needs reading is answered there.
 - A Slack conversation in which someone wrote in the meantime cannot be answered at the notch.

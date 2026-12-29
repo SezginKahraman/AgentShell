@@ -1,5 +1,5 @@
 // Island ekranın çentiğindeki adadır: kullanıcıdan bir şey bekleyen iş olunca çentiğin iki yanı açılır, üstüne gelince işin kendisi ve düğmeleri iner.
-// Klavyeyi ve öndeki uygulamayı hiç değiştirmez: kullanıcı VS Code'da yazarken gelir, fareyle cevaplanır, yazdığı yerden devam eder.
+// Öndeki uygulamayı hiç değiştirmez: kullanıcı VS Code'da yazarken gelir, fareyle cevaplanır, yazdığı yerden devam eder. Klavyeyi yalnız cevap kutusuna tıklanınca alır.
 import AppKit
 import SwiftUI
 
@@ -82,6 +82,9 @@ struct Ask: Decodable, Identifiable, Equatable {
     var reviews: [Review]?
     var follow_ups: [FollowUp]?
 
+    // writable cevabı burada yazılabilen sorudur; seçenek gelmediyse soru panelde okunur.
+    var writable: Bool { kind == .question && options != nil }
+
     // headline adanın kısa süre gösterdiği satırdır.
     var headline: String {
         switch kind {
@@ -128,28 +131,41 @@ final class IslandModel: ObservableObject {
     @Published var busy = false
     @Published var note = ""
     @Published var failed = false
+    // writing cevap kutusunun klavyeyi aldığını söyler; typed iş başına yazılan ve henüz gitmemiş cevaptır.
+    @Published var writing = false
+    @Published var typed: [String: String] = [:]
     @Published var notch = NSSize(width: 185, height: 32)
 
     var current: Ask? { asks.first { $0.id == currentID } }
-    // calling başka bir karta bakılırken gelen acil iştir: çentiğin yanında ona geçen düğme çıkar.
-    var calling: Ask? { current?.urgent == true ? nil : asks.first { $0.urgent == true } }
+    // calling başka bir karta bakılırken gelen acil iştir: çentiğin yanında ona geçen düğme çıkar. Acil bir karta bakılıyorsa yalnız durmuş ajan araya girer.
+    var calling: Ask? { current?.kind.stops == true ? nil : asks.first { current?.urgent == true ? $0.kind.stops : $0.urgent == true } }
     // count tek listeli kart kalınca satırlarının sayısıdır, yoksa kaç iş olduğu.
     var count: Int { asks.count == 1 ? asks[0].rows?.count ?? 1 : asks.count }
 
     // wing çentiğin yanındaki payın genişliğidir: acil iş yokken menü çubuğundan az yer alır.
     var wing: CGFloat { asks.contains { $0.urgent == true } ? 46 : 34 }
 
+    // typedAnswer yazılan cevaptır; boşsa nil.
+    var typedAnswer: String? {
+        let text = typed[currentID ?? ""]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return text.isEmpty ? nil : text
+    }
+    func sendTyped() { if let text = typedAnswer { answer(.option(text)) } }
+
     var answer: (Answer) -> Void = { _ in }
     // step oklarla önceki ya da sonraki karta, go verilen karta geçer.
     var step: (Int) -> Void = { _ in }
     var go: (Ask) -> Void = { _ in }
+    // write klavyeyi cevap kutusuna alır ya da öndeki uygulamaya geri verir.
+    var write: (Bool) -> Void = { _ in }
+    var type: (String) -> Void = { _ in }
     var openPanel: () -> Void = {}
     var openURL: (String) -> Void = { _ in }
 }
 
 private let ink = Color.white, soft = Color.white.opacity(0.62), green = Color(red: 0.2, green: 0.78, blue: 0.35), red = Color(red: 1, green: 0.42, blue: 0.4), amber = Color(red: 1, green: 0.78, blue: 0.35), blue = Color(red: 0.45, green: 0.72, blue: 1)
 private let codeFont = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular), textFont = NSFont.systemFont(ofSize: 14)
-private let islandWidth: CGFloat = 620, inset: CGFloat = 48, blockInset: CGFloat = 10, rowHeight: CGFloat = 96
+private let islandWidth: CGFloat = 620, inset: CGFloat = 48, blockInset: CGFloat = 10, rowHeight: CGFloat = 96, answerLimit: CGFloat = 110
 
 private extension Ask.Kind {
     var icon: String {
@@ -209,6 +225,14 @@ private struct IslandButton: ButtonStyle {
     }
 }
 
+// blockHeight metnin kutudaki yüksekliğidir.
+private func blockHeight(_ text: String, _ font: NSFont) -> CGFloat {
+    let size = NSSize(width: islandWidth - 2 * inset - 2 * blockInset, height: .greatestFiniteMagnitude)
+    return ceil((text as NSString).boundingRect(with: size, options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font]).height) + 2 * blockInset
+}
+
+private func answerHeight(_ text: String) -> CGFloat { min(blockHeight(text + " ", textFont), answerLimit) }
+
 // TextBlock metni ölçülü bir kutuda gösterir; sığmazsa kaydırılır ve devamı olduğu yazar.
 private struct TextBlock: View {
     let text: String
@@ -216,13 +240,75 @@ private struct TextBlock: View {
     let limit: CGFloat
 
     var body: some View {
-        let size = NSSize(width: islandWidth - 2 * inset - 2 * blockInset, height: .greatestFiniteMagnitude)
-        let height = ceil((text as NSString).boundingRect(with: size, options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font]).height) + 2 * blockInset
+        let height = blockHeight(text, font)
         VStack(alignment: .leading, spacing: 6) {
             ScrollView { Text(text).font(Font(font)).foregroundColor(ink).frame(maxWidth: .infinity, alignment: .leading).padding(blockInset) }
                 .id(text).scrollIndicators(.visible).frame(height: min(height, limit)).background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.1)))
             if height > limit { Small(text: "Devamı var, aşağı kaydır.", color: amber) }
         }
+    }
+}
+
+// AnswerView cevabın yazıldığı alandır: Enter gönderir, Shift+Enter satır açar, Esc bırakır.
+private final class AnswerView: NSTextView {
+    var model: IslandModel?
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        guard isEditable else { return }
+        model?.write(true)
+        window?.makeFirstResponder(self)
+        super.mouseDown(with: event)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 36, event.modifierFlags.contains(.shift), !hasMarkedText() { return insertNewlineIgnoringFieldEditor(nil) }
+        super.keyDown(with: event)
+    }
+
+    override func insertNewline(_ sender: Any?) { model?.sendTyped() }
+    override func cancelOperation(_ sender: Any?) { model?.write(false) }
+
+    override func didChangeText() {
+        super.didChangeText()
+        model?.type(string)
+    }
+}
+
+private struct AnswerField: NSViewRepresentable {
+    @ObservedObject var model: IslandModel
+    let text: String
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let view = AnswerView(frame: .zero)
+        view.model = model
+        view.appearance = NSAppearance(named: .darkAqua)
+        view.font = textFont
+        view.textColor = .white
+        view.insertionPointColor = .white
+        view.drawsBackground = false
+        view.isRichText = false
+        view.allowsUndo = true
+        view.isAutomaticQuoteSubstitutionEnabled = false
+        view.isAutomaticDashSubstitutionEnabled = false
+        view.textContainerInset = NSSize(width: blockInset, height: blockInset)
+        view.textContainer?.lineFragmentPadding = 0
+        view.isVerticallyResizable = true
+        view.autoresizingMask = .width
+        view.setAccessibilityLabel("Cevabın")
+        let scroll = NSScrollView()
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.documentView = view
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        guard let view = scroll.documentView as? AnswerView else { return }
+        if view.string != text { view.string = text }
+        view.isEditable = !model.busy
     }
 }
 
@@ -293,7 +379,13 @@ struct AskCard: View {
             }.scrollIndicators(.visible).frame(height: min(CGFloat(rows.count) * rowHeight, 3.5 * rowHeight))
         } else {
             TextBlock(text: ask.text, limit: 200)
-            if ask.kind == .question && ask.options == nil { Small(text: "Bunun ayrıntısı var, panelde okuyup cevapla.", color: amber) }
+            if ask.writable {
+                let typed = model.typed[ask.id] ?? ""
+                AnswerField(model: model, text: typed).id(ask.id).frame(height: answerHeight(typed))
+                    .overlay(alignment: .topLeading) { if typed.isEmpty { Text("Ya da kendi cevabını yaz").font(Font(textFont)).foregroundColor(soft).padding(blockInset).allowsHitTesting(false) } }
+                    .background(RoundedRectangle(cornerRadius: 9).strokeBorder(model.writing ? green : Color.white.opacity(0.3), lineWidth: model.writing ? 2 : 1))
+                if model.writing { Small(text: "Enter gönderir, Shift+Enter yeni satır açar.") }
+            } else if ask.kind == .question { Small(text: "Bunun ayrıntısı var, panelde okuyup cevapla.", color: amber) }
         }
     }
 
@@ -304,6 +396,9 @@ struct AskCard: View {
             other("Reddet", red) { model.answer(.allow(false)) }
         case .window:
             if let url = appURL { main("\(ask.place == "desktop" ? "Claude Desktop'ta" : "VS Code'da") cevapla") { model.openURL(url) } }
+        case .question where model.writing:
+            main("Gönder") { model.sendTyped() }.disabled(model.typedAnswer == nil)
+            other("Vazgeç") { model.write(false) }
         case .question:
             let options = ask.options ?? []
             // Kısa düğmeler yan yana, uzunlar alt alta durur.
@@ -398,9 +493,10 @@ struct IslandView: View {
     }
 }
 
-// IslandPanel hiç anahtar pencere olmaz ve menü çubuğunun üstünde kalır.
+// IslandPanel menü çubuğunun üstünde kalır ve yalnız cevap yazılırken anahtar pencere olur.
 private final class IslandPanel: NSPanel {
-    override var canBecomeKey: Bool { false }
+    weak var model: IslandModel?
+    override var canBecomeKey: Bool { model?.writing == true }
     override var canBecomeMain: Bool { false }
     override func constrainFrameRect(_ frame: NSRect, to screen: NSScreen?) -> NSRect { frame }
 }
@@ -414,6 +510,8 @@ final class Island {
     static let settle = 0.4, warySettle = 1.2, peekTime = 5.0
     let model = IslandModel()
     let panel: NSPanel
+    // takesKeyboard deneme programında kapalıdır: kullanıcının yazdığı yer değişmesin.
+    var takesKeyboard = true
     // pointer imlecin yeridir; deneme programı kendi yerini verir.
     var pointer: () -> NSPoint = { NSEvent.mouseLocation }
     private var hovering = false
@@ -429,7 +527,9 @@ final class Island {
 
     // send cevabı gönderir; hata metni ya da nil ile döner.
     init(send: @escaping (Ask, Answer, @escaping (String?) -> Void) -> Void, openPanel: @escaping (String) -> Void, openURL: @escaping (String) -> Void) {
-        panel = IslandPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let panel = IslandPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.model = model
+        self.panel = panel
         let host = IslandHost(rootView: IslandView(model: model))
         host.sizingOptions = []
         panel.contentView = host
@@ -440,12 +540,17 @@ final class Island {
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
+        panel.animationBehavior = .none
         model.answer = { [weak self] answer in
             guard let self, let ask = self.model.current, !self.model.busy, ProcessInfo.processInfo.systemUptime - self.shownAt > Self.settle else { return }
             self.model.busy = true
             self.say("")
             send(ask, answer) { [weak self] error in
                 guard let self else { return }
+                if error == nil {
+                    self.write(false)
+                    self.model.typed[ask.id] = nil
+                }
                 self.finish { error == nil ? answer.applied(to: $0, id: ask.id) : $0 }
                 if let error, self.model.currentID == ask.id { self.say(error, failed: true) }
                 if !self.hovering { self.hover(false) }
@@ -460,6 +565,14 @@ final class Island {
             self?.lastKind = nil
             self?.show(ask)
         }
+        model.write = { [weak self] in self?.write($0) }
+        model.type = { [weak self] text in
+            guard let self, let id = self.model.currentID else { return }
+            let before = self.model.typed.updateValue(text, forKey: id) ?? ""
+            if answerHeight(before) != answerHeight(text) { self.place(animated: true) }
+        }
+        // Kullanıcı başka yere tıkladı: yazdığı durur, ada normal hâline döner.
+        NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: panel, queue: .main) { [weak self] _ in self?.write(false) }
         model.openPanel = { [weak self] in
             guard let path = self?.model.current?.panel else { return }
             self?.close()
@@ -474,6 +587,25 @@ final class Island {
         model.note = text
         model.failed = failed
         place(animated: true)
+    }
+
+    // write klavyeyi alır ya da bırakır. Bırakırken panel bir an sıradan çıkar: macOS klavyeyi öndeki uygulamaya ancak öyle geri verir.
+    private func write(_ on: Bool) {
+        guard on != model.writing else { return }
+        model.writing = on
+        if on {
+            if takesKeyboard { panel.makeKey() }
+            return place(animated: true)
+        }
+        shownAt = ProcessInfo.processInfo.systemUptime // seçenekler Vazgeç'in yerine gelir: çift tık birini göndermesin
+        panel.makeFirstResponder(nil)
+        if panel.isKeyWindow {
+            panel.orderOut(nil)
+            panel.orderFrontRegardless()
+        }
+        guard !model.busy else { return }
+        if let latest = held { update(latest) }
+        if !hovering { hover(false) }
     }
 
     // release yanıtı gelmeyecek cevabı bırakır: panel yeniden yüklendi.
@@ -493,11 +625,23 @@ final class Island {
             held = asks
             return
         }
+        // Yazılan soru listeden düştüyse kart, yazma bitene kadar kalır: yoksa kalan tuşlar öndeki uygulamaya giderdi.
+        var asks = asks
+        if model.writing, let current = model.current, !asks.contains(where: { $0.id == current.id && $0.writable }) {
+            held = asks
+            asks.removeAll { $0.id == current.id }
+            asks.append(current)
+            say("Bu soru listeden düştü, cevabın gitmeyebilir.")
+        } else if held != nil {
+            held = nil
+            say("")
+        }
         let known = Set(model.asks.map(\.id)), fresh = asks.first { $0.urgent == true && !known.contains($0.id) }
         guard asks != model.asks else { return }
         let before = model.current
         model.asks = asks
         readDrafts = readDrafts.filter { id, _ in asks.contains { $0.id == id } }
+        if !asks.isEmpty { model.typed = model.typed.filter { id, _ in asks.contains { $0.id == id } } } // sunucu kapanınca liste boş gelir, yazılan durur
         guard let first = asks.first else {
             lookTimer?.invalidate()
             lookTimer = nil
@@ -534,6 +678,8 @@ final class Island {
 
     private func show(_ ask: Ask) {
         guard model.currentID != ask.id else { return }
+        write(false)
+        guard model.asks.contains(where: { $0.id == ask.id }) else { return } // yazma biterken liste yenilenmiş olabilir
         model.currentID = ask.id
         model.note = ""
         settle()
@@ -569,7 +715,7 @@ final class Island {
         hoverTimer?.invalidate()
         hoverTimer = Timer.scheduledTimer(withTimeInterval: inside ? 0.12 : 0.4, repeats: false) { [weak self] _ in
             guard let self else { return }
-            if inside { self.open() } else if !self.model.busy { self.close() }
+            if inside { self.open() } else if !self.model.busy && !self.model.writing { self.close() }
         }
     }
 
@@ -584,6 +730,7 @@ final class Island {
     func close() {
         tall = 0
         guard model.stage != .resting else { return }
+        write(false)
         model.stage = .resting
         if let first = model.asks.first { model.currentID = first.id }
         model.note = ""

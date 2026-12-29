@@ -73,3 +73,4 @@ timestamp: 2026-08-17T17:20:00Z
 - 2026-12-29: The Mac app shows waiting permission requests at the notch and answers them there ([how-to](how-to/mac-app.md)).
 - 2026-12-29: The notch of the Mac shows everything that waits for you, merge requests included, and Meydan has an **MR** tab ([how-to](how-to/mac-app.md)).
 - 2026-12-29: The Mac app starts the server when it is down, and the notch has arrows between its cards ([how-to](how-to/mac-app.md)).
+- 2026-12-29: A question can be answered in your own words at the notch of the Mac ([how-to](how-to/mac-app.md)).
