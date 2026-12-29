@@ -1,80 +1,145 @@
-// Island ekranın çentiğinde duran izin adasıdır: bir ajan izin bekleyince çentiğin iki yanı açılır, üstüne gelince isteğin kendisi ve düğmeleri iner.
+// Island ekranın çentiğindeki adadır: kullanıcıdan bir şey bekleyen iş olunca çentiğin iki yanı açılır, üstüne gelince işin kendisi ve düğmeleri iner.
 // Klavyeyi ve öndeki uygulamayı hiç değiştirmez: kullanıcı VS Code'da yazarken gelir, fareyle cevaplanır, yazdığı yerden devam eder.
 import AppKit
 import SwiftUI
 
-// Ask panelden cevaplanabilen tek bir izin isteğidir (internal/runtime PermissionAsk).
+// Ask kullanıcıdan bir şey bekleyen tek bir iştir (internal/runtime UserAsk). Sırayı sunucu verir.
 struct Ask: Decodable, Identifiable, Equatable {
+    enum Kind: String, Decodable { case permission, window, question, reply, followUp = "follow_up", reminder, reviews }
+
+    struct Permission: Decodable, Equatable {
+        let tool: String
+        let note, extra, hidden, dir: String?
+        let text: String
+        let stopped, helper: Bool?
+
+        // Sunucu adı da görünür: aynı araç prod ve stage sunucusunda olabilir.
+        var toolName: String {
+            let parts = tool.components(separatedBy: "__")
+            return parts.count > 2 && parts[0] == "mcp" ? "\(parts[1]) · \(parts.dropFirst(2).joined(separator: "__"))" : tool
+        }
+    }
+
+    struct Reply: Decodable, Equatable {
+        struct Sent: Decodable, Equatable { let id: Int }
+        let status, updated_at: String
+        let channel, thread_ts, draft, note: String?
+        let recent: [Sent]?
+        // sendable değilse kart panelde okunur: gönderilemedi, takıldı ya da konuşmaya bu arada yazıldı.
+        var sendable: Bool { status == "ready" && draft?.isEmpty == false && recent?.isEmpty != false && !long }
+        // long taslağın tamamı burada görünmez; panel de uzun taslağı açtırmadan onaylatmaz (loungeReplies.tsx QUICK_CHARS).
+        var long: Bool { (draft?.count ?? 0) > 600 }
+    }
+
+    struct Review: Decodable, Equatable, Identifiable {
+        let url, ref, title, sha: String
+        let author, score, note: String?
+        let approvals: Int
+        let conflict: Bool?
+        var id: String { url }
+    }
+
     let id: String
-    let tool: String
-    let note: String?
-    let text: String
-    let extra: String?
-    let hidden: String?
-    let stopped: Bool?
-    let dir: String?
-    let helper: Bool?
-    // Bunlar sohbetindir, istekle birlikte gelmez.
-    var who = ""
-    var item: String?
+    let kind: Kind
+    let ref: String?
+    let who, text: String
+    let work_item, session_id, place: String?
+    let panel: String
+    let urgent: Bool?
+    let options: [String]?
+    let permission: Permission?
+    let reply: Reply?
+    var reviews: [Review]?
 
-    enum CodingKeys: String, CodingKey { case id, tool, note, text, extra, hidden, stopped, dir, helper }
-
-    // Sunucu adı da görünür: aynı araç prod ve stage sunucusunda olabilir.
-    var toolName: String {
-        let parts = tool.components(separatedBy: "__")
-        return parts.count > 2 && parts[0] == "mcp" ? "\(parts[1]) · \(parts.dropFirst(2).joined(separator: "__"))" : tool
-    }
-}
-
-// asks Meydan yanıtındaki bekleyen istekleri, en uzun bekleyen sohbet üstte olacak şekilde toplar.
-func asks(from data: Data) -> [Ask]? {
-    struct Lounge: Decodable { let members: [Member]? }
-    struct Member: Decodable {
-        let nickname: String
-        let work_item: String?
-        let state: String
-        let state_since: String?
-        let last_event_at: String
-        let approval: Approval?
-    }
-    struct Approval: Decodable { let requests: [Ask]? }
-    guard let lounge = try? JSONDecoder().decode(Lounge.self, from: data) else { return nil }
-    return (lounge.members ?? []).filter { $0.state == "needs_approval" }.sorted { ($0.state_since ?? $0.last_event_at) < ($1.state_since ?? $1.last_event_at) }.flatMap { member in
-        (member.approval?.requests ?? []).map { ask in
-            var ask = ask
-            ask.who = member.nickname
-            ask.item = member.work_item
-            return ask
+    // headline adanın kısa süre gösterdiği satırdır.
+    var headline: String {
+        switch kind {
+        case .permission: return "\(who) izin istiyor"
+        case .window, .question: return "\(who) sana soruyor"
+        case .reply: return "\(who): Slack cevabı hazır"
+        default: return text
         }
     }
 }
 
+// Answer kullanıcının adadan verdiği cevaptır.
+enum Answer: Equatable {
+    case allow(Bool)
+    case option(String)
+    case send(Bool)
+    case done
+    case snooze
+    case seen(Ask.Review)
+
+    // applied cevap ulaştıktan sonra listenin hâlidir: MR listesinden yalnız bakılan düşer.
+    func applied(to asks: [Ask], id: String) -> [Ask] {
+        guard case .seen(let review) = self else { return asks.filter { $0.id != id } }
+        return asks.compactMap { ask in
+            var ask = ask
+            ask.reviews = ask.reviews?.filter { $0.id != review.id }
+            return ask.reviews?.isEmpty == true ? nil : ask
+        }
+    }
+}
+
+// asks sunucunun yanıtındaki bekleyen işlerdir.
+func asks(from data: Data) -> [Ask]? {
+    struct Waiting: Decodable { let asks: [Ask] }
+    return (try? JSONDecoder().decode(Waiting.self, from: data))?.asks
+}
+
 final class IslandModel: ObservableObject {
-    // peek yeni istek gelince adın kısa süre çentiğin altında görünmesidir.
+    // peek acil iş gelince adın kısa süre çentiğin altında görünmesidir.
     enum Stage { case resting, peek, open }
 
     @Published var stage = Stage.resting
     @Published var asks: [Ask] = []
     @Published var currentID: String?
-    // ready düğmelerin açık olduğunu söyler: her istek görününce okunacak kadar bekler, çift tık sonrakine izin vermesin.
-    @Published var ready = false
+    // wary geri alınamayan bir cevabın düğmesini kısa süre kapatır: Slack cevabı ya da soru başka türden bir kartın yerine gelince ve taslak ekrandayken
+    // değişince. Yoksa öncekine nişanlanmış tık okunmamış olanı gönderirdi.
+    @Published var wary = false
     @Published var busy = false
     @Published var note = ""
     @Published var failed = false
     @Published var notch = NSSize(width: 185, height: 32)
 
     var current: Ask? { asks.first { $0.id == currentID } }
+    // count MR'lar tek başına kalınca onların sayısıdır, yoksa kaç iş olduğu.
+    var count: Int { asks.count == 1 ? asks[0].reviews?.count ?? 1 : asks.count }
 
-    var decide: (Bool) -> Void = { _ in }
+    // wing çentiğin yanındaki payın genişliğidir: acil iş yokken menü çubuğundan az yer alır.
+    var wing: CGFloat { asks.contains { $0.urgent == true } ? 46 : 34 }
+
+    var answer: (Answer) -> Void = { _ in }
     var skip: () -> Void = {}
     var openPanel: () -> Void = {}
+    var openURL: (String) -> Void = { _ in }
 }
 
-private let ink = Color.white, soft = Color.white.opacity(0.62), green = Color(red: 0.2, green: 0.78, blue: 0.35), red = Color(red: 1, green: 0.42, blue: 0.4), amber = Color(red: 1, green: 0.78, blue: 0.35)
-private let codeFont = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
-let islandWidth: CGFloat = 560, wing: CGFloat = 46
-private let inset: CGFloat = 22, codeInset: CGFloat = 10, codeMax: CGFloat = 230
+private let ink = Color.white, soft = Color.white.opacity(0.62), green = Color(red: 0.2, green: 0.78, blue: 0.35), red = Color(red: 1, green: 0.42, blue: 0.4), amber = Color(red: 1, green: 0.78, blue: 0.35), blue = Color(red: 0.45, green: 0.72, blue: 1)
+private let codeFont = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular), textFont = NSFont.systemFont(ofSize: 14)
+private let islandWidth: CGFloat = 560, inset: CGFloat = 22, blockInset: CGFloat = 10, reviewRow: CGFloat = 96
+
+private extension Ask.Kind {
+    var icon: String {
+        switch self {
+        case .permission: return "hand.raised.fill"
+        case .window, .question: return "questionmark.bubble.fill"
+        case .reply: return "bubble.left.fill"
+        case .followUp, .reminder: return "bell.fill"
+        case .reviews: return "arrow.triangle.pull"
+        }
+    }
+    var color: Color {
+        switch self {
+        case .permission: return red
+        case .window, .question, .reply: return amber
+        case .followUp, .reminder, .reviews: return blue
+        }
+    }
+    // stops ajanın durup beklediğini söyler: yalnız o zaman simge yanıp söner.
+    var stops: Bool { self == .permission || self == .window }
+}
 
 // IslandShape üst kenarı ekrana yapışık, alt köşeleri yuvarlak siyah gövdedir.
 private struct IslandShape: Shape {
@@ -95,65 +160,162 @@ private struct IslandShape: Shape {
 
 private struct IslandButton: ButtonStyle {
     let fill: Color, text: Color
+    var small = false
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.system(size: 15, weight: .semibold)).foregroundColor(text).padding(.horizontal, 16).frame(height: 36)
+        configuration.label.font(.system(size: small ? 13 : 15, weight: .semibold)).foregroundColor(text).lineLimit(1).padding(.horizontal, small ? 10 : 16).frame(maxWidth: small ? .infinity : nil).frame(height: small ? 30 : 36)
             .background(RoundedRectangle(cornerRadius: 10).fill(fill)).opacity(enabled ? configuration.isPressed ? 0.75 : 1 : 0.4).contentShape(Rectangle())
     }
 }
 
-// AskCard isteğin kendisidir. Düğmeler hep en altta durur: sıradaki istek kısa da olsa imlecin altından kaçmazlar.
+// TextBlock metni ölçülü bir kutuda gösterir; sığmazsa kaydırılır ve devamı olduğu yazar.
+private struct TextBlock: View {
+    let text: String
+    var font = textFont
+    let limit: CGFloat
+
+    var body: some View {
+        let size = NSSize(width: islandWidth - 2 * inset - 2 * blockInset, height: .greatestFiniteMagnitude)
+        let height = ceil((text as NSString).boundingRect(with: size, options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font]).height) + 2 * blockInset
+        VStack(alignment: .leading, spacing: 6) {
+            ScrollView { Text(text).font(Font(font)).foregroundColor(ink).frame(maxWidth: .infinity, alignment: .leading).padding(blockInset) }
+                .id(text).scrollIndicators(.visible).frame(height: min(height, limit)).background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.1)))
+            if height > limit { Small(text: "Devamı var, aşağı kaydır.", color: amber) }
+        }
+    }
+}
+
+private struct Small: View {
+    let text: String
+    var color = soft
+    var body: some View { Text(text).font(.system(size: 13)).foregroundColor(color).lineLimit(3).fixedSize(horizontal: false, vertical: true) }
+}
+
+// AskCard işin kendisidir. Düğmeler hep en altta durur: sıradaki iş kısa da olsa imlecin altından kaçmazlar.
 struct AskCard: View {
     @ObservedObject var model: IslandModel
     let ask: Ask
 
-    private var codeHeight: CGFloat {
-        let size = NSSize(width: islandWidth - 2 * inset - 2 * codeInset, height: .greatestFiniteMagnitude)
-        return ceil((ask.text as NSString).boundingRect(with: size, options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: codeFont]).height) + 2 * codeInset
-    }
-
     var body: some View {
-        let height = codeHeight
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Text(ask.who).font(.system(size: 16, weight: .bold)).foregroundColor(ink).lineLimit(1)
-                if let item = ask.item { Text(item).font(.system(size: 12, weight: .semibold)).foregroundColor(soft).padding(.horizontal, 7).padding(.vertical, 2).background(Capsule().fill(Color.white.opacity(0.12))) }
+                Image(systemName: ask.kind.icon).font(.system(size: 14, weight: .bold)).foregroundColor(ask.kind.color)
+                Text(ask.kind == .reviews ? ask.text : ask.who).font(.system(size: 16, weight: .bold)).foregroundColor(ink).lineLimit(1)
+                if let item = ask.work_item { Text(item).font(.system(size: 12, weight: .semibold)).foregroundColor(soft).padding(.horizontal, 7).padding(.vertical, 2).background(Capsule().fill(Color.white.opacity(0.12))) }
                 Spacer(minLength: 0)
-                if model.asks.count > 1 {
-                    Button { model.skip() } label: { Text("Sıradaki · \(model.asks.count) istek").font(.system(size: 13, weight: .medium)).foregroundColor(soft).contentShape(Rectangle()) }.buttonStyle(.plain).disabled(model.busy)
-                }
+                if model.asks.count > 1 { link("Sıradaki · \(model.asks.count) iş", 13) { model.skip() }.disabled(model.busy) }
             }
-            Text("\(ask.toolName) için \(ask.helper == true ? "alt ajan " : "")izin istiyor").font(.system(size: 14, weight: .medium)).foregroundColor(ink)
-            if ask.stopped == true { small("Claude Code'un otomatik kontrolü bunu durdurdu. İzin verirsen çalışır.", amber) }
-            if let note = ask.note, !note.isEmpty { small(note, soft) }
-            ScrollView { Text(ask.text).font(Font(codeFont)).foregroundColor(ink).frame(maxWidth: .infinity, alignment: .leading).padding(codeInset) }
-                .id(ask.id).scrollIndicators(.visible).frame(height: min(height, codeMax)).background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.1)))
-            if height > codeMax { small("Komutun devamı var, aşağı kaydır.", amber) }
-            if let hidden = ask.hidden, !hidden.isEmpty { small(hidden, amber) }
-            if let extra = ask.extra, !extra.isEmpty { small("Ayarlar: \(extra)", soft) }
-            if let dir = ask.dir, !dir.isEmpty { small("Klasör: \((dir as NSString).abbreviatingWithTildeInPath)", soft) }
-            if !model.note.isEmpty { small(model.note, model.failed ? red : amber) }
+            content
+            if !model.note.isEmpty { Small(text: model.note, color: model.failed ? red : amber) }
             Spacer(minLength: 0)
             HStack(spacing: 10) {
-                Button("İzin ver") { model.decide(true) }.buttonStyle(IslandButton(fill: green, text: .black)).disabled(!model.ready || model.busy)
-                Button("Reddet") { model.decide(false) }.buttonStyle(IslandButton(fill: Color.white.opacity(0.14), text: red)).disabled(!model.ready || model.busy)
+                actions
                 Spacer(minLength: 0)
-                Button { model.openPanel() } label: { Text("Panelde aç").font(.system(size: 14, weight: .medium)).foregroundColor(soft).frame(height: 36).contentShape(Rectangle()) }.buttonStyle(.plain)
+                link("Panelde aç", 14) { model.openPanel() }
             }
         }
         .padding(.horizontal, inset).padding(.top, 6).padding(.bottom, 16)
     }
 
-    private func small(_ text: String, _ color: Color) -> some View {
-        Text(text).font(.system(size: 13)).foregroundColor(color).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+    @ViewBuilder private var content: some View {
+        if let permission = ask.permission {
+            line("\(permission.toolName) için \(permission.helper == true ? "alt ajan " : "")izin istiyor")
+            if permission.stopped == true { Small(text: "Claude Code'un otomatik kontrolü bunu durdurdu. İzin verirsen çalışır.", color: amber) }
+            if let note = permission.note, !note.isEmpty { Small(text: note) }
+            TextBlock(text: permission.text, font: codeFont, limit: 230)
+            if let hidden = permission.hidden, !hidden.isEmpty { Small(text: hidden, color: amber) }
+            if let extra = permission.extra, !extra.isEmpty { Small(text: "Ayarlar: \(extra)") }
+            if let dir = permission.dir, !dir.isEmpty { Small(text: "Klasör: \((dir as NSString).abbreviatingWithTildeInPath)") }
+        } else if let reply = ask.reply {
+            Small(text: "Yazdığı\(reply.channel.map { " · \($0)" } ?? "")")
+            TextBlock(text: ask.text, limit: 110)
+            if reply.sendable {
+                Small(text: "Gidecek cevap\(reply.thread_ts?.isEmpty == false ? ", konuşmanın altına" : "")")
+                TextBlock(text: reply.draft ?? "", limit: 170)
+            } else {
+                Small(text: reply.recent?.isEmpty == false ? "Bu konuşmaya bu arada yazılmış. Panelde okuyup karar ver." : reply.status == "ready" && reply.long ? "Cevap uzun, tamamını panelde okuyup gönder." : reply.status == "failed" ? "Gönderilemedi: \(reply.note ?? "")" : "Gönderimi takılmış olabilir, panelde bak.", color: amber)
+            }
+        } else if let reviews = ask.reviews {
+            ScrollView {
+                LazyVStack(spacing: 0) { ForEach(reviews) { review in row(review) } }
+            }.scrollIndicators(.visible).frame(height: min(CGFloat(reviews.count) * reviewRow, 3.5 * reviewRow))
+        } else {
+            TextBlock(text: ask.text, limit: 200)
+            if ask.kind == .question && ask.options == nil { Small(text: "Bunun ayrıntısı var, panelde okuyup cevapla.", color: amber) }
+        }
     }
+
+    @ViewBuilder private var actions: some View {
+        switch ask.kind {
+        case .permission:
+            main("İzin ver") { model.answer(.allow(true)) }
+            other("Reddet", red) { model.answer(.allow(false)) }
+        case .window:
+            if let url = appURL { main("\(ask.place == "desktop" ? "Claude Desktop'ta" : "VS Code'da") cevapla") { model.openURL(url) } }
+        case .question:
+            let options = ask.options ?? []
+            // Kısa düğmeler yan yana, uzunlar alt alta durur.
+            let layout = options.joined().count <= 34 ? AnyLayout(HStackLayout(spacing: 10)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            layout {
+                ForEach(Array(options.enumerated()), id: \.element) { index, option in
+                    if index == 0 { main(option) { model.answer(.option(option)) } } else { other(option) { model.answer(.option(option)) } }
+                }
+            }.disabled(model.wary)
+        case .reply:
+            if ask.reply?.sendable == true { main("Onayla ve gönder") { model.answer(.send(true)) }.disabled(model.wary) }
+            other("Cevap verme", red) { model.answer(.send(false)) }
+        case .followUp:
+            main("Gördüm, kapat") { model.answer(.done) }
+        case .reminder:
+            main("Tamam") { model.answer(.done) }
+            other("1 saat ertele") { model.answer(.snooze) }
+        case .reviews:
+            EmptyView()
+        }
+    }
+
+    private var appURL: String? {
+        guard let id = ask.session_id?.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else { return nil }
+        switch ask.place {
+        case "vscode": return "vscode://anthropic.claude-code/open?session=\(id)"
+        case "desktop": return "claude://resume?session=\(id)"
+        default: return nil
+        }
+    }
+
+    private func row(_ review: Ask.Review) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(review.ref).font(.system(size: 14, weight: .bold)).foregroundColor(ink)
+                    Text([review.author, review.score, URL(string: review.url)?.host].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " · ")).font(.system(size: 12)).foregroundColor(soft)
+                }.lineLimit(1)
+                Text(review.title).font(.system(size: 13)).foregroundColor(ink).lineLimit(2)
+                Text((review.conflict == true ? "Çakışma var. " : "") + "\(review.approvals) onay var. " + (review.note ?? "")).font(.system(size: 12)).foregroundColor(review.conflict == true ? amber : soft).lineLimit(2)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            VStack(spacing: 6) {
+                other("Aç", blue, small: true) { model.openURL(review.url) }
+                other("Baktım", small: true) { model.answer(.seen(review)) }
+            }.frame(width: 84)
+        }
+        .padding(.vertical, 8).frame(height: reviewRow, alignment: .top)
+        .overlay(alignment: .bottom) { Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1) }
+        .help(review.note ?? "")
+    }
+
+    private func line(_ text: String) -> some View { Text(text).font(.system(size: 14, weight: .medium)).foregroundColor(ink) }
+    private func main(_ title: String, _ run: @escaping () -> Void) -> some View { Button(title, action: run).buttonStyle(IslandButton(fill: green, text: .black)).disabled(model.busy) }
+    private func other(_ title: String, _ color: Color = ink, small: Bool = false, _ run: @escaping () -> Void) -> some View { Button(title, action: run).buttonStyle(IslandButton(fill: Color.white.opacity(0.14), text: color, small: small)).disabled(model.busy) }
+    private func link(_ title: String, _ size: CGFloat, _ run: @escaping () -> Void) -> some View { Button(action: run) { Text(title).font(.system(size: size, weight: .medium)).foregroundColor(soft).frame(minHeight: 28).contentShape(Rectangle()) }.buttonStyle(.plain) }
 }
 
-private struct Hand: View {
+// Sign çentiğin yanındaki işarettir. Yanıp sönme yalnız durmuş ajan beklerken çalışır.
+private struct Sign: View {
+    let kind: Ask.Kind
     @State private var dim = false
     var body: some View {
-        Image(systemName: "hand.raised.fill").font(.system(size: 14, weight: .bold)).foregroundColor(red).opacity(dim ? 0.35 : 1).onAppear {
-            guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        Image(systemName: kind.icon).font(.system(size: 14, weight: .bold)).foregroundColor(kind.color).opacity(dim ? 0.35 : 1).onAppear {
+            guard kind.stops, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
             withAnimation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true)) { dim = true }
         }
     }
@@ -164,21 +326,20 @@ struct IslandView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Çentiğin iki yanı: solda işaret, sağda kaç istek olduğu.
+            // Çentiğin iki yanı: solda en öndeki işin işareti, sağda kaç iş olduğu.
             HStack(spacing: 0) {
-                // Yanıp sönme yalnız istek beklerken çalışır; görünmeyen adada durur.
-                ZStack { if !model.asks.isEmpty { Hand() } }.frame(width: wing)
+                ZStack { if let kind = model.asks.first?.kind { Sign(kind: kind).id(kind) } }.frame(width: model.wing)
                 Spacer(minLength: 0)
-                Text("\(model.asks.count)").font(.system(size: 14, weight: .bold).monospacedDigit()).foregroundColor(ink).frame(width: wing)
+                Text("\(model.count)").font(.system(size: 14, weight: .bold).monospacedDigit()).foregroundColor(ink).frame(width: model.wing)
             }.frame(height: model.notch.height)
             if let ask = model.current {
                 if model.stage == .open { AskCard(model: model, ask: ask).transition(.opacity) }
-                if model.stage == .peek { Text("\(ask.who) izin istiyor").font(.system(size: 14, weight: .semibold)).foregroundColor(ink).lineLimit(1).padding(.horizontal, 16).frame(height: 32).transition(.opacity) }
+                if model.stage == .peek { Text(ask.headline).font(.system(size: 14, weight: .semibold)).foregroundColor(ink).lineLimit(1).padding(.horizontal, 16).frame(height: 32).transition(.opacity) }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Color.black).clipShape(IslandShape(radius: model.stage == .open ? 22 : 12))
-        .accessibilityElement(children: .contain).accessibilityLabel("İzin bekleyen ajanlar")
+        .accessibilityElement(children: .contain).accessibilityLabel("Senden beklenenler")
     }
 }
 
@@ -194,21 +355,25 @@ private final class IslandHost: NSHostingView<IslandView> {
 }
 
 final class Island {
-    static let readDelay = 1.5, peekTime = 5.0
+    // settle yeni görünen işin tık almadığı süredir: çift tık sonrakini cevaplamasın. İnsan bu sürede okuyup basamaz, bekleme hissedilmez.
+    static let settle = 0.4, warySettle = 1.2, peekTime = 5.0
     let model = IslandModel()
     let panel: NSPanel
-    private let host: IslandHost
+    // pointer imlecin yeridir; deneme programı kendi yerini verir.
+    var pointer: () -> NSPoint = { NSEvent.mouseLocation }
     private var hovering = false
-    private var lookTimer: Timer?, hoverTimer: Timer?, peekTimer: Timer?, readTimer: Timer?
+    private var lookTimer: Timer?, hoverTimer: Timer?, peekTimer: Timer?, waryTimer: Timer?
+    // lastKind ada açıldığından beri en son gösterilen kartın türüdür.
+    private var shownAt = 0.0, lastKind: Ask.Kind?
     // held cevap yoldayken gelen listedir: o sırada ada değişmez, tanıtma sorusunun kodu ekranda kalsın.
     private var held: [Ask]?
     // tall ada açıkken ulaştığı yüksekliktir: sıradaki istek kısaysa ada küçülüp imlecin altından çekilmesin.
     private var tall: CGFloat = 0
 
     // send cevabı gönderir; hata metni ya da nil ile döner.
-    init(send: @escaping (Ask, Bool, @escaping (String?) -> Void) -> Void, openPanel: @escaping () -> Void) {
+    init(send: @escaping (Ask, Answer, @escaping (String?) -> Void) -> Void, openPanel: @escaping (String) -> Void, openURL: @escaping (String) -> Void) {
         panel = IslandPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        host = IslandHost(rootView: IslandView(model: model))
+        let host = IslandHost(rootView: IslandView(model: model))
         host.sizingOptions = []
         panel.contentView = host
         panel.isOpaque = false
@@ -218,16 +383,13 @@ final class Island {
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
-        model.decide = { [weak self] allow in
-            guard let self, let ask = self.model.current, self.model.ready, !self.model.busy else { return }
+        model.answer = { [weak self] answer in
+            guard let self, let ask = self.model.current, !self.model.busy, ProcessInfo.processInfo.systemUptime - self.shownAt > Self.settle else { return }
             self.model.busy = true
             self.say("")
-            send(ask, allow) { [weak self] error in
+            send(ask, answer) { [weak self] error in
                 guard let self else { return }
-                self.model.busy = false
-                let latest = self.held ?? self.model.asks
-                self.held = nil
-                self.update(error == nil ? latest.filter { $0.id != ask.id } : latest)
+                self.finish { error == nil ? answer.applied(to: $0, id: ask.id) : $0 }
                 if let error, self.model.currentID == ask.id { self.say(error, failed: true) }
                 if !self.hovering { self.hover(false) }
             }
@@ -236,7 +398,12 @@ final class Island {
             guard let self, let at = self.model.asks.firstIndex(where: { $0.id == self.model.currentID }) else { return }
             self.show(self.model.asks[(at + 1) % self.model.asks.count])
         }
-        model.openPanel = { [weak self] in self?.close(); openPanel() }
+        model.openPanel = { [weak self] in
+            guard let path = self?.model.current?.panel else { return }
+            self?.close()
+            openPanel(path)
+        }
+        model.openURL = openURL
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in self?.place(animated: false) }
     }
 
@@ -248,11 +415,14 @@ final class Island {
     }
 
     // release yanıtı gelmeyecek cevabı bırakır: panel yeniden yüklendi.
-    func release() {
-        guard model.busy else { return }
+    func release() { if model.busy { finish() } }
+
+    // finish yoldaki cevabı kapatır ve o sırada gelen listeyi uygular.
+    private func finish(_ change: ([Ask]) -> [Ask] = { $0 }) {
         model.busy = false
-        update(held ?? model.asks)
+        let latest = held ?? model.asks
         held = nil
+        update(change(latest))
     }
 
     // update bekleyen istekleri yeniler. Açık istek cevaplanana kadar yerinde kalır; yeni gelen istek kendini kısa süre gösterir.
@@ -261,8 +431,9 @@ final class Island {
             held = asks
             return
         }
-        let known = Set(model.asks.map(\.id)), fresh = asks.first { !known.contains($0.id) }
+        let known = Set(model.asks.map(\.id)), fresh = asks.first { $0.urgent == true && !known.contains($0.id) }
         guard asks != model.asks else { return }
+        let before = model.current
         model.asks = asks
         guard let first = asks.first else {
             lookTimer?.invalidate()
@@ -273,19 +444,28 @@ final class Island {
             panel.orderOut(nil)
             return
         }
-        if model.current == nil { show(first) }
+        // Ada kapalıyken hep en öndeki iş hazır durur; açıkken okunan iş cevaplanana kadar yerinde kalır.
+        if model.current == nil || model.stage == .resting { show(first) }
+        // Okunan kart yerinde değiştiyse (yeni taslak, düşen ya da yer değiştiren MR) tık yeniden bekler.
+        if let before, let now = model.current, now.id == before.id, now != before {
+            settle(changed: now.reply?.draft != before.reply?.draft)
+            if model.wary { say("Taslak değişti, yeniden oku.") }
+        }
         if let fresh, model.stage != .open {
             show(fresh)
             peek()
         }
         place(animated: true)
         panel.orderFrontRegardless()
-        if lookTimer == nil { lookTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in self?.look() } }
+        if lookTimer == nil {
+            lookTimer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { [weak self] _ in self?.look() }
+            lookTimer?.tolerance = 0.05 // MR'lar saatlerce bekler: sistem uyanmaları birleştirsin
+        }
     }
 
     // look imlecin adanın üstünde olup olmadığına bakar; yalnız ada görünürken çalışır. Öndeki uygulama başkasıyken pencereye imleç olayı geleceği kesin değildir.
     private func look() {
-        let inside = panel.frame.insetBy(dx: 0, dy: -1).contains(NSEvent.mouseLocation) // ekranın en üst satırı da sayılır
+        let inside = panel.frame.insetBy(dx: 0, dy: -1).contains(pointer()) // ekranın en üst satırı da sayılır
         if inside != hovering { hover(inside) }
     }
 
@@ -293,15 +473,18 @@ final class Island {
         guard model.currentID != ask.id else { return }
         model.currentID = ask.id
         model.note = ""
-        startReading()
+        settle()
         place(animated: true)
     }
 
-    private func startReading() {
-        readTimer?.invalidate()
-        model.ready = false
-        guard model.stage == .open else { return }
-        readTimer = Timer.scheduledTimer(withTimeInterval: Self.readDelay, repeats: false) { [weak self] _ in self?.model.ready = true }
+    private func settle(changed: Bool = false) {
+        shownAt = ProcessInfo.processInfo.systemUptime
+        waryTimer?.invalidate()
+        guard model.stage == .open, let kind = model.current?.kind else { return model.wary = false }
+        model.wary = changed || ((kind == .reply || kind == .question) && lastKind != nil && lastKind != kind)
+        lastKind = kind
+        guard model.wary else { return }
+        waryTimer = Timer.scheduledTimer(withTimeInterval: Self.warySettle, repeats: false) { [weak self] _ in self?.model.wary = false }
     }
 
     private func peek() {
@@ -327,7 +510,8 @@ final class Island {
     func open() {
         guard model.current != nil, model.stage != .open else { return }
         model.stage = .open
-        startReading()
+        lastKind = nil
+        settle()
         place(animated: true)
     }
 
@@ -335,8 +519,8 @@ final class Island {
         tall = 0
         guard model.stage != .resting else { return }
         model.stage = .resting
-        model.ready = false
-        readTimer?.invalidate()
+        if let first = model.asks.first { model.currentID = first.id }
+        model.note = ""
         place(animated: true)
     }
 
@@ -348,7 +532,7 @@ final class Island {
         } else {
             model.notch = NSSize(width: 120, height: max(screen.frame.maxY - screen.visibleFrame.maxY, 28))
         }
-        var size = NSSize(width: model.notch.width + 2 * wing, height: model.notch.height)
+        var size = NSSize(width: model.notch.width + 2 * model.wing, height: model.notch.height)
         switch model.stage {
         case .resting: break
         case .peek: size = NSSize(width: max(size.width, 340), height: size.height + 36)

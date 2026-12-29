@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode, RefObject } from 'react'
-import { AlarmClock, BellRing, ChevronLeft, ChevronRight, Maximize2, MessageCircleQuestion, MessageSquareReply, ShieldQuestion } from 'lucide-react'
+import { AlarmClock, BellRing, ChevronLeft, ChevronRight, GitPullRequestArrow, Maximize2, MessageCircleQuestion, MessageSquareReply, ShieldQuestion } from 'lucide-react'
 import { AgentBot, botStateOf } from './agentBot'
 import { clock, shortDuration } from './agents'
 import type { AgentShellApi } from './api/client'
@@ -277,7 +277,7 @@ function Rows<T>({ items, render }: { items: T[]; render: (item: T) => ReactNode
   </>
 }
 
-const ASK_ICONS = { approval: <ShieldQuestion />, question: <MessageCircleQuestion />, reply: <MessageSquareReply />, follow_up: <AlarmClock />, reminder: <BellRing /> }
+const ASK_ICONS = { approval: <ShieldQuestion />, question: <MessageCircleQuestion />, reply: <MessageSquareReply />, follow_up: <AlarmClock />, reminder: <BellRing />, review: <GitPullRequestArrow /> }
 
 function AskRow({ ask, author, lastAnswer, api, now, onOpenItem, onOpenChat, onOpenLounge, onDone: refresh }: { ask: Ask; author?: string; lastAnswer: RefObject<number>; api: AskApi; now: number; onOpenItem: (key: string) => void; onOpenChat: (id: string) => void; onOpenLounge: (target: LoungeTarget) => void; onDone?: () => void }) {
   const [error, setError] = useState('')

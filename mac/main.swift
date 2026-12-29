@@ -1,5 +1,6 @@
 // AgentShell'in Mac uygulaması: paneli kendi penceresinde açar ve bildirimleri kendi adıyla gösterir. Sunucuyu başlatmaz, durdurmaz.
 import AppKit
+import ServiceManagement
 import UserNotifications
 import WebKit
 
@@ -76,7 +77,7 @@ final class EventStream: NSObject, URLSessionDataDelegate {
     }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler {
+final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler, NSMenuItemValidation {
     private var window: NSWindow!
     private var web: WKWebView!
     private var stream: EventStream!
@@ -85,6 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private var askTimer: Timer?
     // askRead son okumanın sırasıdır: geç gelen eski yanıt cevaplanmış isteği geri getirmesin.
     private var askRead = 0
+    private var linked = false
     // pending sunucu kapalıyken ya da panel yüklenmeden tıklanan bildirimin adresidir.
     private var pending: String?
     private var loaded = false
@@ -112,7 +114,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         window.contentView = web
         window.center()
         window.setFrameAutosaveName("AgentShell")
-        showWindow()
+        // Mac açılırken kendiliğinden başladıysa pencere öne gelmez, ada yeter.
+        let event = NSAppleEventManager.shared().currentAppleEvent
+        let atLogin = event?.eventID == kAEOpenApplication && event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
+        if !atLogin { showWindow() }
+        startAtLogin()
         loadPanel()
 
         let center = UNUserNotificationCenter.current()
@@ -125,34 +131,69 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         startIsland()
     }
 
-    // MARK: Çentikteki izin adası
+    // MARK: Çentikteki ada
 
     private func startIsland() {
-        island = Island(send: { [weak self] ask, allow, done in self?.answer(ask, allow, done) }, openPanel: { [weak self] in
+        island = Island(send: { [weak self] ask, answer, done in self?.answer(ask, answer, done) }, openPanel: { [weak self] path in
             self?.showWindow()
-            self?.open(path: "/lounge")
+            self?.open(path: path)
+        }, openURL: { text in
+            // Adres MR takibinden gelir: yalnız tarayıcı ve sohbet uygulamaları açılır.
+            if let url = URL(string: text), ["http", "https", "vscode", "claude"].contains(url.scheme ?? "") { NSWorkspace.shared.open(url) }
         })
         // Sunucu kapanınca bekleyen istekler de düşer: ada boşalır.
-        askStream = EventStream(query: "types=lounge", onLink: { [weak self] in $0 ? self?.readAsks() : self?.island.update([]) }) { [weak self] _, _ in
+        askStream = EventStream(query: "types=lounge", onLink: { [weak self] in
+            self?.linked = $0
+            if $0 { self?.readAsks() } else { self?.askRead += 1; self?.island.update([]) }
+        }) { [weak self] _, _ in
             self?.askTimer?.invalidate()
             self?.askTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: false) { _ in self?.readAsks() }
         }
         askStream.connect()
+        // Bazı işler yalnız zaman geçince kullanıcıya düşer (alınmayan ya da takılan gönderim); onlar için olay gelmez.
+        Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in if self?.linked == true { self?.readAsks() } }.tolerance = 10
     }
 
     private func readAsks() {
         askRead += 1
         let read = askRead
-        URLSession.shared.dataTask(with: panelRequest("/api/lounge?only=approvals")) { data, _, _ in
+        URLSession.shared.dataTask(with: panelRequest("/api/lounge?only=waiting")) { data, _, _ in
             guard let data, let waiting = asks(from: data) else { return }
             DispatchQueue.main.async { if read == self.askRead { self.island.update(waiting) } }
         }.resume()
     }
 
-    // answer cevabı panele imzalatır: izni yalnız tanınan bir anahtar verebilir ve o anahtar panelin deposundadır.
-    private func answer(_ ask: Ask, _ allow: Bool, _ done: @escaping (String?) -> Void) {
+    private func answer(_ ask: Ask, _ answer: Answer, _ done: @escaping (String?) -> Void) {
+        let ref = ask.ref ?? ""
+        switch answer {
+        case .allow(let allow): decide(ref, allow, done)
+        case .option(let text): post("/api/lounge/questions/\(ref)/answer", ["text": text], done)
+        case .send(let send): post("/api/lounge/replies/\(ref)/decide", ["action": send ? "approve" : "reject", "seen": ask.reply?.updated_at ?? "", "text": ask.reply?.draft ?? "", "known": 0], done)
+        case .done: post(ask.kind == .followUp ? "/api/follow-ups/\(ref)/done" : "/api/reminders/\(ref)/done", [:], done)
+        case .snooze: post("/api/reminders/\(ref)/snooze", ["at": ISO8601DateFormatter().string(from: Date().addingTimeInterval(3600))], done)
+        case .seen(let review): post("/api/reviews/seen", ["url": review.url, "sha": review.sha], done)
+        }
+    }
+
+    // post panelin kendi isteğini gönderir; hata metni ya da nil ile döner.
+    private func post(_ path: String, _ body: [String: Any], _ done: @escaping (String?) -> Void) {
+        var request = panelRequest(path)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        URLSession.shared.dataTask(with: request) { data, response, error in
+            var text = error?.localizedDescription
+            if let status = (response as? HTTPURLResponse)?.statusCode, status >= 300 {
+                text = (data.flatMap { try? JSONDecoder().decode([String: String].self, from: $0) })?["error"] ?? "Kaydedilemedi (\(status))"
+            }
+            DispatchQueue.main.async { done(text) }
+        }.resume()
+    }
+
+    // decide izni panele imzalatır: izni yalnız tanınan bir anahtar verebilir ve o anahtar panelin deposundadır.
+    private func decide(_ id: String, _ allow: Bool, _ done: @escaping (String?) -> Void) {
         guard loaded else { return done("Panel henüz yüklenmedi, birazdan yeniden dene.") }
-        web.callAsyncJavaScript("if (!window.agentshellDecide) return 'Panel eski sürümde. Panelde aç, sonra ⌘R ile yenile.'; try { await window.agentshellDecide(id, allow); return '' } catch (error) { return error?.message || 'Cevap gönderilemedi' }", arguments: ["id": ask.id, "allow": allow], in: nil, in: .page) { result in
+        web.callAsyncJavaScript("if (!window.agentshellDecide) return 'Panel eski sürümde. Panelde aç, sonra ⌘R ile yenile.'; try { await window.agentshellDecide(id, allow); return '' } catch (error) { return error?.message || 'Cevap gönderilemedi' }", arguments: ["id": id, "allow": allow], in: nil, in: .page) { result in
             switch result {
             case .success(let text): done((text as? String).flatMap { $0.isEmpty ? nil : $0 })
             case .failure(let error): done(error.localizedDescription)
@@ -193,6 +234,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         case .denied: explainDenied()
         default: break
         }
+    }
+
+    // startAtLogin ilk açılışta uygulamayı oturum açma öğelerine ekler; kullanıcı menüden kapatırsa bir daha eklemez.
+    private func startAtLogin() {
+        guard !UserDefaults.standard.bool(forKey: "loginItemSet") else { return }
+        if (try? SMAppService.mainApp.register()) != nil { UserDefaults.standard.set(true, forKey: "loginItemSet") }
+    }
+
+    @objc private func toggleLogin() {
+        do {
+            if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() } else { try SMAppService.mainApp.register() }
+        } catch { ask("Ayar değiştirilemedi: \(error.localizedDescription)", cancel: false) { _ in } }
+        if SMAppService.mainApp.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(toggleLogin) { item.state = SMAppService.mainApp.status == .enabled ? .on : .off }
+        return true
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
@@ -396,7 +455,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             item.submenu = menu
             bar.addItem(item)
         }
-        add("AgentShell", [("Bildirim Ayarları", #selector(openNotificationSettings), ""), ("AgentShell'i Gizle", #selector(NSApplication.hide(_:)), "h"), ("AgentShell'den Çık", #selector(NSApplication.terminate(_:)), "q")])
+        add("AgentShell", [("Bildirim Ayarları", #selector(openNotificationSettings), ""), ("Mac Açılınca Başlat", #selector(toggleLogin), ""), ("AgentShell'i Gizle", #selector(NSApplication.hide(_:)), "h"), ("AgentShell'den Çık", #selector(NSApplication.terminate(_:)), "q")])
         add("Düzen", [("Geri Al", Selector(("undo:")), "z"), ("Yinele", Selector(("redo:")), "Z"), ("Kes", #selector(NSText.cut(_:)), "x"), ("Kopyala", #selector(NSText.copy(_:)), "c"), ("Yapıştır", #selector(NSText.paste(_:)), "v"), ("Tümünü Seç", #selector(NSText.selectAll(_:)), "a")])
         add("Görünüm", [("Yenile", #selector(reload), "r"), ("Geri", #selector(WKWebView.goBack(_:)), "["), ("İleri", #selector(WKWebView.goForward(_:)), "]"), ("Büyüt", #selector(zoomIn), "+"), ("Küçült", #selector(zoomOut), "-"), ("Gerçek Boyut", #selector(zoomReset), "0"), ("Tarayıcıda Aç", #selector(openInBrowser), "O")])
         add("Pencere", [("Kapat", #selector(NSWindow.performClose(_:)), "w"), ("Simge Durumuna Küçült", #selector(NSWindow.performMiniaturize(_:)), "m")])

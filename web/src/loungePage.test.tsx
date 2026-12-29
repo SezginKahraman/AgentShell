@@ -9,12 +9,14 @@ import { forgetAll, keep } from './places'
 import type { LoungeMessage } from './types'
 
 const message = (id: number, patch: Partial<LoungeMessage> = {}): LoungeMessage => ({ id, at: new Date(2026, 11, 22, 10, id % 60).toISOString(), kind: 'agent', session_id: 's1', nickname: 'HızlıMartı', verified: true, text: `mesaj ${id}`, color: 1, ...patch })
-const rest = () => ({ permissionText: vi.fn(async (_id: string) => 'tam komut'), decidePermission: vi.fn(async (_id: string, _allow: boolean, _onAsk?: (code: string) => void) => undefined), addReminder: vi.fn(async () => undefined), closeReminder: vi.fn(async () => undefined), snoozeReminder: vi.fn(async () => undefined), workDay: vi.fn(async (date: string) => ({ date, lanes: [], alarms: [], week: [] })), uploadFile: vi.fn(async (file: File) => `/data/files/0a1b2c3d/${file.name}`), addLoungeMember: vi.fn(async () => ({ opened: true })), loungeChats: vi.fn(async () => []), untrackAgent: vi.fn(async () => ({}) as never), answerQuestion: vi.fn(async () => undefined), chatFolders: vi.fn(async () => ({ recent: [{ name: 'hotel', path: '/p/hotel' }], projects: [{ name: 'hotel', path: '/p/hotel' }, { name: 'hotel-admin', path: '/p/hotel-admin' }], root: '/p' })), startChat: vi.fn(async () => ({ id: 'yeni-1', session: {} as never })), loungePages: vi.fn(async () => [demoPage()]), loungePage: vi.fn(async (_id: number, version?: number) => demoPage(version)), deleteLoungePage: vi.fn(async () => undefined), loungePagePDF: vi.fn(async () => ''), deleteLoungeMessage: vi.fn(async () => undefined), decideLoungeReply: vi.fn(async () => undefined), setReplyPriority: vi.fn(async () => undefined), tryNotice: vi.fn(async () => 'system' as const), setLoungeNotifications: vi.fn(async () => undefined), actFollowUp: vi.fn(async () => undefined), pauseFollowUps: vi.fn(async () => undefined) })
-// allow okuma süresi dolunca İzin ver'e basar.
+const rest = () => ({ seeReview: vi.fn(async () => undefined), permissionText: vi.fn(async (_id: string) => 'tam komut'), decidePermission: vi.fn(async (_id: string, _allow: boolean, _onAsk?: (code: string) => void) => undefined), addReminder: vi.fn(async () => undefined), closeReminder: vi.fn(async () => undefined), snoozeReminder: vi.fn(async () => undefined), workDay: vi.fn(async (date: string) => ({ date, lanes: [], alarms: [], week: [] })), uploadFile: vi.fn(async (file: File) => `/data/files/0a1b2c3d/${file.name}`), addLoungeMember: vi.fn(async () => ({ opened: true })), loungeChats: vi.fn(async () => []), untrackAgent: vi.fn(async () => ({}) as never), answerQuestion: vi.fn(async () => undefined), chatFolders: vi.fn(async () => ({ recent: [{ name: 'hotel', path: '/p/hotel' }], projects: [{ name: 'hotel', path: '/p/hotel' }, { name: 'hotel-admin', path: '/p/hotel-admin' }], root: '/p' })), startChat: vi.fn(async () => ({ id: 'yeni-1', session: {} as never })), loungePages: vi.fn(async () => [demoPage()]), loungePage: vi.fn(async (_id: number, version?: number) => demoPage(version)), deleteLoungePage: vi.fn(async () => undefined), loungePagePDF: vi.fn(async () => ''), deleteLoungeMessage: vi.fn(async () => undefined), decideLoungeReply: vi.fn(async () => undefined), setReplyPriority: vi.fn(async () => undefined), tryNotice: vi.fn(async () => 'system' as const), setLoungeNotifications: vi.fn(async () => undefined), actFollowUp: vi.fn(async () => undefined), pauseFollowUps: vi.fn(async () => undefined) })
+// settle yeni gelen isteğin tık almadığı kısa sürenin geçmesini bekler.
+const settle = () => new Promise(resolve => setTimeout(resolve, 450))
+// allow İzin ver'e basar; düğme hemen açıktır.
 const allow = async (card: ReturnType<typeof within>) => {
   const button = card.getByRole('button', { name: 'İzin ver' })
-  expect(button).toBeDisabled()
-  await waitFor(() => expect(button).toBeEnabled(), { timeout: 3000 })
+  expect(button).toBeEnabled()
+  await settle()
   fireEvent.click(button)
 }
 const renderPage = (patch: Partial<LoungePageProps> = {}) => {
@@ -404,7 +406,7 @@ describe('Meydan', () => {
     const base = { ...demoLoungeMembers()[0], state: 'needs_approval' as const }
     const snapshot = (...ids: string[]) => ({ messages: [message(1)], members: [{ ...base, approval: { tool: 'Bash', place: 'vscode' as const, requests: ids.map(id => ({ id, tool: 'Bash', text: `ls ${id}` })) } }] })
     const { props, rerender } = renderPage({ snapshot: snapshot('a', 'b') })
-    await waitFor(() => expect(screen.getAllByRole('button', { name: 'İzin ver' })[1]).toBeEnabled(), { timeout: 3000 })
+    await settle()
     rerender(<LoungePage {...props} snapshot={snapshot('b')} />)
     fireEvent.click(screen.getByRole('button', { name: 'İzin ver' }))
     expect(props.api.decidePermission).not.toHaveBeenCalled()
@@ -421,10 +423,11 @@ describe('Meydan', () => {
     expect(turn()).toEqual(['ls a'])
     show('b', 'c')
     expect(turn()).toEqual(['ls b'])
-    await waitFor(() => expect(within(cards()[0]).getByRole('button', { name: 'İzin ver' })).toHaveClass('ask-ready'), { timeout: 3000 })
-    show('b', 'd') // başka yerden cevaplanan istek sırayı değiştirmez, ama liste kaydığı için düğmeler yeniden bekler
+    expect(within(cards()[0]).getByRole('button', { name: 'İzin ver' })).toHaveClass('ask-ready')
+    show('b', 'd') // başka yerden cevaplanan istek sırayı değiştirmez, ama liste kaydığı için hemen ardından gelen tık sayılmaz
     expect(turn()).toEqual(['ls b'])
-    for (const card of cards()) expect(within(card).getByRole('button', { name: 'Reddet' })).toBeDisabled()
+    fireEvent.click(within(cards()[0]).getByRole('button', { name: 'Reddet' }))
+    expect(props.api.decidePermission).not.toHaveBeenCalled()
     show('b', 'd', 'e')
     await allow(within(cards()[1])) // sırası gelmeyen buradan cevaplandı: onun yerine gelen sırada
     show('b', 'e')
@@ -446,6 +449,7 @@ describe('Meydan', () => {
     expect(cards[0].getByText('Klasör: ~/projects/hotel')).toBeInTheDocument()
     await allow(cards[0])
     await waitFor(() => expect(props.onRefresh).toHaveBeenCalled())
+    await settle()
     fireEvent.click(cards[1].getByRole('button', { name: 'Reddet' }))
     expect(vi.mocked(props.api.decidePermission).mock.calls.map(call => call.slice(0, 2))).toEqual([['p1', true], ['p2', false]])
     // Üç düğme her istekte vardır; kısaltılan ya da maskelenen komut istenince tam görünür.

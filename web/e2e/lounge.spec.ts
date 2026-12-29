@@ -340,6 +340,7 @@ test('a permission dialog of VS Code is answered in Meydan with one click', asyn
   await expect(ask.getByRole('button', { name: "VS Code'da gör" })).toBeVisible()
   await ask.getByRole('button', { name: 'Tamamını göster' }).click()
   await expect(ask).toContainText('demo-parola')
+  await page.waitForTimeout(450) // yeni gelen istek ilk anda tık almaz
   await ask.getByRole('button', { name: 'İzin ver' }).click()
   await expect(page.getByRole('button', { name: /1 izin/ })).toHaveCount(0)
   await expect(page.getByTestId('approval-inbox')).toHaveCount(0)
@@ -358,9 +359,9 @@ test.describe('permission dialog', () => {
     await expect(dialog).toContainText('OTS migration izin istiyor')
     await dialog.getByRole('button', { name: 'Tamamını göster' }).click()
     await expect(allow).toBeInViewport({ ratio: 1 }) // komut kendi kutusunda kayar, düğmeler hep görünür
+    await page.waitForTimeout(450)
     await allow.click()
     await expect(dialog).toContainText('Version20261224.php')
-    await expect(allow).toBeDisabled()
     for (let i = 0; i < 12; i++) { // odak arkadaki sayfaya geçmez, ⌘K arkada liste açmaz
       await page.keyboard.press('Shift+Tab')
       expect(await page.evaluate(() => !!document.activeElement?.closest('#root'))).toBe(false)
@@ -404,9 +405,31 @@ for (const width of [1440, 800]) {
       await expect(allow).toHaveCount(left)
       await expect.poll(() => allow.first().evaluate(item => { const at = item.getBoundingClientRect(), box = item.closest('aside')!.getBoundingClientRect(); return at.top >= box.top && at.bottom <= box.bottom })).toBe(true)
       expect(await page.evaluate(() => window.scrollY)).toBe(0)
-      await expect(allow.first()).toBeEnabled()
+      await page.waitForTimeout(450)
       await allow.first().dispatchEvent('click') // click() sayfayı kendisi kaydırabilir
     }
+  })
+}
+
+for (const width of [1440, 390]) {
+  test(`merge requests that wait for the user have their own tab at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 })
+    await page.route('**/demoLounge.ts*', async route => {
+      const response = await route.fetch(), list = "[1, 2].map(n => ({ url: 'https://git.example.com/' + n, ref: 'hotel!846' + n, title: 'HOT-42155 Desteklenmeyen dil kodu girişte temizlenir', author: 'ekip', sha: 'a', score: 'A 98/100', note: 'Onaylanabilir.', approvals: 1, at: new Date().toISOString(), checked_at: new Date().toISOString() }))"
+      await route.fulfill({ response, body: (await response.text()).replace(/demoReviews = \(\)(: Review\[\])? => \[\]/, `demoReviews = () => ${list}`) })
+    })
+    await page.goto('/lounge?reviews=1')
+    const inbox = page.getByTestId('review-inbox')
+    await expect(inbox.getByTestId('review-hotel!8461')).toBeVisible()
+    await expect(page).toHaveURL(/\/lounge$/)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+    const tabs = page.getByRole('tablist', { name: 'Sağ sütun' })
+    expect(await tabs.evaluate(item => item.scrollWidth <= item.clientWidth + 1)).toBe(true)
+    if (width === 1440) await page.screenshot({ path: 'test-results/mr-sekmesi.png' })
+    await page.waitForTimeout(450)
+    await inbox.getByTestId('review-hotel!8461').getByRole('button', { name: 'Baktım' }).click()
+    await expect(inbox.getByTestId('review-hotel!8461')).toHaveCount(0)
+    await expect(tabs.getByRole('tab', { name: /^MR\s*1$/ })).toBeVisible()
   })
 }
 

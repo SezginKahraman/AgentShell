@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -66,16 +65,20 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 			limit = loungeDefaultLimit
 		}
 		before, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
+		panel := s.dashboardRequest(r)
+		// ?only=waiting Mac uygulamasının çentikteki adası içindir: her olayda sorar, panelin geri kalanı hesaplanmaz.
+		if panel && r.URL.Query().Get("only") == "waiting" {
+			asks, asksErr := s.manager.UserAsks(r.Context())
+			if asksErr != nil {
+				fail(w, asksErr)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"asks": asks})
+			return
+		}
 		members, err := s.manager.LoungeMembers(r.Context())
 		if err != nil {
 			fail(w, err)
-			return
-		}
-		panel := s.dashboardRequest(r)
-		// ?only=approvals Mac uygulamasının izin adası içindir: her olayda sorar, panelin geri kalanı hesaplanmaz.
-		if panel && r.URL.Query().Get("only") == "approvals" {
-			waiting := slices.DeleteFunc(members, func(m runtimepkg.LoungeMember) bool { return m.Approval == nil || len(m.Approval.Requests) == 0 })
-			writeJSON(w, http.StatusOK, map[string]any{"members": waiting})
 			return
 		}
 		messages, err := s.manager.LoungePage(r.Context(), before, min(limit, loungeMaxLimit))
@@ -168,6 +171,10 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 			}
 			out["follow_ups"], out["follow_ups_paused"] = followUps, s.store.FollowUpsPaused(r.Context())
 			if out["reminders"], err = s.store.Reminders(r.Context()); err != nil {
+				fail(w, err)
+				return
+			}
+			if out["reviews"], err = s.store.Reviews(r.Context()); err != nil {
 				fail(w, err)
 				return
 			}

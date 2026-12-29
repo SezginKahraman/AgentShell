@@ -326,6 +326,11 @@ func (m *Manager) worthAnnouncing(ctx context.Context, sessionID, toolName strin
 
 // LoungeMembers takipteki, bitmemiş ve uykuda olmayan sohbetleri takma adlarıyla döner; en son hareket eden önce.
 func (m *Manager) LoungeMembers(ctx context.Context) ([]LoungeMember, error) {
+	return m.loungeMembers(ctx, false)
+}
+
+// loungeMembers waiting doğruysa yalnız izin bekleyenleri verir; öbürlerinin ayrıntısı okunmaz.
+func (m *Manager) loungeMembers(ctx context.Context, waiting bool) ([]LoungeMember, error) {
 	sessions, err := m.store.AgentSessions(ctx, store.AgentSessionFilter{Limit: loungeMemberLimit})
 	if err != nil {
 		return nil, err
@@ -340,7 +345,7 @@ func (m *Manager) LoungeMembers(ctx context.Context) ([]LoungeMember, error) {
 		if len(asks) > 0 {
 			state, since = domain.AgentNeedsApproval, asks[0].at
 		}
-		if state == domain.AgentDormant || state == domain.AgentEnded {
+		if state == domain.AgentDormant || state == domain.AgentEnded || (waiting && state != domain.AgentNeedsApproval) {
 			continue
 		}
 		// Başlığı olmayan sohbetin de bir adı olsun.

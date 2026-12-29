@@ -2,7 +2,7 @@
 type: UI
 doc_kind: how-to
 title: Use the Mac app
-description: Build the Mac app that shows the dashboard in its own window, sends clickable notifications and asks for permissions at the notch.
+description: Build the Mac app that shows the dashboard in its own window, sends clickable notifications and shows what waits for you at the notch.
 tags: [mac, notifications, ui]
 ---
 
@@ -14,21 +14,33 @@ The app shows the dashboard in its own window and sends the notifications of Age
 2. Move the app to **Applications** and open it.
 3. Click **Bildirimleri Aç** and allow notifications when macOS asks. An arrow shows where. If you missed the question, choose **AgentShell > Bildirim Ayarları**: it opens System Settings and points at the switch. A notification confirms it.
 
-## Give permissions at the notch
+## Answer at the notch
 
-When an agent waits for a permission, the notch of the screen grows: a red hand on the left, the number of requests on the right, and for five seconds the name of the agent. Move the pointer onto it. The command opens with **İzin ver** and **Reddet**. After an answer it goes on to the next request, and when nothing waits any more it disappears.
+What waits for you is at the notch of the screen: a sign on the left for the most important thing, the number on the right. Move the pointer onto it and the card opens. After an answer it goes on to the next one, and when nothing waits any more it disappears.
 
+| What | Sign | What you can do there |
+|---|---|---|
+| A permission | red hand, blinks | **İzin ver**, **Reddet** |
+| A question or a plan in VS Code or Claude Desktop | amber, blinks | opens the conversation in its app |
+| A question card of an agent | amber | its buttons |
+| A Slack answer | amber | **Onayla ve gönder**, **Cevap verme** |
+| A reminder or a follow-up | blue | **Tamam**, **1 saat ertele**, **Gördüm, kapat** |
+| Merge requests that wait for your approval | blue | **Aç**, **Baktım** |
+
+- Permissions, questions and Slack answers with high priority show their name for five seconds when they come. The rest only counts.
 - It never takes the keyboard, so you can go on writing in another app. It also shows over full-screen apps.
-- The buttons wait 1.5 seconds on each request, so that a double click does not answer the next one.
-- **Panelde aç** shows the request in Meydan, where you can also read a part that is covered with `***`.
-- The first answer from the app opens one question on your Mac (see [Give permissions](lounge.md#give-permissions)).
+- Buttons work at once, but not in the first 0.4 seconds of a card, so that a double click does not answer the next one. A Slack answer that follows something else waits 1.2 seconds.
+- **Panelde aç** opens the same thing in the dashboard. A Slack answer is changed there, and a question that needs reading is answered there.
+- A Slack conversation in which someone wrote in the meantime cannot be answered at the notch.
+- **Baktım** hides a merge request until it gets a new commit. An approved or merged one goes away by itself. The list comes from `PUT /api/reviews`, which the hot-review watch writes every two minutes. The same list is in the **MR** tab of Meydan.
+- The first permission from the app opens one question on your Mac (see [Give permissions](lounge.md#give-permissions)).
 - On a screen without a notch it is at the top centre.
-- Questions and plans of Claude Code are not here. They are answered in the conversation.
 
 ## Good to know
 
 - Closing the window keeps the app running, so notifications still arrive and the notch still works. **Cmd+Q** ends it.
 - While the server is down the window says so and loads the dashboard when it is back.
+- The app starts when you log in, without its window. **AgentShell > Mac Açılınca Başlat** turns that off. The server does not start by itself.
 - Links to other sites open in your browser. **Görünüm > Tarayıcıda Aç** opens the current page there.
 - The app is signed for this Mac only. macOS may ask for the notification permission again after a new build.
 - `AGENTSHELL_URL` changes the address of the server.

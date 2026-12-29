@@ -6,7 +6,8 @@ import { ApprovalDialog } from './loungeApprovals'
 const member = (name: string, ...ids: string[]) => ({ ...demoLoungeMembers()[0], session_id: name, nickname: name, work_item: 'HOT-1', state: 'needs_approval' as const, approval: { tool: 'Bash', place: 'vscode' as const, requests: ids.map(id => ({ id, tool: 'Bash', text: `ls ${id}` })) } })
 const props = () => ({ now: Date.now(), api: { decidePermission: vi.fn(async () => undefined), permissionText: vi.fn(async () => '') }, onDone: vi.fn(), onOpenItem: vi.fn(), onOpenChat: vi.fn() })
 const dialog = () => screen.queryByTestId('approval-dialog')
-const allowed = async () => { const button = within(dialog()!).getByRole('button', { name: 'İzin ver' }); await waitFor(() => expect(button).toBeEnabled(), { timeout: 3000 }); return button }
+const settle = () => new Promise(resolve => setTimeout(resolve, 450))
+const allow = () => fireEvent.click(within(dialog()!).getByRole('button', { name: 'İzin ver' }))
 
 describe('ApprovalDialog', () => {
   beforeEach(() => localStorage.clear())
@@ -17,16 +18,19 @@ describe('ApprovalDialog', () => {
     expect(dialog()).toBeNull()
     rerender(<ApprovalDialog {...rest} members={[member('Kod', 'b')]} />)
     expect(dialog()).toHaveTextContent('Kod izin istiyor')
-    expect(within(dialog()!).getByRole('button', { name: 'İzin ver' })).toBeDisabled() // okunmadan basılmasın
+    allow() // tam açılırken gelen tık başka yere gidiyordu
+    expect(rest.api.decidePermission).not.toHaveBeenCalled()
     rerender(<ApprovalDialog {...rest} members={[member('Test', 'a'), member('Kod', 'b')]} />)
     expect(dialog()).toHaveTextContent('ls b')
     expect(dialog()).toHaveTextContent('toplam 2 istek var')
-    fireEvent.click(await allowed())
+    await settle()
+    allow()
     await waitFor(() => expect(rest.onDone).toHaveBeenCalled())
     expect(rest.api.decidePermission).toHaveBeenCalledWith('b', true, expect.any(Function))
     rerender(<ApprovalDialog {...rest} members={[member('Test', 'a')]} />)
     expect(dialog()).toHaveTextContent('Test izin istiyor')
-    expect(within(dialog()!).getByRole('button', { name: 'İzin ver' })).toBeDisabled()
+    allow() // çift tık sonrakine izin vermez
+    expect(rest.api.decidePermission).toHaveBeenCalledTimes(1)
     rerender(<ApprovalDialog {...rest} members={[]} />)
     expect(dialog()).toBeNull()
   })

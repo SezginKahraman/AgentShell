@@ -109,6 +109,8 @@ export interface AgentShellApi {
   decidePermission(id: string, allow: boolean, onAsk?: (code: string) => void): Promise<void>
   permissionText(id: string, onAsk?: (code: string) => void): Promise<string>
   closeReminder(id: number): Promise<void>
+  // seeReview MR'ın bu commit'ine bakıldığını yazar.
+  seeReview(url: string, sha: string): Promise<void>
   snoozeReminder(id: number, at: Date): Promise<void>
   lounge(before?: number): Promise<LoungeSnapshot>
   postLounge(text: string, picked?: string[], replyTo?: number): Promise<void>
@@ -455,6 +457,7 @@ export class HttpApi implements AgentShellApi {
     }
   }
   async addReminder(text: string, at: Date) { await request('/api/reminders', { method: 'POST', body: JSON.stringify({ text, at }) }) }
+  async seeReview(url: string, sha: string) { await request('/api/reviews/seen', { method: 'POST', body: JSON.stringify({ url, sha }) }) }
   async closeReminder(id: number) { await request(`/api/reminders/${id}/done`, { method: 'POST' }) }
   async snoozeReminder(id: number, at: Date) { await request(`/api/reminders/${id}/snooze`, { method: 'POST', body: JSON.stringify({ at }) }) }
   async renameLounge(sessionID: string, name: string) { await request(`/api/lounge/names/${encodeURIComponent(sessionID)}`, { method: 'PUT', body: JSON.stringify({ name }) }) }

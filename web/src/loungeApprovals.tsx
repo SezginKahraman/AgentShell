@@ -8,9 +8,8 @@ import type { AgentShellApi } from './api/client'
 import { inApp, openInApp } from './chatApp'
 import { ChatLink } from './chatLink'
 import { tildePath } from './chatPanel'
-import { GUARD_MS } from './loungeQuestions'
+import { useSettled } from './readDelay'
 import type { ChatApp, LoungeMember, PermissionAsk } from './types'
-import { useReadDelay } from './readDelay'
 import { button, buttonDanger, buttonPrimary, buttonSmall, chip, cn, iconButtonGhost, modalScrim, modalShell } from './ui'
 
 const toolName = (tool: string) => tool.startsWith('mcp__') ? tool.split('__').slice(2).join('__') || tool : tool
@@ -34,8 +33,8 @@ function PermissionRequest({ ask, current, moves = 0, onTurn, member: { session_
   const [error, setError] = useState('')
   const [code, setCode] = useState('')
   const [full, setFull] = useState('')
-  // Listede yalnız sıradaki istek parlar, tek başına duran istek hep sıradadır. Liste kayınca (moves) hepsi yeniden bekler: imlecin altına başka düğme gelmiş olabilir.
-  const turn = current === undefined || current === ask.id, ready = useReadDelay(String(moves))
+  // Listede yalnız sıradaki istek parlar, tek başına duran istek hep sıradadır. Liste kayınca (moves) imlecin altına başka düğme gelmiş olabilir.
+  const turn = current === undefined || current === ask.id, settled = useSettled(String(moves))
   const lines = ask.text.split('\n')
   const short = lines.length <= SHORT_LINES && ask.text.length <= SHORT_CHARS
   // run imzalı bir isteği gönderir: tarayıcı ilk kez kullanılıyorsa Mac'teki soruyla karşılaştırılacak kod görünür.
@@ -44,7 +43,8 @@ function PermissionRequest({ ask, current, moves = 0, onTurn, member: { session_
     try { await send(); return true } catch (e) { setError(e instanceof Error ? e.message : failed); return false } finally { setCode('') }
   }
   const decide = async (allow: boolean) => {
-    if (allow && Date.now() - lastAnswer.current < GUARD_MS) return
+    // Düğmeler hemen basılabilir; yalnız kartın yeni geldiği andaki tık (çift tık, başka yere giden tık) sayılmaz.
+    if (!settled() || Date.now() - lastAnswer.current < 400) return
     lastAnswer.current = Date.now()
     onTurn?.(ask.id)
     if (!await run(() => api.decidePermission(ask.id, allow, setCode), 'Cevap gönderilemedi')) setBusy(false)
@@ -67,8 +67,8 @@ function PermissionRequest({ ask, current, moves = 0, onTurn, member: { session_
     {ask.extra && <p className="mt-1 mb-0 text-[13px] leading-5 whitespace-normal text-muted [overflow-wrap:anywhere]">Ayarlar: {ask.extra}</p>}
     {ask.dir && <p className="mt-1 mb-0 text-[13px] leading-5 whitespace-normal text-muted [overflow-wrap:anywhere]">Klasör: {tildePath(ask.dir)}</p>}
     <div className="mt-2 flex flex-wrap gap-2" data-ask={ask.id}>
-      <button type="button" className={cn(button, buttonSmall, buttonPrimary, 'text-[15px]', turn && ready && 'ask-ready')} disabled={busy || !ready} onClick={() => void decide(true)}><Check /> İzin ver</button>
-      <button type="button" className={cn(button, buttonSmall, buttonDanger, 'text-[15px]')} disabled={busy || !ready} onClick={() => void decide(false)}><X /> Reddet</button>
+      <button type="button" className={cn(button, buttonSmall, buttonPrimary, 'text-[15px]', turn && 'ask-ready')} disabled={busy} onClick={() => void decide(true)}><Check /> İzin ver</button>
+      <button type="button" className={cn(button, buttonSmall, buttonDanger, 'text-[15px]')} disabled={busy} onClick={() => void decide(false)}><X /> Reddet</button>
       <AppButton id={id} place={approval?.place} onOpenChat={onOpenChat} />
     </div>
     {code && <p className="mt-1 mb-0 text-[14px] leading-5 whitespace-normal text-amber-text" role="status">Mac'inde bir pencere açıldı. Orada <strong>{code}</strong> yazıyorsa Evet'e bas; bu yalnız bir kez sorulur.</p>}
@@ -157,7 +157,7 @@ export function ApprovalDialog({ members, now, api, onDone, onOpenItem, onOpenCh
   const open = all.filter(({ ask }) => !closed.includes(ask.id))
   // Açık istek, araya yenisi girse de cevaplanana kadar yerinde kalır.
   const at = Math.max(open.findIndex(({ ask }) => ask.id === current), 0), shown = open.at(at), next = open[(at + 1) % open.length]
-  const id = shown?.ask.id ?? '', ready = useReadDelay(id)
+  const id = shown?.ask.id ?? '', settled = useSettled(id)
   useEffect(() => setCurrent(id), [id])
   const close = () => {
     const ids = all.map(({ ask }) => ask.id)
@@ -192,7 +192,7 @@ export function ApprovalDialog({ members, now, api, onDone, onOpenItem, onOpenCh
   const { ask, member } = shown, { nickname, work_item: item, state_since: since, last_event_at: last } = member
   const leave = <T,>(go: (value: T) => void) => (value: T) => { close(); go(value) }
   return createPortal(<div>
-    <button type="button" className={cn(modalScrim, 'z-[94]')} aria-label="Pencereyi kapat" onClick={() => { if (ready) close() /* arkadaki sayfaya giden tık yeni açılan pencereyi kapatmasın */ }} />
+    <button type="button" className={cn(modalScrim, 'z-[94]')} aria-label="Pencereyi kapat" onClick={() => { if (settled()) close() /* arkadaki sayfaya giden tık yeni açılan pencereyi kapatmasın */ }} />
     <div ref={dialog} tabIndex={-1} className={cn(modalShell, 'z-[95] w-[min(720px,calc(100vw-28px))] outline-none')} role="dialog" aria-modal="true" aria-labelledby="approval-title" data-testid="approval-dialog">
       <button type="button" className={cn(iconButtonGhost, 'absolute top-3 right-3')} aria-label="Kapat" title="Kapat (Esc)" onClick={close}><X /></button>
       <div className="mb-3 flex min-h-9 flex-wrap items-center gap-x-3 gap-y-2 pr-10">

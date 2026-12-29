@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -195,6 +196,9 @@ func (m *Manager) Replies(ctx context.Context) ([]domain.LoungeReply, error) {
 	cards, err := m.store.Replies(ctx, now.Add(-replyClosedAge))
 	if err != nil {
 		return nil, err
+	}
+	if !slices.ContainsFunc(cards, func(r domain.LoungeReply) bool { return waitsForSending(r.Status) }) {
+		return cards, nil
 	}
 	sends, talks, err := m.slackHistory(ctx, now)
 	if err != nil {

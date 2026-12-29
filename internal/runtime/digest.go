@@ -76,52 +76,21 @@ func (m *Manager) doneItems(ctx context.Context, from, to time.Time) ([]DoneItem
 	return out, nil
 }
 
-// userTurns kullanıcının sırasını bekleyen şeylerin sayısıdır (web/src/waiting.ts asksOf ile aynı liste).
+// userTurns kullanıcının sırasını bekleyen şeylerin sayısıdır; aynı sohbetin birkaç izni bir sayılır.
 func (m *Manager) userTurns(ctx context.Context) (int, error) {
-	members, err := m.LoungeMembers(ctx)
+	asks, err := m.UserAsks(ctx)
 	if err != nil {
 		return 0, err
 	}
-	count := 0
-	for _, member := range members {
-		if member.State == domain.AgentNeedsApproval {
+	count, chats := 0, map[string]bool{}
+	for _, ask := range asks {
+		if ask.Kind == AskPermission || ask.Kind == AskWindow {
+			chats[ask.SessionID] = true
+		} else {
 			count++
 		}
 	}
-	questions, err := m.store.OpenQuestions(ctx)
-	if err != nil {
-		return 0, err
-	}
-	now := time.Now()
-	replies, err := m.store.Replies(ctx, now)
-	if err != nil {
-		return 0, err
-	}
-	followUps, err := m.FollowUps(ctx, "")
-	if err != nil {
-		return 0, err
-	}
-	reminders, err := m.store.Reminders(ctx)
-	if err != nil {
-		return 0, err
-	}
-	count += len(questions)
-	for _, reply := range replies {
-		if replyNeedsUser(reply, now) {
-			count++
-		}
-	}
-	for _, f := range followUps {
-		if f.Status == domain.FollowUpNeedsUser {
-			count++
-		}
-	}
-	for _, r := range reminders {
-		if r.Status == domain.ReminderDue {
-			count++
-		}
-	}
-	return count, nil
+	return count + len(chats), nil
 }
 
 // replyNeedsUser kartta sıranın kullanıcıda olduğunu söyler: onay bekliyor, gönderilemedi ya da onaylandığı hâlde yolda takıldı.
