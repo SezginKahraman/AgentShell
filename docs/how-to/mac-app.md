@@ -24,8 +24,9 @@ What waits for you is at the notch of the screen: a sign on the left for the mos
 | A question or a plan in VS Code or Claude Desktop | amber, blinks | opens the conversation in its app |
 | A question card of an agent | amber | its buttons |
 | A Slack answer | amber | **Onayla ve gönder**, **Cevap verme** |
-| A reminder or a follow-up | blue | **Tamam**, **1 saat ertele**, **Gördüm, kapat** |
-| Merge requests that wait for your approval | blue | **Aç**, **Baktım** |
+| A reminder | blue | **Tamam**, **1 saat ertele** |
+| Results of follow-ups that are left to you | blue | a list: **Aç**, **Kapat** |
+| Merge requests that wait for your approval | blue | a list: **Aç**, **Baktım** |
 
 - Permissions, questions and Slack answers with high priority show their name for five seconds when they come. The rest only counts.
 - It never takes the keyboard, so you can go on writing in another app. It also shows over full-screen apps.

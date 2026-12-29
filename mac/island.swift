@@ -5,7 +5,7 @@ import SwiftUI
 
 // Ask kullanıcıdan bir şey bekleyen tek bir iştir (internal/runtime UserAsk). Sırayı sunucu verir.
 struct Ask: Decodable, Identifiable, Equatable {
-    enum Kind: String, Decodable { case permission, window, question, reply, followUp = "follow_up", reminder, reviews }
+    enum Kind: String, Decodable { case permission, window, question, reply, reminder, followUps = "follow_ups", reviews }
 
     struct Permission: Decodable, Equatable {
         let tool: String
@@ -31,12 +31,42 @@ struct Ask: Decodable, Identifiable, Equatable {
         var long: Bool { (draft?.count ?? 0) > 600 }
     }
 
-    struct Review: Decodable, Equatable, Identifiable {
+    struct Review: Decodable, Equatable {
         let url, ref, title, sha: String
         let author, score, note: String?
         let approvals: Int
         let conflict: Bool?
-        var id: String { url }
+    }
+
+    struct FollowUp: Decodable, Equatable {
+        let id: Int
+        let key, question: String
+        let result: String?
+    }
+
+    // Row listeli kartın bir satırıdır. link dış adres ya da panel yoludur; path ve body satırı kapatan istektir.
+    struct Row: Equatable, Identifiable {
+        let id, head, meta, title, note, link, path: String
+        let body: [String: String]
+        var warn = false
+    }
+
+    var rows: [Row]? {
+        if let reviews {
+            return reviews.map { review in
+                let meta = [review.author, review.score, URL(string: review.url)?.host].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " · ")
+                return Row(id: review.url, head: review.ref, meta: meta, title: review.title, note: (review.conflict == true ? "Çakışma var. " : "") + "\(review.approvals) onay var. " + (review.note ?? ""), link: review.url, path: "/api/reviews/seen", body: ["url": review.url, "sha": review.sha], warn: review.conflict == true)
+            }
+        }
+        return follow_ups?.map { Row(id: "\($0.id)", head: $0.key, meta: "", title: $0.result?.isEmpty == false ? $0.result! : $0.question, note: "", link: "/work-items/\($0.key)", path: "/api/follow-ups/\($0.id)/done", body: [:]) }
+    }
+
+    // without satırı düşmüş hâlidir; satır kalmadıysa nil.
+    func without(_ row: Row) -> Ask? {
+        var ask = self
+        ask.reviews = reviews?.filter { $0.url != row.id }
+        ask.follow_ups = follow_ups?.filter { "\($0.id)" != row.id }
+        return ask.rows?.isEmpty == true ? nil : ask
     }
 
     let id: String
@@ -50,6 +80,7 @@ struct Ask: Decodable, Identifiable, Equatable {
     let permission: Permission?
     let reply: Reply?
     var reviews: [Review]?
+    var follow_ups: [FollowUp]?
 
     // headline adanın kısa süre gösterdiği satırdır.
     var headline: String {
@@ -69,16 +100,12 @@ enum Answer: Equatable {
     case send(Bool)
     case done
     case snooze
-    case seen(Ask.Review)
+    case close(Ask.Row)
 
-    // applied cevap ulaştıktan sonra listenin hâlidir: MR listesinden yalnız bakılan düşer.
+    // applied cevap ulaştıktan sonra listenin hâlidir: listeli karttan yalnız kapatılan satır düşer.
     func applied(to asks: [Ask], id: String) -> [Ask] {
-        guard case .seen(let review) = self else { return asks.filter { $0.id != id } }
-        return asks.compactMap { ask in
-            var ask = ask
-            ask.reviews = ask.reviews?.filter { $0.id != review.id }
-            return ask.reviews?.isEmpty == true ? nil : ask
-        }
+        guard case .close(let row) = self else { return asks.filter { $0.id != id } }
+        return asks.compactMap { $0.id == id ? $0.without(row) : $0 }
     }
 }
 
@@ -104,8 +131,8 @@ final class IslandModel: ObservableObject {
     @Published var notch = NSSize(width: 185, height: 32)
 
     var current: Ask? { asks.first { $0.id == currentID } }
-    // count MR'lar tek başına kalınca onların sayısıdır, yoksa kaç iş olduğu.
-    var count: Int { asks.count == 1 ? asks[0].reviews?.count ?? 1 : asks.count }
+    // count tek listeli kart kalınca satırlarının sayısıdır, yoksa kaç iş olduğu.
+    var count: Int { asks.count == 1 ? asks[0].rows?.count ?? 1 : asks.count }
 
     // wing çentiğin yanındaki payın genişliğidir: acil iş yokken menü çubuğundan az yer alır.
     var wing: CGFloat { asks.contains { $0.urgent == true } ? 46 : 34 }
@@ -118,7 +145,7 @@ final class IslandModel: ObservableObject {
 
 private let ink = Color.white, soft = Color.white.opacity(0.62), green = Color(red: 0.2, green: 0.78, blue: 0.35), red = Color(red: 1, green: 0.42, blue: 0.4), amber = Color(red: 1, green: 0.78, blue: 0.35), blue = Color(red: 0.45, green: 0.72, blue: 1)
 private let codeFont = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular), textFont = NSFont.systemFont(ofSize: 14)
-private let islandWidth: CGFloat = 560, inset: CGFloat = 22, blockInset: CGFloat = 10, reviewRow: CGFloat = 96
+private let islandWidth: CGFloat = 560, inset: CGFloat = 22, blockInset: CGFloat = 10, rowHeight: CGFloat = 96
 
 private extension Ask.Kind {
     var icon: String {
@@ -126,7 +153,7 @@ private extension Ask.Kind {
         case .permission: return "hand.raised.fill"
         case .window, .question: return "questionmark.bubble.fill"
         case .reply: return "bubble.left.fill"
-        case .followUp, .reminder: return "bell.fill"
+        case .followUps, .reminder: return "bell.fill"
         case .reviews: return "arrow.triangle.pull"
         }
     }
@@ -134,7 +161,7 @@ private extension Ask.Kind {
         switch self {
         case .permission: return red
         case .window, .question, .reply: return amber
-        case .followUp, .reminder, .reviews: return blue
+        case .followUps, .reminder, .reviews: return blue
         }
     }
     // stops ajanın durup beklediğini söyler: yalnız o zaman simge yanıp söner.
@@ -200,7 +227,7 @@ struct AskCard: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Image(systemName: ask.kind.icon).font(.system(size: 14, weight: .bold)).foregroundColor(ask.kind.color)
-                Text(ask.kind == .reviews ? ask.text : ask.who).font(.system(size: 16, weight: .bold)).foregroundColor(ink).lineLimit(1)
+                Text(ask.rows != nil ? ask.text : ask.who).font(.system(size: 16, weight: .bold)).foregroundColor(ink).lineLimit(1)
                 if let item = ask.work_item { Text(item).font(.system(size: 12, weight: .semibold)).foregroundColor(soft).padding(.horizontal, 7).padding(.vertical, 2).background(Capsule().fill(Color.white.opacity(0.12))) }
                 Spacer(minLength: 0)
                 if model.asks.count > 1 { link("Sıradaki · \(model.asks.count) iş", 13) { model.skip() }.disabled(model.busy) }
@@ -235,10 +262,10 @@ struct AskCard: View {
             } else {
                 Small(text: reply.recent?.isEmpty == false ? "Bu konuşmaya bu arada yazılmış. Panelde okuyup karar ver." : reply.status == "ready" && reply.long ? "Cevap uzun, tamamını panelde okuyup gönder." : reply.status == "failed" ? "Gönderilemedi: \(reply.note ?? "")" : "Gönderimi takılmış olabilir, panelde bak.", color: amber)
             }
-        } else if let reviews = ask.reviews {
+        } else if let rows = ask.rows {
             ScrollView {
-                LazyVStack(spacing: 0) { ForEach(reviews) { review in row(review) } }
-            }.scrollIndicators(.visible).frame(height: min(CGFloat(reviews.count) * reviewRow, 3.5 * reviewRow))
+                LazyVStack(spacing: 0) { ForEach(rows) { line in row(line) } }
+            }.scrollIndicators(.visible).frame(height: min(CGFloat(rows.count) * rowHeight, 3.5 * rowHeight))
         } else {
             TextBlock(text: ask.text, limit: 200)
             if ask.kind == .question && ask.options == nil { Small(text: "Bunun ayrıntısı var, panelde okuyup cevapla.", color: amber) }
@@ -264,12 +291,10 @@ struct AskCard: View {
         case .reply:
             if ask.reply?.sendable == true { main("Onayla ve gönder") { model.answer(.send(true)) }.disabled(model.wary) }
             other("Cevap verme", red) { model.answer(.send(false)) }
-        case .followUp:
-            main("Gördüm, kapat") { model.answer(.done) }
         case .reminder:
             main("Tamam") { model.answer(.done) }
             other("1 saat ertele") { model.answer(.snooze) }
-        case .reviews:
+        case .reviews, .followUps:
             EmptyView()
         }
     }
@@ -283,24 +308,24 @@ struct AskCard: View {
         }
     }
 
-    private func row(_ review: Ask.Review) -> some View {
+    private func row(_ row: Ask.Row) -> some View {
         HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(review.ref).font(.system(size: 14, weight: .bold)).foregroundColor(ink)
-                    Text([review.author, review.score, URL(string: review.url)?.host].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " · ")).font(.system(size: 12)).foregroundColor(soft)
+                    Text(row.head).font(.system(size: 14, weight: .bold)).foregroundColor(ink)
+                    Text(row.meta).font(.system(size: 12)).foregroundColor(soft)
                 }.lineLimit(1)
-                Text(review.title).font(.system(size: 13)).foregroundColor(ink).lineLimit(2)
-                Text((review.conflict == true ? "Çakışma var. " : "") + "\(review.approvals) onay var. " + (review.note ?? "")).font(.system(size: 12)).foregroundColor(review.conflict == true ? amber : soft).lineLimit(2)
+                Text(row.title).font(.system(size: 13)).foregroundColor(ink).lineLimit(row.note.isEmpty ? 3 : 2)
+                if !row.note.isEmpty { Text(row.note).font(.system(size: 12)).foregroundColor(row.warn ? amber : soft).lineLimit(2) }
             }.frame(maxWidth: .infinity, alignment: .leading)
             VStack(spacing: 6) {
-                other("Aç", blue, small: true) { model.openURL(review.url) }
-                other("Baktım", small: true) { model.answer(.seen(review)) }
+                other("Aç", blue, small: true) { model.openURL(row.link) }
+                other(ask.kind == .reviews ? "Baktım" : "Kapat", small: true) { model.answer(.close(row)) }
             }.frame(width: 84)
         }
-        .padding(.vertical, 8).frame(height: reviewRow, alignment: .top)
+        .padding(.vertical, 8).frame(height: rowHeight, alignment: .top)
         .overlay(alignment: .bottom) { Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1) }
-        .help(review.note ?? "")
+        .help("\(row.title)\n\(row.note)")
     }
 
     private func line(_ text: String) -> some View { Text(text).font(.system(size: 14, weight: .medium)).foregroundColor(ink) }

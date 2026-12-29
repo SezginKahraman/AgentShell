@@ -137,7 +137,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         island = Island(send: { [weak self] ask, answer, done in self?.answer(ask, answer, done) }, openPanel: { [weak self] path in
             self?.showWindow()
             self?.open(path: path)
-        }, openURL: { text in
+        }, openURL: { [weak self] text in
+            if text.hasPrefix("/") {
+                self?.showWindow()
+                self?.open(path: text)
+                return
+            }
             // Adres MR takibinden gelir: yalnız tarayıcı ve sohbet uygulamaları açılır.
             if let url = URL(string: text), ["http", "https", "vscode", "claude"].contains(url.scheme ?? "") { NSWorkspace.shared.open(url) }
         })
@@ -169,9 +174,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         case .allow(let allow): decide(ref, allow, done)
         case .option(let text): post("/api/lounge/questions/\(ref)/answer", ["text": text], done)
         case .send(let send): post("/api/lounge/replies/\(ref)/decide", ["action": send ? "approve" : "reject", "seen": ask.reply?.updated_at ?? "", "text": ask.reply?.draft ?? "", "known": 0], done)
-        case .done: post(ask.kind == .followUp ? "/api/follow-ups/\(ref)/done" : "/api/reminders/\(ref)/done", [:], done)
+        case .done: post("/api/reminders/\(ref)/done", [:], done)
         case .snooze: post("/api/reminders/\(ref)/snooze", ["at": ISO8601DateFormatter().string(from: Date().addingTimeInterval(3600))], done)
-        case .seen(let review): post("/api/reviews/seen", ["url": review.url, "sha": review.sha], done)
+        case .close(let row): post(row.path, row.body, done)
         }
     }
 

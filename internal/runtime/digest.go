@@ -76,7 +76,7 @@ func (m *Manager) doneItems(ctx context.Context, from, to time.Time) ([]DoneItem
 	return out, nil
 }
 
-// userTurns kullanıcının sırasını bekleyen şeylerin sayısıdır; aynı sohbetin birkaç izni bir sayılır.
+// userTurns kullanıcının sırasını bekleyen şeylerin sayısıdır; aynı sohbetin birkaç izni bir, her takip sonucu ayrı, MR listesi bir sayılır.
 func (m *Manager) userTurns(ctx context.Context) (int, error) {
 	asks, err := m.UserAsks(ctx)
 	if err != nil {
@@ -87,7 +87,7 @@ func (m *Manager) userTurns(ctx context.Context) (int, error) {
 		if ask.Kind == AskPermission || ask.Kind == AskWindow {
 			chats[ask.SessionID] = true
 		} else {
-			count++
+			count += max(1, len(ask.FollowUps))
 		}
 	}
 	return count + len(chats), nil

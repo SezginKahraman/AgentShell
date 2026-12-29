@@ -16,9 +16,10 @@ const (
 	AskWindow     = "window" // yalnız sohbetin kendi penceresinde cevaplanır: Claude'un sorusu, planı
 	AskQuestion   = "question"
 	AskReply      = "reply"
-	AskFollowUp   = "follow_up"
 	AskReminder   = "reminder"
-	AskReviews    = "reviews"
+	// Bu ikisi tek iştir ve içinde liste taşır: sayıları öbür bekleyenleri gölgede bırakmasın.
+	AskFollowUps = "follow_ups"
+	AskReviews   = "reviews"
 )
 
 // reviewsStaleAfter hot-review takibinin durduğunu düşündüren süredir (web/src/loungeReviews.tsx STALE_MS); normalde iki dakikada bir yazar.
@@ -45,6 +46,7 @@ type UserAsk struct {
 	Options    []string            `json:"options,omitempty"`
 	Permission *PermissionAsk      `json:"permission,omitempty"`
 	Reply      *domain.LoungeReply `json:"reply,omitempty"`
+	FollowUps  []domain.FollowUp   `json:"follow_ups,omitempty"`
 	Reviews    []domain.Review     `json:"reviews,omitempty"`
 }
 
@@ -101,8 +103,7 @@ func (m *Manager) UserAsks(ctx context.Context) ([]UserAsk, error) {
 		}
 		out = append(out, ask)
 	}
-	byAge := func(a, b UserAsk) int { return a.At.Compare(b.At) }
-	slices.SortStableFunc(out, byAge)
+	slices.SortStableFunc(out, func(a, b UserAsk) int { return a.At.Compare(b.At) })
 
 	questions, err := m.store.OpenQuestions(ctx)
 	if err != nil {
@@ -139,27 +140,24 @@ func (m *Manager) UserAsks(ctx context.Context) ([]UserAsk, error) {
 		out = append(out, UserAsk{ID: fmt.Sprintf("reply-%d", r.ID), Ref: fmt.Sprint(r.ID), Kind: AskReply, Who: firstOf(r.Person, "Slack"), Text: r.Message, WorkItem: r.WorkItem, At: r.CreatedAt, Urgent: r.Priority == domain.PriorityHigh, Panel: fmt.Sprintf("/lounge?reply=%d", r.ID), Reply: r})
 	}
 
-	var later []UserAsk
-	followUps, err := m.FollowUps(ctx, "")
-	if err != nil {
-		return nil, err
-	}
-	for _, f := range followUps {
-		if f.Status == domain.FollowUpNeedsUser {
-			later = append(later, UserAsk{ID: fmt.Sprintf("follow-up-%d", f.ID), Ref: fmt.Sprint(f.ID), Kind: AskFollowUp, Who: "Takip saati", Text: firstOf(f.Result, f.Question), WorkItem: f.Key, At: f.NextAt, Panel: ReminderURL})
-		}
-	}
-	reminders, err := m.store.Reminders(ctx)
+	reminders, err := m.store.Reminders(ctx) // zaman sırasıyla
 	if err != nil {
 		return nil, err
 	}
 	for _, r := range reminders {
 		if r.Status == domain.ReminderDue {
-			later = append(later, UserAsk{ID: fmt.Sprintf("reminder-%d", r.ID), Ref: fmt.Sprint(r.ID), Kind: AskReminder, Who: "Kendi hatırlatman", Text: r.Text, WorkItem: r.WorkItem, At: r.At, Panel: ReminderURL})
+			out = append(out, UserAsk{ID: fmt.Sprintf("reminder-%d", r.ID), Ref: fmt.Sprint(r.ID), Kind: AskReminder, Who: "Kendi hatırlatman", Text: r.Text, WorkItem: r.WorkItem, At: r.At, Panel: ReminderURL})
 		}
 	}
-	slices.SortStableFunc(later, byAge)
-	out = append(out, later...)
+	followUps, err := m.FollowUps(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	followUps = slices.DeleteFunc(followUps, func(f domain.FollowUp) bool { return f.Status != domain.FollowUpNeedsUser })
+	if len(followUps) > 0 {
+		slices.SortStableFunc(followUps, func(a, b domain.FollowUp) int { return a.NextAt.Compare(b.NextAt) })
+		out = append(out, UserAsk{ID: AskFollowUps, Kind: AskFollowUps, Who: "Takip saati", Text: fmt.Sprintf("%d takip sonucu sana kaldı", len(followUps)), At: followUps[0].NextAt, Panel: ReminderURL, FollowUps: followUps})
+	}
 
 	reviews, err := m.store.Reviews(ctx)
 	if err != nil {
