@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import { Check, ShieldQuestion, X } from 'lucide-react'
+import { usePrefersReducedMotion } from './agentBot'
 import { shortDuration } from './agents'
 import type { AgentShellApi } from './api/client'
 import { inApp, openInApp } from './chatApp'
@@ -27,12 +28,13 @@ const SHORT_LINES = 10, SHORT_CHARS = 600
 const WINDOW_ONLY: Record<string, string> = { AskUserQuestion: 'Sana soru sordu', ExitPlanMode: 'Planını onayına sundu' }
 
 // PermissionRequest istenen komutu gösterir; cevap sohbetin izin penceresini kapatır. lastAnswer listedeki düğmelerde ortaktır: verilen izin listeden düşünce çift tık alttakine de izin vermesin. Kısaltılmış ya da maskelenmiş komutun tamamı istenince açılır.
-function PermissionRequest({ ask, member: { session_id: id, approval }, api, lastAnswer, onDone, onOpenChat }: { ask: PermissionAsk; member: LoungeMember; api: PermissionApi; lastAnswer: RefObject<number>; onDone?: () => void; onOpenChat: (id: string) => void }) {
+function PermissionRequest({ ask, current, moves = 0, onTurn, member: { session_id: id, approval }, api, lastAnswer, onDone, onOpenChat }: { ask: PermissionAsk; current?: string; moves?: number; onTurn?: (id: string) => void; member: LoungeMember; api: PermissionApi; lastAnswer: RefObject<number>; onDone?: () => void; onOpenChat: (id: string) => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [code, setCode] = useState('')
   const [full, setFull] = useState('')
-  const ready = useReadDelay()
+  // Listede yalnız sıradaki istek parlar, tek başına duran istek hep sıradadır. Liste kayınca (moves) hepsi yeniden bekler: imlecin altına başka düğme gelmiş olabilir.
+  const turn = current === undefined || current === ask.id, ready = useReadDelay(String(moves))
   const lines = ask.text.split('\n')
   const short = lines.length <= SHORT_LINES && ask.text.length <= SHORT_CHARS
   // run imzalı bir isteği gönderir: tarayıcı ilk kez kullanılıyorsa Mac'teki soruyla karşılaştırılacak kod görünür.
@@ -43,6 +45,7 @@ function PermissionRequest({ ask, member: { session_id: id, approval }, api, las
   const decide = async (allow: boolean) => {
     if (allow && Date.now() - lastAnswer.current < GUARD_MS) return
     lastAnswer.current = Date.now()
+    onTurn?.(ask.id)
     if (!await run(() => api.decidePermission(ask.id, allow, setCode), 'Cevap gönderilemedi')) setBusy(false)
     onDone?.()
   }
@@ -51,7 +54,7 @@ function PermissionRequest({ ask, member: { session_id: id, approval }, api, las
     else setFull(ask.text)
     setBusy(false)
   }
-  return <div className="mt-2 text-strong" role="group" aria-label={`${toolName(ask.tool)} izni`} data-unsaved={busy || undefined} data-testid="permission-request">
+  return <div className="mt-2 text-strong" role="group" aria-current={current === ask.id || undefined} aria-label={`${toolName(ask.tool)} izni`} data-unsaved={busy || undefined} data-testid="permission-request">
     <p className="m-0 text-[15px] leading-6 whitespace-normal"><strong className="[overflow-wrap:anywhere]">{ask.tool}</strong> için {ask.helper && 'alt ajan '}izin istiyor</p>
     {ask.stopped && <p className="m-0 text-[14px] leading-5 whitespace-normal text-amber-text">Claude Code'un otomatik kontrolü bunu durdurdu. İzin verirsen çalışır, son karar senin.</p>}
     {ask.note && <p className="m-0 text-[14px] leading-5 whitespace-normal text-secondary">{ask.note}</p>}
@@ -62,8 +65,8 @@ function PermissionRequest({ ask, member: { session_id: id, approval }, api, las
     </p>}
     {ask.extra && <p className="mt-1 mb-0 text-[13px] leading-5 whitespace-normal text-muted [overflow-wrap:anywhere]">Ayarlar: {ask.extra}</p>}
     {ask.dir && <p className="mt-1 mb-0 text-[13px] leading-5 whitespace-normal text-muted [overflow-wrap:anywhere]">Klasör: {tildePath(ask.dir)}</p>}
-    <div className="mt-2 flex flex-wrap gap-2">
-      <button type="button" className={cn(button, buttonSmall, buttonPrimary, 'text-[15px]', ready && 'ask-ready')} disabled={busy || !ready} onClick={() => void decide(true)}><Check /> İzin ver</button>
+    <div className="mt-2 flex flex-wrap gap-2" data-ask={ask.id}>
+      <button type="button" className={cn(button, buttonSmall, buttonPrimary, 'text-[15px]', turn && ready && 'ask-ready')} disabled={busy || !ready} onClick={() => void decide(true)}><Check /> İzin ver</button>
       <button type="button" className={cn(button, buttonSmall, buttonDanger, 'text-[15px]')} disabled={busy || !ready} onClick={() => void decide(false)}><X /> Reddet</button>
       <AppButton id={id} place={approval?.place} onOpenChat={onOpenChat} />
     </div>
@@ -72,7 +75,7 @@ function PermissionRequest({ ask, member: { session_id: id, approval }, api, las
   </div>
 }
 
-type ApprovalProps = { member: LoungeMember; api: PermissionApi; lastAnswer: RefObject<number>; onDone?: () => void; onOpenChat: (id: string) => void }
+type ApprovalProps = { member: LoungeMember; current?: string; moves?: number; onTurn?: (id: string) => void; api: PermissionApi; lastAnswer: RefObject<number>; onDone?: () => void; onOpenChat: (id: string) => void }
 
 // ApprovalActions izni bulunulan yerde verdirir; buradan cevaplanamayan istek sohbetin kendi penceresini açar.
 export function ApprovalActions({ member, ...rest }: ApprovalProps) {
@@ -85,9 +88,32 @@ export function ApprovalActions({ member, ...rest }: ApprovalProps) {
   </div>
 }
 
+// reveal satırı kendi kutusunda görünür hâle kaydırır; scrollIntoView sayfayı da kaydırırdı. Dar ekranda listenin değil sütunun kaydırması vardır.
+function reveal(row: Element | null | undefined, list: Element, calm: boolean) {
+  const box = [list, list.closest('aside')].find(item => item && item.scrollHeight > item.clientHeight)
+  if (!row || !box) return
+  const at = row.getBoundingClientRect(), view = box.getBoundingClientRect()
+  const below = at.bottom + 12 - view.bottom, above = at.top - 12 - view.top
+  if (below > 0 || above < 0) box.scrollBy({ top: below > 0 ? below : above, behavior: calm ? 'auto' : 'smooth' })
+}
+
 // ApprovalInbox izin bekleyen ajanlardır: hangi araç için, ne zamandır ve cevabın düğmeleri. En uzun bekleyen üstte.
 export function ApprovalInbox({ members, now, onOpenItem, ...rest }: Omit<ApprovalProps, 'member'> & { members: LoungeMember[]; now: number; onOpenItem: (key: string) => void }) {
-  return <ul className="m-0 min-h-0 flex-1 list-none overflow-y-auto p-0 max-[1000px]:flex-none" data-testid="approval-inbox">
+  // current sıradaki ya da son cevaplanan istektir: düğmeleri görünür hâle kaydırılır. Listeden düşünce yerine gelen sıraya geçer; başka isteklerin gelmesi ve gitmesi okunanı kaydırmaz.
+  const asks = members.flatMap(member => member.approval?.requests?.map(ask => ask.id) ?? [])
+  const [current, setCurrent] = useState('')
+  const [moves, setMoves] = useState(0)
+  const calm = usePrefersReducedMotion(), list = useRef<HTMLUListElement>(null), listed = useRef<string[]>([])
+  useEffect(() => {
+    const at = Math.max(listed.current.indexOf(current), 0)
+    if (listed.current.some(id => !asks.includes(id))) setMoves(count => count + 1)
+    listed.current = asks
+    if (!asks.length || asks.includes(current)) return
+    const next = asks[Math.min(at, asks.length - 1)]
+    setCurrent(next)
+    if (list.current) reveal(list.current.querySelector(`[data-ask="${next}"]`), list.current, calm)
+  }, [asks.join()])
+  return <ul ref={list} className="m-0 min-h-0 flex-1 list-none overflow-y-auto p-0 max-[1000px]:flex-none" data-testid="approval-inbox">
     {members.map(member => {
       const { session_id: id, nickname, work_item: item, state_since: since, last_event_at: last, approval } = member
       return <li key={id} className="border-0 border-b border-solid border-line-soft px-4 py-3 shadow-[inset_3px_0_0_var(--red)] last:border-b-0" data-testid={`approval-${id}`}>
@@ -100,7 +126,7 @@ export function ApprovalInbox({ members, now, onOpenItem, ...rest }: Omit<Approv
           <p className="m-0 flex items-start gap-1.5 text-[15px] leading-6 text-strong [&_svg]:mt-1 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-red-text"><ShieldQuestion aria-hidden="true" /><span className="min-w-0 [overflow-wrap:anywhere]">{WINDOW_ONLY[approval?.tool ?? ''] ?? (approval?.tool ? <><strong>{toolName(approval.tool)}</strong> için izin istiyor</> : 'İzin istiyor')}</span></p>
           {approval?.detail && <p className="mt-1 mb-0 line-clamp-3 rounded-md bg-inset px-2 py-1 text-[14px] leading-5 text-secondary [overflow-wrap:anywhere]" title={approval.detail}>{approval.detail}</p>}
         </>}
-        <ApprovalActions member={member} {...rest} />
+        <ApprovalActions member={member} current={current} moves={moves} onTurn={setCurrent} {...rest} />
       </li>
     })}
   </ul>

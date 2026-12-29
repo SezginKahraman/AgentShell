@@ -408,9 +408,29 @@ describe('Meydan', () => {
     rerender(<LoungePage {...props} snapshot={snapshot('b')} />)
     fireEvent.click(screen.getByRole('button', { name: 'İzin ver' }))
     expect(props.api.decidePermission).not.toHaveBeenCalled()
-    await new Promise(resolve => setTimeout(resolve, 1050))
-    fireEvent.click(screen.getByRole('button', { name: 'İzin ver' }))
+    await allow(within(screen.getByTestId('permission-request')))
     expect(props.api.decidePermission).toHaveBeenCalledWith('b', true, expect.any(Function))
+  })
+
+  it('gives the turn to the next request after an answer and leaves the one being read alone', async () => {
+    const base = { ...demoLoungeMembers()[0], state: 'needs_approval' as const }
+    const snapshot = (...ids: string[]) => ({ messages: [message(1)], members: [{ ...base, approval: { tool: 'Bash', place: 'vscode' as const, requests: ids.map(id => ({ id, tool: 'Bash', text: `ls ${id}` })) } }] })
+    const { props, rerender } = renderPage({ snapshot: snapshot('a', 'b', 'c') })
+    const show = (...ids: string[]) => rerender(<LoungePage {...props} snapshot={snapshot(...ids)} />)
+    const cards = () => screen.getAllByTestId('permission-request'), turn = () => cards().filter(card => card.hasAttribute('aria-current')).map(card => card.querySelector('pre')!.textContent)
+    expect(turn()).toEqual(['ls a'])
+    show('b', 'c')
+    expect(turn()).toEqual(['ls b'])
+    await waitFor(() => expect(within(cards()[0]).getByRole('button', { name: 'İzin ver' })).toHaveClass('ask-ready'), { timeout: 3000 })
+    show('b', 'd') // başka yerden cevaplanan istek sırayı değiştirmez, ama liste kaydığı için düğmeler yeniden bekler
+    expect(turn()).toEqual(['ls b'])
+    for (const card of cards()) expect(within(card).getByRole('button', { name: 'Reddet' })).toBeDisabled()
+    show('b', 'd', 'e')
+    await allow(within(cards()[1])) // sırası gelmeyen buradan cevaplandı: onun yerine gelen sırada
+    show('b', 'e')
+    expect(turn()).toEqual(['ls e'])
+    show('b')
+    expect(turn()).toEqual(['ls b'])
   })
 
   it('answers a permission dialog of VS Code from the page', async () => {

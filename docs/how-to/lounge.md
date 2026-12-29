@@ -49,7 +49,7 @@ Claude Desktop alone is enough: AgentShell uses the `claude` program that Claude
 
 An agent that stopped at a permission question is in the **İzinler** tab, longest wait first, and in red at the start of the strip. The row says which tool it wants to use and for what. The row shows the command, the settings next to it and the folder. Each request has the same three buttons.
 
-When a new request comes, the right column opens **İzinler** by itself and the **İzin ver** button flashes for a moment. When nothing waits any more, your earlier tab comes back. If you are writing in that column, the tab does not change; it blinks in red until you open it. On other pages, **Meydan** in the menu blinks. If your system asks for reduced motion, both are red without the blinking.
+When a new request comes, the right column opens **İzinler** by itself and the **İzin ver** button flashes for a moment. The list scrolls to the buttons of the first request. After an answer it goes on to the next one. When nothing waits any more, your earlier tab comes back. If you are writing in that column, the tab does not change; it blinks in red until you open it. On other pages, **Meydan** in the menu blinks. If your system asks for reduced motion, both are red without the blinking.
 
 - **İzin ver** and **Reddet** answer the question. The dialog in VS Code or Claude Desktop closes by itself and the agent goes on. Each click is for that one command. The dialog stays open until then, so you can also answer there.
 - **VS Code'da gör** or **Claude Desktop'ta gör** opens the conversation in its app.

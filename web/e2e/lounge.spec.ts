@@ -345,6 +345,26 @@ test('a permission dialog of VS Code is answered in Meydan with one click', asyn
   await expect(page.getByTestId('approval-inbox')).toHaveCount(0)
 })
 
+for (const width of [1440, 800]) {
+  test(`long permission requests scroll to their buttons one after another at ${width} px, the page itself stays`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 })
+    // Demo verisindeki isteğin önüne uzun komutlu üç istek konur.
+    await page.route('**/demoLounge.ts*', async route => {
+      const response = await route.fetch(), long = "[1, 2, 3].map(i => ({ id: 'long-' + i, tool: 'Bash', text: Array.from({ length: 30 }, (_, k) => 'docker run php phpunit tests/' + i + '_' + k).join('\\n') }))"
+      await route.fulfill({ response, body: (await response.text()).replace(/requests:\s*\[(?=\{\s*id:\s*["']perm-1)/, `requests: [...${long}, `) })
+    })
+    await page.goto('/lounge')
+    const allow = page.getByTestId('permission-request').getByRole('button', { name: 'İzin ver' })
+    for (const left of [4, 3, 2]) {
+      await expect(allow).toHaveCount(left)
+      await expect.poll(() => allow.first().evaluate(item => { const at = item.getBoundingClientRect(), box = item.closest('aside')!.getBoundingClientRect(); return at.top >= box.top && at.bottom <= box.bottom })).toBe(true)
+      expect(await page.evaluate(() => window.scrollY)).toBe(0)
+      await expect(allow.first()).toBeEnabled()
+      await allow.first().dispatchEvent('click') // click() sayfayı kendisi kaydırabilir
+    }
+  })
+}
+
 test('an own reminder is set from one sentence in Meydan and shows on the calendar', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.goto('/lounge')
