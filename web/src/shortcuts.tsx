@@ -48,6 +48,7 @@ export function ShortcutsDialog({ open, onOpen, pages, onNewAgent, onTheme, relo
   useEffect(() => {
     // Yakalama aşamasında dinlenir: liste açıkken tuşlar alttaki pencereye geçmez (Esc onu kapatmaz, ⌘↵ kart onaylamaz).
     const onKey = (event: KeyboardEvent) => {
+      if (document.querySelector('#root[inert]')) return // üstte izin penceresi var, tuşlar onundur
       const now = latest.current, key = event.key.toLowerCase()
       const mod = (event.metaKey || event.ctrlKey) && !event.altKey
       if (mod && event.shiftKey && key === 'r') { event.preventDefault(); if (!event.repeat) now.reload(); return }

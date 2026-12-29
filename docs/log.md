@@ -69,3 +69,4 @@ timestamp: 2026-08-17T17:20:00Z
 - 2026-12-28: What you saw in Meydan is kept on the server, so the Mac app and all browser tabs agree on it ([how-to](how-to/lounge.md)).
 - 2026-12-28: Updated the permission rows in Meydan: every request has allow, refuse and open-in-app, and the whole command is shown on request.
 - 2026-12-29: The permission tab opens by itself for a new request, the Meydan menu item blinks while an agent waits, and an open window loads a new version by itself.
+- 2026-12-29: A permission request opens a window on top of every page and goes on to the next one after an answer ([how-to](how-to/lounge.md)).

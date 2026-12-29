@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
-import { Check, ShieldQuestion, X } from 'lucide-react'
+import { createPortal } from 'react-dom'
+import { Check, ChevronRight, ShieldQuestion, X } from 'lucide-react'
 import { usePrefersReducedMotion } from './agentBot'
 import { shortDuration } from './agents'
 import type { AgentShellApi } from './api/client'
@@ -10,7 +11,7 @@ import { tildePath } from './chatPanel'
 import { GUARD_MS } from './loungeQuestions'
 import type { ChatApp, LoungeMember, PermissionAsk } from './types'
 import { useReadDelay } from './readDelay'
-import { button, buttonDanger, buttonPrimary, buttonSmall, chip, cn } from './ui'
+import { button, buttonDanger, buttonPrimary, buttonSmall, chip, cn, iconButtonGhost, modalScrim, modalShell } from './ui'
 
 const toolName = (tool: string) => tool.startsWith('mcp__') ? tool.split('__').slice(2).join('__') || tool : tool
 
@@ -142,4 +143,71 @@ export function BlockedNote({ member, ...rest }: ApprovalProps) {
     </div>
     <ApprovalActions member={member} {...rest} />
   </div>
+}
+
+const CLOSED_KEY = 'agentshell.asks.closed'
+const readClosed = (): string[] => { try { return JSON.parse(localStorage.getItem(CLOSED_KEY) ?? '[]') as string[] } catch { return [] } }
+
+// ApprovalDialog gelen izni hangi sayfada olunursa olunsun en üstte açar; cevaplanınca sıradakine geçer. Kapatılan istekler İzinler'de bekler, pencere yalnız yeni istek gelince yeniden açılır.
+export function ApprovalDialog({ members, now, api, onDone, onOpenItem, onOpenChat }: Pick<ApprovalProps, 'api' | 'onDone' | 'onOpenChat'> & { members: LoungeMember[]; now: number; onOpenItem: (key: string) => void }) {
+  const [closed, setClosed] = useState(readClosed)
+  const [current, setCurrent] = useState('')
+  const lastAnswer = useRef(0), dialog = useRef<HTMLDivElement>(null)
+  const all = members.flatMap(member => member.approval?.requests?.map(ask => ({ ask, member })) ?? [])
+  const open = all.filter(({ ask }) => !closed.includes(ask.id))
+  // Açık istek, araya yenisi girse de cevaplanana kadar yerinde kalır.
+  const at = Math.max(open.findIndex(({ ask }) => ask.id === current), 0), shown = open.at(at), next = open[(at + 1) % open.length]
+  const id = shown?.ask.id ?? '', ready = useReadDelay(id)
+  useEffect(() => setCurrent(id), [id])
+  const close = () => {
+    const ids = all.map(({ ask }) => ask.id)
+    setClosed(ids)
+    try { localStorage.setItem(CLOSED_KEY, JSON.stringify(ids)) } catch { /* özel kip */ }
+  }
+  const closing = useRef(close)
+  closing.current = close
+  // Pencere açıkken arkadaki sayfa etkisizdir (inert): ne odak ne tık alır. Kapanınca imleç kaldığı kutuya döner.
+  useEffect(() => {
+    if (!id) return
+    const before = document.activeElement as HTMLElement | null
+    const behind = [...document.body.children].filter(item => !item.contains(dialog.current) && !item.hasAttribute('inert'))
+    behind.forEach(item => item.setAttribute('inert', ''))
+    // Sayfanın genel tuş dinleyicileri inert'ten etkilenmez: Esc arkadaki pencereyi de kapatır, ⌘Enter görünmeyen Slack cevabını gönderirdi.
+    const onKey = (event: KeyboardEvent) => {
+      const send = event.key === 'Enter' && (event.metaKey || event.ctrlKey)
+      if (event.key !== 'Escape' && !send) return
+      event.preventDefault(); event.stopImmediatePropagation()
+      if (!send) closing.current()
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => {
+      window.removeEventListener('keydown', onKey, true)
+      behind.forEach(item => item.removeAttribute('inert'))
+      if (before?.isConnected) before.focus()
+    }
+  }, [!id])
+  // Her istek baştan okunur: öncekinin kaydırması ve odağı taşınmaz.
+  useEffect(() => { if (dialog.current) { dialog.current.scrollTop = 0; dialog.current.focus() } }, [id])
+  if (!shown) return null
+  const { ask, member } = shown, { nickname, work_item: item, state_since: since, last_event_at: last } = member
+  const leave = <T,>(go: (value: T) => void) => (value: T) => { close(); go(value) }
+  return createPortal(<div>
+    <button type="button" className={cn(modalScrim, 'z-[94]')} aria-label="Pencereyi kapat" onClick={() => { if (ready) close() /* arkadaki sayfaya giden tık yeni açılan pencereyi kapatmasın */ }} />
+    <div ref={dialog} tabIndex={-1} className={cn(modalShell, 'z-[95] w-[min(720px,calc(100vw-28px))] outline-none')} role="dialog" aria-modal="true" aria-labelledby="approval-title" data-testid="approval-dialog">
+      <button type="button" className={cn(iconButtonGhost, 'absolute top-3 right-3')} aria-label="Kapat" title="Kapat (Esc)" onClick={close}><X /></button>
+      <div className="mb-3 flex min-h-9 flex-wrap items-center gap-x-3 gap-y-2 pr-10">
+        <ShieldQuestion className="size-6 shrink-0 text-red-text" aria-hidden="true" />
+        <h2 className="m-0 min-w-0 flex-[1_1_200px] truncate text-[18px] leading-7 font-bold" id="approval-title">{nickname} izin istiyor</h2>
+        {open.length > 1 && <button type="button" className={cn(button, buttonSmall, 'min-w-0')} onClick={() => setCurrent(next.ask.id)}><span className="truncate">Sıradaki: {next.member.nickname}</span><ChevronRight /></button>}
+      </div>
+      <div key={id} className="reply-arrive [&_pre]:max-h-[42vh] [&_pre]:overflow-y-auto [&_pre]:text-[14px]">
+        <p className="m-0 flex flex-wrap items-center gap-2 text-[14px] leading-5 text-muted">
+          {item && <button type="button" className={cn(chip, 'cursor-pointer px-2 py-0 text-[13px]')} onClick={() => leave(onOpenItem)(item)}>{item}</button>}
+          <span>{shortDuration(now - Date.parse(since ?? last), true)} bekliyor{open.length > 1 && `, toplam ${open.length} istek var`}</span>
+        </p>
+        <PermissionRequest ask={ask} member={member} api={api} lastAnswer={lastAnswer} onDone={onDone} onOpenChat={leave(onOpenChat)} />
+      </div>
+      <p className="mt-4 mb-0 text-[14px] leading-5 text-muted">Kapatırsan istek Meydan'daki İzinler sekmesinde bekler.</p>
+    </div>
+  </div>, document.body)
 }

@@ -345,6 +345,37 @@ test('a permission dialog of VS Code is answered in Meydan with one click', asyn
   await expect(page.getByTestId('approval-inbox')).toHaveCount(0)
 })
 
+test.describe('permission dialog', () => {
+  test.use({ storageState: { cookies: [], origins: [] } })
+
+  test('opens on top of any page, goes on to the next request and stays closed after Esc', async ({ page }) => {
+    await page.route('**/demoLounge.ts*', async route => {
+      const response = await route.fetch()
+      await route.fulfill({ response, body: (await response.text()).replace(/requests:\s*\[(?=\{\s*id:\s*["']perm-1)/, "requests: [{ id: 'long', tool: 'Bash', text: Array.from({ length: 80 }, (_, k) => 'docker run php phpunit tests/' + k).join('\\n') }, ") })
+    })
+    await page.goto('/services')
+    const dialog = page.getByTestId('approval-dialog'), allow = dialog.getByRole('button', { name: 'İzin ver' })
+    await expect(dialog).toContainText('OTS migration izin istiyor')
+    await dialog.getByRole('button', { name: 'Tamamını göster' }).click()
+    await expect(allow).toBeInViewport({ ratio: 1 }) // komut kendi kutusunda kayar, düğmeler hep görünür
+    await allow.click()
+    await expect(dialog).toContainText('Version20261224.php')
+    await expect(allow).toBeDisabled()
+    for (let i = 0; i < 12; i++) { // odak arkadaki sayfaya geçmez, ⌘K arkada liste açmaz
+      await page.keyboard.press('Shift+Tab')
+      expect(await page.evaluate(() => !!document.activeElement?.closest('#root'))).toBe(false)
+    }
+    await page.keyboard.press('ControlOrMeta+k')
+    await expect(page.getByTestId('shortcuts')).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    await page.reload()
+    await expect(page.getByRole('button', { name: 'Meydan', exact: true })).toHaveClass(/ask-blink/)
+    await expect(dialog).toContainText('phpunit tests/0') // demo yenilenince cevaplanan isteği yeniden sorar, kapatılanı sormaz
+    await expect(dialog).not.toContainText('toplam')
+  })
+})
+
 for (const width of [1440, 800]) {
   test(`long permission requests scroll to their buttons one after another at ${width} px, the page itself stays`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 })
@@ -354,7 +385,9 @@ for (const width of [1440, 800]) {
       await route.fulfill({ response, body: (await response.text()).replace(/requests:\s*\[(?=\{\s*id:\s*["']perm-1)/, `requests: [...${long}, `) })
     })
     await page.goto('/lounge')
-    const allow = page.getByTestId('permission-request').getByRole('button', { name: 'İzin ver' })
+    await expect(page.getByTestId('approval-dialog')).toBeVisible()
+    await page.keyboard.press('Escape')
+    const allow = page.getByTestId('approval-inbox').getByTestId('permission-request').getByRole('button', { name: 'İzin ver' })
     for (const left of [4, 3, 2]) {
       await expect(allow).toHaveCount(left)
       await expect.poll(() => allow.first().evaluate(item => { const at = item.getBoundingClientRect(), box = item.closest('aside')!.getBoundingClientRect(); return at.top >= box.top && at.bottom <= box.bottom })).toBe(true)
