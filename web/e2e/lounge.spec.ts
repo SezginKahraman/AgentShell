@@ -322,7 +322,11 @@ test('an item opened from the calendar in Meydan leads back to the same open cal
 
 test('a permission dialog of VS Code is answered in Meydan with one click', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  await page.goto('/lounge')
+  await page.goto('/work-items')
+  const nav = page.getByRole('button', { name: 'Meydan', exact: true })
+  await expect(nav).toHaveClass(/ask-blink/) // başka sayfadayken de fark edilir
+  await nav.click()
+  await expect(nav).not.toHaveClass(/ask-blink/)
   await page.getByRole('button', { name: /1 izin: OTS migration/ }).click()
   const ask = page.getByTestId('approval-inbox').getByTestId('permission-request')
   await expect(ask).toContainText('php -l src/Migrations/Version20261224.php')

@@ -126,7 +126,7 @@ export function AttachmentTray({ attachments, className }: { attachments: Attach
   if (!files.length && !error) return null
   return <div className={cn('flex flex-col gap-1.5', className)}>
     {error && <p role="alert" className="m-0 text-[14px] text-red-text">{error}</p>}
-    {files.length > 0 && <ul className="m-0 flex list-none flex-wrap gap-2 p-0" aria-label="Eklenecek dosyalar">{files.map(file => <li key={file.key} className="flex h-12 max-w-[260px] items-center gap-2 overflow-hidden rounded-lg border border-line bg-inset pl-1.5 text-[14px] text-secondary" data-testid="attachment">
+    {files.length > 0 && <ul className="m-0 flex list-none flex-wrap gap-2 p-0" aria-label="Eklenecek dosyalar" data-unsaved>{files.map(file => <li key={file.key} className="flex h-12 max-w-[260px] items-center gap-2 overflow-hidden rounded-lg border border-line bg-inset pl-1.5 text-[14px] text-secondary" data-testid="attachment">
       <Thumb path={file.path} />
       <span className="min-w-0 flex-1 truncate" title={file.name}>{file.name}</span>
       <button type="button" aria-label={`${file.name} dosyasını çıkar`} title="Çıkar" className={cn(iconButtonGhost, 'shrink-0')} onClick={() => attachments.remove(file.key)}><X /></button>

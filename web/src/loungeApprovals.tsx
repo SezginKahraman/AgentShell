@@ -51,7 +51,7 @@ function PermissionRequest({ ask, member: { session_id: id, approval }, api, las
     else setFull(ask.text)
     setBusy(false)
   }
-  return <div className="mt-2 text-strong" role="group" aria-label={`${toolName(ask.tool)} izni`} data-testid="permission-request">
+  return <div className="mt-2 text-strong" role="group" aria-label={`${toolName(ask.tool)} izni`} data-unsaved={busy || undefined} data-testid="permission-request">
     <p className="m-0 text-[15px] leading-6 whitespace-normal"><strong className="[overflow-wrap:anywhere]">{ask.tool}</strong> için {ask.helper && 'alt ajan '}izin istiyor</p>
     {ask.stopped && <p className="m-0 text-[14px] leading-5 whitespace-normal text-amber-text">Claude Code'un otomatik kontrolü bunu durdurdu. İzin verirsen çalışır, son karar senin.</p>}
     {ask.note && <p className="m-0 text-[14px] leading-5 whitespace-normal text-secondary">{ask.note}</p>}

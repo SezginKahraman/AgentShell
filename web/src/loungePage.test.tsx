@@ -353,8 +353,11 @@ describe('Meydan', () => {
       { ...base, session_id: 'soru', nickname: 'Soru', approval: { tool: 'AskUserQuestion', place: 'vscode' } },
       { ...base, session_id: 'masaustu', nickname: 'Masaüstü', approval: { tool: 'Edit', place: 'desktop' } },
     ] } })
+    const tab = screen.getByRole('tab', { name: /İzinler/ })
+    expect(tab).toHaveClass('ask-blink') // açılana kadar yanıp söner
     fireEvent.click(screen.getByRole('button', { name: /5 izin: Kod \+4/ }))
-    expect(screen.getByRole('tab', { name: /İzinler/ })).toHaveAttribute('aria-selected', 'true')
+    expect(tab).toHaveAttribute('aria-selected', 'true')
+    expect(tab).not.toHaveClass('ask-blink')
     const row = (id: string) => within(screen.getByTestId(`approval-${id}`))
     expect(screen.getByTestId('approval-kod')).toHaveTextContent('Bash için izin istiyor')
     expect(row('kod').getByText('Servisi başlat')).toBeInTheDocument()

@@ -219,7 +219,7 @@ export function InstallSheet({ api, installID, go, pollMs = 1000 }: { api: Agent
 
   const pending = install.status === 'pending' && !rejected && !started
   const permissions = permissionRows(detail.manifest)
-  return <section className="mx-auto flex w-full max-w-[860px] flex-col gap-4 pb-6" data-testid="install-sheet" data-install-status={rejected ? 'rejected' : install.status}>
+  return <section className="mx-auto flex w-full max-w-[860px] flex-col gap-4 pb-6" data-testid="install-sheet" data-unsaved={pending || undefined} data-install-status={rejected ? 'rejected' : install.status}>
     <div className={cn(card, 'flex flex-col gap-5 p-5')}>
       <div className="flex flex-wrap items-center gap-4">
         <PackageIcon item={detail} size="lg" />

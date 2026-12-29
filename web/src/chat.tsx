@@ -271,7 +271,7 @@ export function ApprovalCard({ approval, onDecide }: { approval: ChatApproval; o
       <legend className="p-0 text-[12px] font-semibold text-strong">{question.header && <span className="mr-1.5 rounded bg-inset px-1.5 py-px text-[11px] font-normal text-muted">{question.header}</span>}{question.question}</legend>
       <div className="mt-1.5 flex flex-wrap gap-1.5">{question.options.map(option => {
         const selected = (answers[question.question] ?? []).includes(option.label)
-        return <button key={option.label} type="button" aria-pressed={selected} title={option.description} data-testid={`chat-option-${option.label}`} className={cn(button, buttonSmall, selected && buttonPrimary)} disabled={busy} onClick={() => pick(question.question, option.label, !!question.multi_select)}>{selected && <Check />}{option.label}</button>
+        return <button key={option.label} type="button" aria-pressed={selected} data-unsaved={selected || undefined} title={option.description} data-testid={`chat-option-${option.label}`} className={cn(button, buttonSmall, selected && buttonPrimary)} disabled={busy} onClick={() => pick(question.question, option.label, !!question.multi_select)}>{selected && <Check />}{option.label}</button>
       })}</div>
     </fieldset>)}
     <div className="mt-2.5 flex flex-wrap items-center gap-2">
