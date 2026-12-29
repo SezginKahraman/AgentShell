@@ -105,6 +105,15 @@ func TestPermissionIsGivenFromThePanelOnlyByATrustedBrowser(t *testing.T) {
 	if got.Text != "touch a" || got.Note != "dener" || got.Tool != "Bash" {
 		t.Fatalf("istek = %+v", got)
 	}
+	// Mac uygulamasının izin adası yalnız bekleyenleri okur; panel olmayan komut metnini burada da görmez.
+	if _, body := panelDo(t, srv, http.MethodGet, "/api/lounge?only=approvals", nil, nil); !strings.Contains(string(body), got.ID) || strings.Contains(string(body), "messages") {
+		t.Fatalf("bekleyen izinler = %s", body)
+	}
+	if resp, getErr := http.Get(srv.URL + "/api/lounge?only=approvals"); getErr != nil {
+		t.Fatal(getErr)
+	} else if raw, _ := io.ReadAll(resp.Body); resp.Body.Close() != nil || strings.Contains(string(raw), "touch a") {
+		t.Fatalf("izin metni panel dışına çıktı: %s", raw)
+	}
 	path, body := "/api/permissions/"+got.ID, `{"allow":true}`
 	do := func(path, body string, headers map[string]string) int {
 		code, _ := panelDo(t, srv, http.MethodPost, path, json.RawMessage(body), headers)

@@ -376,6 +376,18 @@ test.describe('permission dialog', () => {
   })
 })
 
+test('the Mac app answers a permission through the panel; other browsers do not get that door', async ({ page }) => {
+  const door = () => page.evaluate(() => typeof (window as { agentshellDecide?: unknown }).agentshellDecide)
+  await page.goto('/services')
+  await expect(page.getByRole('button', { name: 'Meydan', exact: true })).toHaveClass(/ask-blink/)
+  expect(await door()).toBe('undefined')
+  await page.addInitScript(() => Object.assign(window, { webkit: { messageHandlers: { island: { postMessage: () => undefined } } } }))
+  await page.reload()
+  await expect.poll(door).toBe('function')
+  await page.evaluate(() => (window as unknown as { agentshellDecide(id: string, allow: boolean): Promise<void> }).agentshellDecide('perm-1', true))
+  await expect(page.getByRole('button', { name: 'Meydan', exact: true })).not.toHaveClass(/ask-blink/)
+})
+
 for (const width of [1440, 800]) {
   test(`long permission requests scroll to their buttons one after another at ${width} px, the page itself stays`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 })

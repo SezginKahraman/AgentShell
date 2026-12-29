@@ -1930,6 +1930,12 @@ export default function App() {
     const background = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()
     if (background) document.querySelector('meta[name="theme-color"]')?.setAttribute('content', background)
   }, [theme])
+  // Mac uygulamasının çentikteki izin adası cevabı bununla verir: imza anahtarı yalnız panelin deposundadır.
+  useEffect(() => {
+    const app = window as { agentshellDecide?: (id: string, allow: boolean) => Promise<void>; webkit?: { messageHandlers?: { island?: { postMessage(code: string): void } } } }
+    const island = app.webkit?.messageHandlers?.island
+    if (api && island) app.agentshellDecide = (id, allow) => api.decidePermission(id, allow, code => island.postMessage(code))
+  }, [api])
   useEffect(() => { resolveApi().then(result => { setApi(result.api); setFallback(result.fallbackReason) }) }, [])
 	useEffect(() => {
 		const initial = parseLocation(window.location.pathname)

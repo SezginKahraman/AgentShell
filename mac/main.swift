@@ -14,9 +14,21 @@ struct Notice: Decodable {
     let url: String
 }
 
-// NoticeStream sunucudaki bildirim akışını dinler; bağlantı koparsa üç saniyede bir yeniden dener.
-final class NoticeStream: NSObject, URLSessionDataDelegate {
-    private let onNotice: (Notice) -> Void
+// panelRequest panelin kendi isteğidir: Origin olmadan sunucu izin metnini ve bildirimi vermez.
+func panelRequest(_ path: String) -> URLRequest {
+    var request = URLRequest(url: address(path))
+    var origin = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)!
+    origin.path = ""
+    request.setValue(origin.string, forHTTPHeaderField: "Origin")
+    return request
+}
+
+// EventStream sunucunun olay akışını dinler; bağlantı koparsa üç saniyede bir yeniden dener.
+final class EventStream: NSObject, URLSessionDataDelegate {
+    private let query: String
+    private let onEvent: (String, Data) -> Void
+    // onLink bağlantı kurulunca true, kopunca false alır.
+    private let onLink: (Bool) -> Void
     private var buffer = Data()
     private var event = ""
     private lazy var session: URLSession = {
@@ -26,17 +38,21 @@ final class NoticeStream: NSObject, URLSessionDataDelegate {
         return URLSession(configuration: config, delegate: self, delegateQueue: .main)
     }()
 
-    init(onNotice: @escaping (Notice) -> Void) { self.onNotice = onNotice }
+    init(query: String, onLink: @escaping (Bool) -> Void = { _ in }, onEvent: @escaping (String, Data) -> Void) {
+        self.query = query
+        self.onLink = onLink
+        self.onEvent = onEvent
+    }
 
     func connect() {
         buffer.removeAll()
         event = ""
-        // types=none: yalnız bildirimler gelir, panelin diğer olayları gelmez.
-        var request = URLRequest(url: address("/api/events?notify=app&types=none"))
-        var origin = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)!
-        origin.path = ""
-        request.setValue(origin.string, forHTTPHeaderField: "Origin")
-        session.dataTask(with: request).resume()
+        session.dataTask(with: panelRequest("/api/events?\(query)")).resume()
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        completionHandler(.allow)
+        onLink(true)
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
@@ -48,21 +64,27 @@ final class NoticeStream: NSObject, URLSessionDataDelegate {
                 event = ""
             } else if line.hasPrefix("event: ") {
                 event = String(line.dropFirst(7))
-            } else if event == "notice", line.hasPrefix("data: "), let notice = try? JSONDecoder().decode(Notice.self, from: Data(line.dropFirst(6).utf8)) {
-                onNotice(notice)
+            } else if line.hasPrefix("data: ") {
+                onEvent(event, Data(line.dropFirst(6).utf8))
             }
         }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        onLink(false)
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.connect() }
     }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler {
     private var window: NSWindow!
     private var web: WKWebView!
-    private var stream: NoticeStream!
+    private var stream: EventStream!
+    private var island: Island!
+    private var askStream: EventStream!
+    private var askTimer: Timer?
+    // askRead son okumanın sırasıdır: geç gelen eski yanıt cevaplanmış isteği geri getirmesin.
+    private var askRead = 0
     // pending sunucu kapalıyken ya da panel yüklenmeden tıklanan bildirimin adresidir.
     private var pending: String?
     private var loaded = false
@@ -77,6 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         buildMenu()
         let config = WKWebViewConfiguration()
         config.applicationNameForUserAgent = "AgentShellMac"
+        config.userContentController.add(self, name: "island")
         web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = self
         web.uiDelegate = self
@@ -94,8 +117,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
         let center = UNUserNotificationCenter.current()
         center.delegate = self
-        stream = NoticeStream { [weak self] in self?.show($0) }
+        // types=none: yalnız bildirimler gelir, panelin diğer olayları gelmez.
+        stream = EventStream(query: "notify=app&types=none") { [weak self] event, data in
+            if event == "notice", let notice = try? JSONDecoder().decode(Notice.self, from: data) { self?.show(notice) }
+        }
         listenIfAllowed()
+        startIsland()
+    }
+
+    // MARK: Çentikteki izin adası
+
+    private func startIsland() {
+        island = Island(send: { [weak self] ask, allow, done in self?.answer(ask, allow, done) }, openPanel: { [weak self] in
+            self?.showWindow()
+            self?.open(path: "/lounge")
+        })
+        // Sunucu kapanınca bekleyen istekler de düşer: ada boşalır.
+        askStream = EventStream(query: "types=lounge", onLink: { [weak self] in $0 ? self?.readAsks() : self?.island.update([]) }) { [weak self] _, _ in
+            self?.askTimer?.invalidate()
+            self?.askTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: false) { _ in self?.readAsks() }
+        }
+        askStream.connect()
+    }
+
+    private func readAsks() {
+        askRead += 1
+        let read = askRead
+        URLSession.shared.dataTask(with: panelRequest("/api/lounge?only=approvals")) { data, _, _ in
+            guard let data, let waiting = asks(from: data) else { return }
+            DispatchQueue.main.async { if read == self.askRead { self.island.update(waiting) } }
+        }.resume()
+    }
+
+    // answer cevabı panele imzalatır: izni yalnız tanınan bir anahtar verebilir ve o anahtar panelin deposundadır.
+    private func answer(_ ask: Ask, _ allow: Bool, _ done: @escaping (String?) -> Void) {
+        guard loaded else { return done("Panel henüz yüklenmedi, birazdan yeniden dene.") }
+        web.callAsyncJavaScript("if (!window.agentshellDecide) return 'Panel eski sürümde. Panelde aç, sonra ⌘R ile yenile.'; try { await window.agentshellDecide(id, allow); return '' } catch (error) { return error?.message || 'Cevap gönderilemedi' }", arguments: ["id": ask.id, "allow": allow], in: nil, in: .page) { result in
+            switch result {
+            case .success(let text): done((text as? String).flatMap { $0.isEmpty ? nil : $0 })
+            case .failure(let error): done(error.localizedDescription)
+            }
+        }
+    }
+
+    // Panel ilk izinde Mac'teki tanıtma sorusunun kodunu yollar.
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let code = message.body as? String, code.count == 6, code.allSatisfy(\.isHexDigit) else { return }
+        island.say("Mac'inde bir pencere açıldı. Orada \(code) yazıyorsa Evet'e bas; bu yalnız bir kez sorulur.")
     }
 
     // İzin Sistem Ayarları'ndan sonradan verilmiş olabilir: uygulamaya her dönüşte yeniden bakılır.
@@ -238,6 +306,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         guard webView.url?.host == baseURL.host else { return }
         loaded = true
         pending = nil
+        island.release()
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {

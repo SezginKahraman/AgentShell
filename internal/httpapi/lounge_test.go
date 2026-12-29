@@ -149,11 +149,12 @@ func TestSlackMessagesAreShownOnlyToTheDashboard(t *testing.T) {
 func TestLoungeSendsTheItemRecordOnlyToTheDashboard(t *testing.T) {
 	srv, _ := testServer(t)
 	postFixture(t, srv.URL, "user_prompt_submit_track.json")
-	_, list := panelDo(t, srv, http.MethodGet, "/api/lounge", nil, nil)
+	// Kanca hemen yanıt alır, oturum arkada kaydedilir.
 	var got loungeResponse
-	if err := json.Unmarshal(list, &got); err != nil || len(got.Members) != 1 {
-		t.Fatalf("üyeler: %v %s", err, list)
-	}
+	eventually(t, "sohbet listeye girer", func() bool {
+		_, list := panelDo(t, srv, http.MethodGet, "/api/lounge", nil, nil)
+		return json.Unmarshal(list, &got) == nil && len(got.Members) == 1
+	})
 	if code, body := panelDo(t, srv, http.MethodPut, "/api/agents/"+got.Members[0].SessionID+"/work-item", map[string]any{"key": "HOT-1"}, nil); code >= 300 {
 		t.Fatalf("bağ = %d %s", code, body)
 	}
