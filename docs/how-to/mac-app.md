@@ -32,11 +32,13 @@ What waits for you is at the notch of the screen: a sign on the left for the mos
 - The arrows at the two sides go to the previous and the next card. When something urgent comes while you look at another card, a button next to the notch (for example **İzin geldi**) goes to it.
 - To write your own answer to a question, click the box. **Enter** or **Gönder** sends it, **Shift+Enter** starts a new line, and **Esc** gives the keyboard back and keeps your text. The options stay where they are, so a click into the box by mistake costs nothing. The card stays open while you write, also when the pointer leaves it. Pictures can only be added in the dashboard.
 - To change a Slack answer before it goes out, click its text. **Enter** starts a new line here; only **Onayla ve gönder** sends. **Taslağa dön** brings the agent's draft back. If the agent changes the draft while you edit, your text stays and the card says so.
+- To let the agent change it instead, write what should change in the second box and press **Enter** or **Düzelttir**. The note goes to the agent, never to Slack. The card comes back with the new draft.
+- When someone wrote in the conversation in the meantime, the card shows those messages and the button says **Yine de gönder**. An answer that could not be sent says why and has **Yeniden gönder**.
+- A question about a stopped Slack message shows both messages. A question that needs a sentence from you in the chat shows the sentence: its first button copies it and opens the chat, and the permission counts when you send it there.
 - **Kopyala** copies the message or the answer as it stands in the box.
 - It takes the keyboard only while you write in a box, and then gives it back to the app you were in. It also shows over full-screen apps.
 - Buttons work at once, but not in the first 0.4 seconds of a card, so that a double click does not answer the next one. A Slack answer that follows something else waits 1.2 seconds.
-- **Panelde aç** opens the same thing in the dashboard. A Slack answer longer than 600 characters is changed and sent there, and a question that needs reading is answered there.
-- A Slack conversation in which someone wrote in the meantime cannot be answered at the notch. Text you had already written stays on the card, to copy.
+- **Panelde aç** opens the same thing in the dashboard.
 - **Baktım** hides a merge request until it gets a new commit. An approved or merged one goes away by itself. The list comes from `PUT /api/reviews`, which the hot-review watch writes every two minutes. The same list is in the **MR** tab of Meydan.
 - The first permission from the app opens one question on your Mac (see [Give permissions](lounge.md#give-permissions)).
 - On a screen without a notch it is at the top centre.

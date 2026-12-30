@@ -174,8 +174,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         switch answer {
         case .allow(let allow): decide(ref, allow, done)
         case .option(let text): post("/api/lounge/questions/\(ref)/answer", ["text": text], done)
-        case .send(let text): post("/api/lounge/replies/\(ref)/decide", ["action": "approve", "seen": ask.reply?.updated_at ?? "", "text": text, "known": 0], done)
+        case .send(let text): post("/api/lounge/replies/\(ref)/decide", ["action": "approve", "seen": ask.reply?.updated_at ?? "", "text": text, "known": ask.reply?.known ?? 0], done)
         case .reject: post("/api/lounge/replies/\(ref)/decide", ["action": "reject", "seen": ask.reply?.updated_at ?? ""], done)
+        case .revise(let note, let text): post("/api/lounge/replies/\(ref)/decide", ["action": "revise", "seen": ask.reply?.updated_at ?? "", "note": note, "text": text], done)
         case .done: post("/api/reminders/\(ref)/done", [:], done)
         case .snooze: post("/api/reminders/\(ref)/snooze", ["at": ISO8601DateFormatter().string(from: Date().addingTimeInterval(3600))], done)
         case .close(let row): post(row.path, row.body, done)

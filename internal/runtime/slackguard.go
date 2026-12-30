@@ -177,6 +177,8 @@ func (m *Manager) NoteSlackSend(h agents.HookInput) {
 	} else {
 		send := domain.SlackSend{Key: slackKey(h, text), At: time.Now(), Target: target, Channel: agents.SlackSentChannel(h), ThreadTS: thread, Text: text, SessionID: h.SessionID, Status: domain.SendSent}
 		_, _ = m.store.LoungeNickname(ctx, h.SessionID, "") // kartta "X yazdı" diye görünür, adı olmalı
+		// Gönderim yeni kimlik alır: izin beklerken ayrılan satırınki, kullanıcının kartta gördüğü sonraki gönderimden küçük kalır ve görülmüş sayılırdı (unseenSends).
+		_ = m.store.DeleteSlackSend(ctx, send.Key)
 		_ = m.store.SaveSlackSend(ctx, &send)
 		_ = m.store.PruneSlackSends(ctx, send.At)
 	}

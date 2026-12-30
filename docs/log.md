@@ -75,3 +75,4 @@ timestamp: 2026-08-17T17:20:00Z
 - 2026-12-29: The Mac app starts the server when it is down, and the notch has arrows between its cards ([how-to](how-to/mac-app.md)).
 - 2026-12-29: A question can be answered in your own words at the notch of the Mac ([how-to](how-to/mac-app.md)).
 - 2026-12-30: A Slack answer can be edited and copied at the notch of the Mac, and the options stay in place while writing ([how-to](how-to/mac-app.md)).
+- 2026-12-30: Every Slack card and question that can be answered in the dashboard can be answered at the notch of the Mac, with a note to the agent (**Düzelttir**) ([how-to](how-to/mac-app.md)).

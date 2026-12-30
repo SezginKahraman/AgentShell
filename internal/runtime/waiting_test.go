@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -56,5 +57,34 @@ func TestUserAsksPutPeopleBeforeListsAndSayWhatIsUrgent(t *testing.T) {
 	}
 	if turns, turnErr := m.userTurns(ctx); turnErr != nil || turns != 7 {
 		t.Fatalf("bekleyen sayısı = %d %v", turns, turnErr)
+	}
+}
+
+// Düğmesinden önce okunması gereken soruda seçenekler ayrıntıyla gider: eski Mac uygulaması onu okutmadan cevaplatmasın.
+func TestUserAsksCarryWhatMustBeReadBeforeAnswering(t *testing.T) {
+	m, s, _ := questionManager(t)
+	ctx := context.Background()
+	askQuestion(t, m, "s1", "Base branch master mı?", "Evet", "Hayır")
+	said, err := m.PostLounge(ctx, domain.LoungeMessage{Kind: domain.LoungeKindAgent, Text: "Push edeyim mi?", Question: &domain.LoungeQuestion{Options: []string{"Evet", "Bekle"}, SayInChat: "stage dalına push et"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.bindLounge(ctx, said, "s1", "", true)
+	stopped := askQuestion(t, m, "s1", "Yine de gönderilsin mi?", "Gönderme", "Gönder")
+	if err = s.SaveSlackSend(ctx, &domain.SlackSend{At: time.Now(), Key: "k", Channel: "C1", Text: "selam", SessionID: "s1", Status: domain.SendBlocked, QuestionID: stopped}); err != nil {
+		t.Fatal(err)
+	}
+	asks, err := m.UserAsks(ctx)
+	if err != nil || len(asks) != 3 {
+		t.Fatalf("asks = %+v, err = %v", asks, err)
+	}
+	if asks[0].Detail != nil || len(asks[0].Options) != 2 {
+		t.Fatalf("düz soru = %+v", asks[0])
+	}
+	if d := asks[1].Detail; asks[1].Ref != fmt.Sprint(said) || len(asks[1].Options) != 0 || d == nil || d.Say != "stage dalına push et" || d.SendBlock != nil || strings.Join(d.Options, "|") != "Evet|Bekle" {
+		t.Fatalf("sohbete yazılacak soru = %+v", asks[1])
+	}
+	if d := asks[2].Detail; len(asks[2].Options) != 0 || d == nil || d.SendBlock == nil || d.Now != "selam" || len(d.Options) != 2 {
+		t.Fatalf("durdurulan mesaj = %+v", asks[2])
 	}
 }

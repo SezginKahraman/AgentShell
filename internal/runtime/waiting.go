@@ -39,15 +39,24 @@ type UserAsk struct {
 	At        time.Time `json:"at"`
 	// Urgent ada kendini gösterir; gerisi yalnız sayıya eklenir.
 	Urgent bool `json:"urgent,omitempty"`
-	// Place cevabın verileceği uygulamadır (AskWindow); Panel ayrıntının panelde açılacağı yoldur.
+	// Place cevabın verileceği uygulamadır (AskWindow ve sohbete cümle isteyen soru); Panel ayrıntının panelde açılacağı yoldur.
 	Place string `json:"place,omitempty"`
 	Panel string `json:"panel"`
-	// Options doluysa soru düğmeyle cevaplanır; boşsa panelde okunması gerekir.
+	// Options doluysa soru düğmeyle cevaplanır; boşsa önce Detail okunur.
 	Options    []string            `json:"options,omitempty"`
+	Detail     *QuestionDetail     `json:"detail,omitempty"`
 	Permission *PermissionAsk      `json:"permission,omitempty"`
 	Reply      *domain.LoungeReply `json:"reply,omitempty"`
 	FollowUps  []domain.FollowUp   `json:"follow_ups,omitempty"`
 	Reviews    []domain.Review     `json:"reviews,omitempty"`
+}
+
+// QuestionDetail düğmesinden önce okunması gereken sorudur: durdurulan Slack mesajı ya da izin için sohbete yazılacak cümle (Say). Seçenekler burada durur:
+// ayrıntıyı göstermeyi bilmeyen eski Mac uygulaması soruyu düğmeyle cevaplatmasın.
+type QuestionDetail struct {
+	*SendBlock
+	Say     string   `json:"say,omitempty"`
+	Options []string `json:"options"`
 }
 
 // SaveReviews onayını bekleyen MR listesini yeniler.
@@ -115,12 +124,20 @@ func (m *Manager) UserAsks(ctx context.Context) ([]UserAsk, error) {
 			return nil, err
 		}
 	}
-	slices.Reverse(questions) // eskiden yeniye
 	for _, q := range questions {
 		ask := UserAsk{ID: fmt.Sprintf("question-%d", q.ID), Ref: fmt.Sprint(q.ID), Kind: AskQuestion, Who: q.Nickname, Text: q.Text, WorkItem: q.WorkItem, SessionID: q.SessionID, At: q.At, Urgent: true, Panel: fmt.Sprintf("/lounge?message=%d", q.ID)}
-		// Sohbete yazılacak cümle ya da durdurulan iki mesaj panelde okunur.
-		if _, blocked := blocks[q.ID]; !blocked && q.Question.SayInChat == "" {
+		if block, blocked := blocks[q.ID]; !blocked && q.Question.SayInChat == "" {
 			ask.Options = q.Question.Options
+		} else {
+			ask.Detail = &QuestionDetail{Say: q.Question.SayInChat, Options: q.Question.Options}
+			if blocked {
+				ask.Detail.SendBlock = &block
+			}
+			if q.Question.SayInChat != "" {
+				if session, sessionErr := m.store.AgentSession(ctx, q.SessionID); sessionErr == nil {
+					ask.Place = m.ChatApps(ctx)(session)
+				}
+			}
 		}
 		out = append(out, ask)
 	}

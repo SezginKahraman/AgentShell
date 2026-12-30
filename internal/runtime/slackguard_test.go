@@ -202,3 +202,29 @@ func TestOldSlackTextIsForgottenButTheDirectChannelStays(t *testing.T) {
 		t.Fatalf("%+v %+v", sends, direct)
 	}
 }
+
+// İzin beklerken önce ayrılan ama sonra giden mesaj, kullanıcının gördüğü gönderimden yeni sayılır.
+func TestAMessageThatWaitedForPermissionIsUnseenWhenItGoes(t *testing.T) {
+	m, _, _ := agentTestManager(t, Config{})
+	ctx := context.Background()
+	card, err := m.AddReply(ctx, domain.LoungeReply{ChannelID: "D1", MessageTS: "1.1", Message: "hazır mı?", Draft: firstText})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waiting, quick := slackHook("s1", "c1", "D1", "", otherText), slackHook("s2", "c2", "D1", "", "Toplantı saatini öğleden sonraya aldık.")
+	for _, send := range []agents.HookInput{waiting, quick} {
+		if reason := m.GuardSlackSend(send); reason != "" {
+			t.Fatal(reason)
+		}
+	}
+	deliver(m, quick, "D1")
+	cards, err := m.Replies(ctx)
+	if err != nil || len(cards) != 1 || len(cards[0].Recent) != 1 {
+		t.Fatalf("%+v %v", cards, err)
+	}
+	seen := cards[0].Recent[0].ID
+	deliver(m, waiting, "D1")
+	if _, err = m.DecideReply(ctx, card.ID, "approve", firstText, "", seen, card.UpdatedAt); !IsReplyConflict(err) {
+		t.Fatalf("sonradan giden mesaj görülmeden onaylandı: %v", err)
+	}
+}
