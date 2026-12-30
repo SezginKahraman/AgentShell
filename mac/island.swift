@@ -82,8 +82,8 @@ struct Ask: Decodable, Identifiable, Equatable {
     var reviews: [Review]?
     var follow_ups: [FollowUp]?
 
-    // writable cevabı burada yazılabilen sorudur; seçenek gelmediyse soru panelde okunur.
-    var writable: Bool { kind == .question && options != nil }
+    // writable metni burada yazılabilen iştir: seçeneği gelen soru (gelmediyse panelde okunur) ya da gönderilebilen Slack taslağı.
+    var writable: Bool { kind == .question && options != nil || reply?.sendable == true }
 
     // headline adanın kısa süre gösterdiği satırdır.
     var headline: String {
@@ -100,7 +100,9 @@ struct Ask: Decodable, Identifiable, Equatable {
 enum Answer: Equatable {
     case allow(Bool)
     case option(String)
-    case send(Bool)
+    // send Slack'e gidecek son metindir.
+    case send(String)
+    case reject
     case done
     case snooze
     case close(Ask.Row)
@@ -131,9 +133,10 @@ final class IslandModel: ObservableObject {
     @Published var busy = false
     @Published var note = ""
     @Published var failed = false
-    // writing cevap kutusunun klavyeyi aldığını söyler; typed iş başına yazılan ve henüz gitmemiş cevaptır.
+    // writing kutunun klavyeyi aldığını söyler; typed iş başına yazılan ve henüz gitmemiş metindir, Slack'te yalnız taslaktan farklıysa durur. draft yazılmaya başlanan taslaktır.
     @Published var writing = false
-    @Published var typed: [String: String] = [:]
+    struct Typed { var text: String; let draft: String }
+    @Published var typed: [String: Typed] = [:]
     @Published var notch = NSSize(width: 185, height: 32)
 
     var current: Ask? { asks.first { $0.id == currentID } }
@@ -145,12 +148,16 @@ final class IslandModel: ObservableObject {
     // wing çentiğin yanındaki payın genişliğidir: acil iş yokken menü çubuğundan az yer alır.
     var wing: CGFloat { asks.contains { $0.urgent == true } ? 46 : 34 }
 
-    // typedAnswer yazılan cevaptır; boşsa nil.
-    var typedAnswer: String? {
-        let text = typed[currentID ?? ""]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    // text kutuda duran metindir: yazılan, yoksa Slack taslağı.
+    func text(of ask: Ask) -> String { typed[ask.id]?.text ?? ask.reply?.draft ?? "" }
+    // outdated kutudaki metnin ajanın değiştirdiği eski taslağa dayandığını söyler.
+    func outdated(_ ask: Ask) -> Bool { typed[ask.id].map { $0.draft != ask.reply?.draft ?? "" } ?? false }
+    // outgoing gidecek metindir; boşsa nil.
+    var outgoing: String? {
+        let text = current.map(text(of:))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return text.isEmpty ? nil : text
     }
-    func sendTyped() { if let text = typedAnswer { answer(.option(text)) } }
+    func sendTyped() { if let outgoing { answer(.option(outgoing)) } }
 
     var answer: (Answer) -> Void = { _ in }
     // step oklarla önceki ya da sonraki karta, go verilen karta geçer.
@@ -165,7 +172,7 @@ final class IslandModel: ObservableObject {
 
 private let ink = Color.white, soft = Color.white.opacity(0.62), green = Color(red: 0.2, green: 0.78, blue: 0.35), red = Color(red: 1, green: 0.42, blue: 0.4), amber = Color(red: 1, green: 0.78, blue: 0.35), blue = Color(red: 0.45, green: 0.72, blue: 1)
 private let codeFont = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular), textFont = NSFont.systemFont(ofSize: 14)
-private let islandWidth: CGFloat = 620, inset: CGFloat = 48, blockInset: CGFloat = 10, rowHeight: CGFloat = 96, answerLimit: CGFloat = 110
+private let islandWidth: CGFloat = 620, inset: CGFloat = 48, blockInset: CGFloat = 10, rowHeight: CGFloat = 96, answerLimit: CGFloat = 110, draftLimit: CGFloat = 170
 
 private extension Ask.Kind {
     var icon: String {
@@ -231,7 +238,9 @@ private func blockHeight(_ text: String, _ font: NSFont) -> CGFloat {
     return ceil((text as NSString).boundingRect(with: size, options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font]).height) + 2 * blockInset
 }
 
-private func answerHeight(_ text: String) -> CGFloat { min(blockHeight(text + " ", textFont), answerLimit) }
+// writtenHeight yazılan metnin yüksekliğidir; sondaki boşluk yeni açılan satırı da saydırır. boxHeight kutunun yüksekliğidir.
+private func writtenHeight(_ text: String) -> CGFloat { blockHeight(text + " ", textFont) }
+private func boxHeight(_ text: String, _ ask: Ask) -> CGFloat { min(writtenHeight(text), ask.reply == nil ? answerLimit : draftLimit) }
 
 // TextBlock metni ölçülü bir kutuda gösterir; sığmazsa kaydırılır ve devamı olduğu yazar.
 private struct TextBlock: View {
@@ -249,7 +258,7 @@ private struct TextBlock: View {
     }
 }
 
-// AnswerView cevabın yazıldığı alandır: Enter gönderir, Shift+Enter satır açar, Esc bırakır.
+// AnswerView metnin yazıldığı alandır. Soruda Enter gönderir, Shift+Enter satır açar; Slack'te Enter de satır açar, mesaj yalnız düğmeyle gider. Esc bırakır.
 private final class AnswerView: NSTextView {
     var model: IslandModel?
 
@@ -267,7 +276,9 @@ private final class AnswerView: NSTextView {
         super.keyDown(with: event)
     }
 
-    override func insertNewline(_ sender: Any?) { model?.sendTyped() }
+    override func insertNewline(_ sender: Any?) {
+        if model?.current?.kind == .question { model?.sendTyped() } else { insertNewlineIgnoringFieldEditor(sender) }
+    }
     override func cancelOperation(_ sender: Any?) { model?.write(false) }
 
     override func didChangeText() {
@@ -295,8 +306,9 @@ private struct AnswerField: NSViewRepresentable {
         view.textContainerInset = NSSize(width: blockInset, height: blockInset)
         view.textContainer?.lineFragmentPadding = 0
         view.isVerticallyResizable = true
+        view.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
         view.autoresizingMask = .width
-        view.setAccessibilityLabel("Cevabın")
+        view.setAccessibilityLabel("Gidecek cevap")
         let scroll = NSScrollView()
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
@@ -307,7 +319,11 @@ private struct AnswerField: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let view = scroll.documentView as? AnswerView else { return }
-        if view.string != text { view.string = text }
+        if view.string != text {
+            view.string = text
+            view.scrollToBeginningOfDocument(nil)
+            view.undoManager?.removeAllActions() // geri alma eski metnin yerlerini tutar
+        }
         view.isEditable = !model.busy
     }
 }
@@ -316,6 +332,21 @@ private struct Small: View {
     let text: String
     var color = soft
     var body: some View { Text(text).font(.system(size: 13)).foregroundColor(color).lineLimit(3).fixedSize(horizontal: false, vertical: true) }
+}
+
+// CopyButton metni panoya alır ve aldığını kısa süre söyler.
+private struct CopyButton: View {
+    let text: String
+    @State private var copied = false
+    var body: some View {
+        Button {
+            NSPasteboard.general.clearContents()
+            copied = NSPasteboard.general.setString(text, forType: .string)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
+        } label: {
+            Label(copied ? "Kopyalandı" : "Kopyala", systemImage: copied ? "checkmark" : "doc.on.doc").font(.system(size: 13, weight: .medium)).foregroundColor(copied ? green : soft).frame(minHeight: 24).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
 }
 
 // AskCard işin kendisidir. Düğmeler hep en altta durur: sıradaki iş kısa da olsa imlecin altından kaçmazlar.
@@ -365,13 +396,26 @@ struct AskCard: View {
             if let extra = permission.extra, !extra.isEmpty { Small(text: "Ayarlar: \(extra)") }
             if let dir = permission.dir, !dir.isEmpty { Small(text: "Klasör: \((dir as NSString).abbreviatingWithTildeInPath)") }
         } else if let reply = ask.reply {
-            Small(text: "Yazdığı\(reply.channel.map { " · \($0)" } ?? "")")
+            titled("Yazdığı\(reply.channel.map { " · \($0)" } ?? "")", copy: ask.text)
             TextBlock(text: ask.text, limit: 110)
             if reply.sendable {
-                Small(text: "Gidecek cevap\(reply.thread_ts?.isEmpty == false ? ", konuşmanın altına" : "")")
-                TextBlock(text: reply.draft ?? "", limit: 170)
+                if model.outdated(ask) {
+                    titled("Ajan taslağı değiştirdi, yenisi bu. Kutuda senin yazdığın duruyor.", amber, copy: reply.draft ?? "")
+                    TextBlock(text: reply.draft ?? "", limit: 90)
+                }
+                titled("Gidecek cevap\(reply.thread_ts?.isEmpty == false ? ", konuşmanın altına" : "")", copy: model.text(of: ask))
+                box("Cevabı yaz")
+                HStack {
+                    if writtenHeight(model.text(of: ask)) > draftLimit { Small(text: "Devamı var, aşağı kaydır.", color: amber) } else { Small(text: "Düzeltmek için metne tıkla. Yalnız yeşil düğme gönderir.") }
+                    Spacer(minLength: 0)
+                    if model.typed[ask.id] != nil { link("Taslağa dön", 13) { model.type(reply.draft ?? "") }.disabled(model.busy) }
+                }.frame(height: 28)
             } else {
                 Small(text: reply.recent?.isEmpty == false ? "Bu konuşmaya bu arada yazılmış. Panelde okuyup karar ver." : reply.status == "ready" && reply.long ? "Cevap uzun, tamamını panelde okuyup gönder." : reply.status == "failed" ? "Gönderilemedi: \(reply.note ?? "")" : "Gönderimi takılmış olabilir, panelde bak.", color: amber)
+                if let written = model.typed[ask.id]?.text {
+                    titled("Senin yazdığın, gönderilmedi", copy: written)
+                    TextBlock(text: written, limit: 110)
+                }
             }
         } else if let rows = ask.rows {
             ScrollView {
@@ -380,11 +424,13 @@ struct AskCard: View {
         } else {
             TextBlock(text: ask.text, limit: 200)
             if ask.writable {
-                let typed = model.typed[ask.id] ?? ""
-                AnswerField(model: model, text: typed).id(ask.id).frame(height: answerHeight(typed))
-                    .overlay(alignment: .topLeading) { if typed.isEmpty { Text("Ya da kendi cevabını yaz").font(Font(textFont)).foregroundColor(soft).padding(blockInset).allowsHitTesting(false) } }
-                    .background(RoundedRectangle(cornerRadius: 9).strokeBorder(model.writing ? green : Color.white.opacity(0.3), lineWidth: model.writing ? 2 : 1))
-                if model.writing { Small(text: "Enter gönderir, Shift+Enter yeni satır açar.") }
+                box("Ya da kendi cevabını yaz")
+                // Gönder seçeneklerin yerine geçmez: kutuya yanlışlıkla tıklayan seçeneğe yine basabilir.
+                HStack {
+                    Small(text: "Enter gönderir, Shift+Enter yeni satır açar.")
+                    Spacer(minLength: 0)
+                    other("Gönder", green, small: true) { model.sendTyped() }.disabled(model.wary || model.outgoing == nil).frame(width: 90)
+                }
             } else if ask.kind == .question { Small(text: "Bunun ayrıntısı var, panelde okuyup cevapla.", color: amber) }
         }
     }
@@ -396,9 +442,6 @@ struct AskCard: View {
             other("Reddet", red) { model.answer(.allow(false)) }
         case .window:
             if let url = appURL { main("\(ask.place == "desktop" ? "Claude Desktop'ta" : "VS Code'da") cevapla") { model.openURL(url) } }
-        case .question where model.writing:
-            main("Gönder") { model.sendTyped() }.disabled(model.typedAnswer == nil)
-            other("Vazgeç") { model.write(false) }
         case .question:
             let options = ask.options ?? []
             // Kısa düğmeler yan yana, uzunlar alt alta durur.
@@ -409,8 +452,8 @@ struct AskCard: View {
                 }
             }.disabled(model.wary)
         case .reply:
-            if ask.reply?.sendable == true { main("Onayla ve gönder") { model.answer(.send(true)) }.disabled(model.wary) }
-            other("Cevap verme", red) { model.answer(.send(false)) }
+            if ask.reply?.sendable == true { main("Onayla ve gönder") { if let text = model.outgoing { model.answer(.send(text)) } }.disabled(model.wary || model.outgoing == nil) }
+            other("Cevap verme", red) { model.answer(.reject) }
         case .reminder:
             main("Tamam") { model.answer(.done) }
             other("1 saat ertele") { model.answer(.snooze) }
@@ -446,6 +489,22 @@ struct AskCard: View {
         .padding(.vertical, 8).frame(height: rowHeight, alignment: .top)
         .overlay(alignment: .bottom) { Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1) }
         .help("\(row.title)\n\(row.note)")
+    }
+
+    // box metnin yazıldığı kutudur.
+    private func box(_ hint: String) -> some View {
+        let text = model.text(of: ask)
+        return AnswerField(model: model, text: text).id(ask.id).frame(height: boxHeight(text, ask))
+            .overlay(alignment: .topLeading) { if text.isEmpty { Text(hint).font(Font(textFont)).foregroundColor(soft).padding(blockInset).allowsHitTesting(false) } }
+            .background(RoundedRectangle(cornerRadius: 9).strokeBorder(model.writing ? green : Color.white.opacity(0.3), lineWidth: model.writing ? 2 : 1))
+    }
+
+    private func titled(_ title: String, _ color: Color = soft, copy text: String) -> some View {
+        HStack {
+            Small(text: title, color: color)
+            Spacer(minLength: 0)
+            CopyButton(text: text)
+        }
     }
 
     private func line(_ text: String) -> some View { Text(text).font(.system(size: 14, weight: .medium)).foregroundColor(ink) }
@@ -567,9 +626,11 @@ final class Island {
         }
         model.write = { [weak self] in self?.write($0) }
         model.type = { [weak self] text in
-            guard let self, let id = self.model.currentID else { return }
-            let before = self.model.typed.updateValue(text, forKey: id) ?? ""
-            if answerHeight(before) != answerHeight(text) { self.place(animated: true) }
+            guard let self, let ask = self.model.current else { return }
+            let before = self.model.text(of: ask)
+            let draft = ask.reply?.draft ?? ""
+            self.model.typed[ask.id] = text == draft ? nil : .init(text: text, draft: self.model.typed[ask.id]?.draft ?? draft)
+            if boxHeight(before, ask) != boxHeight(text, ask) { self.place(animated: true) }
         }
         // Kullanıcı başka yere tıkladı: yazdığı durur, ada normal hâline döner.
         NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: panel, queue: .main) { [weak self] _ in self?.write(false) }
@@ -597,7 +658,6 @@ final class Island {
             if takesKeyboard { panel.makeKey() }
             return place(animated: true)
         }
-        shownAt = ProcessInfo.processInfo.systemUptime // seçenekler Vazgeç'in yerine gelir: çift tık birini göndermesin
         panel.makeFirstResponder(nil)
         if panel.isKeyWindow {
             panel.orderOut(nil)
@@ -625,23 +685,28 @@ final class Island {
             held = asks
             return
         }
-        // Yazılan soru listeden düştüyse kart, yazma bitene kadar kalır: yoksa kalan tuşlar öndeki uygulamaya giderdi.
+        // Yazılan iş listeden düştüyse kart, yazma bitene kadar kalır: yoksa kalan tuşlar öndeki uygulamaya giderdi.
+        let known = asks.isEmpty ? nil : Set(asks.map(\.id))
         var asks = asks
         if model.writing, let current = model.current, !asks.contains(where: { $0.id == current.id && $0.writable }) {
             held = asks
             asks.removeAll { $0.id == current.id }
             asks.append(current)
-            say("Bu soru listeden düştü, cevabın gitmeyebilir.")
+            say(current.kind == .question ? "Bu soru listeden düştü, cevabın gitmeyebilir." : "Bu kart bu arada değişti, cevabın gitmeyebilir. Panelde bak.")
         } else if held != nil {
             held = nil
             say("")
         }
-        let known = Set(model.asks.map(\.id)), fresh = asks.first { $0.urgent == true && !known.contains($0.id) }
+        let shown = Set(model.asks.map(\.id)), fresh = asks.first { $0.urgent == true && !shown.contains($0.id) }
         guard asks != model.asks else { return }
         let before = model.current
         model.asks = asks
-        readDrafts = readDrafts.filter { id, _ in asks.contains { $0.id == id } }
-        if !asks.isEmpty { model.typed = model.typed.filter { id, _ in asks.contains { $0.id == id } } } // sunucu kapanınca liste boş gelir, yazılan durur
+        // Sunucu kapanınca liste boş gelir: yazılan ve okunan taslak durur.
+        if let known {
+            let kept = model.writing ? known.union([model.currentID ?? ""]) : known
+            readDrafts = readDrafts.filter { id, _ in kept.contains(id) }
+            model.typed = model.typed.filter { id, _ in kept.contains(id) }
+        }
         guard let first = asks.first else {
             lookTimer?.invalidate()
             lookTimer = nil
@@ -692,7 +757,7 @@ final class Island {
         guard model.stage == .open, let ask = model.current else { return model.wary = false }
         // Okunduktan sonra değişen taslak uyarır: kart ekrandayken de, okla başka karta gidip dönünce de.
         let changed = ask.reply.map { reply in readDrafts.updateValue(reply.draft ?? "", forKey: ask.id).map { $0 != reply.draft ?? "" } ?? false } ?? false
-        if changed { (model.note, model.failed) = ("Taslak değişti, yeniden oku.", false) }
+        if changed, !model.outdated(ask) { (model.note, model.failed) = ("Taslak değişti, yeniden oku.", false) }
         model.wary = changed || ((ask.kind == .reply || ask.kind == .question) && lastKind != nil && lastKind != ask.kind)
         lastKind = ask.kind
         guard model.wary else { return }
