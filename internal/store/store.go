@@ -199,7 +199,7 @@ CREATE INDEX IF NOT EXISTS reminders_due ON reminders(status, at);
 CREATE TABLE IF NOT EXISTS reviews (
  url TEXT PRIMARY KEY, ref TEXT NOT NULL, title TEXT NOT NULL, author TEXT NOT NULL, sha TEXT NOT NULL, score TEXT NOT NULL, note TEXT NOT NULL,
  approvals INTEGER NOT NULL, conflict INTEGER NOT NULL, at TEXT NOT NULL, checked_at TEXT NOT NULL, seen_sha TEXT NOT NULL DEFAULT '',
- listed INTEGER NOT NULL DEFAULT 1
+ listed INTEGER NOT NULL DEFAULT 1, ready INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS trusted_browsers (key TEXT PRIMARY KEY, at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS lounge_wakes (message_id INTEGER NOT NULL, session_id TEXT NOT NULL, state TEXT NOT NULL, PRIMARY KEY(message_id, session_id));
@@ -272,7 +272,8 @@ CREATE TABLE IF NOT EXISTS package_objects (
 		"connector_calls":  {"connector_id TEXT NOT NULL DEFAULT ''"},
 		"lounge_replies":   {"priority TEXT NOT NULL DEFAULT ''", "priority_user INTEGER NOT NULL DEFAULT 0", "forced INTEGER NOT NULL DEFAULT 0"},
 		"lounge_questions": {"say_in_chat TEXT NOT NULL DEFAULT ''"},
-		"lounge_messages":  {"targets TEXT NOT NULL DEFAULT ''", "page_id INTEGER NOT NULL DEFAULT 0", "page_version INTEGER NOT NULL DEFAULT 0"},
+		"reviews":          {"ready INTEGER NOT NULL DEFAULT 0"},
+		"lounge_messages":  {"targets TEXT NOT NULL DEFAULT ''", "page_id INTEGER NOT NULL DEFAULT 0", "page_version INTEGER NOT NULL DEFAULT 0", "done_at TEXT NOT NULL DEFAULT ''", "done_by TEXT NOT NULL DEFAULT ''"},
 		"agent_sessions":   {"tracked INTEGER NOT NULL DEFAULT 1", "tracked_at TEXT", "untracked_at TEXT", "web_run INTEGER NOT NULL DEFAULT 0", "permission_mode TEXT NOT NULL DEFAULT ''"},
 	}
 	for table, defs := range columns {

@@ -1,14 +1,14 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useContext, Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode, RefObject } from 'react'
-import { ChevronRight, ClipboardPen, GitPullRequest, MessageSquareText, Pencil, Reply, Rocket, Trash2, X, Send, SquareKanban, Tag } from 'lucide-react'
-import { AgentBot, botLabel, botStateOf } from './agentBot'
+import { CheckCheck, ChevronRight, ClipboardPen, GitPullRequest, MessageSquareText, Pencil, Reply, Rocket, Trash2, X, Send, SquareKanban, Tag } from 'lucide-react'
+import { AgentBot, AsksContext, botLabel, botStateOf } from './agentBot'
 import type { AgentShellApi } from './api/client'
 import { AddChats } from './addChats'
 import { AttachButton, AttachmentTray, DropHint, MessageFiles, quoteText, splitFiles, useAttachments, withFiles } from './attachments'
 import type { Attachment } from './attachments'
 import { ClosedChats } from './closedChats'
 import { shortDuration } from './agents'
-import { awaited, buildFeed, GROUP_MS, groupMessages, loungeColors, replyTree, stepDigest } from './loungeFeed'
+import { awaited, buildFeed, GROUP_MS, groupMessages, loungeColors, replyTree, rootOf, stepDigest } from './loungeFeed'
 import type { LoungeColor, ReplyNode } from './loungeFeed'
 import { Markdown } from './markdown'
 import { needsLook } from './followUps'
@@ -17,6 +17,7 @@ import { needsUser, priorityOf, RepliesDialog, ReplyInbox } from './loungeReplie
 import type { RepliesView } from './loungeReplies'
 import { PageCard, PagesDialog } from './loungePages'
 import { StarButton } from './favorites'
+import { DoneDialog } from './loungeDone'
 import type { PageView } from './loungePages'
 import { QuestionActions, QuestionInbox } from './loungeQuestions'
 import { readAgentRequest } from './agentRequest'
@@ -70,12 +71,14 @@ type ColorOf = ReturnType<typeof loungeColors>
 const EVENT_ICONS: Record<string, ReactNode> = { mr: <GitPullRequest />, tag: <Tag />, deploy: <Rocket />, jira_transition: <SquareKanban />, item_update: <ClipboardPen /> }
 
 // mergeMessages yeni sayfayı eldekilerle birleştirir: eski sayfalar korunur, aynı kimlikte sunucunun son hâli kazanır (ad sonradan kesinleşebilir).
-export function mergeMessages(current: LoungeMessage[], next: LoungeMessage[]): LoungeMessage[] {
+// latest, next'in akışın son sayfası olduğunu söyler: ondan yeni görünen satır akıştan alınmıştır, ekranda kalmaz.
+export function mergeMessages(current: LoungeMessage[], next: LoungeMessage[], latest = false): LoungeMessage[] {
+  if (latest && !next.length) return next
   // Uzun bir kopukluktan sonra son sayfa eldekilere değmiyorsa arada görünmeyen boşluk kalmasın: yeniden son sayfadan başlanır.
   if (current.length && next.length >= PAGE_SIZE && next[0].id > current[current.length - 1].id + 1) return next
   // Son sayfanın kapsadığı aralıkta artık olmayan satır (yinelenen mesaj silindi) ekranda kalmaz.
   const from = next[0]?.id ?? Infinity, kept = new Set(next.map(item => item.id))
-  const byID = new Map(current.filter(item => item.id < from || kept.has(item.id) || item.id > next[next.length - 1].id).map(item => [item.id, item]))
+  const byID = new Map(current.filter(item => item.id < from || kept.has(item.id) || !latest && item.id > next[next.length - 1].id).map(item => [item.id, item]))
   next.forEach(item => byID.set(item.id, item))
   return [...byID.values()].sort((a, b) => a.id - b.id)
 }
@@ -122,7 +125,7 @@ export const silentText = (member: Pick<LoungeMember, 'state' | 'last_event_at'>
 }
 
 export interface LoungePageProps {
-  api: Pick<AgentShellApi, 'seeReview' | 'decidePermission' | 'permissionText' | 'chatFolders' | 'startChat' | 'addLoungeMember' | 'loungeChats' | 'untrackAgent' | 'answerQuestion' | 'lounge' | 'postLounge' | 'renameLounge' | 'deleteLoungeMessage' | 'decideLoungeReply' | 'setReplyPriority' | 'tryNotice' | 'setLoungeNotifications' | 'workDay' | 'actFollowUp' | 'pauseFollowUps' | 'addReminder' | 'closeReminder' | 'snoozeReminder' | 'loungePage' | 'loungePages' | 'deleteLoungePage' | 'loungePagePDF' | 'uploadFile'>
+  api: Pick<AgentShellApi, 'seeReview' | 'decidePermission' | 'permissionText' | 'chatFolders' | 'startChat' | 'addLoungeMember' | 'loungeChats' | 'untrackAgent' | 'answerQuestion' | 'lounge' | 'postLounge' | 'renameLounge' | 'deleteLoungeMessage' | 'loungeDone' | 'markLoungeDone' | 'decideLoungeReply' | 'setReplyPriority' | 'tryNotice' | 'setLoungeNotifications' | 'workDay' | 'actFollowUp' | 'pauseFollowUps' | 'addReminder' | 'closeReminder' | 'snoozeReminder' | 'loungePage' | 'loungePages' | 'deleteLoungePage' | 'loungePagePDF' | 'uploadFile'>
   snapshot: LoungeSnapshot | null
   // waitingItems tahtada kullanıcıdan bir şey bekleyen ya da engelli maddelerdir.
   waitingItems?: WaitingItem[]
@@ -185,7 +188,7 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
     const incoming = newAgentPosts(snapshot, lastID.current ? { upTo: lastID.current, missed: [] } : readLoungeSeen())
     if (lastID.current && (snapshot.messages[0]?.id ?? 0) > lastID.current + 1) setOlder('idle') // mergeMessages son sayfadan yeniden başlar: arada kalanlar yine yüklenebilir
     lastID.current = Math.max(lastID.current, snapshot.messages.at(-1)?.id ?? 0)
-    setMessages(current => mergeMessages(current, snapshot.messages))
+    setMessages(current => mergeMessages(current, snapshot.messages, true))
     // Başka pencerede görülen burada da görülmüştür.
     setUnseen(current => { const left = snapshot.seen ? current.filter(id => isUnseen(id, snapshot.seen)) : current; return incoming.length || left.length < current.length ? [...left, ...incoming] : current })
   }, [snapshot])
@@ -289,7 +292,7 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
   const flat = !!wanted
   const feed = buildFeed(visible, { steps: showEvents, flat })
   const colorOf = loungeColors(members, messages, colors.current)
-  const replies = snapshot?.replies ?? [], questions = snapshot?.questions ?? [], reviews = snapshot?.reviews ?? []
+  const replies = snapshot?.replies ?? [], questions = snapshot?.questions ?? [], reviews = snapshot?.reviews ?? [], seenReviews = snapshot?.reviews_seen ?? []
   const [slackView, setSlackView] = useKept<RepliesView>('lounge-slack', null)
   const [pageView, setPageView] = useKept<PageView>('lounge-page', null)
   // Eski mesajlar sonraki sürümü bilmeyebilir: son sürüm bütün mesajlardan bulunur.
@@ -302,15 +305,17 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
     setDraft(`"${title}" sayfasındaki şema çizilemedi, düzeltir misin? ${reason.replace(/\s+/g, ' ')}`)
     input.current?.focus()
   }
+  // doneView açık "Bakılanlar" penceresidir; sayı, o mesajdan başlar.
+  const [doneView, setDoneView] = useState<number | 'all' | null>(null)
   const [side, setSide] = useKept<Side>('lounge-side', 'agents')
   // Sekme yalnız içinde bir şey varken durur; açık sekme kaybolursa ajanlara dönülür.
   const approvals = members.filter(member => member.state === 'needs_approval').sort((a, b) => Date.parse(a.state_since ?? a.last_event_at) - Date.parse(b.state_since ?? b.last_event_at))
-  const others = [approvals, questions, replies, reviews].filter(list => list.length).length
+  const others = [approvals, questions, replies, [...reviews, ...seenReviews]].filter(list => list.length).length
   const tabs: [Side, string, number][] = [['agents', others > 1 ? 'Ajanlar' : 'Kim ne yapıyor', members.length]]
   if (approvals.length) tabs.push(['approvals', 'İzinler', approvals.length])
   if (questions.length) tabs.push(['questions', 'Sorular', questions.length])
   if (replies.length) tabs.push(['slack', 'Slack', replies.filter(reply => needsUser(reply, now)).length])
-  if (reviews.length) tabs.push(['reviews', 'MR', reviews.length])
+  if (reviews.length || seenReviews.length) tabs.push(['reviews', 'MR', reviews.length])
   // agenda açıkken sütunda sekmeler yerine hatırlatmalar durur.
   const [agendaOpen, setAgendaOpen] = useKept('lounge-agenda', false)
   // forced yeni izin gelince sütunun kendiliğinden İzinler'e dönmesidir. Kullanıcı başka yere basınca ya da izinler bitince kalkar, önceki sekme geri gelir.
@@ -348,7 +353,10 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
     if (!found && target.kind === 'message' && target.id < firstID && older !== 'done') { if (older === 'idle') void loadOlder().then(read => { if (!read) onTargetShown?.() }); return }
     if (!found && !retried.current && onRefresh) { retried.current = snapshot; onRefresh(); return }
     retried.current = null
-    if (!found) setError(target.kind === 'reply' ? 'Bu Slack kartı artık yok, kapanalı bir süre olmuş.' : 'Bu mesaj son mesajlar arasında yok.')
+    if (!found && target.kind === 'message') {
+      // Akışta yoksa "bakıldı" diye ayrılmış olabilir.
+      void api.loungeDone(target.id + 1).then(list => list.at(-1)?.id === target.id ? setDoneView(target.id) : setError('Bu mesaj artık yok.'), () => setError('Bu mesaj okunamadı.'))
+    } else if (!found) setError('Bu Slack kartı artık yok, kapanalı bir süre olmuş.')
     else if (target.kind === 'reply') { pickSide('slack'); setAgenda(false); setSlackView(target.id) } else {
       atBottom.current = false
       setMarked(target.id)
@@ -363,6 +371,13 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
   }, [marked])
   const act = async (call: () => Promise<void>, fallback: string) => { setError(''); try { await call() } catch (cause) { setError(cause instanceof Error ? cause.message : fallback) } }
   const remove = (ids: number[]) => void act(async () => { for (const id of ids) await api.deleteLoungeMessage(id); setMessages(current => current.filter(other => !ids.includes(other.id))) }, 'Satır silinemedi')
+  // putAway konuşmanın tamamını "bakıldı" bölümüne alır; silinmez.
+  const putAway = (item: LoungeMessage) => void act(async () => {
+    await api.markLoungeDone([item.id])
+    const talk = rootOf(item, byID)
+    setMessages(current => current.filter(other => rootOf(other, byID) !== talk))
+    onRefresh?.()
+  }, 'Konuşma ayrılamadı')
   const nameOf = (sessionID?: string) => members.find(member => member.session_id === sessionID)?.nickname ?? watcherName(snapshot?.watchers, sessionID)
   const byID = new Map(messages.map(item => [item.id, item]))
   const appOf = (sessionID?: string) => [...members, ...closed].find(member => member.session_id === sessionID)?.app
@@ -383,6 +398,7 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
     <WaitingStrip followUps={snapshot?.follow_ups ?? []} members={members} items={waitingItems} questions={questions.length} reviews={reviews.length} replies={replies} now={now} blink={agenda} onOpenItem={onOpenItem} onOpenInbox={openInbox} />
     {request && <NewChatDialog api={api} request={request} attachments={attachments} onClose={() => setRequest(null)} onMessage={() => { setRequest(null); void send(true) }} onStarted={id => { setStarted(id); setDraft(''); attachments.clear(); setReplyTo(null); onRefresh?.() }} />}
     {replies.length > 0 && <RepliesDialog view={slackView} replies={replies} api={api} now={now} nameOf={nameOf} onRefresh={onRefresh} onOpenItem={onOpenItem} onView={setSlackView} />}
+    {doneView !== null && <DoneDialog api={api} from={doneView === 'all' ? undefined : doneView} onClose={() => setDoneView(null)} onBack={() => onRefresh?.()} line={(item, nested) => <LoungeLine key={item.id} item={item} nested={nested} color={colorOf(item)} onReply={() => { setDoneView(null); setReplyTo(item); input.current?.focus() }} onDelete={() => { remove([item.id]); setDoneView(null) }} onOpenChat={onOpenChat} members={members} names={names} idle={idle} api={api} lastAnswer={lastAnswer} onRefresh={onRefresh} onOpenItem={onOpenItem} onOpenPage={id => { setDoneView(null); setPageView(id) }} marked={item.id === doneView} />} />}
     <PagesDialog view={pageView} latest={typeof pageView === 'number' ? latestPage.get(pageView) : undefined} api={api} onView={setPageView} onOpenItem={onOpenItem} onProblem={(page, reason) => reportDiagram(page.title, page.id, reason)} />
     <div className="grid min-h-[380px] flex-1 grid-cols-[minmax(0,1fr)_340px] gap-4 max-[1000px]:min-h-0 max-[1000px]:flex-none max-[1000px]:grid-cols-1">
     <section {...attachments.zone} className={cn(card, 'relative flex min-h-0 flex-col overflow-hidden max-[1000px]:h-[70dvh]')} aria-label="Meydan sohbeti">
@@ -390,6 +406,7 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
       <header className="flex min-h-12 flex-wrap items-center gap-x-4 gap-y-2 border-b border-line-soft px-4 py-1.5">
         <h2 className="m-0 mr-auto text-[17px] leading-6 font-bold">Sohbet</h2>
         {(snapshot?.page_count ?? 0) > 0 && <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-[15px] font-semibold text-blue-text hover:underline" onClick={() => setPageView('all')}>Sayfalar ({snapshot!.page_count})</button>}
+        {(snapshot?.done_count ?? 0) > 0 && <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-[15px] font-semibold text-blue-text hover:underline" onClick={() => setDoneView('all')}>Bakılanlar ({snapshot!.done_count})</button>}
         <input type="search" aria-label="Sohbette ara" placeholder="Ajan, madde ya da kelime ara" value={query} className={cn(field, 'h-9 min-w-0 flex-[0_1_300px] text-[15px]')} onChange={event => setQuery(event.target.value)} />
         <label className="flex cursor-pointer items-center gap-2 text-[15px] text-secondary"><input type="checkbox" checked={snapshot?.mac_notifications ?? false} disabled={!snapshot} onChange={event => { if (event.target.checked) onAskNotices?.(); void act(() => api.setLoungeNotifications(event.target.checked), 'Ayar kaydedilemedi') }} className="size-4 accent-[var(--accent)]" />Bildirim</label>
         {snapshot?.mac_notifications && <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-[15px] font-semibold text-blue-text hover:underline" title="Deneme bildirimi gönder" onClick={() => void act(async () => { setTried(''); setTried(TRIED[await api.tryNotice()] ?? 'Bildirimi gösterecek bir yer bulunamadı.') }, 'Bildirim gönderilemedi')}>Dene</button>}
@@ -404,7 +421,7 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
         {feed.map((block, index) => {
           const previous = feed[index - 1]
           const newDay = !previous || day(previous.at) !== day(block.at)
-          const line = (item: LoungeMessage, patch: { grouped?: boolean; nested?: boolean; dated?: boolean }) => <LoungeLine key={item.id} item={item} waitingOn={waitingOn.get(item.id)} app={appOf(item.session_id)} answer={!!item.reply_to && byID.get(item.reply_to)?.question?.answer === item.text} color={colorOf(item)} {...patch} parent={flat && item.reply_to ? byID.get(item.reply_to) : undefined} onReply={() => { setReplyTo(item); input.current?.focus() }} onDelete={() => remove([item.id])} onOpenChat={onOpenChat} members={members} names={names} idle={idle} api={api} lastAnswer={lastAnswer} onRefresh={onRefresh} onOpenItem={onOpenItem} marked={marked === item.id} onOpenPage={setPageView} latestPage={item.page && latestPage.get(item.page.id)} />
+          const line = (item: LoungeMessage, patch: { grouped?: boolean; nested?: boolean; dated?: boolean }) => <LoungeLine key={item.id} item={item} waitingOn={waitingOn.get(item.id)} app={appOf(item.session_id)} answer={!!item.reply_to && byID.get(item.reply_to)?.question?.answer === item.text} color={colorOf(item)} {...patch} parent={flat && item.reply_to ? byID.get(item.reply_to) : undefined} onReply={() => { setReplyTo(item); input.current?.focus() }} onDelete={() => remove([item.id])} onDone={() => putAway(item)} onOpenChat={onOpenChat} members={members} names={names} idle={idle} api={api} lastAnswer={lastAnswer} onRefresh={onRefresh} onOpenItem={onOpenItem} marked={marked === item.id} onOpenPage={setPageView} latestPage={item.page && latestPage.get(item.page.id)} />
           const branchOf = (nodes: ReplyNode[], depth: number): ReactNode => <div className={depth === 1 ? branch : depth <= MAX_DEPTH ? innerBranch : undefined} data-testid="lounge-branch">{nodes.map((node, at) => <Fragment key={node.item.id}>
             {line(node.item, { nested: true, dated: day(node.item.at) !== day(block.at), grouped: at > 0 && !node.children.length && !nodes[at - 1].children.length && follows(nodes[at - 1].item, node.item) })}
             {node.children.length > 0 && branchOf(node.children, depth + 1)}
@@ -445,7 +462,7 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
       {tabs.length > 1
         ? <div className="border-b border-line-soft p-2"><div role="tablist" aria-label="Sağ sütun" className={cn(segmented, 'flex', tabs.length > 4 && 'grid h-auto grid-cols-3')}>{tabs.map(([id, label, count]) => <button key={id} type="button" role="tab" aria-selected={shownSide === id} className={cn(segmentItem, 'flex-auto justify-center px-2 text-[15px] whitespace-nowrap', tabs.length > 3 && 'gap-1 px-1.5 text-[14px]', tabs.length > 4 && 'h-8', shownSide === id && segmentItemActive, id === 'approvals' && shownSide !== id && 'ask-blink')} onClick={() => pickSide(id)}>{label}<span className={cn('text-[14px] font-normal text-muted', id !== 'agents' && count > 0 && 'rounded-full bg-amber-soft px-2 leading-5 font-bold text-amber-text', id === 'approvals' && (shownSide === id ? 'bg-red text-surface' : 'bg-surface text-red-text'), id !== 'agents' && tabs.length > 3 && 'px-1.5')}>{count}</span></button>)}</div></div>
         : <header className="flex min-h-12 items-center justify-between border-b border-line-soft px-4"><h2 className="m-0 text-[17px] leading-6 font-bold">Kim ne yapıyor</h2><span className="text-[15px] text-muted">{members.length}</span></header>}
-      {shownSide === 'reviews' ? <ReviewInbox items={reviews} now={now} api={api} onDone={onRefresh} /> : shownSide === 'slack' ? <ReplyInbox replies={replies} now={now} onOpen={setSlackView} /> : shownSide === 'approvals' ? <ApprovalInbox members={approvals} now={now} api={api} lastAnswer={lastAnswer} onDone={onRefresh} onOpenItem={onOpenItem} onOpenChat={onOpenChat} /> : shownSide === 'questions' ? <QuestionInbox items={questions} appOf={appOf} api={api} lastAnswer={lastAnswer} now={now} onDone={onRefresh} onOpenItem={onOpenItem} onOpenChat={onOpenChat} /> : <>
+      {shownSide === 'reviews' ? <ReviewInbox items={reviews} seen={seenReviews} now={now} api={api} onDone={onRefresh} /> : shownSide === 'slack' ? <ReplyInbox replies={replies} now={now} onOpen={setSlackView} /> : shownSide === 'approvals' ? <ApprovalInbox members={approvals} now={now} api={api} lastAnswer={lastAnswer} onDone={onRefresh} onOpenItem={onOpenItem} onOpenChat={onOpenChat} /> : shownSide === 'questions' ? <QuestionInbox items={questions} appOf={appOf} api={api} lastAnswer={lastAnswer} now={now} onDone={onRefresh} onOpenItem={onOpenItem} onOpenChat={onOpenChat} /> : <>
       <div className="min-h-0 flex-1 overflow-y-auto p-2 max-[1000px]:flex-none"><AddChats waiting={snapshot?.open_chats?.length ?? 0} api={api} now={now} onAdded={onRefresh}>
         {snapshot && !members.length && <p className="px-2 text-[15px] text-muted">Takipte etkin ajan yok.</p>}
         {members.length > 1 && <button type="button" className="mb-1 min-h-9 w-full cursor-pointer rounded-lg border-0 bg-transparent px-2 text-left text-[15px] font-semibold text-blue-text hover:bg-hover" title="Mesaj bütün ajanlara gider, boştakiler uyanır" onClick={() => mention('all')}>@all · hepsine yaz</button>}
@@ -554,7 +571,7 @@ function StepLines({ items, open, onToggle, colorOf, onDelete, onOpenChat, onOpe
 // LONG_TEXT akışta kısaltılmış görünen mesajın boyudur; ajan mesajı 500 karakterle sınırlı olduğu için bu yalnız kullanıcının yapıştırdığı uzun metindir.
 const LONG_TEXT = 1500
 
-function LoungeLine({ item, app, waitingOn, answer = false, api, lastAnswer, onRefresh, marked = false, latestPage, onOpenPage, color, grouped = false, nested = false, dated = false, parent, names, idle, members, onReply, onDelete, onOpenChat, onOpenItem }: { app?: ChatApp; waitingOn?: LoungeMember[]; lastAnswer: RefObject<number>; answer?: boolean; api: LoungePageProps['api']; onRefresh?: () => void; marked?: boolean; latestPage?: number; onOpenPage: (id: number) => void; color: LoungeColor; members: LoungeMember[]; onReply: () => void; onDelete: () => void; onOpenChat: (id: string) => void; item: LoungeMessage; grouped?: boolean; nested?: boolean; dated?: boolean; parent?: LoungeMessage; names: string[]; idle: Set<string>; onOpenItem: (key: string) => void }) {
+function LoungeLine({ item, app, waitingOn, answer = false, api, lastAnswer, onRefresh, marked = false, latestPage, onOpenPage, color, grouped = false, nested = false, dated = false, parent, names, idle, members, onReply, onDelete, onDone, onOpenChat, onOpenItem }: { onDone?: () => void; app?: ChatApp; waitingOn?: LoungeMember[]; lastAnswer: RefObject<number>; answer?: boolean; api: LoungePageProps['api']; onRefresh?: () => void; marked?: boolean; latestPage?: number; onOpenPage: (id: number) => void; color: LoungeColor; members: LoungeMember[]; onReply: () => void; onDelete: () => void; onOpenChat: (id: string) => void; item: LoungeMessage; grouped?: boolean; nested?: boolean; dated?: boolean; parent?: LoungeMessage; names: string[]; idle: Set<string>; onOpenItem: (key: string) => void }) {
   const user = item.kind === 'user', body = splitFiles(item.text)
   const long = body.text.length > LONG_TEXT || body.text.split('\n').length > 14, [open, setOpen] = useState(false)
   // unread adıyla seslenilip mesajı henüz okumamış ajanlardır. blocked olanlar izin penceresinde durur: pencere kapanana kadar okuyamazlar, yazılan "evet" de izin sayılmaz.
@@ -578,7 +595,7 @@ function LoungeLine({ item, app, waitingOn, answer = false, api, lastAnswer, onR
       {blocked.map(member => <BlockedNote key={member.session_id} member={member} api={api} lastAnswer={lastAnswer} onDone={onRefresh} onOpenChat={onOpenChat} />)}
       {waitingOn?.map(member => <WorkingTag key={member.session_id} member={member} since={item.at} onOpenChat={onOpenChat} />)}
     </div>
-    <span className="flex shrink-0 gap-1"><StarButton kind="message" id={String(item.id)} title={`${user ? 'Sen' : item.nickname}: ${quoteText(item.text)}`} className="size-6 [&_svg]:size-4" quiet="opacity-0 group-hover/line:opacity-100 focus-visible:opacity-100 max-[1000px]:opacity-60" />{!user && <button type="button" aria-label={`${item.nickname} mesajını yanıtla`} title="Yanıtla" className={lineAction} onClick={onReply}><Reply /></button>}<button type="button" aria-label="Satırı sil" title="Satırı sil" className={lineAction} onClick={onDelete}><Trash2 /></button></span>
+    <span className="flex shrink-0 gap-1"><StarButton kind="message" id={String(item.id)} title={`${user ? 'Sen' : item.nickname}: ${quoteText(item.text)}`} className="size-6 [&_svg]:size-4" quiet="opacity-0 group-hover/line:opacity-100 focus-visible:opacity-100 max-[1000px]:opacity-60" />{!user && <button type="button" aria-label={`${item.nickname} mesajını yanıtla`} title="Yanıtla" className={lineAction} onClick={onReply}><Reply /></button>}{onDone && <button type="button" aria-label="Bakıldı" title="Bakıldı: konuşmayı Bakılanlar'a al" className={lineAction} onClick={onDone}><CheckCheck /></button>}<button type="button" aria-label="Satırı sil" title="Satırı sil" className={lineAction} onClick={onDelete}><Trash2 /></button></span>
   </div>
 }
 
@@ -600,7 +617,7 @@ function MemberNote({ status, next }: { status?: string; next?: string }) {
 function MemberRow({ member, color, now: tick, onRename, onMention, onOpenItem, onOpenChat }: { member: LoungeMember; color: LoungeColor; now: number; onRename: (name: string) => Promise<void>; onMention: (nickname: string, sessionID?: string) => void; onOpenItem: (key: string) => void; onOpenChat: (id: string) => void }) {
   const now = new Date(tick)
   const bot = { effective_state: member.state, last_event_at: member.last_event_at }
-  const state = botStateOf(bot, now)
+  const asks = useContext(AsksContext).has(member.session_id), state = botStateOf(bot, now, asks)
   const [editing, setEditing] = useState<string | null>(null)
   const save = () => { if (editing != null) { setEditing(null); if (editing.trim() !== member.nickname) void onRename(editing.trim()) } }
   return <div className="group/member flex gap-3 rounded-lg p-2 hover:bg-hover" data-testid="lounge-member">
@@ -616,7 +633,7 @@ function MemberRow({ member, color, now: tick, onRename, onMention, onOpenItem, 
           <MentionButton name={member.nickname} onClick={() => onMention(member.nickname, member.session_id)} />
         </div>}
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 text-[14px] leading-5 text-muted">
-        <span>{botLabel({ ...bot, state_since: member.state_since ?? member.last_event_at }, now)}{silentText(member, tick)}{member.background && ' · arka planda'}</span>
+        <span>{botLabel({ ...bot, state_since: member.state_since ?? member.last_event_at }, now, asks)}{silentText(member, tick)}{member.background && ' · arka planda'}</span>
         {member.work_item && <button type="button" className="cursor-pointer border-0 bg-transparent p-0 font-semibold text-blue-text hover:underline" onClick={() => onOpenItem(member.work_item!)}>{member.work_item}</button>}
         {member.repo && <span className="max-w-full truncate" title={member.branch}>{member.repo}</span>}
         {!!member.shares_repo?.length && <span className="font-semibold text-amber-text" title="Son iki saatte aynı klasöre ikisi de yazdı; birbirlerinin değişikliğini ezebilirler">⚠ aynı klasörde: {member.shares_repo.join(', ')}</span>}

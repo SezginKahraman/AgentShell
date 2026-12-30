@@ -59,6 +59,9 @@ type LoungeMessage struct {
 	SeenBy []string `json:"seen_by,omitempty"`
 	// Wake boştaki alıcının uyandırılma durumudur (ad -> WakeRinging, WakeClosed, WakeFailed); mesajı almış olan burada yoktur.
 	Wake map[string]string `json:"wake,omitempty"`
+	// DoneAt konuşmanın "bakıldı" diye ayrıldığı zamandır, DoneBy ayıran ajanın adı (kullanıcı ayırdıysa boş). Akışta görünmez, yeni cevap gelince geri döner.
+	DoneAt *time.Time `json:"done_at,omitempty"`
+	DoneBy string     `json:"done_by,omitempty"`
 }
 
 // UserSeen kullanıcının neyi gördüğüdür: UpTo'ya kadar gelen ajan mesajlarından yalnız Missed hiçbir pencerede ekrana girmedi. UpTo 0 ise kayıt yoktur.
@@ -66,6 +69,9 @@ type UserSeen struct {
 	UpTo   int64   `json:"up_to"`
 	Missed []int64 `json:"missed"`
 }
+
+// Unseen mesajın kullanıcının ekranına daha girmediğini söyler.
+func (s UserSeen) Unseen(id int64) bool { return id > s.UpTo || slices.Contains(s.Missed, id) }
 
 // Merge iki pencerenin kaydını birleştirir: birinde görülen mesaj görülmüştür.
 func (s UserSeen) Merge(other UserSeen) UserSeen {

@@ -15,7 +15,7 @@ test('a starred record opens from the sidebar and the shortcut list until its st
   await expect(page.getByTestId('star-item-HOT-38017')).toHaveAttribute('aria-pressed', 'true')
 
   await page.keyboard.press('ControlOrMeta+k')
-  await page.getByLabel('Kısayol, sayfa ya da favori ara').fill(name)
+  await page.getByLabel('Madde, sohbet, servis, istek ya da sayfa ara').fill(name)
   await page.getByRole('option', { name: new RegExp(`${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}.*HTTP isteği`) }).click()
   await expect(page).toHaveURL(/\/http$/)
   await expect(page.getByTestId('http-request-name')).toHaveValue(name)

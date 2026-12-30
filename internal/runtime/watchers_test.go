@@ -157,4 +157,8 @@ func TestNewsOfAWatcherWakesTheWaitingChatOnce(t *testing.T) {
 	if note := wait(""); note != "" {
 		t.Fatalf("haber ikinci kez geldi: %s", note)
 	}
+	// Alınan haber akışı doldurmaz, sıradan mesaj yerinde kalır.
+	if feed, _ := m.LoungeFeed(ctx, 0, 10, false); len(feed) != 1 || feed[0].Text != "sıradan mesaj" {
+		t.Fatalf("akış = %+v", feed)
+	}
 }

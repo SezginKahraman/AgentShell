@@ -21,6 +21,6 @@ A star keeps a record within reach. Starred records are listed under **Favoriler
 
 Click the star again to remove it, or click **×** on the row in the sidebar. Removing a star never deletes the record.
 
-- The sidebar shows five favorites; **Hepsi** opens the rest. The shortcut list shows six until you type, then it searches all of them.
+- The sidebar shows five favorites; **Hepsi** opens the rest. The shortcut list shows six until you type. Then it searches all work items, chats, services, tasks, stacks and HTTP requests, starred ones first, and starred messages and pages.
 - Favorites are stored by the server (`GET` and `PUT /api/favorites`, dashboard only), so the browser and the Mac app show the same list. The limit is 200.
 - An old lounge message is loaded when you open it. The lounge keeps the last 5000 messages; an older message cannot be opened.

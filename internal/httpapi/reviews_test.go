@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/agentshell/agentshell/internal/domain"
 	runtimepkg "github.com/agentshell/agentshell/internal/runtime"
 )
 
@@ -83,6 +84,22 @@ func TestReviewsWaitUntilTheUserHasLookedAtTheLatestCommit(t *testing.T) {
 		if code, _ := panelDo(t, srv, http.MethodPut, "/api/reviews", body, agent); code != http.StatusBadRequest {
 			t.Fatalf("%v = %d", body, code)
 		}
+	}
+	// Onaylanabilir olan üstte, çakışması olan "onaylanabilir" sayılmaz; bakılan ayrı listede durur.
+	ready, broken := mr(4, "a", 0, false), mr(5, "a", 2, true)
+	ready["ready"], broken["ready"] = true, true
+	save(mr(6, "a", 1, false), broken, ready, mr(1, "a", 0, false))
+	if got := waiting(); got != "hotel!4@a hotel!6@a hotel!1@a hotel!5@a" {
+		t.Fatalf("onaylanabilir üstte = %q", got)
+	}
+	seen(4, "a")
+	_, raw := panelDo(t, srv, http.MethodGet, "/api/lounge", nil, nil)
+	var page struct {
+		Reviews []domain.Review `json:"reviews"`
+		Seen    []domain.Review `json:"reviews_seen"`
+	}
+	if err := json.Unmarshal(raw, &page); err != nil || len(page.Reviews) != 3 || len(page.Seen) != 1 || page.Seen[0].Ref != "hotel!4" || !page.Seen[0].Ready || page.Reviews[2].Ready {
+		t.Fatalf("listeler = %+v %v", page, err)
 	}
 	save()
 	if got := waiting(); got != "" {

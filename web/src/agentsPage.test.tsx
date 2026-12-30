@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { AgentBot, BOT_COLORS, botColors, botLabel, botStateOf, SLEEP_AFTER_MS } from './agentBot'
+import { AsksProvider, AgentBot, BOT_COLORS, botColors, botLabel, botStateOf, SLEEP_AFTER_MS } from './agentBot'
 import { accusative, AgentsPage, pickHero, waitingRank } from './agentsPage'
 import { DemoApi } from './api/demo'
 import { openedApps } from './test/openedApps'
@@ -20,7 +20,10 @@ describe('character state mapping', () => {
     const at = (state: AgentSession['effective_state'], hours: number) => botStateOf({ effective_state: state, last_event_at: new Date(now.getTime() - hours * 3600_000).toISOString() }, now)
     expect(at('working', 0)).toBe('working')
     expect(at('needs_approval', 30)).toBe('approval')
-    expect(at('your_turn', 30)).toBe('waiting')
+    expect(at('your_turn', 1)).toBe('idle')
+    expect(at('your_turn', 30)).toBe('sleeping')
+    expect(botStateOf({ effective_state: 'your_turn', last_event_at: now.toISOString() }, now, true)).toBe('waiting')
+    expect(botStateOf({ effective_state: 'working', last_event_at: now.toISOString() }, now, true)).toBe('working')
     expect(at('stale', 1)).toBe('idle')
     expect(at('stale', 11.9)).toBe('idle')
     expect(at('stale', 12)).toBe('sleeping')
@@ -31,7 +34,7 @@ describe('character state mapping', () => {
 
   it('writes the state line with the elapsed time', () => {
     const base = agent('a1', { state_since: minutesAgo(19), last_event_at: minutesAgo(21 * 60) })
-    expect(botLabel({ ...base, effective_state: 'your_turn' }, now)).toBe('Seni bekliyor · 19 dk')
+    expect(botLabel({ ...base, effective_state: 'your_turn' }, now, true)).toBe('Seni bekliyor · 19 dk')
     expect(botLabel({ ...base, effective_state: 'needs_approval' }, now)).toBe('Onay bekliyor · 19 dk')
     expect(botLabel({ ...base, effective_state: 'working' }, now)).toBe('Çalışıyor')
     expect(botLabel({ ...base, effective_state: 'stale', last_event_at: minutesAgo(125) }, now)).toBe('Boşta · 2 sa')
@@ -109,15 +112,17 @@ describe('hero selection', () => {
     agent('n2', { effective_state: 'needs_approval', state_since: minutesAgo(40) }),
     agent('s1', { effective_state: 'stale' }),
   ]
-  it('puts approvals first, then your turn, the longest waiting first in each group', () => {
-    expect(waitingRank(fleet()).map(item => item.id.slice(0, 2))).toEqual(['n2', 'n1', 'y2', 'y1'])
-    expect(pickHero(fleet()).hero?.id.slice(0, 2)).toBe('n2')
-    // Onay yoksa en uzun bekleyen "sırada sende".
-    expect(pickHero(fleet().filter(item => item.effective_state !== 'needs_approval')).hero?.id.slice(0, 2)).toBe('y2')
+  const asks = new Set(fleet().filter(item => item.id.startsWith('y')).map(item => item.id))
+  it('puts approvals first, then open questions, the longest waiting first in each group', () => {
+    expect(waitingRank(fleet(), asks).map(item => item.id.slice(0, 2))).toEqual(['n2', 'n1', 'y2', 'y1'])
+    expect(pickHero(fleet(), asks).hero?.id.slice(0, 2)).toBe('n2')
+    // Onay yoksa sorusu en uzun bekleyen; işi biten agent kimseyi beklemez.
+    expect(pickHero(fleet().filter(item => item.effective_state !== 'needs_approval'), new Set()).hero).toBeNull()
+    expect(pickHero(fleet().filter(item => item.effective_state !== 'needs_approval'), asks).hero?.id.slice(0, 2)).toBe('y2')
   })
   it('has no hero when nobody waits', () => {
-    expect(pickHero([agent('w1'), agent('s1', { effective_state: 'stale' })]).hero).toBeNull()
-    expect(pickHero([]).waiting).toEqual([])
+    expect(pickHero([agent('w1'), agent('s1', { effective_state: 'stale' })], asks).hero).toBeNull()
+    expect(pickHero([], asks).waiting).toEqual([])
   })
   it('writes Turkish accusative suffixes for the subline', () => {
     expect([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 20, 30].map(accusative)).toEqual(["1'i", "2'yi", "3'ü", "4'ü", "5'i", "6'yı", "7'yi", "8'i", "9'u", "10'u", "20'yi", "30'u"])
@@ -132,7 +137,7 @@ describe('AgentsPage', () => {
     agent('s1', { title: 'Uyuyan iş', effective_state: 'stale', last_event_at: minutesAgo(21 * 60), color: 3 }),
     agent('e1', { title: 'Biten iş', effective_state: 'ended', state: 'ended', color: 4 }),
   ]
-  const renderPage = (list: AgentSession[], extra: Partial<Parameters<typeof AgentsPage>[0]> = {}) => render(<AgentsPage agents={list} onOpen={() => undefined} now={now} {...extra} />)
+  const renderPage = (list: AgentSession[], extra: Partial<Parameters<typeof AgentsPage>[0]> = {}) => render(<AsksProvider ids={list.filter(item => item.effective_state === 'your_turn').map(item => item.id)}><AgentsPage agents={list} onOpen={() => undefined} now={now} {...extra} /></AsksProvider>)
   const cards = () => screen.queryAllByTestId('agents-card')
 
   it('renders the header, the tabs with counts, the hero and the other agents as cards', () => {

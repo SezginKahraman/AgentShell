@@ -382,6 +382,9 @@ export interface LoungeMessage {
   question?: LoungeQuestion
   // block soru, durdurulan bir Slack mesajı içinse doludur.
   block?: SendBlock
+  // done_at konuşmanın "bakıldı" diye ayrıldığı zaman, done_by ayıran ajanın adıdır (kullanıcı ayırdıysa yok).
+  done_at?: string
+  done_by?: string
   // to kullanıcının seslendiği ajanlar (boşsa herkes), seen_by mesajın iletildiği ajanlardır; yalnız kullanıcı mesajında dolu.
   to?: string[]
   seen_by?: string[]
@@ -484,7 +487,7 @@ export interface FollowUp {
   run_session?: string
 }
 // Review onayını bekleyen bir MR'dır; bakıldıktan sonra yeni commit gelirse yeniden listelenir.
-export interface Review { url: string; ref: string; title: string; author?: string; sha: string; score?: string; note?: string; approvals: number; conflict?: boolean; at: string; checked_at: string }
+export interface Review { url: string; ref: string; title: string; author?: string; sha: string; score?: string; note?: string; approvals: number; conflict?: boolean; ready?: boolean; at: string; checked_at: string }
 // MyReminder kullanıcının kendi hatırlatmasıdır; due çalmış ama kapatılmamış demektir.
 export interface MyReminder { id: number; text: string; at: string; work_item?: string; status: 'waiting' | 'due' | 'done' }
 // WorkDay takvimin bir günüdür: hangi ajan ne zaman hangi maddede çalıştı ve hangi hatırlatma ne zaman çalıyor. week pazartesiden başlar.
@@ -525,7 +528,7 @@ export interface LoungeSeen { upTo: number; missed: number[] }
 // Watcher arkada bakan bir nöbetçi betiğinin son durumudur (PUT /api/watchers). live değilse not alır, kimseye bir şey göndermez.
 export interface WatcherNote { at: string; text: string; detail?: string; tone?: 'bad' | 'good' | 'unsure'; url?: string }
 export interface Watcher { name: string; title: string; live: boolean; every_seconds: number; resting?: string; error?: string; working?: string[]; notes: WatcherNote[]; looked_at: string; checked_at: string }
-export interface LoungeSnapshot { messages: LoungeMessage[]; members: LoungeMember[]; closed?: LoungeMember[]; open_chats?: OpenChat[]; questions?: LoungeMessage[]; replies?: LoungeReply[]; mac_notifications?: boolean; /** Tıklanınca paneli açabilen bir gösterici (Mac uygulaması, izinli sekme) bağlı mı. */ has_notifier?: boolean; follow_ups?: FollowUp[]; follow_ups_paused?: boolean; reminders?: MyReminder[]; reviews?: Review[]; watchers?: Watcher[]; page_count?: number; /** Kullanıcının mesajlarına verilmiş son cevapların kimlikleri; son sayfadan eski olabilirler. */ answers?: number[]; /** Bütün pencerelerde görülenlerin birleşimi; sunucuya hiç bildirilmediyse yoktur. */ seen?: LoungeSeen }
+export interface LoungeSnapshot { messages: LoungeMessage[]; members: LoungeMember[]; closed?: LoungeMember[]; open_chats?: OpenChat[]; questions?: LoungeMessage[]; replies?: LoungeReply[]; mac_notifications?: boolean; /** Tıklanınca paneli açabilen bir gösterici (Mac uygulaması, izinli sekme) bağlı mı. */ has_notifier?: boolean; follow_ups?: FollowUp[]; follow_ups_paused?: boolean; reminders?: MyReminder[]; reviews?: Review[]; watchers?: Watcher[]; page_count?: number; done_count?: number; reviews_seen?: Review[]; /** Kullanıcının mesajlarına verilmiş son cevapların kimlikleri; son sayfadan eski olabilirler. */ answers?: number[]; /** Bütün pencerelerde görülenlerin birleşimi; sunucuya hiç bildirilmediyse yoktur. */ seen?: LoungeSeen }
 // before_start: geçmeden yığın başlamaz; after_ready: yığın hazır olunca koşar.
 export type CheckTrigger = 'manual' | 'before_start' | 'after_ready'
 export interface FailedGate { check_id: string; name: string; description?: string; stack_name: string; reason: string; run_id?: string }

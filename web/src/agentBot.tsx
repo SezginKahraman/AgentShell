@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react'
+import { createContext, useEffect, useId, useMemo, useState, type ReactNode } from 'react'
 import { shortDuration } from './agents'
 import type { AgentSession } from './types'
 import { cn } from './ui'
@@ -13,19 +13,29 @@ export const BOT_COLORS: readonly (readonly [string, string])[] = [
 
 export const botColors = (index: number): readonly [string, string] => BOT_COLORS[((index % BOT_COLORS.length) + BOT_COLORS.length) % BOT_COLORS.length]
 
-// BotState karakterin hâlidir: çalışıyor (meşgul), onay bekliyor ve sırada sende (bekleyen), boşta, uyuyor (uzun sessizlik) ve bitti.
+// BotState karakterin hâlidir: çalışıyor (meşgul), onay bekliyor ve seni bekliyor (cevaplanacak kartı var), boşta, uyuyor (uzun sessizlik) ve bitti.
 export type BotState = 'working' | 'approval' | 'waiting' | 'idle' | 'sleeping' | 'done'
 
 // SLEEP_AFTER_MS sessiz bir agent'ın uyuyor sayıldığı süredir (12 saat).
 export const SLEEP_AFTER_MS = 12 * 3600_000
 
-// botStateOf gerçek veriden karakter hâlini çıkarır: onay bekliyor ve sırada sende doğrudan; çalışıyor çalışıyor; bitti bitti; kalanı (sessiz, uykuda) son olaydan
-// geçen süreye göre boşta (12 saatten az) ya da uyuyor (12 saat ve üzeri, uykuda dahil).
-export function botStateOf(agent: Pick<AgentSession, 'effective_state' | 'last_event_at'>, now: Date): BotState {
+// AsksContext cevaplanacak sorusu ya da kartı olan sohbetlerdir (waiting.ts askingChats): "seni bekliyor" her sayfada yalnız bunlar için yazar.
+export const AsksContext = createContext<ReadonlySet<string>>(new Set())
+
+// AsksProvider kümeyi yalnız içindekiler değişince yeniler: her Meydan olayında bütün kartlar yeniden çizilmesin.
+export function AsksProvider({ ids, children }: { ids: string[]; children: ReactNode }) {
+  const key = [...new Set(ids)].sort().join(' ')
+  const asks = useMemo(() => new Set(key.split(' ').filter(Boolean)), [key])
+  return <AsksContext.Provider value={asks}>{children}</AsksContext.Provider>
+}
+
+// botStateOf gerçek veriden karakter hâlini çıkarır: onay bekliyor doğrudan; asks (cevaplanacak kartı var) seni bekliyor; çalışıyor çalışıyor; bitti bitti; kalanı
+// (turu biten, sessiz, uykuda) son olaydan geçen süreye göre boşta (12 saatten az) ya da uyuyor (12 saat ve üzeri, uykuda dahil).
+export function botStateOf(agent: Pick<AgentSession, 'effective_state' | 'last_event_at'>, now: Date, asks = false): BotState {
+  if (agent.effective_state === 'needs_approval') return 'approval'
+  if (agent.effective_state === 'working') return 'working'
+  if (asks) return 'waiting'
   switch (agent.effective_state) {
-    case 'needs_approval': return 'approval'
-    case 'your_turn': return 'waiting'
-    case 'working': return 'working'
     case 'ended': return 'done'
     case 'dormant': return 'sleeping'
     default: return now.getTime() - new Date(agent.last_event_at).getTime() >= SLEEP_AFTER_MS ? 'sleeping' : 'idle'
@@ -33,8 +43,8 @@ export function botStateOf(agent: Pick<AgentSession, 'effective_state' | 'last_e
 }
 
 // botLabel karakterin durum yazısıdır ("Seni bekliyor · 19 dk", "Boşta · 2 sa", "Uyuyor · 21 sa").
-export function botLabel(agent: Pick<AgentSession, 'effective_state' | 'last_event_at' | 'state_since'>, now: Date): string {
-  const state = botStateOf(agent, now)
+export function botLabel(agent: Pick<AgentSession, 'effective_state' | 'last_event_at' | 'state_since'>, now: Date, asks = false): string {
+  const state = botStateOf(agent, now, asks)
   const since = (iso: string) => shortDuration(now.getTime() - new Date(iso).getTime(), true)
   switch (state) {
     case 'working': return 'Çalışıyor'
@@ -77,7 +87,7 @@ export interface AgentBotProps {
 
 const OPEN_EYES = new Set<BotState>(['working', 'approval', 'waiting', 'idle'])
 
-// AgentBot karakteri çizer. Çalışıyor: göz açık, hızlı sallanma ve küçük yeşil nabız noktası. Onay bekliyor ve sırada sende: göz açık, etrafa bakar. Boşta: yavaş sallanma.
+// AgentBot karakteri çizer. Çalışıyor: göz açık, hızlı sallanma ve küçük yeşil nabız noktası. Onay bekliyor ve seni bekliyor: göz açık, etrafa bakar. Boşta: yavaş sallanma.
 // Uyuyor: kapalı gözler, nefes alma, soluk renk ve uçuşan "zz". Bitti: kapalı gözler, durağan, soluk.
 export function AgentBot({ color, state, size = 64, animate = true, colors, label, className }: AgentBotProps) {
   const reduced = usePrefersReducedMotion()

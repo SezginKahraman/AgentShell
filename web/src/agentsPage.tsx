@@ -1,9 +1,9 @@
 import { ArrowRight, Bot, Ellipsis, ListChecks, MessageSquarePlus, PackageCheck, ShieldAlert, X } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { MouseEvent as ReactMouseEvent } from 'react'
 import { agentTitle, baseName, clientLabel, filterLabels, filterMatch, folderOf, latestRepo, shortId } from './agents'
 import type { AgentFilter } from './agents'
-import { AgentBot, botColors, botLabel, botStateOf } from './agentBot'
+import { AgentBot, AsksContext, botColors, botLabel, botStateOf } from './agentBot'
 import type { BotState } from './agentBot'
 import { resumeCommand } from './chat'
 import { inApp, openInApp, openLabel } from './chatApp'
@@ -20,16 +20,19 @@ import type { UntrackFn } from './untrack'
 
 const DISPLAY = "font-['DM_Sans','Open_Sans',sans-serif]"
 
-// waitingRank kullanıcıyı bekleyen agent'ları sıralar: önce onay bekleyenler, sonra sırada sende olanlar; her grupta en uzun bekleyen önce (state_since en eski).
-export function waitingRank(agents: AgentSession[]): AgentSession[] {
-  const waiting = agents.filter(agent => agent.effective_state === 'needs_approval' || agent.effective_state === 'your_turn')
+// waits agent'ın kullanıcıdan bir şey beklediğini söyler: izin ya da cevaplanacak kart (asks). Turu biten agent boştadır.
+const waits = (agent: AgentSession, asks: ReadonlySet<string>) => agent.effective_state === 'needs_approval' || agent.effective_state !== 'working' && asks.has(agent.id)
+
+// waitingRank kullanıcıyı bekleyen agent'ları sıralar: önce onay bekleyenler, sonra kartı olanlar; her grupta en uzun bekleyen önce (state_since en eski).
+export function waitingRank(agents: AgentSession[], asks: ReadonlySet<string>): AgentSession[] {
+  const waiting = agents.filter(agent => waits(agent, asks))
   const group = (agent: AgentSession) => (agent.effective_state === 'needs_approval' ? 0 : 1)
   return waiting.sort((a, b) => group(a) - group(b) || a.state_since.localeCompare(b.state_since))
 }
 
 // pickHero kullanıcıyı en çok bekleyen agent'ı (yoksa null) ve bekleyenlerin tam listesini döner.
-export function pickHero(agents: AgentSession[]): { hero: AgentSession | null; waiting: AgentSession[] } {
-  const waiting = waitingRank([...agents])
+export function pickHero(agents: AgentSession[], asks: ReadonlySet<string>): { hero: AgentSession | null; waiting: AgentSession[] } {
+  const waiting = waitingRank([...agents], asks)
   return { hero: waiting[0] ?? null, waiting }
 }
 
@@ -111,12 +114,12 @@ function SelectBox({ agent, selection, className }: { agent: AgentSession; selec
 }
 
 function HeroCard({ agent, text, extra, onMore, actions, selection, leaving, now }: { agent: AgentSession; text: string; extra: number; onMore: () => void; actions: AgentActions; selection: Selection; leaving: boolean; now: Date }) {
-  const state = botStateOf(agent, now)
+  const asks = useContext(AsksContext).has(agent.id), state = botStateOf(agent, now, asks)
   const [c1] = botColors(agent.color)
   const approval = state === 'approval'
   const repo = agentRepo(agent)
   const branch = latestRepo(agent)?.branch
-  const label = botLabel(agent, now)
+  const label = botLabel(agent, now, asks)
   return <section className={cn('group relative flex flex-wrap items-center gap-x-9 gap-y-6 rounded-3xl bg-hero px-9 py-8  text-white shadow-[0_28px_56px_-28px_rgba(20,60,140,.55)] transition-all duration-200 max-[700px]:flex-col max-[700px]:items-start max-[700px]:px-5 max-[700px]:py-6', leaving && 'pointer-events-none scale-[.98] opacity-0')} data-leaving={leaving ? 'true' : undefined} data-testid="agents-hero" data-agent-id={agent.id} data-state={state}>
     <div className="relative flex h-[170px] w-[150px] shrink-0 items-end justify-center">
       <span className="agbot-halo absolute top-5 left-[15px] size-[120px] rounded-full" style={{ background: `radial-gradient(circle, color-mix(in srgb, ${c1} 55%, transparent) 0%, transparent 70%)` }} aria-hidden="true" />
@@ -143,15 +146,15 @@ function HeroCard({ agent, text, extra, onMore, actions, selection, leaving, now
 }
 
 function AgentCard({ agent, actions, selection, leaving, now }: { agent: AgentSession; actions: AgentActions; selection: Selection; leaving: boolean; now: Date }) {
-  const state = botStateOf(agent, now)
+  const asks = useContext(AsksContext).has(agent.id), state = botStateOf(agent, now, asks)
   const [c1] = botColors(agent.color)
   const quiet = state === 'sleeping' || state === 'done'
   const picked = selection.ids.has(agent.id)
   return <div className={cn('agcard group relative flex flex-col overflow-hidden rounded-[20px] bg-surface shadow-[0_1px_2px_rgba(19,23,23,.04),0_12px_28px_-18px_rgba(19,23,23,.28)] transition-[opacity,transform] duration-200', quiet && 'opacity-95', picked && 'ring-2 ring-accent', leaving && 'pointer-events-none scale-95 opacity-0')} data-leaving={leaving ? 'true' : undefined} data-selected={picked ? 'true' : undefined} data-testid="agents-card" data-state={state}>
     <a href={`/agents/${agent.id}`} data-testid={`agent-row-${agent.id}`} className="flex flex-col text-inherit no-underline focus-visible:outline-2 focus-visible:outline-blue" onClick={event => plainClick(event, () => (selection.active ? selection.toggle(agent.id) : actions.onOpen(agent)))}>
       <span className="relative flex h-32 items-center justify-center" style={{ background: `linear-gradient(180deg, color-mix(in srgb, ${c1} 33%, transparent) 0%, color-mix(in srgb, ${c1} 13%, transparent) 100%)` }}>
-        <AgentBot color={agent.color} state={state} size={64} label={`${agentTitle(agent)} agent, ${botLabel(agent, now)}`} />
-        <span className={cn('absolute top-3 left-3 inline-flex h-6 items-center gap-1.5 rounded-full bg-surface/85 px-[9px] text-[11px] font-bold', quiet ? 'text-muted' : 'text-secondary')} data-testid="agents-card-badge"><span className={cn('size-1.5 rounded-full', DOT[state])} aria-hidden="true" />{botLabel(agent, now)}</span>
+        <AgentBot color={agent.color} state={state} size={64} label={`${agentTitle(agent)} agent, ${botLabel(agent, now, asks)}`} />
+        <span className={cn('absolute top-3 left-3 inline-flex h-6 items-center gap-1.5 rounded-full bg-surface/85 px-[9px] text-[11px] font-bold', quiet ? 'text-muted' : 'text-secondary')} data-testid="agents-card-badge"><span className={cn('size-1.5 rounded-full', DOT[state])} aria-hidden="true" />{botLabel(agent, now, asks)}</span>
       </span>
       <span className="flex flex-col gap-2 px-[18px] pt-4 pb-[18px]">
         <span className={cn(DISPLAY, 'line-clamp-2 text-[17px] leading-[23px] font-bold tracking-[-0.01em] text-strong')}>{agentTitle(agent)}</span>
@@ -167,6 +170,7 @@ function AgentCard({ agent, actions, selection, leaving, now }: { agent: AgentSe
 // AgentsPage: başlık ("N agent açık · M'i seni bekliyor"), sekmeler, "Yeni sohbet", hero ve karakter kartları. Hero kullanıcıyı en çok bekleyen agent'tır (yoksa hero yok ve
 // liste "Agent'lar" başlığını taşır); birden çok bekleyen varsa "+N daha seni bekliyor" listeyi bekleyenlere süzer. loadLastMessage hero için son asistan mesajının özetini getirir.
 export function AgentsPage({ agents, onOpen, onNewChat, onResume, onDetails, onLink, onUntrack, loadLastMessage, pluginUsable, onOpenPluginSettings, pendingInstalls = [], onOpenInstall, installHref, pendingApprovals = [], onOpenApproval, approvalHref, now = new Date() }: Omit<AgentActions, 'onUntrack' | 'onQuickUntrack'> & { pendingInstalls?: MarketplaceInstall[]; onOpenInstall?: (install: MarketplaceInstall) => void; installHref?: (install: MarketplaceInstall) => string; pendingApprovals?: PendingApproval[]; onOpenApproval?: (approval: PendingApproval) => void; approvalHref?: (approval: PendingApproval) => string; agents: AgentSession[]; onNewChat?: () => void; onUntrack?: UntrackFn; loadLastMessage?: (id: string) => Promise<string>; pluginUsable?: () => Promise<boolean>; onOpenPluginSettings?: () => void; now?: Date }) {
+  const asks = useContext(AsksContext)
   const [filter, setFilter] = useKept<AgentFilter>('agents-filter', 'active')
   const [onlyWaiting, setOnlyWaiting] = useState(false)
   const [notice, setNotice] = useState('')
@@ -186,10 +190,10 @@ export function AgentsPage({ agents, onOpen, onNewChat, onResume, onDetails, onL
   const selection: Selection = { active: selecting, ids: picked, toggle: id => setPicked(current => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next }) }
   const stopSelecting = () => { setSelecting(false); setPicked(new Set()) }
   const shown = useMemo(() => agents.filter(filterMatch[filter]), [agents, filter])
-  const { hero, waiting } = useMemo(() => pickHero(shown), [shown])
+  const { hero, waiting } = useMemo(() => pickHero(shown, asks), [shown, asks])
   const activeCount = agents.filter(filterMatch.active).length
   // Onay bekleyen kurulum istekleri ve bağlayıcı yazma onayları (pazar yeri) de "senden bekleyen" sayısına girer.
-  const waitingAll = agents.filter(filterMatch.active).filter(agent => agent.effective_state === 'needs_approval' || agent.effective_state === 'your_turn').length + pendingInstalls.length + pendingApprovals.length
+  const waitingAll = agents.filter(filterMatch.active).filter(agent => waits(agent, asks)).length + pendingInstalls.length + pendingApprovals.length
   const waitingSet = new Set(waiting.map(agent => agent.id))
   const grid = (onlyWaiting && hero ? shown.filter(agent => waitingSet.has(agent.id)) : shown).filter(agent => agent.id !== hero?.id)
 

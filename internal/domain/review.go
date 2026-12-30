@@ -11,6 +11,9 @@ const (
 	reviewMaxText = 300
 )
 
+// ReviewPostPrefix MR nöbetçisinin inceleme mesajının başıdır (skills/nobet review.py): "MR incelendi: hotel !8461".
+const ReviewPostPrefix = "MR incelendi: "
+
 // ErrReview geçersiz bir inceleme kaydıdır.
 var ErrReview = errors.New("geçersiz inceleme listesi")
 
@@ -27,6 +30,8 @@ type Review struct {
 	Note      string `json:"note,omitempty"`
 	Approvals int    `json:"approvals"`
 	Conflict  bool   `json:"conflict,omitempty"`
+	// Ready ön incelemenin onaylanabilir bulduğu, çakışması olmayan MR'dır.
+	Ready bool `json:"ready,omitempty"`
 	// At bu commit'in listeye girdiği, CheckedAt listenin son yazıldığı zamandır.
 	At        time.Time `json:"at"`
 	CheckedAt time.Time `json:"checked_at"`

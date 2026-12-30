@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ShortcutsDialog } from './shortcuts'
+import { ShortcutsDialog, type Find } from './shortcuts'
 
 afterEach(cleanup)
 
@@ -18,23 +18,31 @@ function setup() {
 const press = (key: string, more = {}) => fireEvent.keyDown(document.activeElement ?? document.body, { key, ...more })
 
 describe('ShortcutsDialog', () => {
-  it('lists a few favorites first and searches all of them', () => {
-    const favorites = Array.from({ length: 9 }, (_, at) => ({ id: `chat/${at}`, label: `Sohbet ${at}`, where: 'sohbet', open: vi.fn() }))
-    const page = vi.fn()
-    render(<ShortcutsDialog open onOpen={vi.fn()} onTheme={vi.fn()} pages={[{ label: 'Sohbet 8 sayfası', open: page }]} favorites={favorites} />)
-    expect(screen.getAllByRole('option', { name: /^Sohbet \dsohbet|^Sohbet \d sohbet/ })).toHaveLength(6)
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'sohbet 8' } })
-    expect(screen.getAllByRole('option').map(row => row.textContent)).toEqual(['Sohbet 8 sayfası', 'Sohbet 8sohbet'])
-    press('ArrowDown')
+  it('shows a few favorites at once, and finds every record while typing', () => {
+    const page = vi.fn(), opened = vi.fn()
+    const finds: Find[] = [
+      ...Array.from({ length: 9 }, (_, at) => ({ id: `chat/${at}`, label: `Sohbet ${at}`, where: 'sohbet', group: 'Sohbetler', starred: at !== 3, open: vi.fn() })),
+      { id: 'item/HOT-1', label: 'HOT-1 · Ödeme Sayfası', where: 'madde', group: 'Maddeler', open: opened },
+    ]
+    render(<ShortcutsDialog open onOpen={vi.fn()} onTheme={vi.fn()} pages={[{ label: 'Sohbet sayfası', open: page }]} finds={finds} />)
+    const rows = () => screen.getAllByRole('option').map(row => row.textContent)
+    expect(rows().filter(text => text?.endsWith('sohbet'))).toHaveLength(6)
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'sohbet' } })
+    // Sayfa üstte, sonra yıldızlılar; her başlıktan en çok sekiz satır.
+    expect(rows()[1 + rows().indexOf('Sohbet sayfası')]).toBe('Sohbet 0sohbet')
+    expect(screen.getByText('Sohbetler (9 sonuç, ilk 8)')).toBeInTheDocument()
+    expect(rows()).not.toContain('Sohbet 3sohbet')
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'sayfasi odeme' } })
+    expect(rows()).toEqual(['HOT-1 · Ödeme Sayfasımadde'])
     press('Enter')
+    expect(opened).toHaveBeenCalled()
     expect(page).not.toHaveBeenCalled()
-    expect(favorites[8].open).toHaveBeenCalled()
   })
 
   it('opens with Cmd+K, filters and opens the chosen page', () => {
     const { meydan, done } = setup()
     press('k', { metaKey: true })
-    const box = screen.getByRole('textbox', { name: 'Kısayol, sayfa ya da favori ara' })
+    const box = screen.getByRole('textbox', { name: 'Madde, sohbet, servis, istek ya da sayfa ara' })
     expect(box).toHaveFocus()
     fireEvent.change(box, { target: { value: 'mey' } })
     press('Enter')

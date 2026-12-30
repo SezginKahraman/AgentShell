@@ -277,7 +277,12 @@ func (m *Manager) RenameLounge(ctx context.Context, sessionID, name string) erro
 
 // LoungePage mesajları alıcı ve gören adlarıyla döner.
 func (m *Manager) LoungePage(ctx context.Context, before int64, limit int) ([]domain.LoungeMessage, error) {
-	messages, err := m.store.LoungeMessages(ctx, before, limit)
+	return m.LoungeFeed(ctx, before, limit, false)
+}
+
+// LoungeFeed akış sayfasıdır; done ile "bakıldı" diye ayrılan konuşmaların sayfası.
+func (m *Manager) LoungeFeed(ctx context.Context, before int64, limit int, done bool) ([]domain.LoungeMessage, error) {
+	messages, err := m.store.LoungeFeed(ctx, before, limit, done)
 	if err != nil || len(messages) == 0 {
 		return messages, err
 	}

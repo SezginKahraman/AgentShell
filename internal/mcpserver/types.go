@@ -450,6 +450,19 @@ func (in PostToLoungeInput) validate() error {
 
 type ReadLoungeInput struct {
 	Limit *int `json:"limit,omitempty" jsonschema:"Mesaj sayısı, 1-200; varsayılan 50"`
+	Done  bool `json:"done,omitempty" jsonschema:"true ise akış yerine bakıldı diye ayrılmış konuşmalar"`
+}
+
+type MarkLoungeDoneInput struct {
+	IDs  []int64 `json:"ids" jsonschema:"Konuşmadaki herhangi bir mesajın id değeri (read_lounge); konuşmanın tamamı ayrılır"`
+	Undo bool    `json:"undo,omitempty" jsonschema:"true ise konuşmayı akışa geri alır"`
+}
+
+func (in MarkLoungeDoneInput) validate() error {
+	if len(in.IDs) == 0 || len(in.IDs) > 200 {
+		return errors.New("ids 1-200 mesaj kimliği olmalı")
+	}
+	return nil
 }
 
 func (in ReadLoungeInput) validate() error { return bounded("limit", in.Limit, 1, 200) }

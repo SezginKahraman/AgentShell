@@ -37,11 +37,11 @@ export function useMediaQuery(query: string): boolean {
 
 export interface RailBadge { label: string; pill: string; dot: string; pulse?: boolean }
 
-// railBadge satırın durum rozetidir: çalışıyor yeşil (nabızlı), sırada sende mavi, onay bekliyor turuncu, sessiz ve gerisi gri.
+// railBadge satırın durum rozetidir: çalışıyor yeşil (nabızlı), onay bekliyor turuncu, boşta, sessiz ve gerisi gri.
 export function railBadge(state: AgentState): RailBadge {
   switch (state) {
     case 'working': return { label: 'çalışıyor', pill: 'bg-green-soft text-green-strong', dot: 'bg-accent', pulse: true }
-    case 'your_turn': return { label: 'sırada sende', pill: 'bg-blue-soft text-blue-text', dot: 'bg-blue' }
+    case 'your_turn': return { label: 'boşta', pill: 'bg-inset text-muted', dot: 'bg-faint' }
     case 'needs_approval': return { label: 'onay bekliyor', pill: 'bg-orange-soft text-orange-text', dot: 'bg-orange' }
     case 'stale': return { label: 'sessiz', pill: 'bg-chip text-muted', dot: 'bg-faint' }
     case 'dormant': return { label: 'uykuda', pill: 'bg-chip text-muted', dot: 'bg-faint' }

@@ -8,26 +8,38 @@ export const shiftKey = mac ? '⇧' : 'Shift+'
 const altKey = mac ? '⌥' : 'Alt+'
 
 export type ShortcutPage = { label: string; open: () => void }
+// Find aranınca bulunan bir kayıttır: madde, sohbet, servis, istek. where satırda ne olduğunu yazar, group altında listelendiği başlıktır.
+export type Find = { id: string; label: string; where: string; group: string; starred?: boolean; open: () => void }
 type Row = { id?: string; label: string; keys?: string; where?: string; run?: () => void }
 
-// FAVORITES_SHOWN bir şey yazılmadan listelenen favori sayısıdır; yazınca hepsinde aranır.
+// FAVORITES_SHOWN bir şey yazılmadan listelenen favori sayısıdır; yazınca bütün kayıtlarda aranır ve her başlıktan en çok FOUND_SHOWN satır gelir.
 const FAVORITES_SHOWN = 6
+const FOUND_SHOWN = 8
 
 export const reloadPanel = () => window.location.reload()
 
-const plain = (text: string) => text.toLocaleLowerCase('tr')
+// plain büyük küçük harfi ve Türkçe harfleri eşitler: "odeme" Ödeme'yi, "internal" Internal'ı bulur.
+const plain = (text: string) => text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replaceAll('ı', 'i')
 
 export const Keys = ({ children }: { children: string }) => <kbd className="shrink-0 rounded-md border border-line bg-inset px-1.5 font-sans text-[13px] leading-6 font-semibold text-secondary">{children}</kbd>
 
 // ShortcutsDialog ⌘K ile açılan kısayol listesidir: yazınca süzer, Enter ya da tık seçileni yapar. Yalnız bir sayfada geçerli olanlar nerede çalıştığıyla görünür, seçilemez.
-export function ShortcutsDialog({ open, onOpen, pages, favorites = [], onNewAgent, onTheme, reload = reloadPanel }: { onNewAgent?: () => void; open: boolean; onOpen: (open: boolean) => void; pages: ShortcutPage[]; favorites?: (ShortcutPage & { id: string; where: string })[]; onTheme: () => void; reload?: () => void }) {
+export function ShortcutsDialog({ open, onOpen, pages, finds = [], onNewAgent, onTheme, reload = reloadPanel }: { onNewAgent?: () => void; open: boolean; onOpen: (open: boolean) => void; pages: ShortcutPage[]; finds?: Find[]; onTheme: () => void; reload?: () => void }) {
   const [query, setQuery] = useState('')
   // at seçili satırdır; bir şey yazılmadan ya da ok tuşuna basılmadan seçim yoktur ki boş Enter bir şey yapmasın.
   const [at, setAt] = useState(-1)
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const searching = !!query.trim()
-  const starred = { label: 'Favoriler', rows: (searching ? favorites : favorites.slice(0, FAVORITES_SHOWN)).map(({ open: run, ...row }): Row => ({ ...row, run })) }
+  const words = plain(query).split(/\s+/).filter(Boolean)
+  const matches = (row: { label: string; where?: string }) => { const text = plain(`${row.label} ${row.where ?? ''}`); return words.every(word => text.includes(word)) }
+  const toRow = ({ id, label, where, open: run }: Find): Row => ({ id, label, where, run })
+  const starred = { label: 'Favoriler', rows: finds.filter(find => find.starred).slice(0, FAVORITES_SHOWN).map(toRow) }
+  // Bulunan kayıtlar başlık başlık, yıldızlılar önce.
+  const found = !searching ? [] : [...new Set(finds.map(find => find.group))].map(label => {
+    const hits = finds.filter(find => find.group === label && matches(find)).sort((a, b) => Number(!!b.starred) - Number(!!a.starred))
+    return { label: hits.length > FOUND_SHOWN ? `${label} (${hits.length} sonuç, ilk ${FOUND_SHOWN})` : label, rows: hits.slice(0, FOUND_SHOWN).map(toRow) }
+  })
   const groups: { label: string; rows: Row[] }[] = [
     { label: 'Her yerde', rows: [
       { label: 'Pencereyi yeniden yükle', keys: `${modKey}${shiftKey}R`, run: reload },
@@ -44,8 +56,8 @@ export function ShortcutsDialog({ open, onOpen, pages, favorites = [], onNewAgen
     ] },
     { label: 'Sayfaya git', rows: pages.map(page => ({ label: page.label, run: page.open })) },
   ]
-  // Yazınca sayfalar önce gelir: "ports" sayfayı açar, içinde ports geçen yıldızlı bir mesajı değil.
-  const shown = (searching ? [...groups, starred] : [starred, ...groups]).map(group => ({ ...group, rows: group.rows.filter(row => plain(`${row.label} ${row.where ?? ''}`).includes(plain(query.trim()))) })).filter(group => group.rows.length)
+  // Yazınca sayfalar önce gelir: "ports" sayfayı açar, içinde ports geçen bir kaydı değil.
+  const shown = (searching ? [...groups.map(group => ({ ...group, rows: group.rows.filter(matches) })), ...found] : [starred, ...groups]).filter(group => group.rows.length)
   const runnable = shown.flatMap(group => group.rows).filter(row => row.run)
   const run = (row?: Row) => { if (row?.run) { onOpen(false); row.run() } }
 
@@ -85,7 +97,7 @@ export function ShortcutsDialog({ open, onOpen, pages, favorites = [], onNewAgen
     <button type="button" tabIndex={-1} className={cn(modalScrim, 'z-[69]')} aria-label="Kısayolları kapat" onClick={() => onOpen(false)} />
     <div className={cn(modalShell, 'top-[12vh] z-[70] flex max-h-[76vh] w-[min(600px,calc(100vw-28px))] translate-y-0 flex-col overflow-hidden p-0')} role="dialog" aria-modal="true" aria-label="Kısayollar" data-testid="shortcuts">
       <label className="flex h-14 shrink-0 items-center gap-3 border-0 border-b border-solid border-line px-4 text-muted"><Search className="size-5 shrink-0" aria-hidden="true" />
-        <input ref={input} value={query} placeholder="Kısayol, sayfa ya da favori ara" aria-label="Kısayol, sayfa ya da favori ara" aria-controls="shortcut-list" className="h-full min-w-0 flex-1 border-0 bg-transparent text-[16px] text-strong outline-none placeholder:text-faint" onChange={event => { setQuery(event.target.value); setAt(event.target.value.trim() ? 0 : -1) }} />
+        <input ref={input} value={query} placeholder="Madde, sohbet, servis, istek ya da sayfa ara" aria-label="Madde, sohbet, servis, istek ya da sayfa ara" aria-controls="shortcut-list" className="h-full min-w-0 flex-1 border-0 bg-transparent text-[16px] text-strong outline-none placeholder:text-faint" onChange={event => { setQuery(event.target.value); setAt(event.target.value.trim() ? 0 : -1) }} />
         <Keys>Esc</Keys></label>
       <div ref={list} id="shortcut-list" role="listbox" aria-label="Kısayollar" className="min-h-0 overflow-y-auto p-2">
         {shown.map(group => <div key={group.label} role="group" aria-label={group.label}>

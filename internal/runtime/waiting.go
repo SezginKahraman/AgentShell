@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/agentshell/agentshell/internal/domain"
@@ -65,14 +67,17 @@ func (m *Manager) SaveReviews(ctx context.Context, list []domain.Review) error {
 	if err != nil {
 		return err
 	}
-	before, err := m.store.Reviews(ctx)
+	before, err := m.store.Reviews(ctx, false)
 	if err != nil {
 		return err
 	}
 	if err = m.store.SaveReviews(ctx, list, time.Now()); err != nil {
 		return err
 	}
-	after, err := m.store.Reviews(ctx)
+	after, err := m.store.Reviews(ctx, false)
+	if err == nil {
+		m.tidyReviewPosts(ctx, after)
+	}
 	// Takip iki dakikada bir yazar: değişmeyen liste paneli yenilemez.
 	if err == nil && !slices.EqualFunc(before, after, func(a, b domain.Review) bool { a.CheckedAt = b.CheckedAt; return a == b }) {
 		m.publishLounge(0)
@@ -84,9 +89,42 @@ func (m *Manager) SaveReviews(ctx context.Context, list []domain.Review) error {
 func (m *Manager) SeeReview(ctx context.Context, url, sha string) error {
 	err := m.store.SeeReview(ctx, url, sha)
 	if err == nil {
+		if waiting, listErr := m.store.Reviews(ctx, false); listErr == nil {
+			m.tidyReviewPosts(ctx, waiting)
+		}
 		m.publishLounge(0)
 	}
 	return err
+}
+
+// tidyReviewPosts MR nöbetçisinin işi biten mesajlarını akıştan alır: kullanıcının baktığı, onaylanan, birleşen ya da yeniden incelenen MR'ın eski mesajı.
+func (m *Manager) tidyReviewPosts(ctx context.Context, waiting []domain.Review) {
+	posts, err := m.store.ReviewPosts(ctx)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "uyarı: MR mesajları okunamadı: %v\n", err)
+		return
+	}
+	current := map[string]bool{}
+	for _, review := range waiting {
+		current[review.Ref] = true
+	}
+	moved := false
+	for _, post := range posts { // yeniden eskiye: aynı MR'ın yalnız son mesajı kalır
+		title, _, _ := strings.Cut(strings.TrimPrefix(post.Text, domain.ReviewPostPrefix), "\n")
+		ref := strings.ReplaceAll(title, " ", "")
+		if current[ref] {
+			current[ref] = false
+			continue
+		}
+		if err = m.store.SetLoungeDone(ctx, post.ID, time.Now(), domain.LoungeSystemName); err != nil {
+			fmt.Fprintf(os.Stderr, "uyarı: MR mesajı ayrılamadı: %v\n", err)
+			continue
+		}
+		moved = true
+	}
+	if moved {
+		m.publishLounge(0)
+	}
 }
 
 // UserAsks kullanıcının sırasını bekleyen her şeydir, gösterileceği sırayla.
@@ -176,7 +214,7 @@ func (m *Manager) UserAsks(ctx context.Context) ([]UserAsk, error) {
 		out = append(out, UserAsk{ID: AskFollowUps, Kind: AskFollowUps, Who: "Takip saati", Text: fmt.Sprintf("%d takip sonucu sana kaldı", len(followUps)), At: followUps[0].NextAt, Panel: ReminderURL, FollowUps: followUps})
 	}
 
-	reviews, err := m.store.Reviews(ctx)
+	reviews, err := m.store.Reviews(ctx, false)
 	if err != nil {
 		return nil, err
 	}

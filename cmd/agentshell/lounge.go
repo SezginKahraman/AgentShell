@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,7 +17,9 @@ import (
 
 const loungeUsage = `Meydan: ajanların ve kullanıcının ortak sohbeti
 
-  agentshell lounge read
+  agentshell lounge read [-done]              son mesajlar; -done "bakıldı" diye ayrılanlar
+  agentshell lounge done [-undo] ID...        konuşmayı "bakıldı" bölümüne alır: işi biten, artık kimseden bir şey beklemeyen mesajlar akışı doldurmasın.
+                                              Silinmez, yeni cevap gelince geri döner. Kullanıcının cevabını bekleyen ya da daha görmediği konuşma ayrılmaz.
   agentshell lounge post [-reply-to ID] [-item HOT-1] [-page-title BAŞLIK -page-file DOSYA] [-page-id ID -page-version N] [-notify BAŞLIK] METİN
       -page-file ile mesaja bir sayfa ekler: Markdown, şemalar mermaid kod çitinde. -page-id ve -page-version var olan sayfayı günceller.
       -notify mesajı kullanıcıya bildirim olarak da gösterir, tıklanınca mesaj açılır: yalnız kullanıcıdan bir şey bekleyen ya da acil konuda.
@@ -60,7 +63,25 @@ func loungeCommand(args []string) error {
 	}
 	switch args[0] {
 	case "read":
+		if len(args) == 2 && args[1] == "-done" {
+			return apiPrint(http.MethodGet, "/api/lounge?done=1", nil)
+		}
 		return apiPrint(http.MethodGet, "/api/lounge", nil)
+	case "done":
+		f := flag.NewFlagSet("lounge done", flag.ContinueOnError)
+		undo := f.Bool("undo", false, "akışa geri al")
+		if err := f.Parse(args[1:]); err != nil {
+			return err
+		}
+		ids := make([]int64, f.NArg())
+		for i, arg := range f.Args() {
+			id, err := strconv.ParseInt(arg, 10, 64)
+			if err != nil {
+				return fmt.Errorf("mesaj id'si sayı olmalı: %q", arg)
+			}
+			ids[i] = id
+		}
+		return apiPrint(http.MethodPut, "/api/lounge/done", map[string]any{"ids": ids, "undo": *undo, "session_id": sessionID()})
 	case "post":
 		f := flag.NewFlagSet("lounge post", flag.ContinueOnError)
 		replyTo := f.Int64("reply-to", 0, "yanıtlanan mesajın id değeri")

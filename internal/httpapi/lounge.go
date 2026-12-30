@@ -81,7 +81,13 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 			fail(w, err)
 			return
 		}
-		messages, err := s.manager.LoungePage(r.Context(), before, min(limit, loungeMaxLimit))
+		var messages []domain.LoungeMessage
+		done, query := r.URL.Query().Get("done") == "1", strings.TrimSpace(r.URL.Query().Get("q"))
+		if done && query != "" {
+			messages, err = s.manager.SearchLoungeDone(r.Context(), query)
+		} else {
+			messages, err = s.manager.LoungeFeed(r.Context(), before, min(limit, loungeMaxLimit), done)
+		}
 		if err != nil {
 			fail(w, err)
 			return
@@ -174,7 +180,11 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 				fail(w, err)
 				return
 			}
-			if out["reviews"], err = s.store.Reviews(r.Context()); err != nil {
+			if out["reviews"], err = s.store.Reviews(r.Context(), false); err != nil {
+				fail(w, err)
+				return
+			}
+			if out["reviews_seen"], err = s.store.Reviews(r.Context(), true); err != nil {
 				fail(w, err)
 				return
 			}
@@ -185,6 +195,10 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 			}
 			if seen := s.store.UserSeen(r.Context()); seen.UpTo > 0 {
 				out["seen"] = seen
+			}
+			if out["done_count"], err = s.store.LoungeDoneCount(r.Context()); err != nil {
+				fail(w, err)
+				return
 			}
 			if out["page_count"], err = s.store.LoungePageCount(r.Context()); err != nil {
 				fail(w, err)
@@ -263,6 +277,33 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 			}
 			writeJSON(w, http.StatusCreated, out)
 		}
+	case len(rest) == 1 && rest[0] == "done":
+		if r.Method != http.MethodPut {
+			method(w)
+			return
+		}
+		var input struct {
+			IDs  []int64 `json:"ids"`
+			Undo bool    `json:"undo"`
+			// SessionID komut satırının çalıştığı sohbettir.
+			SessionID string `json:"session_id"`
+		}
+		if !decode(w, r, &input) {
+			return
+		}
+		if len(input.IDs) == 0 || len(input.IDs) > loungeMaxLimit {
+			writeError(w, http.StatusBadRequest, "ids 1-200 mesaj kimliği olmalı")
+			return
+		}
+		if r.Header.Get(mcpClientHeader) != "" { // MCP ve kayıtlı HTTP isteği başka sohbetin adını veremez
+			input.SessionID = ""
+		}
+		result, err := s.manager.MarkLoungeDone(r.Context(), input.IDs, input.Undo, input.SessionID, s.dashboardRequest(r))
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, result)
 	case len(rest) == 2 && rest[0] == "messages":
 		if r.Method != http.MethodDelete {
 			method(w)

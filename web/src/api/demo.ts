@@ -1,3 +1,4 @@
+import { rootOf } from '../loungeFeed'
 import type { AgentShellApi } from './client'
 import { dateKey } from '../sprints'
 import type { Favorite, LoungeSeen, DayAlarm, DayWork, MyReminder, WorkDay, LoungeSnapshot, AuthoringApproval, ChatCapabilities, ChatMode, ChatDecision, ChatEvent, ChatStartInput, AgentEvent, AgentEventKind, AgentSession, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, ComposeInspectInput, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, MarketplaceApproveInput, MarketplaceUpdateInput, MarketplaceRegistryInput, MarketplaceRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, SprintOverride, WorkItemPatch, WorktreeInfo, WorktreeStartInput, WorkPhase, WorkSprint, WorkStep, WorkspaceSettings } from '../types'
@@ -981,12 +982,12 @@ export class DemoApi implements AgentShellApi {
   connectorDeny(id: string) { return this.market.connectors.resolve(id, false) }
   private loungeMessages = demoLounge()
   async lounge(before?: number): Promise<LoungeSnapshot> {
-    const list = before ? this.loungeMessages.filter(item => item.id < before) : this.loungeMessages
+    const list = this.loungeMessages.filter(item => !item.done_at && (!before || item.id < before))
     const named = <T extends { session_id?: string; nickname: string }>(item: T): T => ({ ...item, nickname: this.loungeNames.get(item.session_id ?? '') ?? item.nickname })
     return { messages: list.slice(-100).map(named), members: [...demoLoungeMembers().map(item => {
       const requests = item.approval?.requests?.filter(ask => !this.answeredPermissions.has(ask.id))
       return !requests ? item : requests.length ? { ...item, approval: { ...item.approval, requests } } : { ...item, state: 'working' as const, approval: undefined }
-    }), ...this.addedChats.map(item => ({ session_id: item.id, nickname: item.name, title: item.name, state: 'your_turn' as const, last_event_at: new Date().toISOString(), color: 3 }))].map(named), open_chats: this.openChats, closed: [{ session_id: 'closed-1', app: 'desktop' as const, nickname: 'Nexo', title: 'Nexo', work_item: 'HOT-39734', state: 'ended' as const, last_event_at: iso(200), color: 2 }].filter(item => !this.untrackedAgents.has(item.session_id)), questions: this.loungeMessages.filter(item => item.question?.status === 'open').map(named), replies: this.loungeReplies, reviews: this.reviews, watchers: demoWatchers(), reminders: this.reminders, mac_notifications: this.loungeNotify, page_count: this.loungePageGone ? 0 : 1, answers: [7], seen: this.loungeSeen }
+    }), ...this.addedChats.map(item => ({ session_id: item.id, nickname: item.name, title: item.name, state: 'your_turn' as const, last_event_at: new Date().toISOString(), color: 3 }))].map(named), open_chats: this.openChats, closed: [{ session_id: 'closed-1', app: 'desktop' as const, nickname: 'Nexo', title: 'Nexo', work_item: 'HOT-39734', state: 'ended' as const, last_event_at: iso(200), color: 2 }].filter(item => !this.untrackedAgents.has(item.session_id)), questions: this.loungeMessages.filter(item => item.question?.status === 'open').map(named), replies: this.loungeReplies, reviews: this.reviews, watchers: demoWatchers(), reminders: this.reminders, mac_notifications: this.loungeNotify, done_count: this.loungeMessages.filter(item => item.done_at && !item.reply_to).length, page_count: this.loungePageGone ? 0 : 1, answers: [7], seen: this.loungeSeen }
   }
   private loungeNames = new Map<string, string>()
   async addFollowUp() { /* deneme verisi değişmez */ }
@@ -1023,6 +1024,12 @@ export class DemoApi implements AgentShellApi {
     return this.starred
   }
   async setLoungeNotifications(enabled: boolean) { this.loungeNotify = enabled; this.listeners.forEach(listener => listener('lounge')) }
+  async loungeDone(before = Infinity, search = '') { return this.loungeMessages.filter(item => item.done_at && item.id < before && item.text.toLocaleLowerCase('tr').includes(search.toLocaleLowerCase('tr'))).slice(-100) }
+  async markLoungeDone(ids: number[], undo = false) {
+    const byID = new Map(this.loungeMessages.map(item => [item.id, item])), talks = new Set(ids.map(id => rootOf(byID.get(id)!, byID).id))
+    this.loungeMessages = this.loungeMessages.map(item => talks.has(rootOf(item, byID).id) ? { ...item, done_at: undo ? undefined : new Date().toISOString() } : item)
+    this.listeners.forEach(listener => listener('lounge'))
+  }
   async deleteLoungeMessage(id: number) { this.loungeMessages = this.loungeMessages.filter(item => item.id !== id); this.listeners.forEach(listener => listener('lounge')) }
   async decideLoungeReply(id: number, action: 'approve' | 'revise' | 'reject', input: { seen: string; known?: number; text?: string; note?: string }) {
     const status = action === 'approve' ? 'sending' as const : action === 'revise' ? 'revise' as const : 'rejected' as const

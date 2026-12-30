@@ -92,9 +92,9 @@ function StageLabel({ phase }: { phase: WorkPhase }) {
   return <span className="flex justify-between gap-2 text-[12px] leading-4"><span className="font-bold text-strong">{label}</span>{index >= 0 && <span className="text-faint">{index + 1}/5</span>}</span>
 }
 
-const dotTone = (state: AgentState) => state === 'working' ? 'bg-accent' : state === 'needs_approval' || state === 'your_turn' || state === 'stale' ? 'bg-amber' : 'border border-line bg-inset'
+const dotTone = (state: AgentState) => state === 'working' ? 'bg-accent' : state === 'needs_approval' || state === 'stale' ? 'bg-amber' : 'border border-line bg-inset'
 
-const stateWord: Record<AgentState, string> = { working: 'çalışıyor', needs_approval: 'onay bekliyor', your_turn: 'sırada sende', stale: 'sessiz', dormant: 'uykuda', ended: 'bitti' }
+const stateWord: Record<AgentState, string> = { working: 'çalışıyor', needs_approval: 'onay bekliyor', your_turn: 'boşta', stale: 'sessiz', dormant: 'uykuda', ended: 'bitti' }
 
 // conversationSummary tahta satırındaki konuşma özetidir: "chat yok", "2 chat çalışıyor", "3 chat · 1 çalışıyor · 1 onay bekliyor · 1 uykuda".
 export function conversationSummary(conversations: BoardConversation[]): string {
@@ -114,7 +114,7 @@ const groupDot: Record<WorkGroupID, string> = { blocked: 'bg-red', development: 
 
 function ChatPill({ conversations, compact = false, className }: { conversations: BoardConversation[]; compact?: boolean; className?: string }) {
   const tone = conversations.some(item => item.state === 'working') ? 'bg-green-soft text-green-strong'
-    : conversations.some(item => item.state === 'needs_approval' || item.state === 'your_turn' || item.state === 'stale') ? 'bg-amber-soft text-amber-text'
+    : conversations.some(item => item.state === 'needs_approval' || item.state === 'stale') ? 'bg-amber-soft text-amber-text'
     : 'bg-chip text-secondary'
   // Kart görünümünde dar sütuna "chat" sözcüğü sığmaz: tek durumda yalnız durum, karışıkta yalnız sayı yazılır; tam özet title'da kalır.
   const summary = conversationSummary(conversations)

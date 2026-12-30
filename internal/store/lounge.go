@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -20,7 +21,7 @@ const loungeName = `COALESCE(u.name,''),COALESCE(s.title,''),COALESCE(n.nickname
 
 // answersUser bkz. domain.LoungeMessage.AnswersUser.
 const answersUser = `(m.kind='agent' AND q.message_id IS NULL AND COALESCE(r.kind,'')='user')`
-const loungeCols = `m.id,m.at,m.kind,m.session_id,` + loungeName + `,m.nickname,m.text,m.work_item,m.reply_to,m.event_kind,m.targets,m.page_version,COALESCE(p.id,0),COALESCE(p.title,''),COALESCE(p.version,0),COALESCE(p.diagrams,0),COALESCE(p.preview,''),COALESCE(q.options,''),COALESCE(q.status,''),COALESCE(q.answer,''),COALESCE(q.say_in_chat,''),` + answersUser
+const loungeCols = `m.id,m.at,m.kind,m.session_id,` + loungeName + `,m.nickname,m.text,m.work_item,m.reply_to,m.event_kind,m.targets,m.page_version,COALESCE(p.id,0),COALESCE(p.title,''),COALESCE(p.version,0),COALESCE(p.diagrams,0),COALESCE(p.preview,''),COALESCE(q.options,''),COALESCE(q.status,''),COALESCE(q.answer,''),COALESCE(q.say_in_chat,''),m.done_at,m.done_by,` + answersUser
 const loungeFrom = ` FROM lounge_messages m LEFT JOIN lounge_names u ON u.session_id=m.session_id LEFT JOIN agent_sessions s ON s.id=m.session_id LEFT JOIN lounge_nicks n ON n.session_id=m.session_id LEFT JOIN lounge_pages p ON p.id=m.page_id LEFT JOIN lounge_questions q ON q.message_id=m.id LEFT JOIN lounge_messages r ON r.id=m.reply_to`
 
 // loungeDisplayName sırayla kullanıcının verdiği adı, başlığın kısa hâlini ve takma adı dener.
@@ -48,6 +49,11 @@ func (s *Store) AddLoungeMessage(ctx context.Context, m *domain.LoungeMessage) e
 	if m.ID, err = result.LastInsertId(); err != nil {
 		return err
 	}
+	if m.ReplyTo > 0 { // bakıldı diye ayrılmış konuşmaya yazılınca konuşma akışa döner
+		if err = s.SetLoungeDone(ctx, m.ReplyTo, time.Time{}, ""); err != nil {
+			return err
+		}
+	}
 	if m.Question != nil {
 		if err = s.addQuestion(ctx, m.ID, *m.Question); err != nil {
 			return err
@@ -72,9 +78,43 @@ func (s *Store) LoungeMessages(ctx context.Context, before int64, limit int) ([]
 	return s.loungeMessages(ctx, `ORDER BY m.id DESC LIMIT ?`, limit)
 }
 
+// loungeThread bir mesajın konuşmasındaki bütün kimlikleri veren sorgudur: önce en üstteki mesaja çıkar, sonra ona bağlı cevaplara iner.
+const loungeThread = `WITH RECURSIVE up(id,reply_to) AS (
+ SELECT id,reply_to FROM lounge_messages WHERE id=? AND kind<>'event'
+ UNION SELECT p.id,p.reply_to FROM lounge_messages p JOIN up ON p.id=up.reply_to WHERE p.kind<>'event'
+), down(id) AS (
+ SELECT MIN(id) FROM up
+ UNION SELECT c.id FROM lounge_messages c JOIN down ON c.reply_to=down.id
+) `
+
+// LoungeThread mesajın bulunduğu konuşmadır, eskiden yeniye. Mesaj yoksa ya da otomatik satırsa boştur.
+func (s *Store) LoungeThread(ctx context.Context, id int64) ([]domain.LoungeMessage, error) {
+	return s.loungeMessages(ctx, `WHERE m.id IN (`+loungeThread+`SELECT id FROM down) ORDER BY m.id DESC`, id)
+}
+
+// SetLoungeDone mesajın konuşmasını "bakıldı" diye ayırır; at sıfırsa akışa geri alır, by o zaman geri alandır.
+func (s *Store) SetLoungeDone(ctx context.Context, id int64, at time.Time, by string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE lounge_messages SET done_at=?,done_by=? WHERE id IN (`+loungeThread+`SELECT id FROM down)`, agentTS(at), by, id)
+	return err
+}
+
+// LoungeFeed akıştaki ya da done ile "bakıldı" diye ayrılmış mesajlardır, eskiden yeniye.
+func (s *Store) LoungeFeed(ctx context.Context, before int64, limit int, done bool) ([]domain.LoungeMessage, error) {
+	if before <= 0 {
+		before = math.MaxInt64
+	}
+	return s.loungeMessages(ctx, `WHERE m.id<? AND (m.done_at<>'')=? ORDER BY m.id DESC LIMIT ?`, before, done, limit)
+}
+
+// LoungeDoneCount "bakıldı" diye ayrılmış konuşma sayısıdır.
+func (s *Store) LoungeDoneCount(ctx context.Context) (n int, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM lounge_messages m WHERE m.done_at<>'' AND NOT EXISTS(SELECT 1 FROM lounge_messages p WHERE p.id=m.reply_to AND p.kind<>'event')`).Scan(&n)
+	return n, err
+}
+
 // AnswersToUser kullanıcının mesajlarına verilmiş son cevapların kimlikleridir, yeniden eskiye.
 func (s *Store) AnswersToUser(ctx context.Context, limit int) ([]int64, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT m.id`+loungeFrom+` WHERE `+answersUser+` ORDER BY m.id DESC LIMIT ?`, limit)
+	rows, err := s.db.QueryContext(ctx, `SELECT m.id`+loungeFrom+` WHERE `+answersUser+` AND m.done_at='' ORDER BY m.id DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -101,10 +141,10 @@ func (s *Store) loungeMessages(ctx context.Context, tail string, args ...any) ([
 	for rows.Next() {
 		var m domain.LoungeMessage
 		var page domain.LoungePageRef
-		var at, targets, given, title, nick, options string
+		var at, targets, given, title, nick, options, doneAt string
 		var question domain.LoungeQuestion
 		if err = rows.Scan(&m.ID, &at, &m.Kind, &m.SessionID, &given, &title, &nick, &m.Nickname, &m.Text, &m.WorkItem, &m.ReplyTo, &m.EventKind, &targets,
-			&page.Version, &page.ID, &page.Title, &page.Latest, &page.Diagrams, &page.Preview, &options, &question.Status, &question.Answer, &question.SayInChat, &m.AnswersUser); err != nil {
+			&page.Version, &page.ID, &page.Title, &page.Latest, &page.Diagrams, &page.Preview, &options, &question.Status, &question.Answer, &question.SayInChat, &doneAt, &m.DoneBy, &m.AnswersUser); err != nil {
 			return nil, err
 		}
 		if page.ID != 0 { // silinen sayfanın mesajı kalır
@@ -113,6 +153,10 @@ func (s *Store) loungeMessages(ctx context.Context, tail string, args ...any) ([
 		if question.Status != "" {
 			question.Options = strings.Split(options, "\n")
 			m.Question = &question
+		}
+		if doneAt != "" {
+			done := parseTime(doneAt)
+			m.DoneAt = &done
 		}
 		if name := loungeDisplayName(given, title, nick); name != "" {
 			m.Nickname = name
@@ -337,11 +381,11 @@ func (s *Store) ReplaceLoungeEvent(ctx context.Context, sessionID, eventKind, wo
 
 // LoungeMessage tek bir mesajı döner; yoksa ErrNotFound.
 func (s *Store) LoungeMessage(ctx context.Context, id int64) (domain.LoungeMessage, error) {
-	list, err := s.LoungeMessages(ctx, id+1, 1)
+	list, err := s.loungeMessages(ctx, `WHERE m.id=?`, id)
 	if err != nil {
 		return domain.LoungeMessage{}, err
 	}
-	if len(list) == 0 || list[0].ID != id {
+	if len(list) == 0 {
 		return domain.LoungeMessage{}, ErrNotFound
 	}
 	return list[0], nil

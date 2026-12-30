@@ -128,7 +128,7 @@ it('the item page box appears only with pages and opens them', async () => {
 
 it('a broken diagram prepares an answer to the author in Meydan', async () => {
   const postLounge = vi.fn(async () => undefined)
-  const api = { workDay: vi.fn(async (date: string) => ({ date, lanes: [], alarms: [], week: [] })), ...pagesApi({ content: '```mermaid\nflowchart LR\n  A[Ödeme (kart)] --> B\n```' }), lounge: vi.fn(), postLounge, renameLounge: vi.fn(), deleteLoungeMessage: vi.fn(), decideLoungeReply: vi.fn(), setLoungeNotifications: vi.fn(), addFollowUp: vi.fn(), actFollowUp: vi.fn(), pauseFollowUps: vi.fn() } as unknown as LoungePageProps['api']
+  const api = { workDay: vi.fn(async (date: string) => ({ date, lanes: [], alarms: [], week: [] })), ...pagesApi({ content: '```mermaid\nflowchart LR\n  A[Ödeme (kart)] --> B\n```' }), lounge: vi.fn(), postLounge, renameLounge: vi.fn(), loungeDone: vi.fn(async () => []), markLoungeDone: vi.fn(), deleteLoungeMessage: vi.fn(), decideLoungeReply: vi.fn(), setLoungeNotifications: vi.fn(), addFollowUp: vi.fn(), actFollowUp: vi.fn(), pauseFollowUps: vi.fn() } as unknown as LoungePageProps['api']
   const messages: LoungeMessage[] = demoLounge()
   render(<LoungePage api={api} snapshot={{ messages, members: demoLoungeMembers(), page_count: 1 }} onOpenItem={vi.fn()} onOpenChat={vi.fn()} calendar={() => null} calendarHref="/work-items" onSeen={vi.fn()} />)
   expect(screen.getByRole('button', { name: 'Sayfalar (1)' })).toBeInTheDocument()

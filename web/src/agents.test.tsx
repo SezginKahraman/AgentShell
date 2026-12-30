@@ -23,8 +23,8 @@ describe('state labels', () => {
   it('names every state in Turkish with the elapsed time where it matters', () => {
     expect(stateText(agent({ effective_state: 'working' }), now)).toBe('çalışıyor')
     expect(stateText(agent({ effective_state: 'needs_approval' }), now)).toBe('onay bekliyor')
-    expect(stateText(agent({ effective_state: 'your_turn', state_since: minutesAgo(125) }), now)).toBe('sırada sende · 2 sa')
-    expect(stateText(agent({ effective_state: 'your_turn', state_since: minutesAgo(12) }), now)).toBe('sırada sende · 12 dk')
+    expect(stateText(agent({ effective_state: 'your_turn', state_since: minutesAgo(125) }), now)).toBe('boşta · 2 sa')
+    expect(stateText(agent({ effective_state: 'your_turn', state_since: minutesAgo(12) }), now)).toBe('boşta · 12 dk')
     expect(stateText(agent({ effective_state: 'stale', last_event_at: minutesAgo(45) }), now)).toBe('sessiz · 45 dk')
     expect(stateText(agent({ effective_state: 'dormant' }), now)).toBe('uykuda')
     expect(stateText(agent({ effective_state: 'ended' }), now)).toBe('bitti')

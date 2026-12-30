@@ -55,6 +55,8 @@ A Slack card that the watcher opened with `lounge reply add` stays its own:
 
 `agentshell lounge post -news -item HOT-1 "text"` writes something that moves a piece of work, such as the answer to a question. It shows in the lounge and wakes the chat that waits with `lounge wait -replies`, once. Only a watcher can do this: chats cannot wake each other.
 
+When a watcher's news is taken by the chat that waits for it, the news leaves the lounge and is kept under [Bakılanlar](lounge.md#put-finished-talks-away-bakılanlar). A watcher puts its other finished messages away with `agentshell lounge done ID...`.
+
 ## Keep it running
 
 Save the script as a service launcher and add the tag `autostart`. AgentShell starts every service with this tag when the server starts. Tasks and launchers that ask for input are skipped, and one that is already running is not started twice.

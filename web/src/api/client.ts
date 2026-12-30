@@ -1,5 +1,5 @@
 import { browserCode, signRequest } from './browserKey'
-import type { Favorite, LoungeSeen, DayWork, WorkDay, FailedGate, ReplyPriority, LoungePage, LoungeSnapshot, OpenChat, AuthoringApproval, MarketplaceExternalSource, MarketplaceLocalRoots, MarketplaceManifest, MarketplaceRecipeResult, MarketplaceUpdateInput, MarketplaceUpdatePlan, MarketplaceRegistry, MarketplaceRegistryInput, MarketplaceSources, Connector, ConnectorApproval, ConnectorApprovalView, ConnectorCall, ConnectorCallPage, ConnectorTool, MarketplaceApproveInput, MarketplaceDetail, MarketplaceErrorBody, MarketplaceInstall, MarketplaceInstance, MarketplaceObject, MarketplaceRequestInput, MarketplaceSearch, MarketplaceSheet, MarketplaceSource, ChatCapabilities, ChatMode, ChatDecision, ChatEvent, ChatFolders, ChatMessagePage, ChatStartInput, ChatState, AgentEventPage, AgentSession, CheckDefinition, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckInput, Collection, CollectionInput, CommandInput, CommandSource, ComposeInspectInput, ComposeProject, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPFolder, HTTPCompareResult, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, LogResponse, NeededStack, Project, ProjectInput, PromoteRunInput, PromoteRunResult, Run, RuntimeInfo, SavedCommand, ShutdownResult, Snapshot, Stack, StackInput, Summary, Listener, TimelinePage, WorktreeInfo, WorktreeStartInput, WorkAgent, WorkBoard, WorkItemDetail, WorkItemPatch, WorkSprint, WorkspaceSettings } from '../types'
+import type { Favorite, LoungeMessage, LoungeSeen, DayWork, WorkDay, FailedGate, ReplyPriority, LoungePage, LoungeSnapshot, OpenChat, AuthoringApproval, MarketplaceExternalSource, MarketplaceLocalRoots, MarketplaceManifest, MarketplaceRecipeResult, MarketplaceUpdateInput, MarketplaceUpdatePlan, MarketplaceRegistry, MarketplaceRegistryInput, MarketplaceSources, Connector, ConnectorApproval, ConnectorApprovalView, ConnectorCall, ConnectorCallPage, ConnectorTool, MarketplaceApproveInput, MarketplaceDetail, MarketplaceErrorBody, MarketplaceInstall, MarketplaceInstance, MarketplaceObject, MarketplaceRequestInput, MarketplaceSearch, MarketplaceSheet, MarketplaceSource, ChatCapabilities, ChatMode, ChatDecision, ChatEvent, ChatFolders, ChatMessagePage, ChatStartInput, ChatState, AgentEventPage, AgentSession, CheckDefinition, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckInput, Collection, CollectionInput, CommandInput, CommandSource, ComposeInspectInput, ComposeProject, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPFolder, HTTPCompareResult, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, LogResponse, NeededStack, Project, ProjectInput, PromoteRunInput, PromoteRunResult, Run, RuntimeInfo, SavedCommand, ShutdownResult, Snapshot, Stack, StackInput, Summary, Listener, TimelinePage, WorktreeInfo, WorktreeStartInput, WorkAgent, WorkBoard, WorkItemDetail, WorkItemPatch, WorkSprint, WorkspaceSettings } from '../types'
 import type { Notice } from '../notices'
 import type { PostmanCollectionDocument } from '../httpCollectionTransfer'
 import type { PostmanEnvironmentDocument } from '../environmentTransfer'
@@ -121,6 +121,9 @@ export interface AgentShellApi {
   // answerQuestion cevabı yalnız soruyu soran sohbete iletir.
   answerQuestion(id: number, text: string): Promise<void>
   deleteLoungeMessage(id: number): Promise<void>
+  // loungeDone "bakıldı" diye ayrılanların bir sayfasıdır; search varsa hepsinde arar.
+  loungeDone(before?: number, search?: string): Promise<LoungeMessage[]>
+  markLoungeDone(ids: number[], undo?: boolean): Promise<void>
   loungePages(): Promise<LoungePage[]>
   // version sıfırsa son sürüm döner.
   loungePage(id: number, version?: number): Promise<LoungePage>
@@ -467,6 +470,12 @@ export class HttpApi implements AgentShellApi {
   async loungeChats() { return (await request<{ chats?: OpenChat[] } | null>('/api/lounge/chats'))?.chats ?? [] }
   addLoungeMember(id: string) { return request<{ opened: boolean }>(`/api/lounge/members/${encodeURIComponent(id)}`, { method: 'POST' }) }
   async answerQuestion(id: number, text: string) { await request(`/api/lounge/questions/${id}/answer`, { method: 'POST', body: JSON.stringify({ text }) }) }
+  async loungeDone(before?: number, search = '') { return (await request<{ messages: LoungeMessage[] | null }>(`/api/lounge?done=1&limit=100${before ? `&before=${before}` : ''}${search ? `&q=${encodeURIComponent(search)}` : ''}`)).messages ?? [] }
+  // markLoungeDone konuşmayı "bakıldı" diye ayırır; ayrılmayanın sebebini hata olarak söyler.
+  async markLoungeDone(ids: number[], undo = false) {
+    const { skipped } = await request<{ skipped?: { reason: string }[] }>('/api/lounge/done', { method: 'PUT', body: JSON.stringify({ ids, undo }) })
+    if (skipped?.length) throw new Error(`Ayrılamadı: ${skipped[0].reason}`)
+  }
   async deleteLoungeMessage(id: number) { await request(`/api/lounge/messages/${id}`, { method: 'DELETE' }) }
   async loungePages() { return (await request<{ pages?: LoungePage[] }>('/api/lounge/pages')).pages ?? [] }
   loungePage(id: number, version = 0) { return request<LoungePage>(`/api/lounge/pages/${id}${version ? `?version=${version}` : ''}`) }

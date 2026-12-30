@@ -36,3 +36,11 @@ it('counts all merge requests as one thing that waits, after everything else', (
   const asks = asksOf({ messages: [], members: [], reviews: [review(1), review(2)], reminders: [{ id: 1, text: 'Dön', at: '2026-12-29T11:00:00Z', status: 'due' }] }, now)
   expect(asks.map(ask => ask.text)).toEqual(['Dön', '2 MR onayını bekliyor'])
 })
+
+it('puts the approvable ones first and keeps the seen ones in their own closed part', () => {
+  render(<ReviewInbox items={[review(1), review(2, { ready: true })]} seen={[review(3)]} now={now} api={{ seeReview: vi.fn() }} />)
+  const text = screen.getByTestId('review-inbox').textContent ?? ''
+  expect([text.indexOf('Onaylanabilir (1)'), text.indexOf('hotel!2'), text.indexOf('Diğerleri (1)'), text.indexOf('hotel!1')]).toEqual([...[text.indexOf('Onaylanabilir (1)'), text.indexOf('hotel!2'), text.indexOf('Diğerleri (1)'), text.indexOf('hotel!1')]].sort((a, b) => a - b))
+  expect(screen.getByText(/Baktıkların.*\(1\)/).closest('details')).not.toHaveAttribute('open')
+  expect(within(screen.getByTestId('review-hotel!3')).queryByRole('button', { name: 'Baktım' })).toBeNull()
+})

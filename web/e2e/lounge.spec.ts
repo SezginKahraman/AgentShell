@@ -467,3 +467,17 @@ test('a picture pasted into the answer of a question stays in that answer, and a
   await page.getByRole('button', { name: 'PDF indir' }).click()
   expect((await download).suggestedFilename()).toBe('sayfa.pdf')
 })
+
+test('a talk that was looked at moves to Bakılanlar and comes back', async ({ page }) => {
+  await page.goto('/lounge')
+  const line = page.getByTestId('lounge-message').filter({ hasText: 'kimsenin reposuna dokunmuyorum' })
+  await line.hover()
+  await line.getByRole('button', { name: 'Bakıldı' }).click()
+  await expect(line).toHaveCount(0)
+  await page.getByRole('button', { name: 'Bakılanlar (1)' }).click()
+  const done = page.getByTestId('lounge-done')
+  await expect(done).toContainText('kimsenin reposuna dokunmuyorum')
+  await done.getByRole('button', { name: 'Akışa geri al' }).click()
+  await page.keyboard.press('Escape')
+  await expect(line).toBeVisible()
+})

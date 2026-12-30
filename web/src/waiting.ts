@@ -7,6 +7,9 @@ import type { LoungeMember, LoungeReply, LoungeSnapshot } from './types'
 // Ask kullanıcının sırasıdır: izin, soru, onaylanacak Slack cevabı sonucu ona kalan takip ya da çalmış kendi hatırlatması.
 export interface Ask { id: string; kind: 'approval' | 'question' | 'reply' | 'follow_up' | 'reminder' | 'review'; text: string; who?: string; sessionID?: string; key?: string; at: string; target?: LoungeTarget; followUp?: number; reminder?: number; question?: NonNullable<LoungeSnapshot['questions']>[number]; member?: LoungeMember; reply?: LoungeReply }
 
+// askingChats kullanıcının cevaplayacağı bir sorusu ya da izni olan sohbetlerdir. İşi biten sohbet boştadır, kimseyi beklemez.
+export const askingChats = (asks: Ask[]): string[] => asks.flatMap(ask => ask.sessionID ?? [])
+
 // asksOf bekleyen her şeyi tek listede toplar; en uzun bekleyen üstte, işi durduran izinler en önde.
 export function asksOf(lounge: LoungeSnapshot | null, now: number): Ask[] {
   if (!lounge) return []

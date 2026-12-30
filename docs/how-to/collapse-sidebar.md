@@ -14,6 +14,8 @@ The left navigation can stay open or sit as a narrow icon rail. Directly under t
 2. Move the pointer onto the collapsed rail. Labels appear as an overlay; the page layout does not shift.
 3. Click **Pin sidebar open** to keep the full sidebar. That choice is stored in the browser.
 
+Click the heading of a section (for example **Marketplace**) to close or open it. A closed section still shows the page you are on. The choice is stored in the browser.
+
 Narrow viewports keep the existing overlay drawer (hamburger / close). The pin control is desktop-only.
 
 Related: [HTTP collections](../http-collections.md) uses a separate collapse control for the collection and request lists.

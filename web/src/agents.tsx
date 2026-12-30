@@ -45,7 +45,7 @@ export function stateText(agent: AgentSession, now: Date): string {
   switch (agent.effective_state) {
     case 'working': return 'çalışıyor'
     case 'needs_approval': return 'onay bekliyor'
-    case 'your_turn': return `sırada sende · ${since(agent.state_since)}`
+    case 'your_turn': return `boşta · ${since(agent.state_since)}`
     case 'stale': return `sessiz · ${since(agent.last_event_at)}`
     case 'dormant': return 'uykuda'
     default: return 'bitti'
@@ -55,7 +55,6 @@ export function stateText(agent: AgentSession, now: Date): string {
 export const stateTone = (state: AgentState) =>
   state === 'working' ? 'text-green'
   : state === 'needs_approval' ? 'text-amber-text'
-  : state === 'your_turn' ? 'text-blue-text'
   : state === 'stale' ? 'text-amber-text'
   : 'text-muted'
 
@@ -88,11 +87,10 @@ export const filterLabels: [AgentFilter, string][] = [['active', 'Aktif'], ['app
 
 const mono = 'font-mono'
 
-// Durum hapı: çalışıyor yeşil (halkalı nokta), onay/sessiz amber, sırada sende mavi, kalanı nötr.
+// Durum hapı: çalışıyor yeşil (halkalı nokta), onay/sessiz amber, kalanı nötr.
 const statePill = (state: AgentState) =>
   state === 'working' ? { pill: 'bg-green-soft text-green-strong', dot: 'bg-accent shadow-[0_0_0_3px_var(--green-glow)]' }
   : state === 'needs_approval' || state === 'stale' ? { pill: 'bg-amber-soft text-amber-text', dot: 'bg-amber' }
-  : state === 'your_turn' ? { pill: 'bg-blue-soft text-blue-text', dot: 'bg-blue' }
   : { pill: 'bg-chip text-muted', dot: 'bg-faint' }
 
 export const StatePill = ({ state, children }: { state: AgentState; children: ReactNode }) => {

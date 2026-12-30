@@ -7,6 +7,7 @@ import {
   Layers3, Check, Tag, Save, ArrowLeft, ArrowRight, Globe2, Trash2, ChevronDown, ChevronUp, Sun, TestTube2,
   PanelLeftClose, PanelLeftOpen, RefreshCcwDot, Bot, ClipboardList, Compass, PackageCheck, Library, GitBranch, MessagesSquare } from 'lucide-react'
 import { CircleAlert, Keyboard } from 'lucide-react'
+import { AsksProvider } from './agentBot'
 import { ChatPage, NewChatDialog } from './chat'
 import { FavoriteLinks, FavoritesProvider, useFavorites } from './favorites'
 import { activeAgentCount, AgentDetail, AgentHeading, agentTitle, ClaudeCodeSettings, demoScreenshotHref } from './agents'
@@ -15,13 +16,13 @@ import { MarketplacePage } from './marketplacePage'
 import { EVENT_DEBOUNCE_MS, approvalPath, createDebounced, pendingOf, sidebarSection } from './marketplaceKit'
 import { NoticeBanner } from './noticeBanner'
 import { VersionBanner } from './versionBanner'
-import { Keys, modKey, ShortcutsDialog } from './shortcuts'
+import { type Find, Keys, modKey, ShortcutsDialog } from './shortcuts'
 import { askNoticePermission, loungeTarget, noticePermission, showNotice } from './notices'
 import { ApprovalDialog } from './loungeApprovals'
 import { LoungePage, type LoungeDraft, type WaitingItem, loungeUnread, readLoungeSeen, writeLoungeSeen } from './loungePage'
 import { UndoToast } from './untrack'
 import type { UndoState, UntrackFn } from './untrack'
-import { asksOf } from './waiting'
+import { askingChats, asksOf } from './waiting'
 import { WhoView } from './whoView'
 import { WorkDayDialog, WorkDayView } from './workDay'
 import { CreateWorkItemDialog, createTrailingThrottle, LinkWorkItemDialog, PhaseMapSetting, readWorkSprint, requestJiraRead, savedBoardQuery, SprintSettings, writeWorkSprint, workItemSuggestions, WorkBoardPage, WorkItemPage } from './workitems'
@@ -346,9 +347,21 @@ const NAV_GROUPS: { label: string; links: [Page, string, React.ReactNode][] }[] 
   { label: 'Environment', links: [['services', 'Services', <Server />], ['tasks', 'Tasks', <ListChecks />], ['stacks', 'Stacks', <Boxes />], ['tests', 'Tests', <TestTube2 />], ['http', 'HTTP', <Globe2 />], ['runs', 'Runs', <Activity />], ['ports', 'Ports', <Network />]] },
 ]
 
+const CLOSED_GROUPS_KEY = 'agentshell.sidebar.closed-groups'
+const readClosedGroups = (): string[] => { try { return JSON.parse(localStorage.getItem(CLOSED_GROUPS_KEY) ?? '[]') as string[] } catch { return [] } }
+
+// NavHeading menü bölümünün başlığıdır; basınca bölüm kapanır ya da açılır. Kapalı bölümde yalnız bulunulan sayfa ve bekleyen bir şeyi olan bağlantı görünür.
+function NavHeading({ label, className, open, onToggle }: { label: string; className: string; open: boolean; onToggle: () => void }) {
+  return <button type="button" aria-expanded={open} title={open ? 'Bölümü kapat' : 'Bölümü aç'} className={cn(className, 'flex w-full cursor-pointer items-center gap-1 border-0 bg-transparent text-left hover:text-strong')} onClick={onToggle}>{label}<ChevronRight aria-hidden="true" className={cn('size-3 transition-transform', open && 'rotate-90')} /></button>
+}
+
 function Sidebar({ favorites, onShortcuts, loungeCount, asking, page, setPage, open, close, runtime, mode, pinned, onTogglePin, data, agentCount, workCount, workspaceID, onWorkspace, onNewWorkspace, onManageWorkspaces, marketRest, pendingInstalls, pendingApprovals, onMarketplace }: { favorites: Omit<Parameters<typeof FavoriteLinks>[0], 'labelClass'>; onShortcuts: () => void; marketRest: string; pendingInstalls: number; pendingApprovals: number; onMarketplace: (rest: string) => void; agentCount: number; workCount: number; loungeCount: number; asking: boolean; page: Page; setPage: (p: Page) => void; open: boolean; close: () => void; runtime?: RuntimeInfo; mode: AgentShellApi['mode']; pinned: boolean; onTogglePin: () => void; data: Snapshot; workspaceID: string | null; onWorkspace: (id: string | null) => void; onNewWorkspace: () => void; onManageWorkspaces: () => void }) {
   const [hovered, setHovered] = useState(false)
   const [holdCollapsed, setHoldCollapsed] = useState(false)
+  const [closedGroups, setClosedGroups] = useState(readClosedGroups)
+  // Kapalı bölüm kullanıcıyı bekleyen bir şeyi saklamaz.
+  const waits = (id: string) => ({ lounge: loungeCount > 0 || asking, 'work-items': workCount > 0, discover: pendingInstalls > 0, installed: pendingApprovals > 0 } as Record<string, boolean>)[id] ?? false
+  const toggleGroup = (label: string) => setClosedGroups(current => { const next = current.includes(label) ? current.filter(item => item !== label) : [...current, label]; try { localStorage.setItem(CLOSED_GROUPS_KEY, JSON.stringify(next)) } catch { /* özel kip */ } return next })
   const blinking = asking && page !== 'lounge'
   // Ray, imleç kısa bir süre üstünde kalınca açılır. Anında açılsaydı ikonlar basma ile bırakma arasında
   // yer değiştirir ve tıklama kaybolurdu. Fare tıklamasının verdiği odak da rayı açmaz, yalnız klavye odağı açar.
@@ -401,17 +414,16 @@ function Sidebar({ favorites, onShortcuts, loungeCount, asking, page, setPage, o
       <nav className="min-h-0 flex-1 overflow-y-auto" aria-label="Main navigation">
         <div className={railHidden}><FavoriteLinks {...favorites} onOpen={item => { favorites.onOpen(item); close() }} labelClass={navLabel} /></div>
         {NAV_GROUPS.map(group => <div className={cn('nav-group mb-[22px] min-[881px]:group-data-[collapsed=true]/side:mb-2.5')} key={group.label}>
-          <div className={navLabel}>{group.label}</div>
-          {group.links.map(([id, label, icon]) => <button key={id} type="button" aria-label={label} aria-current={navPage(page) === id ? 'page' : undefined} className={cn(navButton, 'min-[881px]:group-data-[collapsed=true]/side:justify-center min-[881px]:group-data-[collapsed=true]/side:px-0', navPage(page) === id && 'bg-nav font-bold text-green-strong', id === 'lounge' && blinking && 'ask-blink')} title={id === 'lounge' && asking ? 'Meydan: izin bekleyen ajan var' : label} onClick={() => { setPage(id); close() }}>{icon}<span className={cn('min-w-0 truncate', railHidden)}>{label}</span>{id === 'lounge' && loungeCount > 0 && <em data-testid="lounge-count" className={cn('ml-auto rounded-full bg-blue-soft px-1.5 text-[11px] leading-[18px] font-semibold text-blue-text not-italic', blinking && 'bg-surface text-red-text', railHidden)}>{loungeCount > 99 ? '99+' : loungeCount}</em>}{id === 'work-items' && workCount > 0 && <em data-testid="work-items-count" className={cn('ml-auto rounded-full bg-amber px-1.5 text-[11px] leading-[18px] font-semibold text-on-accent not-italic', railHidden)}>{workCount}</em>}{id === 'agents' && agentCount > 0 && <em data-testid="agents-count" className={cn('ml-auto rounded-full border border-line px-1.5 text-[11px] leading-[18px] text-muted not-italic', railHidden)}>{agentCount}</em>}{page === id && <i className={cn('absolute top-[9px] -left-3 bottom-[9px] w-[3px] rounded-sm bg-green', railHidden)} />}</button>)}
+          <NavHeading label={group.label} className={navLabel} open={!closedGroups.includes(group.label)} onToggle={() => toggleGroup(group.label)} />
+          {group.links.filter(([id]) => !closedGroups.includes(group.label) || navPage(page) === id || waits(id)).map(([id, label, icon]) => <button key={id} type="button" aria-label={label} aria-current={navPage(page) === id ? 'page' : undefined} className={cn(navButton, 'min-[881px]:group-data-[collapsed=true]/side:justify-center min-[881px]:group-data-[collapsed=true]/side:px-0', navPage(page) === id && 'bg-nav font-bold text-green-strong', id === 'lounge' && blinking && 'ask-blink')} title={id === 'lounge' && asking ? 'Meydan: izin bekleyen ajan var' : label} onClick={() => { setPage(id); close() }}>{icon}<span className={cn('min-w-0 truncate', railHidden)}>{label}</span>{id === 'lounge' && loungeCount > 0 && <em data-testid="lounge-count" className={cn('ml-auto rounded-full bg-blue-soft px-1.5 text-[11px] leading-[18px] font-semibold text-blue-text not-italic', blinking && 'bg-surface text-red-text', railHidden)}>{loungeCount > 99 ? '99+' : loungeCount}</em>}{id === 'work-items' && workCount > 0 && <em data-testid="work-items-count" className={cn('ml-auto rounded-full bg-amber px-1.5 text-[11px] leading-[18px] font-semibold text-on-accent not-italic', railHidden)}>{workCount}</em>}{id === 'agents' && agentCount > 0 && <em data-testid="agents-count" className={cn('ml-auto rounded-full border border-line px-1.5 text-[11px] leading-[18px] text-muted not-italic', railHidden)}>{agentCount}</em>}{page === id && <i className={cn('absolute top-[9px] -left-3 bottom-[9px] w-[3px] rounded-sm bg-green', railHidden)} />}</button>)}
         </div>)}
         <div className="nav-group mb-[22px] min-[881px]:group-data-[collapsed=true]/side:mb-2.5" data-testid="marketplace-nav">
-          <div className={navLabel}>Marketplace</div>
-          {([['', 'Keşfet', <Compass />, 'discover'], ['installed', 'Kurulu', <PackageCheck />, 'installed'], ['sources', 'Kaynaklar', <Library />, 'sources']] as [string, string, React.ReactNode, string][]).map(([rest, label, icon, section]) => {
+          <NavHeading label="Marketplace" className={navLabel} open={!closedGroups.includes('Marketplace')} onToggle={() => toggleGroup('Marketplace')} />
+          {([['', 'Keşfet', <Compass />, 'discover'], ['installed', 'Kurulu', <PackageCheck />, 'installed'], ['sources', 'Kaynaklar', <Library />, 'sources']] as [string, string, React.ReactNode, string][]).filter(([, , , section]) => !closedGroups.includes('Marketplace') || waits(section) || (page === 'marketplace' && sidebarSection(marketRest) === section)).map(([rest, label, icon, section]) => {
             const active = page === 'marketplace' && sidebarSection(marketRest) === section
             return <button key={section} type="button" aria-label={label} title={label} data-testid={`marketplace-nav-${section}`} aria-current={active ? 'page' : undefined} className={cn(navButton, 'min-[881px]:group-data-[collapsed=true]/side:justify-center min-[881px]:group-data-[collapsed=true]/side:px-0', active && 'bg-nav font-bold text-green-strong')} onClick={() => { onMarketplace(rest); close() }}>{icon}<span className={cn('min-w-0 truncate', railHidden)}>{label}</span>{section === 'discover' && pendingInstalls > 0 && <em data-testid="marketplace-pending-count" className={cn('ml-auto rounded-full bg-amber px-1.5 text-[11px] leading-[18px] font-semibold text-on-accent not-italic', railHidden)}>{pendingInstalls}</em>}{section === 'installed' && pendingApprovals > 0 && <em data-testid="marketplace-approval-count" className={cn('ml-auto rounded-full bg-amber px-1.5 text-[11px] leading-[18px] font-semibold text-on-accent not-italic', railHidden)}>{pendingApprovals}</em>}{active && <i className={cn('absolute top-[9px] -left-3 bottom-[9px] w-[3px] rounded-sm bg-green', railHidden)} />}</button>
           })}
         </div>
-        <div className="nav-group mb-[22px] min-[881px]:group-data-[collapsed=true]/side:mb-2.5"><div className={navLabel}>Resources</div><button type="button" disabled title="Databases" className={cn(navButton, 'min-[881px]:group-data-[collapsed=true]/side:justify-center min-[881px]:group-data-[collapsed=true]/side:px-0')}><Database /><span className={cn('min-w-0 truncate', railHidden)}>Databases</span><em className={cn('ml-auto rounded-[5px] bg-inset px-1.5 py-1 text-[12px] text-muted not-italic uppercase', railHidden)}>Soon</em></button><button type="button" disabled title="Containers" className={cn(navButton, 'min-[881px]:group-data-[collapsed=true]/side:justify-center min-[881px]:group-data-[collapsed=true]/side:px-0')}><Archive /><span className={cn('min-w-0 truncate', railHidden)}>Containers</span><em className={cn('ml-auto rounded-[5px] bg-inset px-1.5 py-1 text-[12px] text-muted not-italic uppercase', railHidden)}>Soon</em></button></div>
       </nav>
       <div className="mt-auto border-t border-line-soft pt-2.5"><button type="button" aria-label="Kısayollar" title="Kısayollar" className={cn(navButton, 'min-[881px]:group-data-[collapsed=true]/side:justify-center min-[881px]:group-data-[collapsed=true]/side:px-0')} onClick={() => { close(); onShortcuts() }}><Keyboard /><span className={cn('min-w-0 flex-1 truncate', railHidden)}>Kısayollar</span><span className={railHidden}><Keys>{`${modKey}K`}</Keys></span></button><button type="button" aria-label="Settings" title="Settings" className={cn(navButton, 'min-[881px]:group-data-[collapsed=true]/side:justify-center min-[881px]:group-data-[collapsed=true]/side:px-0', page === 'settings' && 'bg-nav font-bold text-green-strong')} onClick={() => { setPage('settings'); close() }}><Settings /><span className={cn('min-w-0 truncate', railHidden)}>Settings</span></button><div className={cn('flex justify-between px-[9px] pt-[15px] text-[12px] text-faint', railHidden)}><span>v0.2.4</span><span>{mode === 'demo' ? 'Demo' : runtime ? `PID ${runtime.pid}` : 'PID —'}</span></div></div>
     </aside>
@@ -2388,13 +2400,20 @@ export default function App() {
     // Başka bir çalışma alanının isteği yalnız bütün alanlar açıkken listelenir.
     openPlace(buildPath(view.http_collections?.some(collection => collection.id === request.collection_id) ? workspaceSlug : null, 'http'))
   }
-  const FAVORITE_WHERE: Record<FavoriteKind, string> = { item: 'madde', chat: 'sohbet', http: 'HTTP isteği', message: 'Meydan mesajı', page: 'Meydan sayfası' }
-  const shortcutFavorites = [
-    ...favorites.map(item => ({ id: `${item.kind}/${item.id}`, label: item.title, where: FAVORITE_WHERE[item.kind], open: () => openFavorite(item) })),
-    ...data.stacks.filter(stack => stack.favorite).map(stack => ({ id: `stack/${stack.id}`, label: stack.name, where: 'yığın', open: () => setSelectedStackID(stack.id) })),
-    ...data.commands.filter(command => command.favorite).map(command => ({ id: `command/${command.id}`, label: command.name, where: command.kind === 'task' ? 'görev' : 'servis', open: () => openCommand(command.id) })),
+  // finds ⌘K listesinin aradığı kayıtlardır; liste kapalıyken hesaplanmaz.
+  const isStarred = (kind: FavoriteKind, id: string) => starred.some(item => item.kind === kind && item.id === id)
+  const items = [...new Map((suggestBoard ?? board)?.groups.flatMap(group => group.items).map(item => [item.key, item])).values()]
+  const records: Find[] = !shortcutsOpen ? [] : [
+    ...items.map(item => ({ id: `item/${item.key}`, label: `${item.key} · ${item.title}`, where: 'madde', group: 'Maddeler', starred: isStarred('item', item.key), open: () => openWorkItem(item.key) })),
+    ...agents.map(agent => ({ id: `chat/${agent.id}`, label: agentTitle(agent), where: ['sohbet', agent.work_item].filter(Boolean).join(' · '), group: 'Sohbetler', starred: isStarred('chat', agent.id), open: () => openChat(agent.id) })),
+    ...data.commands.map(command => ({ id: `command/${command.id}`, label: command.name, where: command.kind === 'task' ? 'görev' : 'servis', group: 'Servisler ve görevler', starred: command.favorite, open: () => openCommand(command.id) })),
+    ...data.stacks.map(stack => ({ id: `stack/${stack.id}`, label: stack.name, where: 'yığın', group: 'Yığınlar', starred: stack.favorite, open: () => setSelectedStackID(stack.id) })),
+    ...(data.http_collections ?? []).flatMap(collection => (collection.requests ?? []).map(request => ({ id: `http/${request.id}`, label: request.name, where: `HTTP isteği · ${collection.name}`, group: 'HTTP istekleri', starred: isStarred('http', request.id), open: () => openFavorite({ kind: 'http', id: request.id, title: request.name }) }))),
   ]
-  return <FavoritesProvider value={{ list: starred, toggle: toggleFavorite }}><ConnectorPageContext.Provider value={() => openMarketplace('installed')}><div className={cn('app-shell group/shell min-h-screen', `runtime-${runtime?.status ?? 'loading'}`, sidebarOpen ? 'sidebar-pinned' : 'sidebar-collapsed')} data-testid="app-shell">
+  // Meydan'ın yıldızlı kayıtları ve listelerde artık olmayan favoriler de aranır.
+  const favoriteFinds: Record<FavoriteKind, [string, string]> = { item: ['madde', 'Maddeler'], chat: ['sohbet', 'Sohbetler'], http: ['HTTP isteği', 'HTTP istekleri'], message: ['Meydan mesajı', 'Meydan'], page: ['Meydan sayfası', 'Meydan'] }
+  const finds: Find[] = !shortcutsOpen ? [] : [...favorites.filter(item => !records.some(record => record.id === `${item.kind}/${item.id}`)).map((item): Find => ({ id: `${item.kind}/${item.id}`, label: item.title, where: favoriteFinds[item.kind][0], group: favoriteFinds[item.kind][1], starred: true, open: () => openFavorite(item) })), ...records]
+  return <AsksProvider ids={askingChats(asks)}><FavoritesProvider value={{ list: starred, toggle: toggleFavorite }}><ConnectorPageContext.Provider value={() => openMarketplace('installed')}><div className={cn('app-shell group/shell min-h-screen', `runtime-${runtime?.status ?? 'loading'}`, sidebarOpen ? 'sidebar-pinned' : 'sidebar-collapsed')} data-testid="app-shell">
     <Sidebar favorites={{ items: favorites, onOpen: openFavorite, onRemove: toggleFavorite }} onShortcuts={() => setShortcutsOpen(true)} loungeCount={loungeUnread(lounge, loungeSeen) + asks.length} asking={asks.some(ask => ask.kind === 'approval')} agentCount={activeAgentCount(agents)} workCount={board?.waiting_count ?? 0} page={page} setPage={setPage} open={sidebar} close={() => setSidebar(false)} runtime={runtime} mode={api?.mode ?? 'live'} pinned={sidebarOpen} onTogglePin={toggleSidebarPin} data={data} workspaceID={workspaceID} onWorkspace={id => setWorkspace(id)} onNewWorkspace={() => setWorkspaceCreateOpen(true)} onManageWorkspaces={() => setWorkspaceManageOpen(true)} marketRest={marketRest} pendingInstalls={pendingInstalls.length} pendingApprovals={pendingApprovals.length} onMarketplace={openMarketplace} />
     <main className={cn('main ml-0 min-h-screen min-[881px]:group-[.sidebar-pinned]/shell:ml-60 min-[881px]:group-[.sidebar-collapsed]/shell:ml-16', chatFull && 'flex h-screen flex-col')}>
       {!chatFull && <PageHeader
@@ -2470,8 +2489,8 @@ export default function App() {
 	{composeOpen && api && <ComposeImportDialog api={api} projects={data.projects} collections={data.collections} selectedProject={workspaceID ?? undefined} close={() => setComposeOpen(false)} created={() => { setComposeOpen(false); void reload() }} />}
     {parameterRequest && <ParameterDialog request={parameterRequest} close={() => setParameterRequest(null)} />}
     {worktreeCommand && api && <WorktreeStartDialog command={worktreeCommand} commands={data.commands} runs={data.runs} api={api} close={() => setWorktreeCommandID('')} started={() => void reload()} failed={setLateError} />}
-	<ShortcutsDialog favorites={shortcutFavorites} onNewAgent={() => setNewChat({})} open={shortcutsOpen} onOpen={setShortcutsOpen} onTheme={() => setTheme(current => current === 'light' ? 'dark' : 'light')} pages={[...NAV_GROUPS.flatMap(group => group.links.map(([id, label]) => ({ label, open: () => setPage(id) }))), { label: 'Marketplace', open: () => openMarketplace('') }, { label: 'Settings', open: () => setPage('settings') }]} />
+	<ShortcutsDialog finds={finds} onNewAgent={() => setNewChat({})} open={shortcutsOpen} onOpen={setShortcutsOpen} onTheme={() => setTheme(current => current === 'light' ? 'dark' : 'light')} pages={[...NAV_GROUPS.flatMap(group => group.links.map(([id, label]) => ({ label, open: () => setPage(id) }))), { label: 'Marketplace', open: () => openMarketplace('') }, { label: 'Settings', open: () => setPage('settings') }]} />
 	{gateRequest && <StackGateDialog request={gateRequest} close={() => setGateRequest(null)} />}
 	{prereqRequest && <StackPrerequisitesDialog request={prereqRequest} close={() => setPrereqRequest(null)} />}
-  </div></ConnectorPageContext.Provider></FavoritesProvider>
+  </div></ConnectorPageContext.Provider></FavoritesProvider></AsksProvider>
 }
