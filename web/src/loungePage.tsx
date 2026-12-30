@@ -26,7 +26,7 @@ import { ChatLink, MentionButton, rowAction } from './chatLink'
 import { DigestCard } from './digest'
 import { ApprovalInbox, BlockedNote } from './loungeApprovals'
 import { ReviewInbox } from './loungeReviews'
-import { Watchers } from './watchers'
+import { watcherName, Watchers } from './watchers'
 import { BoxResizer, MentionBox, useBoxHeight } from './mentionBox'
 import type { LoungeTarget } from './notices'
 import { keep, recall, useKept } from './places'
@@ -358,7 +358,7 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
   }, [marked])
   const act = async (call: () => Promise<void>, fallback: string) => { setError(''); try { await call() } catch (cause) { setError(cause instanceof Error ? cause.message : fallback) } }
   const remove = (ids: number[]) => void act(async () => { for (const id of ids) await api.deleteLoungeMessage(id); setMessages(current => current.filter(other => !ids.includes(other.id))) }, 'Satır silinemedi')
-  const nameOf = (sessionID?: string) => members.find(member => member.session_id === sessionID)?.nickname
+  const nameOf = (sessionID?: string) => members.find(member => member.session_id === sessionID)?.nickname ?? watcherName(snapshot?.watchers, sessionID)
   const byID = new Map(messages.map(item => [item.id, item]))
   const appOf = (sessionID?: string) => [...members, ...closed].find(member => member.session_id === sessionID)?.app
   const names = [...[...members, ...closed].map(member => member.nickname), ...messages.map(item => item.nickname)]

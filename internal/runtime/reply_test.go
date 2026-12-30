@@ -394,11 +394,11 @@ func TestWithdrawnReplyCannotBeSentAgainUntilThereIsANewDraft(t *testing.T) {
 	if card, err = m.DecideReply(ctx, card.ID, "approve", card.Draft, "", 0, card.UpdatedAt); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = m.WithdrawReply(ctx, card.ID, " "); !errors.Is(err, ErrLoungeInvalid) {
+	if _, err = m.WithdrawReply(ctx, card.ID, " ", false); !errors.Is(err, ErrLoungeInvalid) {
 		t.Fatalf("sebepsiz vazgeçildi: %v", err)
 	}
 	before := len(*notices)
-	if card, err = m.WithdrawReply(ctx, card.ID, "sürüm bu arada canlıya çıktı"); err != nil || card.Status != domain.ReplyWithdrawn {
+	if card, err = m.WithdrawReply(ctx, card.ID, "sürüm bu arada canlıya çıktı", false); err != nil || card.Status != domain.ReplyWithdrawn {
 		t.Fatalf("%+v %v", card, err)
 	}
 	if len(*notices) != before+1 || !strings.Contains((*notices)[before].Title, "gönderilmedi") {

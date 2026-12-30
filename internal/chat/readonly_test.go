@@ -61,7 +61,7 @@ func TestReadOnlyToolAllowsReadsAndNothingElse(t *testing.T) {
 		"git ls-remote --u 'touch PWNED;' . origin", "git ls-remote --up 'touch x' origin", "git ls-remote . origin", "git ls-remote origin --upload-pack=x", "git ls-remote --exec=x origin", "git grep -O x", "git grep -nO x", "git grep -Oless x", "git grep --open-files-in-pager=x y", "git log --no-index", "git status --foo",
 		"cat .en[v]", "cat .en?", "cat /h/.netrc", "cat /h/.vault-token", "cat /h/.claude.json", "grep -r TOKEN /h/projects", "grep -Rn x /h", "grep --recursive x /h", "grep -f /x /y", "tail -f /x", "PATH=/x ls", "ls {a,b}",
 		"git fetch", "date -s x", "date 0101", "~/projects/.claude/skills/git-access/scripts/gl-api.sh /projects/1 POST", "~/projects/.claude/skills/git-access/scripts/gl-api.sh /projects/1 -X", "/tmp/gl-api.sh /user", "bash /tmp/r/projects/.claude/skills/git-access/scripts/gl-api.sh /user", "~/projects/.claude/skills/git-access/scripts/gl-api.sh /projects/1/variables", "~/projects/.claude/skills/git-access/scripts/gl-api.sh /projects/1/pipelines/2/variables",
-		"grep API_KEY /h/projects/hotel", "grep -d recurse K /h", "grep -9 K /h", "cat /h/.agentshell/agentshell.db", "cat /h/.config/gh/hosts.yml", "cat /h/.pgpass", "cat /h/.zshrc", "cat /h/.claude/projects/x.jsonl", "ls /h/.claude", "~/x/ls /", "c'a't x", "sh -c ls", "bash x.sh"} {
+		"grep API_KEY /h/projects/hotel", "grep -d recurse K /h", "grep -9 K /h", "cat /h/.agentshell/agentshell.db", "ls /h/.agentshell", "head -5 /h/.agentshell/files/a1/not.txt", "cat /h/.agentshell/files/../agentshell.db", "cat /h/.claude/skills/../projects/x.jsonl", "cat /h/.config/gh/hosts.yml", "cat /h/.pgpass", "cat /h/.zshrc", "cat /h/.claude/projects/x.jsonl", "ls /h/.claude", "~/x/ls /", "c'a't x", "sh -c ls", "bash x.sh"} {
 		name, input := bash(command)
 		check(false, name, input)
 	}
@@ -97,6 +97,32 @@ func TestPrivateSlackOpensOnlyReading(t *testing.T) {
 	} {
 		if got := string(GuardReply([]byte(c.call), c.private)); !strings.Contains(got, `"permissionDecision":"`+c.want+`"`) {
 			t.Errorf("%s private=%v: %s", c.call, c.private, got)
+		}
+	}
+}
+
+func TestAttachedFilesOpenOnlyForThePrivateWatcher(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for path, text := range map[string]string{".agentshell/files/a1/not.txt": "ek", ".agentshell/agentshell.db": "db"} {
+		_ = os.MkdirAll(filepath.Dir(filepath.Join(home, path)), 0o755)
+		if err := os.WriteFile(filepath.Join(home, path), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(home, ".agentshell", "agentshell.db"), filepath.Join(home, ".agentshell", "files", "link")); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		path    string
+		private bool
+		want    string
+	}{
+		{"files/a1/not.txt", true, "allow"}, {"files/a1/not.txt", false, "deny"}, {"files/../agentshell.db", true, "deny"}, {"files/link", true, "deny"}, {"agentshell.db", true, "deny"},
+	} {
+		call := `{"tool_name":"Read","tool_input":{"file_path":"` + home + "/.agentshell/" + c.path + `"}}`
+		if got := string(GuardReply([]byte(call), c.private)); !strings.Contains(got, `"permissionDecision":"`+c.want+`"`) {
+			t.Errorf("%s private=%v: %s", c.path, c.private, got)
 		}
 	}
 }

@@ -79,3 +79,4 @@ timestamp: 2026-08-17T17:20:00Z
 - 2026-12-30: Pictures and files can be pasted into an answer or a note at the notch of the Mac ([how-to](how-to/mac-app.md)).
 - 2026-12-30: `agentshell ask` runs a read-only agent once for a script, and services with the tag `autostart` start with the server ([how-to](how-to/watchers.md)).
 - 2026-12-30: The lounge has a **Nöbetçiler** line with the last look and the findings of background watchers ([how-to](how-to/watchers.md)).
+- 2026-12-30: Watchers post under their own name, get the **Düzelttir** requests of their Slack cards and can close a card that nobody decided on ([how-to](how-to/watchers.md)).

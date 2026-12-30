@@ -168,7 +168,8 @@ func (m *Manager) FinishReply(ctx context.Context, id int64, problem string) (do
 
 // WithdrawReply ajanın bilerek göndermediği kartı kapatır: metin geçersiz kalmış ya da cevap gereksizleşmiştir. Gönderilemedi'den farkı, kullanıcının aynı metni
 // yeniden onaylayamamasıdır. Kullanıcı kartı onaylamışsa gittiğini sanmasın diye bildirilir.
-func (m *Manager) WithdrawReply(ctx context.Context, id int64, reason string) (domain.LoungeReply, error) {
+// waitingOnly doluysa yalnız kullanıcının göndermeye ya da kapatmaya karar vermediği kart kapanır: onaylanan cevap yolda olabilir.
+func (m *Manager) WithdrawReply(ctx context.Context, id int64, reason string, waitingOnly bool) (domain.LoungeReply, error) {
 	runes := []rune(strings.TrimSpace(reason))
 	if len(runes) == 0 {
 		return domain.LoungeReply{}, errors.Join(ErrLoungeInvalid, errors.New("neden gönderilmediğini bir cümleyle yaz"))
@@ -179,6 +180,9 @@ func (m *Manager) WithdrawReply(ctx context.Context, id int64, reason string) (d
 		return before, err
 	}
 	open := []string{domain.ReplyDrafting, domain.ReplyReady, domain.ReplyRevise, domain.ReplyApproved, domain.ReplySending, domain.ReplyFailed}
+	if waitingOnly {
+		open = []string{domain.ReplyDrafting, domain.ReplyReady, domain.ReplyRevise, domain.ReplyFailed}
+	}
 	reply, err := m.store.MoveReply(ctx, id, open, domain.ReplyWithdrawn, nil, &note, nil, nil, time.Now())
 	if err != nil {
 		return reply, err
@@ -238,9 +242,21 @@ type LoungeWaitResult struct {
 	Replies []domain.LoungeReply `json:"replies,omitempty"`
 }
 
+// reviserOf kararı bir nöbetçi uygulayacaksa onun kimliğidir: taslağını yazdığı kartta istenen düzeltme, nöbetçi çalışıyor ve istek bekliyorsa (Revises) ona gider. Onay ve ret her
+// zaman bekleyen sohbetindir, çünkü nöbetçi Slack'e yazamaz.
+func (m *Manager) reviserOf(r domain.LoungeReply) string {
+	if r.Status == domain.ReplyRevise {
+		if w, active := m.activeWatcher(r.SessionID); active && w.Revises {
+			return r.SessionID
+		}
+	}
+	return ""
+}
+
 // WaitLounge sohbete yeni bir kullanıcı mesajı ya da karar gelene ya da ctx bitene dek bekler. Arka planda bekleyen komut bitince Claude Code sohbeti
 // uyandırır: boştaki ajana ulaşmanın yolu budur.
 func (m *Manager) WaitLounge(ctx context.Context, sessionID string, replies bool) (LoungeWaitResult, error) {
+	_, watcher := domain.WatcherOf(sessionID)
 	if !replies && !m.agent.isTracked(sessionID) {
 		return LoungeWaitResult{}, errors.Join(ErrLoungeInvalid, errors.New("bu sohbet takipte değil; /agentshell:track ile takibe al"))
 	}
@@ -254,6 +270,9 @@ func (m *Manager) WaitLounge(ctx context.Context, sessionID string, replies bool
 				return result, err
 			}
 			for _, reply := range decided {
+				if reviser := m.reviserOf(reply); reviser != sessionID && (watcher || reviser != "") {
+					continue
+				}
 				taken, handErr := m.store.HandReply(ctx, reply, time.Now())
 				if handErr != nil {
 					return result, handErr
@@ -266,7 +285,7 @@ func (m *Manager) WaitLounge(ctx context.Context, sessionID string, replies bool
 				m.publishLounge(0)
 			}
 		}
-		if sessionID != "" {
+		if sessionID != "" && !watcher {
 			result.Note = m.LoungeInbox(agents.HookInput{SessionID: sessionID, HookEventName: "PostToolUse"})
 		}
 		if result.Note != "" || len(result.Replies) > 0 {

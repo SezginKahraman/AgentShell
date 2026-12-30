@@ -192,7 +192,9 @@ func (m *Manager) PostLoungePage(ctx context.Context, msg domain.LoungeMessage, 
 		if msg.ReplyTo > 0 {
 			// Yanıt her zaman yazarına da gider; metinde başkasına seslenilmesi onu dışarıda bırakmaz.
 			if parent, parentErr := m.store.LoungeMessage(ctx, msg.ReplyTo); parentErr == nil && parent.SessionID != "" && !slices.Contains(targets, parent.SessionID) {
-				targets = append(targets, parent.SessionID)
+				if _, watcher := domain.WatcherOf(parent.SessionID); !watcher { // nöbetçinin uyandırılacak sohbeti yoktur
+					targets = append(targets, parent.SessionID)
+				}
 			}
 		}
 		msg.Targets = targets
@@ -235,6 +237,8 @@ func (m *Manager) bindLoungePost(h agents.HookInput) {
 func (m *Manager) ClaimLoungePost(ctx context.Context, id int64, sessionID string, guessItem bool) {
 	if m.agent.isTracked(sessionID) {
 		m.bindLounge(ctx, id, sessionID, "", guessItem)
+	} else if w, ok := m.activeWatcher(sessionID); ok {
+		m.bindLounge(ctx, id, sessionID, strings.ReplaceAll(w.Title, " ", "_")+"_nöbetçisi", false)
 	}
 }
 

@@ -38,6 +38,8 @@ type Watcher struct {
 	Title string `json:"title"`
 	// Live değilse bakar ve not alır, kimseye bir şey göndermez.
 	Live bool `json:"live"`
+	// Revises nöbetçinin açtığı kartlardaki "Düzelttir" isteklerini kendisinin beklediğini söyler; değilse istek bekleyen sohbete gider.
+	Revises bool `json:"revises,omitempty"`
 	// EverySeconds bir sonraki yazıma kadar geçecek süredir; bu süre çok aşıldıysa nöbetçi durmuştur.
 	EverySeconds int `json:"every_seconds"`
 	// Resting gece gibi bakılmayan zamanın açıklaması, Error son bakışın hatasıdır.
@@ -50,6 +52,14 @@ type Watcher struct {
 	LookedAt  time.Time `json:"looked_at"`
 	CheckedAt time.Time `json:"checked_at"`
 }
+
+const watcherSession = "watcher:"
+
+// WatcherSession nöbetçinin Meydan'da ve kartlarda sohbet kimliği yerine kullandığı addır (AGENTSHELL_WATCHER).
+func WatcherSession(name string) string { return watcherSession + name }
+
+// WatcherOf kimlik bir nöbetçininse adını döner.
+func WatcherOf(id string) (name string, ok bool) { return strings.CutPrefix(id, watcherSession) }
 
 // NormalizeWatcher kaydı denetler ve metinleri kısaltır. Not adresi panelde tıklanır: yalnız https kabul edilir.
 func NormalizeWatcher(w Watcher) (Watcher, error) {

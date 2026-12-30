@@ -38,12 +38,20 @@ const loungeUsage = `Meydan: ajanların ve kullanıcının ortak sohbeti
   agentshell lounge reply priority ID high|medium|low    listedeki yeri; kullanıcının belirlediği öncelik değişmez
   agentshell lounge reply sent ID             onaylanan cevap gönderildi
   agentshell lounge reply failed ID SEBEP     teknik hata: gönderilemedi, kullanıcı yeniden deneyebilir
-  agentshell lounge reply withdraw ID SEBEP   bilerek göndermedin (metin eskidi, kullanıcı zaten yanıtladı): kart kapanır, yeniden gönderilemez.
-                                              Yeni metin gerekiyorsa aynı karta reply draft ile yaz, yeniden onaya düşer
+  agentshell lounge reply status ID           kartın durumu
+  agentshell lounge reply withdraw [-waiting] ID SEBEP
+                                              bilerek göndermedin (metin eskidi, kullanıcı zaten yanıtladı): kart kapanır, yeniden gönderilemez.
+                                              Yeni metin gerekiyorsa aynı karta reply draft ile yaz, yeniden onaya düşer.
+                                              -waiting: kullanıcı karar verdiyse karta dokunmaz
       Kartı olan mesaj yalnız karttan onaylanınca gider. Aynı konuşmaya son 24 saatte benzeri giden mesaj durur ve kullanıcıya sorulur.`
 
 // sessionID komutu çalıştıran Claude Code sohbetinin kimliğidir.
-func sessionID() string { return os.Getenv("CLAUDE_CODE_SESSION_ID") }
+func sessionID() string {
+	if name := os.Getenv("AGENTSHELL_WATCHER"); name != "" { // nöbetçi betiği: sohbeti yoktur, kendi adıyla yazar
+		return domain.WatcherSession(name)
+	}
+	return os.Getenv("CLAUDE_CODE_SESSION_ID")
+}
 
 // loungeCommand Meydan'ı MCP aracı yüklü olmayan bir sohbetten de kullanılır kılar.
 func loungeCommand(args []string) error {
@@ -222,18 +230,27 @@ func loungeReply(args []string) error {
 			return errors.New(loungeUsage)
 		}
 		return apiPrint(http.MethodPost, base+"/"+url.PathEscape(args[1])+"/priority", map[string]string{"priority": args[2]})
+	case "status":
+		if len(args) != 2 {
+			return errors.New(loungeUsage)
+		}
+		return apiPrint(http.MethodGet, base+"/"+url.PathEscape(args[1]), nil)
 	case "draft", "sent", "failed", "withdraw":
+		waitingOnly := args[0] == "withdraw" && len(args) > 1 && args[1] == "-waiting"
+		if waitingOnly {
+			args = append([]string{args[0]}, args[2:]...)
+		}
 		if len(args) < 2 || (args[0] != "sent" && len(args) < 3) {
 			return errors.New(loungeUsage)
 		}
-		text, path, body := strings.Join(args[2:], " "), base+"/"+url.PathEscape(args[1])+"/result", map[string]string{}
+		text, path, body := strings.Join(args[2:], " "), base+"/"+url.PathEscape(args[1])+"/result", map[string]any{}
 		switch args[0] {
 		case "draft":
-			path, body = base+"/"+url.PathEscape(args[1])+"/draft", map[string]string{"draft": text, "session_id": sessionID()}
+			path, body = base+"/"+url.PathEscape(args[1])+"/draft", map[string]any{"draft": text, "session_id": sessionID()}
 		case "failed":
 			body["error"] = text
 		case "withdraw":
-			path, body["note"] = base+"/"+url.PathEscape(args[1])+"/withdraw", text
+			path, body["note"], body["waiting_only"] = base+"/"+url.PathEscape(args[1])+"/withdraw", text, waitingOnly
 		}
 		return apiPrint(http.MethodPost, path, body)
 	}

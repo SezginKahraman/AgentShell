@@ -44,6 +44,15 @@ PUT /api/watchers
 
 `tone` is `bad`, `good`, `unsure` or empty. The newest note comes first and 15 notes are kept. The state lives in memory, so a watcher writes it again after AgentShell restarts. Only the dashboard gets the list; agents that read the lounge do not.
 
+## Post and draft under its own name
+
+Set `AGENTSHELL_WATCHER` to the name of the watcher before calling `agentshell lounge …`. Its messages then carry its title (for example `Alerts_nöbetçisi`) instead of the name of a chat. A watcher has no chat to wake, so an answer to such a message goes to nobody.
+
+A Slack card that the watcher opened with `lounge reply add` stays its own:
+
+- **Düzelttir** goes to the watcher: `GET /api/lounge/wait?replies=1&session=watcher:NAME` returns the wanted changes. The watcher says that it waits for them with `"revises": true` in its state. Without it, or when the watcher has stopped, the request goes to the chat that waits with `lounge wait -replies`, as before. Approvals and refusals always go to that chat.
+- `lounge reply status ID` tells the state of the card, and `lounge reply withdraw -waiting ID REASON` closes it only when the user has not decided yet.
+
 ## Keep it running
 
 Save the script as a service launcher and add the tag `autostart`. AgentShell starts every service with this tag when the server starts. Tasks and launchers that ask for input are skipped, and one that is already running is not started twice.

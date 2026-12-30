@@ -72,6 +72,23 @@ func PrivateSlack(name string) bool {
 	return false
 }
 
+// attachedFile kullanıcının Meydan'da ya da kartta eklediği dosyanın okunmasıdır; yalnız özel yazışmayı da okuyabilen nöbetçide açıktır.
+func attachedFile(name string, input json.RawMessage) bool {
+	var call struct {
+		File string `json:"file_path"`
+	}
+	home, err := os.UserHomeDir()
+	if name != "Read" || err != nil || json.Unmarshal(input, &call) != nil {
+		return false
+	}
+	files, err := filepath.EvalSymlinks(filepath.Join(home, ".agentshell", "files"))
+	if err != nil {
+		return false
+	}
+	real, err := filepath.EvalSymlinks(call.File)
+	return err == nil && strings.HasPrefix(real, files+string(filepath.Separator))
+}
+
 // readTools adı kurala uymayan ama yalnız okuyan ölçüm sorgularıdır.
 var readTools = map[string]bool{"mcp__grafana__query_prometheus": true, "mcp__newrelic__execute_nrql_query": true}
 
@@ -124,7 +141,7 @@ func safePath(path string) bool {
 	return true
 }
 
-// openDots nokta ile başlayıp okunabilen adlardır; .claude içinde yalnız bilgi klasörleri açıktır (sohbet kayıtları ve ayarlar değil).
+// openDots nokta ile başlayıp okunabilen adlardır; .claude içinde yalnız bilgi klasörleri (sohbet kayıtları ve ayarlar değil).
 var (
 	openDots   = wordSet(". .. .worktrees .github .gitlab-ci.yml .claude")
 	claudeDocs = wordSet("skills lessons features integrations handoffs initialization-setup worktrees agents aidlc-prompts CLAUDE.md review-checklist.md")
@@ -134,7 +151,7 @@ func hiddenPath(path string) bool {
 	if secretPath.MatchString(path) {
 		return true
 	}
-	parts := strings.Split(path, "/")
+	parts := strings.Split(filepath.Clean(path), "/") // açık klasörden .. ile çıkılmasın
 	for i, part := range parts {
 		if strings.HasPrefix(part, ".") && !openDots[part] {
 			return true
@@ -248,14 +265,14 @@ func readOnlyGit(args []string) bool {
 }
 
 // GuardReply bir PreToolUse kancasının yanıtıdır: okuyan çağrıya izin verir, gerisini reddeder. Anlaşılmayan girdi de reddedilir. private özel Slack
-// yazışmasını da açar.
+// yazışmasını ve kullanıcının eklediği dosyaları da açar.
 func GuardReply(hookInput []byte, private bool) []byte {
 	var call struct {
 		Tool  string          `json:"tool_name"`
 		Input json.RawMessage `json:"tool_input"`
 	}
 	decision, reason := "deny", "Bu kendiliğinden çalışan bir kontroldür: yalnız okuyabilirsin. Bu çağrıyı başka yoldan deneme; eksik kalan bilgiyi sonucunda söyle."
-	if json.Unmarshal(hookInput, &call) == nil && (ReadOnlyTool(call.Tool, call.Input) || private && PrivateSlack(call.Tool)) {
+	if json.Unmarshal(hookInput, &call) == nil && (ReadOnlyTool(call.Tool, call.Input) || private && (PrivateSlack(call.Tool) || attachedFile(call.Tool, call.Input))) {
 		decision, reason = "allow", "kendiliğinden kontrol: okuma"
 	}
 	out, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": reason}})

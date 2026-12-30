@@ -132,6 +132,7 @@ func defaultDataDir() string {
 }
 
 func serverCommand(args []string) error {
+	chat.ForgetSession()
 	f := flag.NewFlagSet("server", flag.ContinueOnError)
 	addr := f.String("addr", defaultAddr, "listen address")
 	dataDir := f.String("data-dir", defaultDataDir(), "state directory")

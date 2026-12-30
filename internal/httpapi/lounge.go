@@ -517,8 +517,19 @@ func (s *Server) loungeWait(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, result)
 }
 
-// loungeReplies /api/lounge/replies: kart açma (POST), /{id}/draft ve /{id}/result (ajan), /{id}/priority (ajan ve panel), /{id}/decide (yalnız panel).
+// loungeReplies /api/lounge/replies: kart açma (POST), kartın durumu (GET /{id}), /{id}/draft ve /{id}/result (ajan), /{id}/priority (ajan ve panel), /{id}/decide (yalnız panel).
 func (s *Server) loungeReplies(w http.ResponseWriter, r *http.Request, rest []string) {
+	if r.Method == http.MethodGet && len(rest) == 1 {
+		// Ajan yalnız kartın durumunu görür; içindeki yazışma panelindir.
+		id, _ := strconv.ParseInt(rest[0], 10, 64)
+		reply, err := s.store.Reply(r.Context(), id)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"id": reply.ID, "status": reply.Status})
+		return
+	}
 	if r.Method != http.MethodPost {
 		method(w)
 		return
@@ -561,6 +572,8 @@ func (s *Server) loungeReplies(w http.ResponseWriter, r *http.Request, rest []st
 		Seen time.Time `json:"seen"`
 		// Known kullanıcının kartta gördüğü son gönderimin kimliğidir.
 		Known int64 `json:"known"`
+		// WaitingOnly yalnız karar bekleyen kartı kapatır.
+		WaitingOnly bool `json:"waiting_only"`
 	}
 	switch rest[1] {
 	case "draft", "result", "priority", "withdraw":
@@ -584,7 +597,7 @@ func (s *Server) loungeReplies(w http.ResponseWriter, r *http.Request, rest []st
 	case "result":
 		reply, err = s.manager.FinishReply(r.Context(), id, input.Error)
 	case "withdraw":
-		reply, err = s.manager.WithdrawReply(r.Context(), id, input.Note)
+		reply, err = s.manager.WithdrawReply(r.Context(), id, input.Note, input.WaitingOnly)
 	case "decide":
 		reply, err = s.manager.DecideReply(r.Context(), id, input.Action, input.Text, input.Note, input.Known, input.Seen)
 	}

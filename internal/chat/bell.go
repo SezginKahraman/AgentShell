@@ -173,9 +173,19 @@ func groupKill(cmd *exec.Cmd) {
 var sessionEnv = []string{"CLAUDECODE=", "CLAUDE_PID=", "CLAUDE_EFFORT=", "CLAUDE_AGENT_SDK_VERSION=", "CLAUDE_CODE_SESSION", "CLAUDE_CODE_ENTRYPOINT=", "CLAUDE_CODE_SSE_PORT=",
 	"CLAUDE_CODE_MESSAGING_", "CLAUDE_CODE_CHILD_", "CLAUDE_CODE_STARTER_", "CLAUDE_CODE_HOST_", "CLAUDE_CODE_EXECPATH="}
 
+// ForgetSession aynı izleri çalışan süreçten siler: sunucunun başlattığı servisler onu başlatan sohbetin adıyla yazmasın.
+func ForgetSession() {
+	for _, entry := range os.Environ() {
+		if isSessionEnv(entry) {
+			name, _, _ := strings.Cut(entry, "=")
+			_ = os.Unsetenv(name)
+		}
+	}
+}
+
 // cleanEnv AgentShell'i başlatan sohbetin izlerini siler: AgentShell bir Claude sohbetinden başlatıldıysa yeni süreç kendini o sohbetin parçası saymasın.
-func cleanEnv(env []string) []string {
-	return slices.DeleteFunc(slices.Clone(env), func(entry string) bool {
-		return slices.ContainsFunc(sessionEnv, func(prefix string) bool { return strings.HasPrefix(entry, prefix) })
-	})
+func cleanEnv(env []string) []string { return slices.DeleteFunc(slices.Clone(env), isSessionEnv) }
+
+func isSessionEnv(entry string) bool {
+	return slices.ContainsFunc(sessionEnv, func(prefix string) bool { return strings.HasPrefix(entry, prefix) })
 }

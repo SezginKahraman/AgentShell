@@ -42,6 +42,18 @@ func (m *Manager) SaveWatcher(w domain.Watcher) error {
 	return nil
 }
 
+// watcherLate yazılması beklenen zamanın bu kadar aşılması nöbetçinin durduğunu düşündürür (web/src/watchers.tsx LATE_MS).
+const watcherLate = 5 * time.Minute
+
+// activeWatcher sohbet kimliği verilen nöbetçi çalışıyorsa onu döner.
+func (m *Manager) activeWatcher(sessionID string) (domain.Watcher, bool) {
+	name, _ := domain.WatcherOf(sessionID)
+	m.watchers.mu.Lock()
+	defer m.watchers.mu.Unlock()
+	w, known := m.watchers.list[name]
+	return w, known && time.Since(w.CheckedAt) <= time.Duration(w.EverySeconds)*time.Second+watcherLate
+}
+
 // Watchers nöbetçilerdir, ada göre sıralı.
 func (m *Manager) Watchers() []domain.Watcher {
 	m.watchers.mu.Lock()

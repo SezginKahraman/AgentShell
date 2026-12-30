@@ -20,6 +20,9 @@ const lookedAgo = (item: Watcher, now: number) => { const ms = now - Date.parse(
 
 const stateOf = (item: Watcher, now: number) => problemOf(item, now) || item.resting || (item.working?.length ? `${item.working.length} iş sürüyor` : lookedAgo(item, now))
 
+// watcherName kartın taslağını yazan nöbetçinin adıdır; kimlik bir sohbetinse boştur.
+export const watcherName = (items: Watcher[] = [], sessionID = '') => { const found = items.find(item => `watcher:${item.name}` === sessionID); return found && `${found.title} nöbetçisi` }
+
 // Watchers arkada bakan nöbetçilerin Meydan'daki tek satırıdır; basınca son bakışları ve buldukları açılır. Nöbetçi yoksa görünmez.
 export function Watchers({ items, now }: { items: Watcher[]; now: number }) {
   const [open, setOpen] = useState(false)
