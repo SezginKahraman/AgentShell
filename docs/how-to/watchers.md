@@ -53,6 +53,8 @@ A Slack card that the watcher opened with `lounge reply add` stays its own:
 - **Düzelttir** goes to the watcher: `GET /api/lounge/wait?replies=1&session=watcher:NAME` returns the wanted changes. The watcher says that it waits for them with `"revises": true` in its state. Without it, or when the watcher has stopped, the request goes to the chat that waits with `lounge wait -replies`, as before. Approvals and refusals always go to that chat.
 - `lounge reply status ID` tells the state of the card, and `lounge reply withdraw -waiting ID REASON` closes it only when the user has not decided yet.
 
+`agentshell lounge post -news -item HOT-1 "text"` writes something that moves a piece of work, such as the answer to a question. It shows in the lounge and wakes the chat that waits with `lounge wait -replies`, once. Only a watcher can do this: chats cannot wake each other.
+
 ## Keep it running
 
 Save the script as a service launcher and add the tag `autostart`. AgentShell starts every service with this tag when the server starts. Tasks and launchers that ask for input are skipped, and one that is already running is not started twice.

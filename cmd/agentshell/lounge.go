@@ -68,6 +68,7 @@ func loungeCommand(args []string) error {
 		pageTitle, pageFile := f.String("page-title", "", "sayfanın başlığı"), f.String("page-file", "", "sayfanın içeriği: Markdown dosyası")
 		pageID, pageVersion := f.Int64("page-id", 0, "güncellenen sayfa"), f.Int("page-version", 0, "sayfanın son okunan sürümü")
 		notify := f.String("notify", "", "bildirimin başlığı")
+		news := f.Bool("news", false, "yalnız nöbetçi: haber, kararları bekleyen sohbeti uyandırır")
 		ask := f.String("ask", "", "soru kartının düğmeleri, | ile ayrılmış")
 		say := f.String("say", "", "kullanıcının sohbete göndereceği cümle (otomatik izin kontrolü engellediyse)")
 		if err := f.Parse(args[1:]); err != nil {
@@ -78,6 +79,9 @@ func loungeCommand(args []string) error {
 		}
 		text := strings.Join(f.Args(), " ")
 		body := map[string]any{"text": text, "notify": *notify, "reply_to": *replyTo, "work_item": *item, "session_id": sessionID()}
+		if *news {
+			body["news"] = true
+		}
 		if *ask != "" {
 			if *notify != "" {
 				return errors.New("-ask zaten bildirilir, -notify ile birlikte verilmez")

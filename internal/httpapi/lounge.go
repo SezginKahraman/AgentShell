@@ -212,6 +212,8 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 			Notify string `json:"notify"`
 			// Options doluysa ajanın mesajı bu düğmelerle bir soru kartı olur.
 			Options []string `json:"options"`
+			// News nöbetçinin bir işi ilerleten haberidir; bekleyen sohbeti uyandırır.
+			News bool `json:"news"`
 			// SayInChat bkz. domain.LoungeQuestion.
 			SayInChat string `json:"say_in_chat"`
 		}
@@ -224,6 +226,13 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 		} else if len(input.Options) > 0 {
 			msg.Question = &domain.LoungeQuestion{Options: input.Options, SayInChat: input.SayInChat}
 			input.Notify = "" // soru kartı zaten bildirilir
+		}
+		if _, watcher := domain.WatcherOf(input.SessionID); input.News && msg.Kind == domain.LoungeKindAgent {
+			if !watcher { // sohbetler birbirini uyandıramaz: iki ajan sonsuza dek birbirini çalıştırabilirdi
+				writeError(w, http.StatusBadRequest, "news yalnız nöbetçi içindir")
+				return
+			}
+			msg.EventKind = domain.EventKindNews
 		}
 		input.Notify = strings.Join(strings.Fields(input.Notify), " ")
 		if utf8.RuneCountInString(input.Notify) > loungeNoticeTitleMax {

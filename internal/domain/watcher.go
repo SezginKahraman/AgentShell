@@ -55,6 +55,9 @@ type Watcher struct {
 
 const watcherSession = "watcher:"
 
+// EventKindNews nöbetçinin bir işi ilerleten haberidir: Meydan'a yazılır ve kararları bekleyen sohbeti (lounge wait -replies) uyandırır.
+const EventKindNews = "news"
+
 // WatcherSession nöbetçinin Meydan'da ve kartlarda sohbet kimliği yerine kullandığı addır (AGENTSHELL_WATCHER).
 func WatcherSession(name string) string { return watcherSession + name }
 

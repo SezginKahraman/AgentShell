@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -120,5 +121,40 @@ func TestWatcherPostsUnderItsOwnName(t *testing.T) {
 	}
 	if msg, err = s.LoungeMessage(ctx, reply); err != nil || len(msg.Targets) != 0 {
 		t.Fatalf("hedef = %v %v", msg.Targets, err)
+	}
+}
+
+func TestNewsOfAWatcherWakesTheWaitingChatOnce(t *testing.T) {
+	m, _ := testManager(t, time.Second)
+	ctx := context.Background()
+	post := func(text, kind string) {
+		t.Helper()
+		if _, err := m.PostLounge(ctx, domain.LoungeMessage{Kind: domain.LoungeKindAgent, Text: text, EventKind: kind, WorkItem: "HOT-1"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wait := func(session string) string {
+		t.Helper()
+		short, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+		defer cancel()
+		got, err := m.WaitLounge(short, session, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.Note
+	}
+	post("sıradan mesaj", "")
+	if note := wait(""); note != "" {
+		t.Fatalf("sıradan mesaj uyandırdı: %s", note)
+	}
+	post("ucu kullanan yok", domain.EventKindNews)
+	if note := wait(domain.WatcherSession("slack")); note != "" {
+		t.Fatalf("haber nöbetçiye gitti: %s", note)
+	}
+	if note := wait(""); !strings.Contains(note, `{"news":"ucu kullanan yok","work_item":"HOT-1"}`) || strings.Contains(note, "sıradan") {
+		t.Fatalf("haber = %q", note)
+	}
+	if note := wait(""); note != "" {
+		t.Fatalf("haber ikinci kez geldi: %s", note)
 	}
 }

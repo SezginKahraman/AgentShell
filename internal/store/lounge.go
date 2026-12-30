@@ -261,6 +261,12 @@ func (s *Store) MarkLoungeSeen(ctx context.Context, messageID int64, sessionID s
 	return n > 0, err
 }
 
+// UntakenNews since'ten beri yazılan ve hiçbir sohbetin almadığı nöbetçi haberleridir.
+func (s *Store) UntakenNews(ctx context.Context, since time.Time) ([]domain.LoungeMessage, error) {
+	return s.loungeMessages(ctx, `WHERE m.kind=? AND m.event_kind=? AND m.at>=? AND NOT EXISTS(SELECT 1 FROM lounge_seen x WHERE x.message_id=m.id) ORDER BY m.id DESC LIMIT 20`,
+		domain.LoungeKindAgent, domain.EventKindNews, agentTS(since))
+}
+
 // LoungeSeen from ile to arasındaki mesajların iletildiği sohbetlerdir.
 func (s *Store) LoungeSeen(ctx context.Context, from, to int64) (map[int64][]string, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT message_id,session_id FROM lounge_seen WHERE message_id BETWEEN ? AND ? ORDER BY rowid`, from, to)

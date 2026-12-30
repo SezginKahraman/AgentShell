@@ -39,3 +39,17 @@ func TestWatchersAreShownOnlyInTheDashboard(t *testing.T) {
 		}
 	}
 }
+
+func TestOnlyAWatcherCanWakeTheWaitingChat(t *testing.T) {
+	srv, _ := testServer(t)
+	post := func(session string) int {
+		code, _ := panelDo(t, srv, http.MethodPost, "/api/lounge/messages", map[string]any{"text": "haber", "news": true, "session_id": session}, map[string]string{})
+		return code
+	}
+	if code := post("4f1c9a52-0000-4000-8000-000000000000"); code != http.StatusBadRequest {
+		t.Fatalf("sohbet = %d", code)
+	}
+	if code := post("watcher:slack"); code != http.StatusCreated {
+		t.Fatalf("nöbetçi = %d", code)
+	}
+}
