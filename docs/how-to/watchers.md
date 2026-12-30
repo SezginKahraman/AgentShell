@@ -33,7 +33,7 @@ The agent can only read. Every tool call goes through the same gate as follow-up
 
 ## Show it in the lounge
 
-A watcher can write its state after each round. The lounge then has a **Nöbetçiler** line at the right with who is looking; press it to see the last look, the running work and the last findings. A watcher that stays silent for longer than `every_seconds` plus five minutes is shown as possibly stopped.
+A watcher can write its state after each round. The lounge then lists it under **Nöbetçiler** at the right, one row per watcher: a problem or running work if there is any, otherwise what it found last today. Press the row to see all its findings. A watcher that stays silent for longer than `every_seconds` plus five minutes is shown as possibly stopped.
 
 ```http
 PUT /api/watchers

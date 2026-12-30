@@ -81,3 +81,4 @@ timestamp: 2026-08-17T17:20:00Z
 - 2026-12-30: The lounge has a **Nöbetçiler** line with the last look and the findings of background watchers ([how-to](how-to/watchers.md)).
 - 2026-12-30: Watchers post under their own name, get the **Düzelttir** requests of their Slack cards and can close a card that nobody decided on ([how-to](how-to/watchers.md)).
 - 2026-12-30: A watcher can write news about a piece of work that wakes the waiting chat once (`lounge post -news`, [how-to](how-to/watchers.md)).
+- 2026-12-30: Every watcher has its own row in the lounge, and the tab for waiting merge requests shows in the dashboard ([how-to](how-to/watchers.md)).

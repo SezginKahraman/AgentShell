@@ -436,7 +436,8 @@ export class HttpApi implements AgentShellApi {
   connectorDeny(id: string) { return request<ConnectorApproval>(`/api/connector-approvals/${encodeURIComponent(id)}/deny`, { method: 'POST' }) }
   async lounge(before?: number) {
     const page = await request<Partial<Omit<LoungeSnapshot, 'seen'>> & { seen?: { up_to: number; missed: number[] } } | null>(`/api/lounge?limit=100${before ? `&before=${before}` : ''}`)
-    return { messages: page?.messages ?? [], members: page?.members ?? [], closed: page?.closed ?? [], open_chats: page?.open_chats ?? [], questions: page?.questions ?? [], replies: page?.replies ?? [], mac_notifications: page?.mac_notifications ?? false, has_notifier: page?.has_notifier, follow_ups: page?.follow_ups ?? [], follow_ups_paused: page?.follow_ups_paused ?? false, reminders: page?.reminders ?? [], page_count: page?.page_count ?? 0, answers: page?.answers ?? [], seen: page?.seen && { upTo: page.seen.up_to, missed: page.seen.missed } }
+    // Bütün alanlar geçer: burada tek tek sayılınca sunucuya eklenen alan panele hiç ulaşmıyordu.
+    return { ...page, messages: page?.messages ?? [], members: page?.members ?? [], mac_notifications: page?.mac_notifications ?? false, seen: page?.seen && { upTo: page.seen.up_to, missed: page.seen.missed } }
   }
   async addFollowUp(input: { key: string; question: string; due_at?: string; condition?: string }) { await request('/api/follow-ups', { method: 'POST', body: JSON.stringify(input) }) }
   async actFollowUp(id: number, action: 'run' | 'done' | 'cancel') { await request(`/api/follow-ups/${id}/${action}`, { method: 'POST' }) }
