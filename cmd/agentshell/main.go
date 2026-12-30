@@ -216,7 +216,7 @@ func serverCommand(args []string) error {
 	manager.SetBell(sessionBell{Bell: &chat.Bell{CLI: resolveCLI, Home: homeDir, Dir: *dataDir}, runner: chatRunner, manager: manager})
 	manager.SetChatSources(runtimepkg.ChatSources{Open: func() []domain.OpenChat {
 		return slices.DeleteFunc(chat.OpenChats(homeDir), func(c domain.OpenChat) bool { return chatRunner.Owns(c.ID, c.PID) })
-	}, Past: func() []domain.OpenChat { return chat.PastChats(homeDir) }, Running: chatRunner.Running, Release: chatRunner.Release, DefaultApp: func() string { return chat.DefaultApp(homeDir) }})
+	}, Past: func() []domain.OpenChat { return chat.PastChats(homeDir) }, Running: chatRunner.Running, Release: chatRunner.Release, Asks: chatRunner.Asks, Answer: chatRunner.Answer, DefaultApp: func() string { return chat.DefaultApp(homeDir) }})
 	manager.ResumeWakes()
 	// Takvim konuşma dosyalarını ilk seferde baştan okur; kullanıcı sayfayı açınca beklemesin.
 	go func() { _, _ = manager.WorkDay(context.Background(), time.Now(), time.Now(), nil) }()

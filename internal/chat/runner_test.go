@@ -442,6 +442,10 @@ func TestApprovalRoundTrip(t *testing.T) {
 	id2, _ := h2.startWith(StartSpec{Prompt: "NEEDAPPROVAL ikinci"})
 	events2 := h2.collectNow(id2)
 	events2.wait(t, EventApproval)
+	// Meydan'daki pencere aynı isteği kesilmemiş girdisiyle görür.
+	if asks := h2.runner.Asks(id2); len(asks) != 1 || asks[0].ID != "req-approval-1" || asks[0].Tool != "Write" || !strings.Contains(string(asks[0].Input), `"hello"`) || h2.runner.Asks("yok") != nil {
+		t.Fatalf("bekleyen izinler = %+v", asks)
+	}
 	if err = h2.runner.Decide(context.Background(), id2, "req-approval-1", Decision{Behavior: "deny", Message: "izin yok"}); err != nil {
 		t.Fatal(err)
 	}

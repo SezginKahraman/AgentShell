@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"encoding/json"
 	"errors"
 	"time"
 )
@@ -21,6 +22,15 @@ func ValidateClaudeApp(app string) error {
 		return ErrClaudeApp
 	}
 	return nil
+}
+
+// ChatAsk AgentShell'in çalıştırdığı bir sohbetin kullanıcıdan beklediği araç iznidir.
+type ChatAsk struct {
+	ID, Tool string
+	Input    json.RawMessage
+	// Helper isteyenin sohbetin alt ajanı olduğunu söyler.
+	Helper bool
+	At     time.Time
 }
 
 // OpenChat bu makinedeki bir Claude Code sohbetidir. Açıksa StartedAt sürecin başladığı andır (pencere yenilenince değişir), kapalıysa Closed doludur.

@@ -345,7 +345,7 @@ func (m *Manager) loungeMembers(ctx context.Context, waiting bool) ([]LoungeMemb
 	for _, session := range sessions {
 		state, since := domain.EffectiveAgentState(session, now), session.StateSince
 		// Arka plandaki alt ajanın izin penceresi ana sohbet boştayken de kullanıcıyı bekler.
-		asks := m.permissionAsks(session.ID)
+		asks := append(m.permissionAsks(session.ID), m.chatAsks(session.ID, secrets)...)
 		if len(asks) > 0 {
 			state, since = domain.AgentNeedsApproval, asks[0].at
 		}

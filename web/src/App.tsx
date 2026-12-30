@@ -22,7 +22,7 @@ import { ApprovalDialog } from './loungeApprovals'
 import { LoungePage, type LoungeDraft, type WaitingItem, loungeUnread, readLoungeSeen, writeLoungeSeen } from './loungePage'
 import { UndoToast } from './untrack'
 import type { UndoState, UntrackFn } from './untrack'
-import { askingChats, asksOf } from './waiting'
+import { approvalsToOpen, askingChats, asksOf } from './waiting'
 import { WhoView } from './whoView'
 import { WorkDayDialog, WorkDayView } from './workDay'
 import { CreateWorkItemDialog, createTrailingThrottle, LinkWorkItemDialog, PhaseMapSetting, readWorkSprint, requestJiraRead, savedBoardQuery, SprintSettings, writeWorkSprint, workItemSuggestions, WorkBoardPage, WorkItemPage } from './workitems'
@@ -2473,7 +2473,7 @@ export default function App() {
 		</>}
       </div>
     </main>
-    {api && <ApprovalDialog members={asks.flatMap(ask => ask.kind === 'approval' && ask.member ? [ask.member] : [])} now={Date.now()} api={api} onDone={reloadLounge} onOpenItem={openWorkItem} onOpenChat={openChat} />}
+    {api && <ApprovalDialog members={approvalsToOpen(asks, chatFull ? chatID : '')} now={Date.now()} api={api} onDone={reloadLounge} onOpenItem={openWorkItem} onOpenChat={openChat} />}
     {undo && <UndoToast undo={undo} onUndo={() => void undoUntrack()} onDismiss={() => setUndo(null)} />}
     {createWorkOpen && api && <CreateWorkItemDialog onClose={() => setCreateWorkOpen(false)} onCreate={async (key, title) => { await api.createWorkItem(key, title); await reloadBoard(); openWorkItem(key) }} />}
     {newChat && api && <NewChatDialog api={api} workItemKey={newChat.workItem} onClose={() => setNewChat(null)} onStarted={async id => { await Promise.all([reloadAgents(), reloadBoard()]); openChat(id) }} />}

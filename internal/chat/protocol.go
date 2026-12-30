@@ -144,6 +144,8 @@ func blocksOf(message json.RawMessage) []contentBlock {
 }
 
 type canUseTool struct {
+	// AgentID isteyen alt ajandır; ana sohbette boştur.
+	AgentID     string          `json:"agent_id"`
 	Subtype     string          `json:"subtype"`
 	ToolName    string          `json:"tool_name"`
 	Input       json.RawMessage `json:"input"`

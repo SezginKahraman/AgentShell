@@ -1,11 +1,18 @@
 package runtime
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/agentshell/agentshell/internal/domain"
 )
 
 func TestPermissionTextShowsWhatWillRun(t *testing.T) {
@@ -64,5 +71,47 @@ func TestPermissionRefusedInItsOwnWindowLeavesThePanel(t *testing.T) {
 	}
 	if _, open := <-ask.answer; open {
 		t.Fatal("kanca kararsız bitmeliydi")
+	}
+}
+
+// AgentShell'in arka planda sürdürdüğü sohbetin izni kancadan değil süreçten gelir; yine aynı pencerede görünür ve oradan cevaplanır.
+func TestPermissionOfABackgroundChatIsAnsweredInThePanel(t *testing.T) {
+	m, s, _ := agentTestManager(t, Config{})
+	ctx := context.Background()
+	loungeSession(t, s, "arka", "Görsel", time.Now())
+	m.agent.markTracked("arka")
+	if err := s.SetAgentWebRun(ctx, "arka", true); err != nil {
+		t.Fatal(err)
+	}
+	asks := []domain.ChatAsk{{ID: "req-1", Tool: "Bash", Input: json.RawMessage(`{"command":"rm -rf build","description":"Temizler"}`), At: time.Now()}}
+	var answers []string
+	m.SetChatSources(ChatSources{Open: func() []domain.OpenChat { return nil }, Running: func(string) bool { return true },
+		Asks: func(id string) []domain.ChatAsk {
+			if id != "arka" {
+				return nil
+			}
+			return asks
+		},
+		Answer: func(_ context.Context, sessionID, requestID string, allow bool) error {
+			answers, asks = append(answers, fmt.Sprint(sessionID, " ", requestID, " ", allow)), nil
+			return nil
+		}})
+	waiting, err := m.UserAsks(ctx)
+	if err != nil || len(waiting) != 1 || waiting[0].Kind != AskPermission || waiting[0].Permission.Text != "rm -rf build" || waiting[0].Permission.Note != "Temizler" {
+		t.Fatalf("bekleyen = %+v %v", waiting, err)
+	}
+	id := waiting[0].Permission.ID
+	if text, textErr := m.PermissionText(id); textErr != nil || text != "rm -rf build" {
+		t.Fatalf("tam metin = %q %v", text, textErr)
+	}
+	if err = m.DecidePermission(ctx, id, true); err != nil || !slices.Equal(answers, []string{"arka req-1 true"}) {
+		t.Fatalf("cevap = %v %v", answers, err)
+	}
+	// Çift tık ya da sohbetin sayfasından verilmiş cevap.
+	if err = m.DecidePermission(ctx, id, true); !errors.Is(err, ErrPermissionGone) {
+		t.Fatalf("kapanmış istek = %v", err)
+	}
+	if waiting, _ = m.UserAsks(ctx); len(waiting) != 0 {
+		t.Fatalf("cevaplanan istek duruyor: %+v", waiting)
 	}
 }

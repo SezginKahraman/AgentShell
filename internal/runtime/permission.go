@@ -98,31 +98,16 @@ func (p *permissions) take(match func(*PermissionAsk) bool) []*PermissionAsk {
 
 // AwaitPermission isteği panele koyar ve kullanıcının cevabını bekler. answered false ise cevap panelden gelmedi: karar sohbetin kendi penceresinindir.
 func (m *Manager) AwaitPermission(ctx context.Context, h agents.HookInput) (allow, answered bool) {
-	// Soru ve plan pencereleri evet/hayır değildir; panelden açılan sohbetin izni kendi akışında verilir.
+	// Soru ve plan pencereleri evet/hayır değildir; AgentShell'in çalıştırdığı sohbetin izni kancadan değil süreçten gelir (chatAsks).
 	if h.ToolName == "AskUserQuestion" || h.ToolName == "ExitPlanMode" {
 		return false, false
 	}
 	if session, err := m.store.AgentSession(ctx, h.SessionID); err != nil || m.runsInPanel(session) {
 		return false, false
 	}
-	ask := &PermissionAsk{ID: NewID("perm"), Tool: h.ToolName, sessionID: h.SessionID, agentID: h.AgentID, transcript: h.TranscriptPath, at: time.Now(), answer: make(chan bool, 1)}
-	ask.input = toolInput(h.ToolInput)
+	ask := newPermissionAsk(NewID("perm"), h.ToolName, h.ToolInput, h.Cwd, m.librarySecrets(ctx))
+	ask.sessionID, ask.agentID, ask.transcript, ask.at, ask.answer = h.SessionID, h.AgentID, h.TranscriptPath, time.Now(), make(chan bool, 1)
 	ask.Stopped, ask.Helper = m.permissions.stopped(h), h.AgentID != ""
-	if h.ToolName == "Bash" {
-		ask.Dir = visible(h.Cwd)
-	}
-	note, text, extra := permissionText(ask.Tool, ask.input)
-	secrets := m.librarySecrets(ctx)
-	ask.Note, ask.Text, ask.Extra = visible(agents.RedactText(note, secrets)), agents.RedactText(text, secrets), visible(agents.RedactText(extra, secrets))
-	ask.full = text
-	if ask.Text != text {
-		// Maske, sırrın yanındaki komutu da örtebilir.
-		ask.Hidden = "Gizli görünen kısım *** ile örtüldü."
-	}
-	ask.Text = visible(ask.Text)
-	if runes := []rune(ask.Text); len(runes) > permissionTextMax {
-		ask.Text, ask.Hidden = string(runes[:permissionTextMax]), "Metin çok uzun, sonu burada yok."
-	}
 	m.permissions.mu.Lock()
 	m.permissions.asks = append(m.permissions.asks, ask)
 	m.permissions.mu.Unlock()
@@ -135,6 +120,60 @@ func (m *Manager) AwaitPermission(ctx context.Context, h agents.HookInput) (allo
 	}
 	m.dropPermissions(func(other *PermissionAsk) bool { return other == ask })
 	return false, false
+}
+
+// newPermissionAsk isteği kullanıcının okuyacağı hâle getirir: sırlar örtülür, çok uzun metin kesilir, görünmeyen karakterler kodlarıyla yazılır.
+func newPermissionAsk(id, tool string, input json.RawMessage, dir string, secrets []string) *PermissionAsk {
+	ask := &PermissionAsk{ID: id, Tool: tool, input: toolInput(input)}
+	if tool == "Bash" {
+		ask.Dir = visible(dir)
+	}
+	note, text, extra := permissionText(ask.Tool, ask.input)
+	ask.Note, ask.Text, ask.Extra = visible(agents.RedactText(note, secrets)), agents.RedactText(text, secrets), visible(agents.RedactText(extra, secrets))
+	ask.full = text
+	if ask.Text != text {
+		// Maske, sırrın yanındaki komutu da örtebilir.
+		ask.Hidden = "Gizli görünen kısım *** ile örtüldü."
+	}
+	ask.Text = visible(ask.Text)
+	if runes := []rune(ask.Text); len(runes) > permissionTextMax {
+		ask.Text, ask.Hidden = string(runes[:permissionTextMax]), "Metin çok uzun, sonu burada yok."
+	}
+	return ask
+}
+
+// chatAskPrefix AgentShell'in çalıştırdığı sohbetin isteğini kancadan gelenden ayırır; ardından sohbet ve istek kimliği gelir.
+const chatAskPrefix = "chat_"
+
+// chatAsks AgentShell'in çalıştırdığı sohbetin bekleyen izinleridir. Kaydı süreçtedir: cevaplanan ya da geri çekilen istek kendiliğinden düşer.
+// Çalışacağı klasör yazılmaz: istek onu bildirmez, sohbetin son bilinen klasörü de bir alt ajanınki olabilir.
+func (m *Manager) chatAsks(sessionID string, secrets func() []string) (out []PermissionAsk) {
+	sources := m.chatSources.Load()
+	if sources == nil || sources.Asks == nil {
+		return nil
+	}
+	for _, item := range sources.Asks(sessionID) {
+		ask := newPermissionAsk(chatAskPrefix+sessionID+"_"+item.ID, item.Tool, item.Input, "", secrets())
+		ask.Helper, ask.at = item.Helper, item.At
+		out = append(out, *ask)
+	}
+	return out
+}
+
+// chatAsk kimliği verilen isteğin sohbetini ve süreçteki kaydını bulur; kancadan gelen istekte found false olur.
+func (m *Manager) chatAsk(id string) (sessionID string, ask domain.ChatAsk, found bool) {
+	rest, ours := strings.CutPrefix(id, chatAskPrefix)
+	sessionID, requestID, _ := strings.Cut(rest, "_")
+	sources := m.chatSources.Load()
+	if !ours || sources == nil || sources.Asks == nil {
+		return "", ask, false
+	}
+	asks := sources.Asks(sessionID)
+	i := slices.IndexFunc(asks, func(item domain.ChatAsk) bool { return item.ID == requestID })
+	if i < 0 {
+		return "", ask, false
+	}
+	return sessionID, asks[i], true
 }
 
 // toolInput girdiyi çözer; sayılar yazıldığı gibi kalır, büyük kimlikler yuvarlanmaz.
@@ -268,6 +307,10 @@ func (m *Manager) permissionAsks(sessionID string) []PermissionAsk {
 
 // PermissionText bekleyen isteğin maskesiz tam metnidir.
 func (m *Manager) PermissionText(id string) (string, error) {
+	if _, ask, found := m.chatAsk(id); found {
+		_, text, _ := permissionText(ask.Tool, toolInput(ask.Input))
+		return visible(text), nil
+	}
 	m.permissions.mu.Lock()
 	i := slices.IndexFunc(m.permissions.asks, func(ask *PermissionAsk) bool { return ask.ID == id })
 	if i < 0 {
@@ -279,8 +322,16 @@ func (m *Manager) PermissionText(id string) (string, error) {
 	return visible(text), nil
 }
 
-// DecidePermission kullanıcının paneldeki cevabını bekleyen kancaya iletir.
+// DecidePermission kullanıcının paneldeki cevabını bekleyen kancaya ya da AgentShell'in çalıştırdığı sohbete iletir.
 func (m *Manager) DecidePermission(ctx context.Context, id string, allow bool) error {
+	if sessionID, ask, found := m.chatAsk(id); found {
+		err := m.chatSources.Load().Answer(ctx, sessionID, ask.ID, allow)
+		m.publishLounge(0)
+		if _, _, waiting := m.chatAsk(id); err != nil && !waiting {
+			return ErrPermissionGone // aynı anda sohbetin sayfasından cevaplandı ya da tur durduruldu
+		}
+		return err
+	}
 	taken := m.permissions.take(func(ask *PermissionAsk) bool { return ask.ID == id })
 	if len(taken) == 0 {
 		return ErrPermissionGone

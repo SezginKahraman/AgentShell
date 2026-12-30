@@ -186,6 +186,7 @@ func TestExternalPortTransitionIsVerifiedAndStopClosureIsRecorded(t *testing.T) 
 	if got := verified.PortVerifications[0]; got.Before != "closed" || got.After != "listening" || got.Current != "listening" || got.Confidence != "high" {
 		t.Fatalf("verification=%+v", got)
 	}
+	_ = waitInactive(t, s, started.ID) // süren başlatma komutu da durdurulanlar arasında sayılırdı
 	stops, err := m.StopCommand(context.Background(), c.ID)
 	if err != nil || len(stops) != 1 {
 		t.Fatalf("stops=%+v err=%v", stops, err)

@@ -15,9 +15,10 @@ import { button, buttonDanger, buttonPrimary, buttonSmall, chip, cn, iconButtonG
 const toolName = (tool: string) => tool.startsWith('mcp__') ? tool.split('__').slice(2).join('__') || tool : tool
 
 // AppButton sohbetin kendi penceresini açar: uygulaması ya da panel. Yer bilinmiyorsa çizilmez.
-function AppButton({ id, place, onOpenChat }: { id: string; place?: 'web' | ChatApp; onOpenChat: (id: string) => void }) {
+// only başka düğme olmadığını söyler: o zaman öne çıkar.
+function AppButton({ id, place, only, onOpenChat }: { id: string; place?: 'web' | ChatApp; only?: boolean; onOpenChat: (id: string) => void }) {
   if (!place) return null
-  return <button type="button" className={cn(button, buttonSmall, 'text-[15px]', place === 'web' && buttonPrimary)} onClick={() => place === 'web' ? onOpenChat(id) : openInApp(id, place)}>{place === 'web' ? 'İzin ver' : `${inApp(place)} gör`}</button>
+  return <button type="button" className={cn(button, buttonSmall, 'text-[15px]', only && place === 'web' && buttonPrimary)} onClick={() => place === 'web' ? onOpenChat(id) : openInApp(id, place)}>{place === 'web' ? 'Sohbeti aç' : `${inApp(place)} gör`}</button>
 }
 
 type PermissionApi = Pick<AgentShellApi, 'decidePermission' | 'permissionText'>
@@ -85,7 +86,7 @@ export function ApprovalActions({ member, ...rest }: ApprovalProps) {
   if (!approval?.place) return null
   return <div className="mt-2">
     {approval.place !== 'web' && <p className="mt-0 mb-2 text-[14px] leading-5 whitespace-normal text-muted">Bu istek panele ulaşmadı, yalnız sohbetin kendi penceresinden cevaplanır.</p>}
-    <AppButton id={id} place={approval.place} onOpenChat={rest.onOpenChat} />
+    <AppButton id={id} place={approval.place} only onOpenChat={rest.onOpenChat} />
   </div>
 }
 

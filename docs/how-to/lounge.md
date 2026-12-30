@@ -59,7 +59,7 @@ In Meydan the right column also opens **İzinler** by itself and the **İzin ver
 - When you write to an agent that waits for a permission, the same buttons are under your message. The text of a message is never a permission.
 - The first click in a browser opens one question on your Mac: "Bu tarayıcı ajanlara izin verebilsin mi?". Answer **Evet** if you clicked the button yourself and both show the same code. AgentShell then remembers this browser, because a program on your computer can imitate the dashboard but does not have the key of your browser. This is no protection against a program that can already run commands on your computer without a permission.
 - Some rows have only the button that opens the app: the agent asks you a question or shows a plan, the conversation does not have the new plugin yet, or AgentShell started again while the question was open.
-- For a conversation that you started in the dashboard, **İzin ver** opens it here.
+- A conversation that AgentShell runs itself (started in the dashboard, or a closed one that you woke with `@name`) asks in the same window and tab, without the folder. While you are on the page of that conversation the request is there and no window opens. **Sohbeti aç** shows the whole conversation; its questions and plans are answered there.
 
 After an update of AgentShell, an open window loads the new version by itself. If you are writing something or a dialog is open, it waits and shows a bar with **Yenile**.
 

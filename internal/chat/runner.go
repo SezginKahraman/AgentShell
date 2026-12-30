@@ -150,7 +150,8 @@ func NewRunner(cfg Config) *Runner {
 
 type pendingApproval struct {
 	Approval
-	raw json.RawMessage
+	raw    json.RawMessage
+	helper bool
 }
 
 type conv struct {
@@ -668,6 +669,35 @@ func (r *Runner) Interrupt(ctx context.Context, sessionID string) error {
 	return nil
 }
 
+// Asks sohbetin evet/hayır ile cevaplanan bekleyen izinleridir, geliş sırasıyla. Soru ve plan yalnız sohbetin sayfasında cevaplanır.
+func (r *Runner) Asks(sessionID string) (out []domain.ChatAsk) {
+	r.mu.Lock()
+	c := r.convs[sessionID]
+	r.mu.Unlock()
+	if c == nil {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.p == nil {
+		return nil
+	}
+	for _, id := range c.p.order {
+		if ask := c.p.pending[id]; ask != nil && ask.ToolName != "AskUserQuestion" && ask.ToolName != "ExitPlanMode" {
+			out = append(out, domain.ChatAsk{ID: id, Tool: ask.ToolName, Input: ask.raw, Helper: ask.helper, At: ask.At})
+		}
+	}
+	return out
+}
+
+// Answer bekleyen izne evet ya da hayır der.
+func (r *Runner) Answer(ctx context.Context, sessionID, requestID string, allow bool) error {
+	if allow {
+		return r.Decide(ctx, sessionID, requestID, Decision{Behavior: "allow"})
+	}
+	return r.Decide(ctx, sessionID, requestID, Decision{Behavior: "deny", Message: "Kullanıcı AgentShell panelinden reddetti."})
+}
+
 // Decide bekleyen bir onay isteğine karar verir.
 func (r *Runner) Decide(ctx context.Context, sessionID, requestID string, d Decision) error {
 	c, err := r.conv(ctx, sessionID)
@@ -1144,7 +1174,7 @@ func (c *conv) handleRequest(p *proc, line incoming) {
 	if _, dup := p.pending[approval.RequestID]; !dup {
 		p.order = append(p.order, approval.RequestID)
 	}
-	p.pending[approval.RequestID] = &pendingApproval{Approval: approval, raw: req.Input}
+	p.pending[approval.RequestID] = &pendingApproval{Approval: approval, raw: req.Input, helper: req.AgentID != ""}
 	c.touchLocked(p)
 	c.mu.Unlock()
 	c.emit(Event{Type: EventApproval, Approval: &approval})

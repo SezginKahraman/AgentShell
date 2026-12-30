@@ -2,12 +2,22 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { demoLoungeMembers } from './api/demoLounge'
 import { ApprovalDialog } from './loungeApprovals'
+import { approvalsToOpen, asksOf } from './waiting'
 
 const member = (name: string, ...ids: string[]) => ({ ...demoLoungeMembers()[0], session_id: name, nickname: name, work_item: 'HOT-1', state: 'needs_approval' as const, approval: { tool: 'Bash', place: 'vscode' as const, requests: ids.map(id => ({ id, tool: 'Bash', text: `ls ${id}` })) } })
 const props = () => ({ now: Date.now(), api: { decidePermission: vi.fn(async () => undefined), permissionText: vi.fn(async () => '') }, onDone: vi.fn(), onOpenItem: vi.fn(), onOpenChat: vi.fn() })
 const dialog = () => screen.queryByTestId('approval-dialog')
 const settle = () => new Promise(resolve => setTimeout(resolve, 450))
 const allow = () => fireEvent.click(within(dialog()!).getByRole('button', { name: 'İzin ver' }))
+
+it('does not cover the page of the chat that asks', () => {
+  const asks = (place: 'web' | 'vscode') => { const one = member('Kod', 'a'); return asksOf({ messages: [], members: [{ ...one, state: 'needs_approval', approval: { ...one.approval, place } }] }, Date.now()) }
+  const id = member('Kod', 'a').session_id
+  expect(approvalsToOpen(asks('web'), id)).toEqual([])
+  expect(approvalsToOpen(asks('web'), 'başka')).toHaveLength(1)
+  expect(approvalsToOpen(asks('web'))).toHaveLength(1)
+  expect(approvalsToOpen(asks('vscode'), id)).toHaveLength(1) // onun düğmeleri sayfasında yoktur
+})
 
 describe('ApprovalDialog', () => {
   beforeEach(() => localStorage.clear())

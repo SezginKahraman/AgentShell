@@ -173,7 +173,7 @@ describe('Meydan', () => {
     const { props } = renderPage({ snapshot: { messages: [message(1, { kind: 'user', text: '@Freya evet', to: ['Freya'], seen_by: [] }), message(2, { kind: 'user', text: '@Freya gördün', to: ['Freya'], seen_by: ['Freya'] })], members } })
     expect(screen.getAllByTestId('blocked-note')).toHaveLength(1)
     expect(screen.getByTestId('blocked-note')).toHaveTextContent('Buraya yazdığın izin sayılmaz')
-    fireEvent.click(within(screen.getByTestId('blocked-note')).getByRole('button', { name: 'İzin ver' }))
+    fireEvent.click(within(screen.getByTestId('blocked-note')).getByRole('button', { name: 'Sohbeti aç' }))
     expect(props.onOpenChat).toHaveBeenCalledWith('s9')
   })
 
@@ -378,7 +378,7 @@ describe('Meydan', () => {
     expect(row('kod').getByRole('button', { name: "VS Code'da gör" })).toBeInTheDocument()
     expect(row('masaustu').getByRole('button', { name: "Claude Desktop'ta gör" })).toBeInTheDocument()
     expect(screen.getByTestId('approval-panel')).toHaveTextContent('jira_search için izin istiyor')
-    fireEvent.click(row('panel').getByRole('button', { name: 'İzin ver' }))
+    fireEvent.click(row('panel').getByRole('button', { name: 'Sohbeti aç' }))
     expect(props.onOpenChat).toHaveBeenCalledWith('panel')
     expect(row('diger').queryByRole('button', { name: /izin ver/i })).toBeNull()
   })

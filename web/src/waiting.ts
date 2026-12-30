@@ -10,6 +10,9 @@ export interface Ask { id: string; kind: 'approval' | 'question' | 'reply' | 'fo
 // askingChats kullanıcının cevaplayacağı bir sorusu ya da izni olan sohbetlerdir. İşi biten sohbet boştadır, kimseyi beklemez.
 export const askingChats = (asks: Ask[]): string[] => asks.flatMap(ask => ask.sessionID ?? [])
 
+// approvalsToOpen izin penceresinin göstereceği sohbetlerdir. openChat ekrandaki sohbettir: izni panelde veriliyorsa düğmeleri zaten önündedir, üstüne pencere açılmaz.
+export const approvalsToOpen = (asks: Ask[], openChat = ''): LoungeMember[] => asks.flatMap(ask => ask.kind === 'approval' && ask.member && !(ask.member.approval?.place === 'web' && ask.sessionID === openChat) ? [ask.member] : [])
+
 // asksOf bekleyen her şeyi tek listede toplar; en uzun bekleyen üstte, işi durduran izinler en önde.
 export function asksOf(lounge: LoungeSnapshot | null, now: number): Ask[] {
   if (!lounge) return []

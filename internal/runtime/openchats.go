@@ -19,6 +19,9 @@ type ChatSources struct {
 	Open, Past func() []domain.OpenChat
 	Running    func(sessionID string) bool
 	Release    func(sessionID string) bool
+	// Asks arka planda sürdürülen sohbetin bekleyen izinleridir, Answer birini cevaplar.
+	Asks   func(sessionID string) []domain.ChatAsk
+	Answer func(ctx context.Context, sessionID, requestID string, allow bool) error
 	// DefaultApp nereden açıldığı bilinmeyen sohbetin açılacağı uygulamadır.
 	DefaultApp func() string
 }
