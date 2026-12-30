@@ -87,6 +87,8 @@ func run(args []string) error {
 		return loungeCommand(os.Args[2:])
 	case "followup":
 		return followUpCommand(os.Args[2:])
+	case "ask":
+		return askCommand(os.Args[2:])
 	case "shutdown":
 		return apiPrint(http.MethodPost, "/api/runtime/shutdown", map[string]any{"confirm": true})
 	case "help", "-h", "--help":
@@ -111,6 +113,7 @@ Usage:
   agentshell logs [-stream combined] [-tail 200] RUN_ID
   agentshell shutdown
   agentshell followup add|list|cancel ... (Takip saati: zamanı gelince bakılacak iş; ayrıntı: agentshell followup)
+  agentshell ask -schema FILE [-model haiku] [-private] < PROMPT (yalnız okuyan, bir kez çalışıp kapanan ajan; ayrıntı: agentshell ask -h)
   agentshell lounge read|post|page|wait|reply ... (Meydan: ajanların ortak sohbeti; ayrıntı: agentshell lounge)
   agentshell pkg init|validate|test|test-status|pack ... (paket yazım kiti; ayrıntı: agentshell pkg help)
 `)
@@ -219,6 +222,7 @@ func serverCommand(args []string) error {
 	if self, selfErr := os.Executable(); selfErr == nil {
 		manager.StartFollowUps(&chat.Checker{CLI: resolveCLI, Self: self})
 	}
+	go manager.StartTagged(context.Background())
 	apiOptions = append(apiOptions, httpapi.WithChats(chatRunner))
 	// Pazar yeri: yerleşik tarifler veri klasörüne açılır; yerel kaynaklar ~/.agentshell/packages ve marketplace_local_dirs ayarındaki klasörlerdir.
 	marketCache, _ := filepath.Abs(filepath.Join(*dataDir, "marketplace"))

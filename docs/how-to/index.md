@@ -20,4 +20,5 @@ tags: [docs]
 - [Show the fix of a known error](known-errors.md): record an error text with its fix for failed runs and agents.
 - [See the day of your agents](work-calendar.md): who works on what, which reminders ring when, and what waits for you.
 - [Look at something later](follow-ups.md): set a time or a condition on a work item; a read-only agent looks and reports.
+- [Run a read-only watcher](watchers.md): ask a short-lived, read-only agent from a script and start the script with AgentShell.
 - [Use the Mac app](mac-app.md)

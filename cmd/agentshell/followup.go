@@ -27,14 +27,15 @@ func followUpCommand(args []string) error {
 	item := f.String("item", "", "madde anahtarı")
 	at := f.String("at", "", "yerel tarih ve saat (2026-12-23 09:30)")
 	when := f.String("when", "", "beklenen koşul")
+	private := f.Bool("private", false, "guard: özel Slack yazışması da okunabilir")
 	if err := f.Parse(args[1:]); err != nil {
 		return err
 	}
 	switch {
 	case args[0] == "guard":
-		// PreToolUse kancası: takip kontrolünün her araç çağrısından önce Claude Code çalıştırır.
+		// PreToolUse kancası: kendiliğinden çalışan kontrolün her araç çağrısından önce Claude Code çalıştırır.
 		input, _ := io.ReadAll(io.LimitReader(os.Stdin, 32<<20))
-		_, err := os.Stdout.Write(chat.GuardReply(input))
+		_, err := os.Stdout.Write(chat.GuardReply(input, *private))
 		return err
 	case args[0] == "add" && f.NArg() > 0:
 		return apiPrint(http.MethodPost, "/api/follow-ups", map[string]string{"key": *item, "question": strings.Join(f.Args(), " "), "condition": *when, "due_at": *at, "session_id": sessionID()})

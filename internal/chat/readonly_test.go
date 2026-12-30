@@ -22,7 +22,7 @@ func TestReadOnlyToolAllowsReadsAndNothingElse(t *testing.T) {
 	}
 	for _, name := range []string{"ToolSearch", "StructuredOutput", "mcp__weg-jira__jira_get_issue", "mcp__weg-jira__jira_search", "mcp__enuygun-prod-kibana__opensearch_search",
 		"mcp__jenkins__getBuildLog", "mcp__graylog__graylog_search", "mcp__claude_ai_Slack__slack_read_thread", "mcp__rancher-gcp__pods_log", "mcp__hot-admin__hot_admin_winner_logs",
-		"mcp__hot-admin__hot_admin_hotel_sellability", "mcp__hot-admin__hot_admin_hotel_index_state", "mcp__enuygun-prod-kibana__opensearch_get_index_mapping", "mcp__weg-confluence__confluence_get_page", "mcp__rancher-gcp__pods_top", "mcp__agentshell__get_work_item", "mcp__codebase-memory-mcp__trace_path"} {
+		"mcp__hot-admin__hot_admin_hotel_sellability", "mcp__hot-admin__hot_admin_hotel_index_state", "mcp__enuygun-prod-kibana__opensearch_get_index_mapping", "mcp__weg-confluence__confluence_get_page", "mcp__rancher-gcp__pods_top", "mcp__agentshell__get_work_item", "mcp__grafana__query_prometheus", "mcp__newrelic__execute_nrql_query", "mcp__codebase-memory-mcp__trace_path"} {
 		check(true, name, `{}`)
 	}
 	for _, name := range []string{"Write", "Edit", "NotebookEdit", "Agent", "Task", "WebFetch", "SendMessage", "CronCreate", "", "mcp__x", "mcp__weg-jira__jira_add_comment", "mcp__weg-jira__jira_transition_issue",
@@ -51,14 +51,14 @@ func TestReadOnlyToolAllowsReadsAndNothingElse(t *testing.T) {
 	}
 	check(true, "Glob", `{"pattern":"**/*.go","path":"/x"}`)
 	check(false, "Glob", `{"pattern":"**/.env*"}`)
-	for _, command := range []string{"git log --oneline -5", "git -C /x/hotel show v16.13.33 --stat", `git log --grep=HOT-1 -3 "origin/master"`, "git ls-remote --tags origin", "git ls-remote origin refs/tags/v1", "git grep -n 'a|b' -- internal", "git log --since=2026-12-01 --stat", "ls -la /x", "tail -200 /x/log", "date +%H:%M", "date",
+	for _, command := range []string{"git log --oneline -5", "git -C /x/hotel show v16.13.33 --stat", `git log --grep=HOT-1 -3 "origin/master"`, "git ls-remote --tags origin", "git ls-remote origin refs/tags/v1", "git grep -n 'a|b' -- internal", "git -C /x/hotel grep -rnE -A5 snooze -- src", "git grep -il -C 3 -e x", "git log --since=2026-12-01 --stat", "ls -la /x", "tail -200 /x/log", "date +%H:%M", "date",
 		`bash ~/projects/.claude/skills/git-access/scripts/gl-api.sh "/projects/hot%2Fhotel/merge_requests/8132"`, "~/projects/.claude/skills/git-access/scripts/gl-api.sh /user"} {
 		name, input := bash(command)
 		check(true, name, input)
 	}
 	for _, command := range []string{"", "touch x", "rm -rf /", "git push", "git tag v1", "git branch -D x", "git log --output=/x", "git -c core.pager=x log", "git log '--out'put=/x", "git log --outp=/x", "git log --ext-d", "ls 'a'b", `git log --grep="HOT-1 fix"`, "git log; touch x", "git log\ntouch x", "ls && rm x", "cat a > b",
 		"cat ~/projects/.env", "cat /x/.env.local", "head id_rsa", `cat "$(touch x)"`, "ls `touch x`", "echo $HOME", "cat $X", `grep a "b`, "curl http://x", "find / -delete", "git ls-remote ext::sh", "git ls-remote https://x origin",
-		"git ls-remote --u 'touch PWNED;' . origin", "git ls-remote --up 'touch x' origin", "git ls-remote . origin", "git ls-remote origin --upload-pack=x", "git ls-remote --exec=x origin", "git grep -O x", "git grep --open-files-in-pager=x y", "git log --no-index", "git status --foo",
+		"git ls-remote --u 'touch PWNED;' . origin", "git ls-remote --up 'touch x' origin", "git ls-remote . origin", "git ls-remote origin --upload-pack=x", "git ls-remote --exec=x origin", "git grep -O x", "git grep -nO x", "git grep -Oless x", "git grep --open-files-in-pager=x y", "git log --no-index", "git status --foo",
 		"cat .en[v]", "cat .en?", "cat /h/.netrc", "cat /h/.vault-token", "cat /h/.claude.json", "grep -r TOKEN /h/projects", "grep -Rn x /h", "grep --recursive x /h", "grep -f /x /y", "tail -f /x", "PATH=/x ls", "ls {a,b}",
 		"git fetch", "date -s x", "date 0101", "~/projects/.claude/skills/git-access/scripts/gl-api.sh /projects/1 POST", "~/projects/.claude/skills/git-access/scripts/gl-api.sh /projects/1 -X", "/tmp/gl-api.sh /user", "bash /tmp/r/projects/.claude/skills/git-access/scripts/gl-api.sh /user", "~/projects/.claude/skills/git-access/scripts/gl-api.sh /projects/1/variables", "~/projects/.claude/skills/git-access/scripts/gl-api.sh /projects/1/pipelines/2/variables",
 		"grep API_KEY /h/projects/hotel", "grep -d recurse K /h", "grep -9 K /h", "cat /h/.agentshell/agentshell.db", "cat /h/.config/gh/hosts.yml", "cat /h/.pgpass", "cat /h/.zshrc", "cat /h/.claude/projects/x.jsonl", "ls /h/.claude", "~/x/ls /", "c'a't x", "sh -c ls", "bash x.sh"} {
@@ -71,12 +71,32 @@ func TestReadOnlyToolAllowsReadsAndNothingElse(t *testing.T) {
 }
 
 func TestGuardReplyDeniesWhatItCannotRead(t *testing.T) {
-	if got := string(GuardReply([]byte(`{"tool_name":"Read","tool_input":{"file_path":"/x"}}`))); !strings.Contains(got, `"permissionDecision":"allow"`) {
+	if got := string(GuardReply([]byte(`{"tool_name":"Read","tool_input":{"file_path":"/x"}}`), false)); !strings.Contains(got, `"permissionDecision":"allow"`) {
 		t.Error(got)
 	}
 	for _, input := range []string{``, `x`, `{}`, `{"tool_name":"Write","tool_input":{}}`} {
-		if got := string(GuardReply([]byte(input))); !strings.Contains(got, `"permissionDecision":"deny"`) {
+		if got := string(GuardReply([]byte(input), false)); !strings.Contains(got, `"permissionDecision":"deny"`) {
 			t.Errorf("%q: %s", input, got)
+		}
+	}
+}
+
+// Özel yazışma yalnız kullanıcının izin verdiği nöbetçide okunur; o da yalnız okuyabilir.
+func TestPrivateSlackOpensOnlyReading(t *testing.T) {
+	for _, c := range []struct {
+		call    string
+		private bool
+		want    string
+	}{
+		{`{"tool_name":"mcp__claude_ai_Slack__slack_read_channel","tool_input":{"channel_id":"D0123ABCD"}}`, false, "deny"},
+		{`{"tool_name":"mcp__claude_ai_Slack__slack_read_channel","tool_input":{"channel_id":"D0123ABCD"}}`, true, "allow"},
+		{`{"tool_name":"mcp__claude_ai_Slack__slack_search_public_and_private","tool_input":{}}`, true, "allow"},
+		{`{"tool_name":"mcp__claude_ai_Slack__slack_send_message","tool_input":{"channel_id":"D0123ABCD"}}`, true, "deny"},
+		{`{"tool_name":"mcp__claude_ai_Gmail__search_threads","tool_input":{}}`, true, "deny"},
+		{`{"tool_name":"Read","tool_input":{"file_path":"/x/.env"}}`, true, "deny"},
+	} {
+		if got := string(GuardReply([]byte(c.call), c.private)); !strings.Contains(got, `"permissionDecision":"`+c.want+`"`) {
+			t.Errorf("%s private=%v: %s", c.call, c.private, got)
 		}
 	}
 }

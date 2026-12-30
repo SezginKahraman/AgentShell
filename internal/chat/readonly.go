@@ -30,6 +30,9 @@ func ReadOnlyTool(name string, input json.RawMessage) bool {
 		}
 		return json.Unmarshal(input, &call) == nil && !call.Background && !call.Unsandbox && readOnlyCommand(call.Command)
 	}
+	if readTools[name] {
+		return true
+	}
 	rest, isMCP := strings.CutPrefix(name, "mcp__")
 	at := strings.LastIndex(rest, "__")
 	if !isMCP || at < 0 {
@@ -59,6 +62,18 @@ func readOnlyName(server, tool string) bool {
 	}
 	return verb || (nouns && tool != "")
 }
+
+// PrivateSlack kullanıcının kendi Slack yazışmalarını (DM ve özel kanal araması) okuyan araçlardır. Yalnız kullanıcının açıkça izin verdiği nöbetçide açılır.
+func PrivateSlack(name string) bool {
+	switch name {
+	case "mcp__claude_ai_Slack__slack_read_channel", "mcp__claude_ai_Slack__slack_read_thread", "mcp__claude_ai_Slack__slack_search_public_and_private":
+		return true
+	}
+	return false
+}
+
+// readTools adı kurala uymayan ama yalnız okuyan ölçüm sorgularıdır.
+var readTools = map[string]bool{"mcp__grafana__query_prometheus": true, "mcp__newrelic__execute_nrql_query": true}
 
 var (
 	privateServer = regexp.MustCompile(`(?i)gmail|mail|calendar|drive|browser|chrome|playwright|devtools|postman|artifact|docs|meetings`)
@@ -91,7 +106,7 @@ var (
 	secretPath  = regexp.MustCompile(`(?i)\.env|\.pem|\.key|\.p12|secret|\.ssh|\.aws|\.kube|\.docker|gcloud|npmrc|netrc|credential|id_rsa|id_ed25519|keychain|token|passw|\.claude\.json|\.claude/(sessions|settings)|\.history|_history`)
 	shellQuotes = regexp.MustCompile(`'[^']*'|"[^"]*"|\S+`)
 	plainOption = regexp.MustCompile(`^-[0-9a-zA-Z]+$`)
-	gitOption   = regexp.MustCompile(`^(-[0-9]+|-n|-p|-s|-i|-l|-E|-F|-w|-sb|--oneline|--stat|--numstat|--shortstat|--name-only|--name-status|--no-patch|--all|--tags|--heads|--decorate|--merges|--no-merges|--first-parent|--graph|--reverse|--short|--porcelain|--abbrev-ref|--is-ancestor|--always|--(format|pretty|since|until|after|before|grep|author|date)=.*)$`)
+	gitOption   = regexp.MustCompile(`^(-[0-9]+|-p|-s|-sb|-e|-[EFIchilnrw]+|-[ABC][0-9]*|--oneline|--stat|--numstat|--shortstat|--name-only|--name-status|--no-patch|--all|--tags|--heads|--decorate|--merges|--no-merges|--first-parent|--graph|--reverse|--short|--porcelain|--abbrev-ref|--is-ancestor|--always|--(format|pretty|since|until|after|before|grep|author|date)=.*)$`)
 	gitReads    = []string{"log", "show", "status", "rev-parse", "merge-base", "describe", "shortlog", "grep"}
 	gitLabRead  = "gl-api.sh"
 	// gitLabPath okunabilen GitLab bilgileridir; CI değişkenleri, anahtarlar ve kancalar burada yoktur.
@@ -112,7 +127,7 @@ func safePath(path string) bool {
 // openDots nokta ile başlayıp okunabilen adlardır; .claude içinde yalnız bilgi klasörleri açıktır (sohbet kayıtları ve ayarlar değil).
 var (
 	openDots   = wordSet(". .. .worktrees .github .gitlab-ci.yml .claude")
-	claudeDocs = wordSet("skills lessons features integrations handoffs initialization-setup worktrees CLAUDE.md review-checklist.md")
+	claudeDocs = wordSet("skills lessons features integrations handoffs initialization-setup worktrees agents aidlc-prompts CLAUDE.md review-checklist.md")
 )
 
 func hiddenPath(path string) bool {
@@ -232,15 +247,16 @@ func readOnlyGit(args []string) bool {
 	return slices.Contains(gitReads, command)
 }
 
-// GuardReply bir PreToolUse kancasının yanıtıdır: okuyan çağrıya izin verir, gerisini reddeder. Anlaşılmayan girdi de reddedilir.
-func GuardReply(hookInput []byte) []byte {
+// GuardReply bir PreToolUse kancasının yanıtıdır: okuyan çağrıya izin verir, gerisini reddeder. Anlaşılmayan girdi de reddedilir. private özel Slack
+// yazışmasını da açar.
+func GuardReply(hookInput []byte, private bool) []byte {
 	var call struct {
 		Tool  string          `json:"tool_name"`
 		Input json.RawMessage `json:"tool_input"`
 	}
-	decision, reason := "deny", "Bu bir takip kontrolüdür: yalnız okuyabilirsin. Bu çağrıyı başka yoldan deneme; eksik kalan bilgiyi sonucunda söyle."
-	if json.Unmarshal(hookInput, &call) == nil && ReadOnlyTool(call.Tool, call.Input) {
-		decision, reason = "allow", "takip kontrolü: okuma"
+	decision, reason := "deny", "Bu kendiliğinden çalışan bir kontroldür: yalnız okuyabilirsin. Bu çağrıyı başka yoldan deneme; eksik kalan bilgiyi sonucunda söyle."
+	if json.Unmarshal(hookInput, &call) == nil && (ReadOnlyTool(call.Tool, call.Input) || private && PrivateSlack(call.Tool)) {
+		decision, reason = "allow", "kendiliğinden kontrol: okuma"
 	}
 	out, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": reason}})
 	return out
