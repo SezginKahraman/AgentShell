@@ -135,7 +135,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     // MARK: Çentikteki ada
 
     private func startIsland() {
-        island = Island(send: { [weak self] ask, answer, done in self?.answer(ask, answer, done) }, openPanel: { [weak self] path in
+        island = Island(send: { [weak self] ask, answer, done in self?.answer(ask, answer, done) }, upload: { [weak self] file, done in self?.upload(file, done) }, openPanel: { [weak self] path in
             self?.showWindow()
             self?.open(path: path)
         }, openURL: { [weak self] text in
@@ -185,16 +185,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     // post panelin kendi isteğini gönderir; hata metni ya da nil ile döner.
     private func post(_ path: String, _ body: [String: Any], _ done: @escaping (String?) -> Void) {
+        send(path, "application/json", (try? JSONSerialization.data(withJSONObject: body)) ?? Data()) { done($1) }
+    }
+
+    // upload görseli panelin yüklediği yere kaydeder.
+    private func upload(_ file: Pasted, _ done: @escaping (Result<String, UploadError>) -> Void) {
+        var name = URLComponents()
+        name.queryItems = [URLQueryItem(name: "name", value: file.name)]
+        send("/api/files?\(name.percentEncodedQuery ?? "")", "application/octet-stream", file.data) { fields, error in
+            if error == nil, let path = fields["path"] { done(.success(path)) } else { done(.failure(UploadError(text: error ?? "yüklenemedi"))) }
+        }
+    }
+
+    // send yanıtın alanlarını ve varsa hata metnini verir.
+    private func send(_ path: String, _ type: String, _ body: Data, _ done: @escaping ([String: String], String?) -> Void) {
         var request = panelRequest(path)
         request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        request.setValue(type, forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
         URLSession.shared.dataTask(with: request) { data, response, error in
+            let fields = data.flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
             var text = error?.localizedDescription
-            if let status = (response as? HTTPURLResponse)?.statusCode, status >= 300 {
-                text = (data.flatMap { try? JSONDecoder().decode([String: String].self, from: $0) })?["error"] ?? "Kaydedilemedi (\(status))"
-            }
-            DispatchQueue.main.async { done(text) }
+            if let status = (response as? HTTPURLResponse)?.statusCode, status >= 300 { text = fields["error"] ?? "Kaydedilemedi (\(status))" }
+            DispatchQueue.main.async { done(fields, text) }
         }.resume()
     }
 

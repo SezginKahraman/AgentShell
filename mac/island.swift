@@ -1,6 +1,7 @@
 // Island ekranın çentiğindeki adadır: kullanıcıdan bir şey bekleyen iş olunca çentiğin iki yanı açılır, üstüne gelince işin kendisi ve düğmeleri iner.
 // Öndeki uygulamayı hiç değiştirmez: kullanıcı VS Code'da yazarken gelir, fareyle cevaplanır, yazdığı yerden devam eder. Klavyeyi yalnız cevap kutusuna tıklanınca alır.
 import AppKit
+import ImageIO
 import SwiftUI
 
 // Ask kullanıcıdan bir şey bekleyen tek bir iştir (internal/runtime UserAsk). Sırayı sunucu verir.
@@ -151,6 +152,35 @@ func asks(from data: Data) -> [Ask]? {
     return (try? JSONDecoder().decode(Waiting.self, from: data))?.asks
 }
 
+// Pasted panodan gelen dosyadır.
+struct Pasted {
+    static let limit = 25 << 20, most = 10
+    // board kullanıcının panosudur; deneme programı kendininkini verir.
+    static var board = NSPasteboard.general
+    let name: String, data: Data
+
+    // read panodaki dosyalardır: Finder'dan kopyalananlar ya da bir görsel. Excel ve Word yazının yanına resmini de koyar: orada istenen yazıdır.
+    static func read() -> [Pasted]? {
+        if let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
+            // Büyük ve sınırdan sonraki dosya okunmadan boş gelir, attach onu söyler.
+            return urls.enumerated().map { at, url in
+                let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? .max
+                return Pasted(name: url.lastPathComponent, data: at < most && size <= limit ? (try? Data(contentsOf: url, options: .mappedIfSafe)) ?? Data() : Data())
+            }
+        }
+        guard board.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false,
+              let png = board.data(forType: .png) ?? board.data(forType: .tiff).flatMap({ NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) }) else { return nil }
+        return [Pasted(name: "image.png", data: png)]
+    }
+
+    // thumbnail kutunun altındaki küçük resimdir; görsel değilse nil. Aslı bellekte tutulmaz.
+    var thumbnail: NSImage? {
+        let options = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 144] as CFDictionary
+        return CGImageSourceCreateWithData(data as CFData, nil).flatMap { CGImageSourceCreateThumbnailAtIndex($0, 0, options) }.map { NSImage(cgImage: $0, size: .zero) }
+    }
+
+}
+
 final class IslandModel: ObservableObject {
     // peek acil iş gelince adın kısa süre çentiğin altında görünmesidir.
     enum Stage { case resting, peek, open }
@@ -182,16 +212,31 @@ final class IslandModel: ObservableObject {
     // wing çentiğin yanındaki payın genişliğidir: acil iş yokken menü çubuğundan az yer alır.
     var wing: CGFloat { asks.contains { $0.urgent == true } ? 46 : 34 }
 
+    // File ajana gidecek yazıya eklenen dosyadır. path sunucunun kaydettiği yoldur, yükleme bitene dek boştur. failed olan
+    // yüklenemedi: kullanıcı çıkarana dek kutu gönderilmez, yazı dosyasız gitmesin.
+    struct File: Identifiable { let id: UUID; let name: String; let image: NSImage?; var path: String?; var failed = false }
+    @Published var files: [Slot: [File]] = [:]
+    func files(of ask: Ask, _ box: Box) -> [File] { files[Slot(id: ask.id, box: box)] ?? [] }
+
+    // keep yalnız istenen işlerin yazılarını ve dosyalarını bırakır.
+    func keep(_ wanted: (String) -> Bool) {
+        typed = typed.filter { slot, _ in wanted(slot.id) }
+        files = files.filter { slot, _ in wanted(slot.id) }
+    }
+
     // draft kutunun yazılmadan önceki metnidir: cevapta Slack taslağı, ötekinde boş.
     func draft(of ask: Ask, _ box: Box = .answer) -> String { box == .answer ? ask.reply?.draft ?? "" : "" }
     // text kutuda duran metindir: yazılan, yoksa taslak.
     func text(of ask: Ask, _ box: Box = .answer) -> String { typed[Slot(id: ask.id, box: box)]?.text ?? draft(of: ask, box) }
     // outdated kutudaki metnin ajanın değiştirdiği eski taslağa dayandığını söyler.
     func outdated(_ ask: Ask) -> Bool { typed[Slot(id: ask.id)].map { $0.draft != draft(of: ask) } ?? false }
-    // outgoing kutudan gidecek metindir; boşsa nil.
+    // outgoing kutudan gidecek metindir, sonunda dosyaların yoluyla (web/src/attachments.tsx withFiles); boşsa ya da dosya hâlâ yükleniyorsa nil.
     func outgoing(_ box: Box = .answer) -> String? {
-        let text = current.map { self.text(of: $0, box) }?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return text.isEmpty ? nil : text
+        guard let current else { return nil }
+        let files = files(of: current, box), text = text(of: current, box).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard files.allSatisfy({ $0.path != nil }) else { return nil }
+        let lines = (text.isEmpty ? [] : [text]) + files.compactMap { $0.path.map { "Ekli dosya: \($0)" } }
+        return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
     // submits yazılanın ajana gittiğini, yani Enter'ın gönderdiğini söyler; Slack'e giden cevabı yalnız kartın kendi düğmesi gönderir.
     func submits(_ box: Box) -> Bool { box == .wish || current?.kind == .question }
@@ -209,6 +254,9 @@ final class IslandModel: ObservableObject {
     var type: (String, Box) -> Void = { _, _ in }
     // sayInChat cümleyi kopyalar ve sohbeti (adresi varsa) açar. Cevap gitmez: izin, kullanıcı cümleyi sohbete kendisi gönderince geçerlidir, kart o zaman kapanır.
     var sayInChat: (String, String?) -> Void = { _, _ in }
+    // attach yapıştırılan dosyaları kutuya ekler, detach birini çıkarır.
+    var attach: ([Pasted], Box) -> Void = { _, _ in }
+    var detach: (File, Box) -> Void = { _, _ in }
     var openPanel: () -> Void = {}
     var openURL: (String) -> Void = { _ in }
 }
@@ -328,6 +376,16 @@ private final class AnswerView: NSTextView {
     }
     override func cancelOperation(_ sender: Any?) { model?.write(nil) }
 
+    override func paste(_ sender: Any?) {
+        guard let pasted = Pasted.read() else { return pasteAsPlainText(sender) }
+        if isEditable { model?.attach(pasted, box) }
+    }
+
+    // Düz metin kutusu yalnız görsel taşıyan panoda Yapıştır'ı kapatırdı.
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        item.action == #selector(paste(_:)) && isEditable && Pasted.board.availableType(from: [.fileURL, .png, .tiff]) != nil || super.validateUserInterfaceItem(item)
+    }
+
     override func didChangeText() {
         super.didChangeText()
         model?.type(string, box)
@@ -384,8 +442,8 @@ private struct Small: View {
 }
 
 private func copy(_ text: String) -> Bool {
-    NSPasteboard.general.clearContents()
-    return NSPasteboard.general.setString(text, forType: .string)
+    Pasted.board.clearContents()
+    return Pasted.board.setString(text, forType: .string)
 }
 
 // CopyButton metni panoya alır ve aldığını kısa süre söyler.
@@ -470,7 +528,7 @@ struct AskCard: View {
                 }.frame(height: 28)
             } else { TextBlock(text: reply.draft ?? "", limit: draftLimit) }
             if reply.revisable {
-                box(.wish, "Ajana düzelttir: ne değişsin? Ör. daha kısa yaz")
+                box(.wish, "Ajana düzelttir: ne değişsin? Görsel yapıştırabilirsin.")
                 submitRow(.wish, "Düzelttir", "Enter ajana yollar, yeni taslak gelir.")
             }
         } else if let rows = ask.rows {
@@ -485,7 +543,7 @@ struct AskCard: View {
                 if let say = detail.say { quoted("Sohbete göndereceğin cümle", say) }
             }
             if ask.writable {
-                box(.answer, "Ya da kendi cevabını yaz")
+                box(.answer, "Ya da kendi cevabını yaz, görsel yapıştırabilirsin")
                 // Gönder seçeneklerin yerine geçmez: kutuya yanlışlıkla tıklayan seçeneğe yine basabilir.
                 submitRow(.answer, "Gönder", "Enter gönderir, Shift+Enter yeni satır açar.")
             } else if ask.kind == .question { Small(text: "Bunun ayrıntısı var, panelde okuyup cevapla.", color: amber) }
@@ -507,7 +565,7 @@ struct AskCard: View {
                 ForEach(Array(options.enumerated()), id: \.element) { index, option in
                     if index == 0 { main(option) { if let say = ask.detail?.say { model.sayInChat(say, appURL) } else { model.answer(.option(option)) } } } else { other(option) { model.answer(.option(option)) } }
                 }
-            }.disabled(model.wary)
+            }.disabled(model.wary || !model.files(of: ask, .answer).isEmpty) // seçenek dosyayı götürmez, sessizce düşmesin
         case .reply:
             if let reply = ask.reply, reply.editable {
                 main(reply.approve) { if let text = model.outgoing() { model.answer(.send(text)) } }.disabled(model.wary || model.outgoing() == nil)
@@ -559,12 +617,25 @@ struct AskCard: View {
     }
 
     // submitRow ajana giden kutunun altındaki düğmedir.
-    private func submitRow(_ box: IslandModel.Box, _ title: String, _ hint: String) -> some View {
+    @ViewBuilder private func submitRow(_ box: IslandModel.Box, _ title: String, _ hint: String) -> some View {
+        let files = model.files(of: ask, box)
+        if !files.isEmpty {
+            ScrollView(.horizontal) { HStack(spacing: 8) { ForEach(files) { file in chip(file, box) } } }.frame(height: 44)
+        }
         HStack {
-            Small(text: hint)
+            if files.contains(where: \.failed) { Small(text: "Yüklenemeyen dosyayı çıkarıp yeniden dene.", color: red) } else { Small(text: files.contains { $0.path == nil } ? "Dosya yükleniyor…" : files.isEmpty ? hint : "Dosya yalnız \(title) ile gider.") }
             Spacer(minLength: 0)
             other(title, green, small: true) { model.submit(box) }.disabled(model.wary || model.outgoing(box) == nil).frame(width: 90)
         }
+    }
+
+    private func chip(_ file: IslandModel.File, _ box: IslandModel.Box) -> some View {
+        HStack(spacing: 6) {
+            if let image = file.image { Image(nsImage: image).resizable().scaledToFill().frame(width: 36, height: 36).clipShape(RoundedRectangle(cornerRadius: 6)) } else { Image(systemName: "doc").foregroundColor(soft).frame(width: 24) }
+            Text(file.name).font(.system(size: 13)).foregroundColor(ink).lineLimit(1).truncationMode(.middle).frame(maxWidth: 160)
+            Button { model.detach(file, box) } label: { Image(systemName: "xmark").font(.system(size: 11, weight: .bold)).foregroundColor(soft).frame(width: 28, height: 36).contentShape(Rectangle()) }
+                .buttonStyle(.plain).disabled(model.busy).help("Çıkar").accessibilityLabel("\(file.name) dosyasını çıkar")
+        }.padding(.leading, 4).frame(height: 44).background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.1))).overlay { if file.failed { RoundedRectangle(cornerRadius: 9).strokeBorder(red) } }.opacity(file.path == nil && !file.failed ? 0.55 : 1)
     }
 
     @ViewBuilder private func quoted(_ title: String, _ text: String) -> some View {
@@ -637,6 +708,8 @@ private final class IslandHost: NSHostingView<IslandView> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true } // pencere öne geçmeden ilk tık düğmeye gider
 }
 
+struct UploadError: Error { let text: String }
+
 final class Island {
     // settle yeni görünen işin tık almadığı süredir: çift tık sonrakini cevaplamasın. İnsan bu sürede okuyup basamaz, bekleme hissedilmez.
     static let settle = 0.4, warySettle = 1.2, peekTime = 5.0
@@ -658,7 +731,8 @@ final class Island {
     private var tall: CGFloat = 0
 
     // send cevabı gönderir; hata metni ya da nil ile döner.
-    init(send: @escaping (Ask, Answer, @escaping (String?) -> Void) -> Void, openPanel: @escaping (String) -> Void, openURL: @escaping (String) -> Void) {
+    // upload dosyayı kaydeder; yolu ya da hata metniyle döner.
+    init(send: @escaping (Ask, Answer, @escaping (String?) -> Void) -> Void, upload: @escaping (Pasted, @escaping (Result<String, UploadError>) -> Void) -> Void, openPanel: @escaping (String) -> Void, openURL: @escaping (String) -> Void) {
         let panel = IslandPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.model = model
         self.panel = panel
@@ -681,7 +755,7 @@ final class Island {
                 guard let self else { return }
                 if error == nil {
                     self.write(nil)
-                    self.model.typed = self.model.typed.filter { slot, _ in slot.id != ask.id }
+                    self.model.keep { $0 != ask.id }
                 }
                 self.finish { error == nil ? answer.applied(to: $0, id: ask.id) : $0 }
                 if let error, self.model.currentID == ask.id { self.say(error, failed: true) }
@@ -703,6 +777,29 @@ final class Island {
             let slot = IslandModel.Slot(id: ask.id, box: box), before = self.model.text(of: ask, box), draft = self.model.draft(of: ask, box)
             self.model.typed[slot] = text == draft ? nil : .init(text: text, draft: self.model.typed[slot]?.draft ?? draft)
             if boxHeight(before, ask, box) != boxHeight(text, ask, box) { self.place(animated: true) }
+        }
+        model.attach = { [weak self] pasted, box in
+            guard let self, let ask = self.model.current else { return }
+            guard self.model.submits(box) else { return self.say("Slack cevabına dosya eklenemez, yalnız ajana giden nota eklenir.", failed: true) }
+            let slot = IslandModel.Slot(id: ask.id, box: box), taken = pasted.filter { !$0.data.isEmpty && $0.data.count <= Pasted.limit }.prefix(Pasted.most - self.model.files(of: ask, box).count)
+            for one in taken {
+                let file = IslandModel.File(id: UUID(), name: one.name, image: one.thumbnail)
+                self.model.files[slot, default: []].append(file)
+                upload(one) { [weak self] result in
+                    guard let self, let at = self.model.files[slot]?.firstIndex(where: { $0.id == file.id }) else { return }
+                    switch result {
+                    case .success(let path): self.model.files[slot]?[at].path = path
+                    case .failure(let error):
+                        self.model.files[slot]?[at].failed = true
+                        if self.model.currentID == slot.id { self.say("\(one.name) eklenemedi: \(error.text)", failed: true) }
+                    }
+                }
+            }
+            self.say(taken.count < pasted.count ? "Bazıları eklenmedi: en çok \(Pasted.most) dosya, her biri en çok 25 MB. Klasör ve boş dosya eklenmez." : "", failed: true)
+        }
+        model.detach = { [weak self] file, box in
+            guard let self, let id = self.model.currentID else { return }
+            self.model.files[.init(id: id, box: box)]?.removeAll { $0.id == file.id }
         }
         model.sayInChat = { [weak self] text, url in
             guard let self, self.settled else { return }
@@ -785,7 +882,7 @@ final class Island {
         if let known {
             let kept = model.writing != nil ? known.union([model.currentID ?? ""]) : known
             readDrafts = readDrafts.filter { id, _ in kept.contains(id) }
-            model.typed = model.typed.filter { slot, _ in kept.contains(slot.id) }
+            model.keep { kept.contains($0) }
         }
         guard let first = asks.first else {
             lookTimer?.invalidate()

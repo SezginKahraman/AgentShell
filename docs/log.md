@@ -76,3 +76,4 @@ timestamp: 2026-08-17T17:20:00Z
 - 2026-12-29: A question can be answered in your own words at the notch of the Mac ([how-to](how-to/mac-app.md)).
 - 2026-12-30: A Slack answer can be edited and copied at the notch of the Mac, and the options stay in place while writing ([how-to](how-to/mac-app.md)).
 - 2026-12-30: Every Slack card and question that can be answered in the dashboard can be answered at the notch of the Mac, with a note to the agent (**Düzelttir**) ([how-to](how-to/mac-app.md)).
+- 2026-12-30: Pictures and files can be pasted into an answer or a note at the notch of the Mac ([how-to](how-to/mac-app.md)).
