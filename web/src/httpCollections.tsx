@@ -4,6 +4,7 @@ import { GitCompare, Maximize2, Minimize2, X, ChevronDown, ChevronsDownUp, Chevr
 import type { AgentShellApi } from './api/client'
 import { EnvPicker, envTone, setLibraryValue } from './environments'
 import { modKey } from './shortcuts'
+import { StarButton } from './favorites'
 import { button, buttonPrimary, buttonSmall, cn, field, fieldSmall, iconButton, iconButtonGhost, modalCopy, modalControl, modalFoot, modalIcon, modalIconSafe, modalLabel, modalScrim, modalShell, modalTitle } from './ui'
 
 const btn = button
@@ -385,7 +386,7 @@ export function HTTPResponsePane({ result, sending, pendingLabel, testId, empty,
   </>, document.body)
 }
 
-export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openStack, openTests, projects, workspaceID }: {
+export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openStack, openTests, projects, workspaceID, wanted, onShown }: {
   data: Snapshot
   api: AgentShellApi
   busy: string
@@ -395,6 +396,9 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
   openTests: () => void
   projects?: Project[]
   workspaceID?: string
+  // wanted dışarıdan (favorilerden) açılan istektir; seçilince onShown çağrılır.
+  wanted?: { collection: string; request: string } | null
+  onShown?: () => void
 }) {
   const collections = useMemo(() => [...(data.http_collections ?? [])].sort(bySortOrder), [data.http_collections])
   const folders = useMemo(() => [...(data.http_folders ?? [])].sort(bySortOrder), [data.http_folders])
@@ -643,31 +647,19 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
     }
   }
 
-  const selectRequest = (id: string) => {
-    if (request && id !== request.id) {
-      void (async () => {
-        if (!await saveRequestName() || !confirmDiscard()) return
-        setSelectedRequestID(id)
-      })()
-      return
-    }
-    setSelectedRequestID(id)
+  // openRequest isteği açar; başka bir isteğe geçerken adı kaydeder ve kaydedilmemiş değişiklik varsa sorar.
+  const openRequest = (collectionID: string, requestID: string) => {
+    const open = () => { setSelectedCollectionID(collectionID); setSelectedRequestID(requestID) }
+    if (!request || request.id === requestID) return open()
+    void (async () => { if (await saveRequestName() && confirmDiscard()) open() })()
   }
-
-  const selectCollection = (id: string) => {
-    if (request) {
-      void (async () => {
-        if (!await saveRequestName() || !confirmDiscard()) return
-        const next = collections.find(item => item.id === id)
-        setSelectedCollectionID(id)
-        setSelectedRequestID(next?.requests?.[0]?.id ?? '')
-      })()
-      return
-    }
-    const next = collections.find(item => item.id === id)
-    setSelectedCollectionID(id)
-    setSelectedRequestID(next?.requests?.[0]?.id ?? '')
-  }
+  const selectRequest = (id: string) => openRequest(selectedCollectionID, id)
+  const selectCollection = (id: string) => openRequest(id, collections.find(item => item.id === id)?.requests?.[0]?.id ?? '')
+  useEffect(() => {
+    if (!wanted) return
+    onShown?.()
+    openRequest(wanted.collection, wanted.request)
+  }, [wanted]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const createCollection = async () => {
     if (!confirmDiscard()) return
@@ -1305,6 +1297,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
           <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2">
             <div className="flex min-w-0 flex-[1_1_240px] items-center gap-2.5">
               <input className="m-0 min-w-0 flex-1 truncate rounded-md border border-transparent bg-transparent px-1.5 py-0.5 text-[20px] leading-7 font-bold text-strong outline-none hover:border-line focus:border-blue" aria-label="Request name" data-testid="http-request-name" value={draft.name} onChange={event => setDraft(current => ({ ...current, name: event.target.value }))} onBlur={() => { void saveRequestName() }} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur() } }} />
+              <StarButton kind="http" id={request.id} title={request.name} />
               <span className={cn('inline-flex shrink-0 items-center gap-[5px] text-[12px] font-semibold whitespace-nowrap', saving ? 'text-muted' : dirty ? 'text-amber-text' : 'text-green')}><i className={cn('size-[7px] rounded-full', saving ? 'bg-muted' : dirty ? 'bg-amber' : 'bg-accent')} aria-hidden="true" /><span data-testid="http-save-state">{saveLabel}</span></span>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">

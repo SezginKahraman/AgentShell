@@ -18,10 +18,23 @@ function setup() {
 const press = (key: string, more = {}) => fireEvent.keyDown(document.activeElement ?? document.body, { key, ...more })
 
 describe('ShortcutsDialog', () => {
+  it('lists a few favorites first and searches all of them', () => {
+    const favorites = Array.from({ length: 9 }, (_, at) => ({ id: `chat/${at}`, label: `Sohbet ${at}`, where: 'sohbet', open: vi.fn() }))
+    const page = vi.fn()
+    render(<ShortcutsDialog open onOpen={vi.fn()} onTheme={vi.fn()} pages={[{ label: 'Sohbet 8 sayfası', open: page }]} favorites={favorites} />)
+    expect(screen.getAllByRole('option', { name: /^Sohbet \dsohbet|^Sohbet \d sohbet/ })).toHaveLength(6)
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'sohbet 8' } })
+    expect(screen.getAllByRole('option').map(row => row.textContent)).toEqual(['Sohbet 8 sayfası', 'Sohbet 8sohbet'])
+    press('ArrowDown')
+    press('Enter')
+    expect(page).not.toHaveBeenCalled()
+    expect(favorites[8].open).toHaveBeenCalled()
+  })
+
   it('opens with Cmd+K, filters and opens the chosen page', () => {
     const { meydan, done } = setup()
     press('k', { metaKey: true })
-    const box = screen.getByRole('textbox', { name: 'Kısayol ya da sayfa ara' })
+    const box = screen.getByRole('textbox', { name: 'Kısayol, sayfa ya da favori ara' })
     expect(box).toHaveFocus()
     fireEvent.change(box, { target: { value: 'mey' } })
     press('Enter')

@@ -3,6 +3,7 @@ package runtime
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -281,6 +282,16 @@ func applyDockerState(run *domain.Run, state domain.DockerRunState, containers [
 	run.EndedAt = &now
 }
 
+// publishDockerRun okunan durum kayıttakinden farklıysa yayımlar: başka bir container'ın başlaması bile hepsini yeniden okutur, panel ise her olayda bütün
+// listeleri yeniler.
+func (m *Manager) publishDockerRun(before, after domain.Run) {
+	was, _ := json.Marshal(before)
+	is, _ := json.Marshal(after)
+	if !bytes.Equal(was, is) {
+		m.publish(after)
+	}
+}
+
 func (m *Manager) startDockerCommand(ctx context.Context, c domain.CommandDefinition, stackRunID string, recreate bool) (*domain.Run, error) {
 	if c.Driver != domain.DriverDocker {
 		return nil, errors.New("launcher does not use the docker driver")
@@ -518,6 +529,7 @@ func (m *Manager) refreshDockerRun(ctx context.Context, runID string) (*domain.R
 		m.docker.runMu.Unlock()
 		return run, err
 	}
+	before := *run
 	states := m.inspectDockerStates(ctx, client, run.Containers)
 	state := domain.DeriveDockerRunState(states, run.Status == domain.RunStopping, time.Now())
 	applyDockerState(run, state, states, time.Now().UTC())
@@ -526,7 +538,7 @@ func (m *Manager) refreshDockerRun(ctx context.Context, runID string) (*domain.R
 	if err != nil {
 		return nil, err
 	}
-	m.publish(*run)
+	m.publishDockerRun(before, *run)
 	if state.Closed {
 		m.closeDockerHandle(runID)
 	}

@@ -239,6 +239,42 @@ func TestDockerReconcileReattaches(t *testing.T) {
 	}
 }
 
+func TestUnchangedContainersAreNotPublishedAgain(t *testing.T) {
+	rig := newDockerRig(t)
+	rig.addContainer("p1", "hotel-php", "", "", "", true)
+	command := rig.saveCommand("web", "docker: hotel-php", domain.DockerSpec{Containers: []string{"hotel-php"}})
+	run, err := rig.m.StartCommand(context.Background(), command.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = rig.m.resyncDocker(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	updates, cancel := rig.bus.SubscribeTypes("run")
+	defer cancel()
+	// Başka bir container'ın başlaması bütün container'ları yeniden okutur.
+	if err = rig.m.resyncDocker(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = rig.m.refreshDockerRun(context.Background(), run.ID); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case e := <-updates:
+		t.Fatalf("değişmeyen container yayımlandı: %+v", e)
+	case <-time.After(200 * time.Millisecond):
+	}
+	rig.fake.Update("p1", exitContainer(0, time.Now()))
+	if _, err = rig.m.refreshDockerRun(context.Background(), run.ID); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-updates:
+	case <-time.After(5 * time.Second):
+		t.Fatal("kapanan container yayımlanmalı")
+	}
+}
+
 func TestDockerReconcileClosesStopped(t *testing.T) {
 	rig := newDockerRig(t)
 	rig.addContainer("p1", "hotel-php", "", "", "", true)

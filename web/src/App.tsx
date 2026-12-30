@@ -8,6 +8,7 @@ import {
   PanelLeftClose, PanelLeftOpen, RefreshCcwDot, Bot, ClipboardList, Compass, PackageCheck, Library, GitBranch, MessagesSquare } from 'lucide-react'
 import { CircleAlert, Keyboard } from 'lucide-react'
 import { ChatPage, NewChatDialog } from './chat'
+import { FavoriteLinks, FavoritesProvider, useFavorites } from './favorites'
 import { activeAgentCount, AgentDetail, AgentHeading, agentTitle, ClaudeCodeSettings, demoScreenshotHref } from './agents'
 import { AgentsPage } from './agentsPage'
 import { MarketplacePage } from './marketplacePage'
@@ -44,7 +45,7 @@ import { ModalClose } from './modalClose'
 import { ComposeImportDialog, ConvertDockerButton, DockerBanner, DockerContainerRows, DockerHealthBadge, DockerContainersSection, DockerNote, dockerDisplayState, dockerOverviewRows } from './dockerLauncher'
 import { HTTPCollectionsPage, methodTone, StackHTTPPanel } from './httpCollections'
 import { collectTags, hasAllTags, TagFilter, toggleTag } from './tags'
-import type { CheckTrigger, KnownError, LoungeSeen, LoungeSnapshot, MarketplaceInstall, MarketplaceObject, PendingApproval, AgentEvent, AgentSession, BoardItem, CheckAssertion, CheckDefinition, CheckInput, Collection, CollectionInput, CommandParameter, EnvironmentLibrary, ExpectedPort, HTTPCollection, HTTPRequest, Listener, NeededStack, PortVerification, Project, ProjectInput, PromoteRunInput, PromoteRunResult, DockerStatus, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, StackMember, StackPrerequisite, WorkAgent, WorkBoard } from './types'
+import type { Favorite, FavoriteKind, CheckTrigger, KnownError, LoungeSeen, LoungeSnapshot, MarketplaceInstall, MarketplaceObject, PendingApproval, AgentEvent, AgentSession, BoardItem, CheckAssertion, CheckDefinition, CheckInput, Collection, CollectionInput, CommandParameter, EnvironmentLibrary, ExpectedPort, HTTPCollection, HTTPRequest, Listener, NeededStack, PortVerification, Project, ProjectInput, PromoteRunInput, PromoteRunResult, DockerStatus, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, StackMember, StackPrerequisite, WorkAgent, WorkBoard } from './types'
 import { ConnectorManaged, ConnectorPageContext, isConnectorRun } from './connectorRun'
 import { type AppPage, buildPath, parseLocation, projectForSlug, projectSlug, scopeSnapshot } from './workspace'
 import { WorkspaceCreateDialog, WorkspaceManageDialog, WorkspacePicker } from './workspacePicker'
@@ -345,7 +346,7 @@ const NAV_GROUPS: { label: string; links: [Page, string, React.ReactNode][] }[] 
   { label: 'Environment', links: [['services', 'Services', <Server />], ['tasks', 'Tasks', <ListChecks />], ['stacks', 'Stacks', <Boxes />], ['tests', 'Tests', <TestTube2 />], ['http', 'HTTP', <Globe2 />], ['runs', 'Runs', <Activity />], ['ports', 'Ports', <Network />]] },
 ]
 
-function Sidebar({ onShortcuts, loungeCount, asking, page, setPage, open, close, runtime, mode, pinned, onTogglePin, data, agentCount, workCount, workspaceID, onWorkspace, onNewWorkspace, onManageWorkspaces, marketRest, pendingInstalls, pendingApprovals, onMarketplace }: { onShortcuts: () => void; marketRest: string; pendingInstalls: number; pendingApprovals: number; onMarketplace: (rest: string) => void; agentCount: number; workCount: number; loungeCount: number; asking: boolean; page: Page; setPage: (p: Page) => void; open: boolean; close: () => void; runtime?: RuntimeInfo; mode: AgentShellApi['mode']; pinned: boolean; onTogglePin: () => void; data: Snapshot; workspaceID: string | null; onWorkspace: (id: string | null) => void; onNewWorkspace: () => void; onManageWorkspaces: () => void }) {
+function Sidebar({ favorites, onShortcuts, loungeCount, asking, page, setPage, open, close, runtime, mode, pinned, onTogglePin, data, agentCount, workCount, workspaceID, onWorkspace, onNewWorkspace, onManageWorkspaces, marketRest, pendingInstalls, pendingApprovals, onMarketplace }: { favorites: Omit<Parameters<typeof FavoriteLinks>[0], 'labelClass'>; onShortcuts: () => void; marketRest: string; pendingInstalls: number; pendingApprovals: number; onMarketplace: (rest: string) => void; agentCount: number; workCount: number; loungeCount: number; asking: boolean; page: Page; setPage: (p: Page) => void; open: boolean; close: () => void; runtime?: RuntimeInfo; mode: AgentShellApi['mode']; pinned: boolean; onTogglePin: () => void; data: Snapshot; workspaceID: string | null; onWorkspace: (id: string | null) => void; onNewWorkspace: () => void; onManageWorkspaces: () => void }) {
   const [hovered, setHovered] = useState(false)
   const [holdCollapsed, setHoldCollapsed] = useState(false)
   const blinking = asking && page !== 'lounge'
@@ -398,6 +399,7 @@ function Sidebar({ onShortcuts, loungeCount, asking, page, setPage, open, close,
         {!!runtime?.mcp.clients.length && <div className={cn('flex flex-wrap gap-1 pt-[3px] pl-4', railHidden)}><ClientChips clients={runtime.mcp.clients} /></div>}
       </div>
       <nav className="min-h-0 flex-1 overflow-y-auto" aria-label="Main navigation">
+        <div className={railHidden}><FavoriteLinks {...favorites} onOpen={item => { favorites.onOpen(item); close() }} labelClass={navLabel} /></div>
         {NAV_GROUPS.map(group => <div className={cn('nav-group mb-[22px] min-[881px]:group-data-[collapsed=true]/side:mb-2.5')} key={group.label}>
           <div className={navLabel}>{group.label}</div>
           {group.links.map(([id, label, icon]) => <button key={id} type="button" aria-label={label} aria-current={navPage(page) === id ? 'page' : undefined} className={cn(navButton, 'min-[881px]:group-data-[collapsed=true]/side:justify-center min-[881px]:group-data-[collapsed=true]/side:px-0', navPage(page) === id && 'bg-nav font-bold text-green-strong', id === 'lounge' && blinking && 'ask-blink')} title={id === 'lounge' && asking ? 'Meydan: izin bekleyen ajan var' : label} onClick={() => { setPage(id); close() }}>{icon}<span className={cn('min-w-0 truncate', railHidden)}>{label}</span>{id === 'lounge' && loungeCount > 0 && <em data-testid="lounge-count" className={cn('ml-auto rounded-full bg-blue-soft px-1.5 text-[11px] leading-[18px] font-semibold text-blue-text not-italic', blinking && 'bg-surface text-red-text', railHidden)}>{loungeCount > 99 ? '99+' : loungeCount}</em>}{id === 'work-items' && workCount > 0 && <em data-testid="work-items-count" className={cn('ml-auto rounded-full bg-amber px-1.5 text-[11px] leading-[18px] font-semibold text-on-accent not-italic', railHidden)}>{workCount}</em>}{id === 'agents' && agentCount > 0 && <em data-testid="agents-count" className={cn('ml-auto rounded-full border border-line px-1.5 text-[11px] leading-[18px] text-muted not-italic', railHidden)}>{agentCount}</em>}{page === id && <i className={cn('absolute top-[9px] -left-3 bottom-[9px] w-[3px] rounded-sm bg-green', railHidden)} />}</button>)}
@@ -2012,6 +2014,9 @@ export default function App() {
   }, [reloadBoard])
   const [lounge, setLounge] = useState<LoungeSnapshot | null>(null)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const { list: starred, toggle: toggleFavorite, reload: reloadFavorites } = useFavorites(api, setError)
+  const [wantedRequest, setWantedRequest] = useState<{ collection: string; request: string } | null>(null)
+  const requestShown = useCallback(() => setWantedRequest(null), [])
   // serverConnects sunucuya yeniden bağlanma sayısıdır: güncelleme çoğu zaman yeniden başlatmayla gelir.
   const [serverConnects, setServerConnects] = useState(0)
   const [loungeSeen, setLoungeSeen] = useState(readLoungeSeen)
@@ -2035,10 +2040,11 @@ export default function App() {
     if (event === 'agent' || event === 'reconnect') { void reloadAgents(); workThrottle.current?.call() }
     if (event === 'connector_approval') soonPending.call()
     if (event === 'marketplace' || event === 'reconnect' || event === undefined) void reloadPending()
-    if (event === 'lounge' || event === 'agent' || event === 'connector_call' || event === 'connector_approval' || event === 'connectors_changed') return
+    if (event === 'favorites' || event === 'reconnect') void reloadFavorites()
+    if (event === 'favorites' || event === 'lounge' || event === 'agent' || event === 'connector_call' || event === 'connector_approval' || event === 'connectors_changed') return
     if (Date.now() < quietCatalogUntil.current && event !== 'run' && event !== 'runtime') return
     reload()
-  }, notices === 'granted' ? notice => showNotice(notice, openPlace) : undefined); return () => { soonPending.cancel(); soonLounge.cancel(); off() } }, [api, reload, reloadAgents, reloadLounge, reloadPending, runtime?.status, notices])
+  }, notices === 'granted' ? notice => showNotice(notice, openPlace) : undefined); return () => { soonPending.cancel(); soonLounge.cancel(); off() } }, [api, reload, reloadAgents, reloadFavorites, reloadLounge, reloadPending, runtime?.status, notices])
   // Bekleyen kurulum istekleri: açılışta ve her 15 sn'de bir okunur (ajan istek açınca 'marketplace' olayı da yeniler).
   useEffect(() => {
     if (!api || runtime?.status === 'stopped') return
@@ -2365,8 +2371,31 @@ export default function App() {
   // calendarProps takvimin iki yerinde, sayfada ve Meydan'daki pencerede aynıdır.
   const calendarProps = { projectID: workspaceID ?? undefined, lounge, agents, titleOf, onOpenItem: openWorkItem, onRefresh: reloadLounge }
   const asks = asksOf(lounge, Date.now())
-  return <ConnectorPageContext.Provider value={() => openMarketplace('installed')}><div className={cn('app-shell group/shell min-h-screen', `runtime-${runtime?.status ?? 'loading'}`, sidebarOpen ? 'sidebar-pinned' : 'sidebar-collapsed')} data-testid="app-shell">
-    <Sidebar onShortcuts={() => setShortcutsOpen(true)} loungeCount={loungeUnread(lounge, loungeSeen) + asks.length} asking={asks.some(ask => ask.kind === 'approval')} agentCount={activeAgentCount(agents)} workCount={board?.waiting_count ?? 0} page={page} setPage={setPage} open={sidebar} close={() => setSidebar(false)} runtime={runtime} mode={api?.mode ?? 'live'} pinned={sidebarOpen} onTogglePin={toggleSidebarPin} data={data} workspaceID={workspaceID} onWorkspace={id => setWorkspace(id)} onNewWorkspace={() => setWorkspaceCreateOpen(true)} onManageWorkspaces={() => setWorkspaceManageOpen(true)} marketRest={marketRest} pendingInstalls={pendingInstalls.length} pendingApprovals={pendingApprovals.length} onMarketplace={openMarketplace} />
+  // Favorilerin adı kaydın güncel adıdır; kayıt listede değilse yıldızlandığı andaki ad kalır.
+  const requestOf = (id: string) => data.http_collections?.flatMap(collection => collection.requests ?? []).find(request => request.id === id)
+  const favorites = starred.map((item): Favorite => {
+    if (item.kind === 'item') return { ...item, title: `${item.id} · ${titleOf(item.id) || item.title}` }
+    const agent = item.kind === 'chat' ? agents.find(other => other.id === item.id) : undefined
+    return { ...item, title: (agent ? agentTitle(agent) : item.kind === 'http' ? requestOf(item.id)?.name : '') || item.title }
+  })
+  const openFavorite = ({ kind, id }: Favorite) => {
+    if (kind === 'item') return openWorkItem(id)
+    if (kind === 'chat') return openChat(id)
+    if (kind !== 'http') return openPlace(`${buildPath(workspaceSlug, 'lounge')}?${kind}=${id}`)
+    const request = requestOf(id)
+    if (!request) return setError('Bu istek artık yok, silinmiş olabilir.')
+    setWantedRequest({ collection: request.collection_id, request: id })
+    // Başka bir çalışma alanının isteği yalnız bütün alanlar açıkken listelenir.
+    openPlace(buildPath(view.http_collections?.some(collection => collection.id === request.collection_id) ? workspaceSlug : null, 'http'))
+  }
+  const FAVORITE_WHERE: Record<FavoriteKind, string> = { item: 'madde', chat: 'sohbet', http: 'HTTP isteği', message: 'Meydan mesajı', page: 'Meydan sayfası' }
+  const shortcutFavorites = [
+    ...favorites.map(item => ({ id: `${item.kind}/${item.id}`, label: item.title, where: FAVORITE_WHERE[item.kind], open: () => openFavorite(item) })),
+    ...data.stacks.filter(stack => stack.favorite).map(stack => ({ id: `stack/${stack.id}`, label: stack.name, where: 'yığın', open: () => setSelectedStackID(stack.id) })),
+    ...data.commands.filter(command => command.favorite).map(command => ({ id: `command/${command.id}`, label: command.name, where: command.kind === 'task' ? 'görev' : 'servis', open: () => openCommand(command.id) })),
+  ]
+  return <FavoritesProvider value={{ list: starred, toggle: toggleFavorite }}><ConnectorPageContext.Provider value={() => openMarketplace('installed')}><div className={cn('app-shell group/shell min-h-screen', `runtime-${runtime?.status ?? 'loading'}`, sidebarOpen ? 'sidebar-pinned' : 'sidebar-collapsed')} data-testid="app-shell">
+    <Sidebar favorites={{ items: favorites, onOpen: openFavorite, onRemove: toggleFavorite }} onShortcuts={() => setShortcutsOpen(true)} loungeCount={loungeUnread(lounge, loungeSeen) + asks.length} asking={asks.some(ask => ask.kind === 'approval')} agentCount={activeAgentCount(agents)} workCount={board?.waiting_count ?? 0} page={page} setPage={setPage} open={sidebar} close={() => setSidebar(false)} runtime={runtime} mode={api?.mode ?? 'live'} pinned={sidebarOpen} onTogglePin={toggleSidebarPin} data={data} workspaceID={workspaceID} onWorkspace={id => setWorkspace(id)} onNewWorkspace={() => setWorkspaceCreateOpen(true)} onManageWorkspaces={() => setWorkspaceManageOpen(true)} marketRest={marketRest} pendingInstalls={pendingInstalls.length} pendingApprovals={pendingApprovals.length} onMarketplace={openMarketplace} />
     <main className={cn('main ml-0 min-h-screen min-[881px]:group-[.sidebar-pinned]/shell:ml-60 min-[881px]:group-[.sidebar-collapsed]/shell:ml-16', chatFull && 'flex h-screen flex-col')}>
       {!chatFull && <PageHeader
         hideTitle={page === 'agents' || workItemKey !== ''}
@@ -2410,7 +2439,7 @@ export default function App() {
 		{page === 'services' && <TaggedCommandGrid noun="services" worktrees={worktrees} commands={commands.filter(c => c.kind === 'service')} recreate={recreateCommand} onAddFromCompose={() => setComposeOpen(true)}collections={workspaceID ? view.collections : undefined} busy={busy} accepting={accepting} action={commandAction} favorite={favoriteCommand} open={command => openCommand(command.id)} onAddCollection={workspace && workspaceKind(workspace) === 'product' ? () => setCollectionOpen(true) : undefined} />}
 		{page === 'tasks' && <TaggedCommandGrid noun="tasks" worktrees={worktrees} commands={commands.filter(c => c.kind === 'task')} recreate={recreateCommand}collections={workspaceID ? view.collections : undefined} busy={busy} accepting={accepting} action={commandAction} favorite={favoriteCommand} open={command => openCommand(command.id)} onAddCollection={workspace && workspaceKind(workspace) === 'product' ? () => setCollectionOpen(true) : undefined} />}
 		{page === 'tests' && <TestsPage data={view} query={query} busy={busy} accepting={accepting} run={checkAction} open={openCheck} openOwner={openCheckOwner} />}
-		{page === 'http' && api && <HTTPCollectionsPage data={view} api={api} busy={busy} accepting={accepting} refresh={reload} openStack={stack => { setEditStackID(''); setSelectedStackID(stack.id) }} openTests={() => setPage('tests')} projects={data.projects} workspaceID={workspaceID ?? undefined} />}
+		{page === 'http' && api && <HTTPCollectionsPage data={view} api={api} busy={busy} accepting={accepting} refresh={reload} openStack={stack => { setEditStackID(''); setSelectedStackID(stack.id) }} openTests={() => setPage('tests')} projects={data.projects} workspaceID={workspaceID ?? undefined} wanted={wantedRequest} onShown={requestShown} />}
 		{page === 'stacks' && graphStack && <StackGraphPage stack={graphStack} stacks={data.stacks} members={graphMembers(graphStack)} busy={busy === graphStack.id} accepting={accepting} nameOf={id => graphNameOf(graphStack, id)} onOpenGraph={openStackGraph} onOpenLauncher={id => openCommand(id)} onStackAction={action => stackAction(graphStack, action)} onMemberAction={commandAction} onOrchestration={() => { setEditStackID(graphStack.id); setSelectedStackID(graphStack.id) }} />}
 		{page === 'marketplace' && api && <MarketplacePage api={api} rest={marketRest} go={openMarketplace} onOpenObject={openMarketplaceObject} onOpenLogs={openMarketplaceLogs} />}
 		{page === 'stacks' && graphStackID && !graphStack && <section className={cn(card, 'p-6 text-center text-[13px] text-muted')} data-testid="stack-graph-missing">Bu yığın bulunamadı.<div className="mt-3"><button type="button" className={button} onClick={() => setPage('stacks')}>Stacks</button></div></section>}
@@ -2441,8 +2470,8 @@ export default function App() {
 	{composeOpen && api && <ComposeImportDialog api={api} projects={data.projects} collections={data.collections} selectedProject={workspaceID ?? undefined} close={() => setComposeOpen(false)} created={() => { setComposeOpen(false); void reload() }} />}
     {parameterRequest && <ParameterDialog request={parameterRequest} close={() => setParameterRequest(null)} />}
     {worktreeCommand && api && <WorktreeStartDialog command={worktreeCommand} commands={data.commands} runs={data.runs} api={api} close={() => setWorktreeCommandID('')} started={() => void reload()} failed={setLateError} />}
-	<ShortcutsDialog onNewAgent={() => setNewChat({})} open={shortcutsOpen} onOpen={setShortcutsOpen} onTheme={() => setTheme(current => current === 'light' ? 'dark' : 'light')} pages={[...NAV_GROUPS.flatMap(group => group.links.map(([id, label]) => ({ label, open: () => setPage(id) }))), { label: 'Marketplace', open: () => openMarketplace('') }, { label: 'Settings', open: () => setPage('settings') }]} />
+	<ShortcutsDialog favorites={shortcutFavorites} onNewAgent={() => setNewChat({})} open={shortcutsOpen} onOpen={setShortcutsOpen} onTheme={() => setTheme(current => current === 'light' ? 'dark' : 'light')} pages={[...NAV_GROUPS.flatMap(group => group.links.map(([id, label]) => ({ label, open: () => setPage(id) }))), { label: 'Marketplace', open: () => openMarketplace('') }, { label: 'Settings', open: () => setPage('settings') }]} />
 	{gateRequest && <StackGateDialog request={gateRequest} close={() => setGateRequest(null)} />}
 	{prereqRequest && <StackPrerequisitesDialog request={prereqRequest} close={() => setPrereqRequest(null)} />}
-  </div></ConnectorPageContext.Provider>
+  </div></ConnectorPageContext.Provider></FavoritesProvider>
 }

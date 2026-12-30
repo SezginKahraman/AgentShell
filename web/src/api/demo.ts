@@ -1,6 +1,6 @@
 import type { AgentShellApi } from './client'
 import { dateKey } from '../sprints'
-import type { LoungeSeen, DayAlarm, DayWork, MyReminder, WorkDay, LoungeSnapshot, AuthoringApproval, ChatCapabilities, ChatMode, ChatDecision, ChatEvent, ChatStartInput, AgentEvent, AgentEventKind, AgentSession, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, ComposeInspectInput, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, MarketplaceApproveInput, MarketplaceUpdateInput, MarketplaceRegistryInput, MarketplaceRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, SprintOverride, WorkItemPatch, WorktreeInfo, WorktreeStartInput, WorkPhase, WorkSprint, WorkStep, WorkspaceSettings } from '../types'
+import type { Favorite, LoungeSeen, DayAlarm, DayWork, MyReminder, WorkDay, LoungeSnapshot, AuthoringApproval, ChatCapabilities, ChatMode, ChatDecision, ChatEvent, ChatStartInput, AgentEvent, AgentEventKind, AgentSession, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, ComposeInspectInput, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, MarketplaceApproveInput, MarketplaceUpdateInput, MarketplaceRegistryInput, MarketplaceRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, SprintOverride, WorkItemPatch, WorktreeInfo, WorktreeStartInput, WorkPhase, WorkSprint, WorkStep, WorkspaceSettings } from '../types'
 import { httpCollectionVars, interpolateTemplate } from '../httpInterpolate'
 import { exportPostmanCollectionDocument, parseHTTPCollectionDocument } from '../httpCollectionTransfer'
 import { importPostmanEnvironmentDocument, postmanEnvironmentDocument } from '../environmentTransfer'
@@ -1015,6 +1015,13 @@ export class DemoApi implements AgentShellApi {
   async tryNotice() { return '' as const }
   private loungeSeen?: LoungeSeen
   async saveLoungeSeen(seen: LoungeSeen) { this.loungeSeen = seen }
+  private starred: Favorite[] = [{ kind: 'item', id: 'HOT-38017', title: 'HOT-38017' }]
+  async favorites() { return this.starred }
+  async setFavorite(favorite: Favorite, on: boolean) {
+    const rest = this.starred.filter(item => item.kind !== favorite.kind || item.id !== favorite.id)
+    this.starred = on ? [favorite, ...rest] : rest
+    return this.starred
+  }
   async setLoungeNotifications(enabled: boolean) { this.loungeNotify = enabled; this.listeners.forEach(listener => listener('lounge')) }
   async deleteLoungeMessage(id: number) { this.loungeMessages = this.loungeMessages.filter(item => item.id !== id); this.listeners.forEach(listener => listener('lounge')) }
   async decideLoungeReply(id: number, action: 'approve' | 'revise' | 'reject', input: { seen: string; known?: number; text?: string; note?: string }) {

@@ -6,6 +6,7 @@ import { Diagram, DiagramThumb } from './diagram'
 import { Markdown } from './markdown'
 import { downloadPagePDF } from './pagePdf'
 import type { LoungePage, LoungePageRef } from './types'
+import { StarButton } from './favorites'
 import { button, buttonDanger, buttonSmall, card, chip, cn, field, fieldSmall, iconButtonGhost, modalScrim, modalShell } from './ui'
 
 export type PagesApi = Pick<AgentShellApi, 'loungePage' | 'loungePages' | 'deleteLoungePage' | 'loungePagePDF'>
@@ -94,7 +95,7 @@ function PageBody({ id, latest, api, onClose, onOpenItem, onProblem }: { id: num
   }
   const old = !!page && page.version < page.latest
   return <>
-    <h2 className="m-0 pr-10 text-[22px] leading-8 font-bold [overflow-wrap:anywhere]" id="lounge-page-title">{page?.title ?? 'Sayfa'}</h2>
+    <div className="flex items-start gap-1.5 pr-10"><h2 className="m-0 text-[22px] leading-8 font-bold [overflow-wrap:anywhere]" id="lounge-page-title">{page?.title ?? 'Sayfa'}</h2>{page && <StarButton kind="page" id={String(id)} title={page.title} />}</div>
     {error && <p role="alert" className="text-[15px] text-red-text">{error}</p>}
     {!page && !error && <p className="text-[15px] text-muted">Yükleniyor…</p>}
     {page && <>

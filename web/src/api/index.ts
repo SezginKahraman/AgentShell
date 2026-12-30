@@ -12,6 +12,8 @@ function selectDemo(fallbackReason: string): ApiResult {
 export async function resolveApi(): Promise<ApiResult> {
   if (import.meta.env.VITE_DEMO_MODE === 'true') return selectDemo('Demo mode was enabled explicitly.')
   const live = new HttpApi()
+  // Sunucunun verdiği panel demo verisine hiç düşmez: yavaş bir an sahte izinler ve ajanlar göstermesin. Hata satırı ve yeniden bağlanma canlı veriyi getirir.
+  if (import.meta.env.PROD) return { api: live }
   try {
     await Promise.race([live.health(), new Promise((_, reject) => setTimeout(() => reject(new Error('API timeout')), 1400))])
     return { api: live }

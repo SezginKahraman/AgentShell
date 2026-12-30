@@ -15,6 +15,7 @@ import { Markdown } from './markdown'
 import { ModalClose } from './modalClose'
 import type { UntrackFn } from './untrack'
 import type { AgentSession, ChatApproval, ChatCapabilities, ChatDecision, ChatEvent, ChatFolders, ChatMessage, ChatMode, ChatState, ChatToolCall, ChatToolResult } from './types'
+import { StarButton } from './favorites'
 import { button, buttonDanger, buttonPrimary, buttonSmall, card, cn, field, fieldSmall, modalControl, modalCopy, modalFoot, modalIcon, modalIconSafe, modalLabel, modalScrim, modalShell, modalTitle, rowDivider } from './ui'
 
 // ---- Saf yardımcılar (testler bunları doğrudan çağırır) ----
@@ -468,6 +469,7 @@ function ChatView({ api, agent, backLabel = 'Agents', onBack, onDetails, onOpenI
         {leading}
         <button type="button" className={cn(headerButton, '-ml-2 shrink-0')} data-testid="chat-back" title={`Geri dön: ${backLabel}`} onClick={onBack}><ChevronLeft />{backLabel}</button>
         <h2 className="m-0 min-w-0 flex-[0_1_auto] truncate text-[18px] leading-7 font-bold" data-testid="chat-title" title={agentTitle(agent)}>{agentTitle(agent)}</h2>
+        <StarButton kind="chat" id={id} title={agentTitle(agent)} className="-ml-2" />
         <span className={cn('inline-flex shrink-0 items-center gap-1.5 text-[13px] leading-5 font-semibold', toneText)}><span className={cn('size-[7px] rounded-full', badge.dot, badge.pulse && 'animate-pulse')} aria-hidden="true" /><span data-testid="chat-state">{stateLabel}</span></span>
         <span className="shrink-0 text-[13px] leading-5 text-muted" data-testid="chat-client">{clientLabel(agent.client)}{agent.model ? ` · ${agent.model}` : ''}</span>
         <div className="ml-auto flex items-center gap-1">

@@ -16,12 +16,12 @@ export function showNotice(notice: Notice, open: (url: string) => void) {
   shown.onclick = () => { window.focus(); shown.close(); open(notice.url) }
 }
 
-// LoungeTarget bildirimden gelen adresin Meydan'da göstereceği karttır ya da mesajdır: /lounge?reply=34, /lounge?message=366. MR listesinin kimliği yoktur: /lounge?reviews=1.
-export interface LoungeTarget { kind: 'reply' | 'message' | 'reviews'; id: number }
+// LoungeTarget bildirimden gelen adresin Meydan'da göstereceği karttır ya da mesajdır: /lounge?reply=34, /lounge?message=366, /lounge?page=12. MR listesinin kimliği yoktur: /lounge?reviews=1.
+export interface LoungeTarget { kind: 'reply' | 'message' | 'page' | 'reviews'; id: number }
 
 export function loungeTarget(search: string): LoungeTarget | null {
   const query = new URLSearchParams(search)
-  for (const kind of ['reply', 'message', 'reviews'] as const) {
+  for (const kind of ['reply', 'message', 'page', 'reviews'] as const) {
     const id = Number(query.get(kind))
     if (Number.isInteger(id) && id > 0) return { kind, id }
   }

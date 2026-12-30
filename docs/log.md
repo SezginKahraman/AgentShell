@@ -82,3 +82,6 @@ timestamp: 2026-08-17T17:20:00Z
 - 2026-12-30: Watchers post under their own name, get the **Düzelttir** requests of their Slack cards and can close a card that nobody decided on ([how-to](how-to/watchers.md)).
 - 2026-12-30: A watcher can write news about a piece of work that wakes the waiting chat once (`lounge post -news`, [how-to](how-to/watchers.md)).
 - 2026-12-30: Every watcher has its own row in the lounge, and the tab for waiting merge requests shows in the dashboard ([how-to](how-to/watchers.md)).
+- 2026-12-30: Work items, chats, HTTP requests, lounge messages and lounge pages can be starred; favorites are in the sidebar and in the shortcut list ([how-to](how-to/favorites.md)).
+- 2026-12-30: The dashboard that the server delivers never falls back to demo data when the first answer is slow.
+- 2026-12-30: One `ps` and one `lsof` call per look cover all services; a look that was cut short no longer turns a running service to "waiting", and unchanged containers send no event.

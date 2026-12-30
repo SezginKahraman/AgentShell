@@ -65,14 +65,20 @@ func truncateCommand(command string) string {
 
 // Processes returns the processes in pgid. ps is available on both supported platforms.
 func Processes(ctx context.Context, pgid int) ([]domain.Process, error) {
-	if pgid <= 0 {
-		return nil, nil
+	groups, err := ProcessGroups(ctx, map[int]bool{pgid: true})
+	return groups[pgid], err
+}
+
+// ProcessGroups returns the processes of every wanted group with a single ps call.
+func ProcessGroups(ctx context.Context, wanted map[int]bool) (map[int][]domain.Process, error) {
+	result := map[int][]domain.Process{}
+	if len(wanted) == 0 {
+		return result, nil
 	}
 	out, err := exec.CommandContext(ctx, "ps", "-axo", "pid=,ppid=,pgid=,%cpu=,rss=,command=").Output()
 	if err != nil {
 		return nil, err
 	}
-	var result []domain.Process
 	s := bufio.NewScanner(strings.NewReader(string(out)))
 	for s.Scan() {
 		f := strings.Fields(s.Text())
@@ -82,17 +88,17 @@ func Processes(ctx context.Context, pgid int) ([]domain.Process, error) {
 		p, _ := strconv.Atoi(f[0])
 		pp, _ := strconv.Atoi(f[1])
 		pg, _ := strconv.Atoi(f[2])
-		if pg != pgid {
+		if pg <= 0 || !wanted[pg] {
 			continue
 		}
 		cpu, _ := strconv.ParseFloat(f[3], 64)
 		rss, _ := strconv.ParseInt(f[4], 10, 64)
-		result = append(result, domain.Process{PID: p, PPID: pp, PGID: pg, CPUPercent: cpu, MemoryBytes: rss * 1024, Command: truncateCommand(strings.Join(f[5:], " "))})
+		result[pg] = append(result[pg], domain.Process{PID: p, PPID: pp, PGID: pg, CPUPercent: cpu, MemoryBytes: rss * 1024, Command: truncateCommand(strings.Join(f[5:], " "))})
 	}
 	return result, s.Err()
 }
 
-// Listeners uses lsof when available. Failure is non-fatal because lsof is optional on Linux.
+// Listeners uses lsof when available. Failure is non-fatal because lsof is optional on Linux; a scan that was cut short is an error, not an empty list.
 func Listeners(ctx context.Context, pids map[int]bool) ([]domain.Listener, error) {
 	if len(pids) == 0 {
 		return nil, nil
@@ -103,6 +109,9 @@ func Listeners(ctx context.Context, pids map[int]bool) ([]domain.Listener, error
 		}
 	}
 	out, err := exec.CommandContext(ctx, "lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-FpnPT").Output()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if err != nil {
 		return nil, nil
 	}

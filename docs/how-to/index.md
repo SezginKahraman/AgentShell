@@ -9,6 +9,7 @@ tags: [docs]
 # How-to guides
 
 - [Collapse the main sidebar](collapse-sidebar.md) — pin, collapse, and hover-expand the navigation rail.
+- [Keep favorites](favorites.md): star a record and open it from the sidebar or the shortcut list.
 - [Switch workspace](switch-workspace.md) — pick a Project as the dashboard context from the sidebar picker.
 - [Share a stack across workspaces](share-across-workspaces.md) — add a shortcut instead of moving or copying a stack.
 - [Filter by tag](filter-by-tag.md) — narrow launchers and tests with tag pills.

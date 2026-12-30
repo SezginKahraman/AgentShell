@@ -774,6 +774,26 @@ describe('Meydan', () => {
     expect(document.querySelector('[data-message="9"]')).toHaveClass('bg-amber-soft')
   })
 
+  it('opens older pages until the wanted message is there', async () => {
+    const [base] = demoLounge(), at = (id: number) => ({ ...base, id, text: `mesaj ${id}`, reply_to: undefined })
+    const span = (from: number) => Array.from({ length: 100 }, (_, index) => at(from + index))
+    const lounge = vi.fn(async (before?: number) => ({ messages: span(before! - 100), members: [], mac_notifications: false }))
+    const shownTarget = vi.fn()
+    renderPage({ api: { ...rest(), lounge } as never, target: { kind: 'message', id: 150 }, onTargetShown: shownTarget, snapshot: { messages: span(301), members: [] } })
+    await waitFor(() => expect(document.querySelector('[data-message="150"]')).toHaveClass('bg-amber-soft'))
+    expect(lounge.mock.calls.map(([before]) => before)).toEqual([301, 201])
+    expect(shownTarget).toHaveBeenCalledTimes(1)
+  })
+
+  it('gives up the wanted message when an older page cannot be read', async () => {
+    const [base] = demoLounge(), messages = Array.from({ length: 100 }, (_, index) => ({ ...base, id: 301 + index, reply_to: undefined }))
+    const lounge = vi.fn(async () => { throw new Error('Sunucuya ulaşılamadı') }), shownTarget = vi.fn()
+    renderPage({ api: { ...rest(), lounge } as never, target: { kind: 'message', id: 150 }, onTargetShown: shownTarget, snapshot: { messages, members: [] } })
+    await waitFor(() => expect(shownTarget).toHaveBeenCalledTimes(1))
+    expect(lounge).toHaveBeenCalledTimes(1)
+    expect(screen.getByText('Sunucuya ulaşılamadı')).toBeInTheDocument()
+  })
+
   it('reads the list again before saying that the card of a notification is gone', () => {
     const refresh = vi.fn(), [ready] = demoLoungeReplies()
     const empty = () => ({ messages: [], members: [], replies: [] })

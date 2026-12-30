@@ -16,6 +16,7 @@ import { LoungeReminders } from './reminders'
 import { needsUser, priorityOf, RepliesDialog, ReplyInbox } from './loungeReplies'
 import type { RepliesView } from './loungeReplies'
 import { PageCard, PagesDialog } from './loungePages'
+import { StarButton } from './favorites'
 import type { PageView } from './loungePages'
 import { QuestionActions, QuestionInbox } from './loungeQuestions'
 import { readAgentRequest } from './agentRequest'
@@ -242,7 +243,8 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
       const page = await api.lounge(messages[0]?.id)
       setMessages(current => mergeMessages(current, page.messages))
       setOlder(page.messages.length < PAGE_SIZE ? 'done' : 'idle')
-    } catch (cause) { setOlder('idle'); setError(cause instanceof Error ? cause.message : 'Eski mesajlar okunamadı') }
+      return true
+    } catch (cause) { setOlder('idle'); setError(cause instanceof Error ? cause.message : 'Eski mesajlar okunamadı'); return false }
   }
   // Görülmemiş bir cevap yüklü mesajlardan eskiyse sayfalar ona kadar açılır: kenar çubuğundaki sayının karşılığı akışta bulunur.
   const firstID = messages[0]?.id ?? 0, reached = useRef(0)
@@ -340,7 +342,10 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
   useEffect(() => {
     if (!target || !snapshot || retried.current === snapshot) return
     if (target.kind === 'reviews') { pickSide('reviews'); setAgenda(false); onTargetShown?.(); return }
+    if (target.kind === 'page') { setPageView(target.id); onTargetShown?.(); return }
     const found = target.kind === 'reply' ? snapshot.replies?.some(reply => reply.id === target.id) : [...messages, ...snapshot.messages].some(item => item.id === target.id)
+    // Yüklü mesajlardan eskiyse (favori mesaj) sayfalar ona kadar açılır.
+    if (!found && target.kind === 'message' && target.id < firstID && older !== 'done') { if (older === 'idle') void loadOlder().then(read => { if (!read) onTargetShown?.() }); return }
     if (!found && !retried.current && onRefresh) { retried.current = snapshot; onRefresh(); return }
     retried.current = null
     if (!found) setError(target.kind === 'reply' ? 'Bu Slack kartı artık yok, kapanalı bir süre olmuş.' : 'Bu mesaj son mesajlar arasında yok.')
@@ -573,7 +578,7 @@ function LoungeLine({ item, app, waitingOn, answer = false, api, lastAnswer, onR
       {blocked.map(member => <BlockedNote key={member.session_id} member={member} api={api} lastAnswer={lastAnswer} onDone={onRefresh} onOpenChat={onOpenChat} />)}
       {waitingOn?.map(member => <WorkingTag key={member.session_id} member={member} since={item.at} onOpenChat={onOpenChat} />)}
     </div>
-    <span className="flex shrink-0 gap-1">{!user && <button type="button" aria-label={`${item.nickname} mesajını yanıtla`} title="Yanıtla" className={lineAction} onClick={onReply}><Reply /></button>}<button type="button" aria-label="Satırı sil" title="Satırı sil" className={lineAction} onClick={onDelete}><Trash2 /></button></span>
+    <span className="flex shrink-0 gap-1"><StarButton kind="message" id={String(item.id)} title={`${user ? 'Sen' : item.nickname}: ${quoteText(item.text)}`} className="size-6 [&_svg]:size-4" quiet="opacity-0 group-hover/line:opacity-100 focus-visible:opacity-100 max-[1000px]:opacity-60" />{!user && <button type="button" aria-label={`${item.nickname} mesajını yanıtla`} title="Yanıtla" className={lineAction} onClick={onReply}><Reply /></button>}<button type="button" aria-label="Satırı sil" title="Satırı sil" className={lineAction} onClick={onDelete}><Trash2 /></button></span>
   </div>
 }
 
@@ -605,6 +610,7 @@ function MemberRow({ member, color, now: tick, onRename, onMention, onOpenItem, 
         ? <form onSubmit={event => { event.preventDefault(); save() }}><input autoFocus aria-label="Ajanın adı" maxLength={60} value={editing} placeholder={member.title || 'Ad'} title="Boş bırakırsan sohbetin başlığı kullanılır" className={cn(field, 'h-9 w-full px-2 text-[15px]')} onFocus={event => event.target.select()} onChange={event => setEditing(event.target.value)} onBlur={save} onKeyDown={event => { if (event.key === 'Escape') setEditing(null) }} /></form>
         : <div className="flex items-start gap-1">
           <ChatLink id={member.session_id} name={member.nickname} onOpenChat={onOpenChat} color={color.text} className="line-clamp-2 min-w-0 flex-1 text-[16px] leading-6 font-bold">{member.nickname}</ChatLink>
+          {member.session_id && <StarButton kind="chat" id={member.session_id} title={member.nickname} className="size-6 [&_svg]:size-4" quiet="opacity-0 group-hover/member:opacity-100 focus-visible:opacity-100 max-[1000px]:opacity-100" />}
           <button type="button" aria-label={`${member.nickname} adını değiştir`} title="Adını değiştir" className="cursor-pointer rounded border-0 bg-transparent p-0.5 text-muted opacity-0 group-hover/member:opacity-100 hover:text-strong focus-visible:opacity-100 max-[1000px]:opacity-100 [&_svg]:size-4" onClick={() => setEditing(member.nickname)}><Pencil /></button>
           <OpenInAppButton id={member.session_id} name={member.nickname} app={member.app} className={rowAction} />
           <MentionButton name={member.nickname} onClick={() => onMention(member.nickname, member.session_id)} />

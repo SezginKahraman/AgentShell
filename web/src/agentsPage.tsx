@@ -11,6 +11,7 @@ import { requesterLabel } from './marketplaceKit'
 import type { AgentSession, MarketplaceInstall, PendingApproval } from './types'
 import { useKept } from './places'
 import { plainClick } from './plainClick'
+import { favoriteLabel, useFavorite } from './favorites'
 import { card, cn } from './ui'
 import { useUntrackFlow } from './untrack'
 import type { UntrackFn } from './untrack'
@@ -77,6 +78,7 @@ export interface AgentActions {
 function AgentMenu({ agent, actions, className, dark }: { agent: AgentSession; actions: AgentActions; className?: string; dark?: boolean }) {
   const [open, setOpen] = useState(false)
   const ref = useDismiss(open, () => setOpen(false))
+  const star = useFavorite({ kind: 'chat', id: agent.id, title: agentTitle(agent) })
   const item = 'flex h-9 w-full cursor-pointer items-center gap-2 rounded-lg border-0 bg-transparent px-3 text-left text-[13px] font-semibold text-strong hover:bg-hover'
   const run = (fn?: (agent: AgentSession) => void) => () => { setOpen(false); fn?.(agent) }
   return <div ref={ref} className={cn('absolute z-10', className)}>
@@ -84,6 +86,7 @@ function AgentMenu({ agent, actions, className, dark }: { agent: AgentSession; a
       className={cn('inline-flex size-8 cursor-pointer items-center justify-center rounded-full border-0 [&_svg]:size-4', dark ? 'bg-white/10 text-white hover:bg-white/20' : 'bg-surface/85 text-secondary hover:bg-surface hover:text-strong')} onClick={() => setOpen(value => !value)}><Ellipsis /></button>
     {open && <div role="menu" className="absolute top-9 right-0 w-52 rounded-xl border border-line bg-surface p-1 shadow-card" data-testid={`agent-menu-list-${agent.id}`}>
       <button type="button" role="menuitem" className={item} onClick={run(actions.onOpen)}>Chat'i aç</button>
+      {star && <button type="button" role="menuitem" className={item} data-testid="agent-menu-star" onClick={run(star.toggle)}>{favoriteLabel(star.on)}</button>}
       {actions.onResume && <button type="button" role="menuitem" className={item} onClick={run(actions.onResume)}>{openLabel(agent.app)}</button>}
       {actions.onLink && <button type="button" role="menuitem" className={item} data-testid="agent-menu-link" onClick={run(actions.onLink)}>Maddeye bağla</button>}
       {actions.onDetails && <button type="button" role="menuitem" className={item} data-testid="agent-menu-details" onClick={run(actions.onDetails)}>Ayrıntılar ve etkinlik</button>}

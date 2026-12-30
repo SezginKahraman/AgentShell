@@ -1753,23 +1753,47 @@ func (m *Manager) forgetObservations(active map[string]bool) {
 		}
 	}
 }
+
+// observeTimeout bir gözlemin en uzun süresidir. Yüklü makinede ps ve lsof birkaç saniye sürer.
+const observeTimeout = 15 * time.Second
+
+// observe çalışan Run'ların süreçlerini ve portlarını okur; hepsi için tek ps ve tek lsof yeter. Yarım kalan bir taramadan sonuç çıkarılmaz:
+// yoksa makine yavaşlayınca ayaktaki servis portu kapanmış görünürdü.
 func (m *Manager) observe() {
-	ctx, cancel := context.WithTimeout(context.Background(), m.cfg.PollInterval)
+	ctx, cancel := context.WithTimeout(m.ctx, observeTimeout)
 	defer cancel()
 	runs, e := m.store.Runs(ctx, 500)
 	if e != nil {
 		return
 	}
-	observing := map[string]bool{}
-	defer func() { m.forgetObservations(observing) }()
+	observing, groups := map[string]bool{}, map[int]bool{}
+	for i := range runs {
+		if r := &runs[i]; r.Active() && r.Shell != dockerShell {
+			observing[r.ID], groups[r.ProcessGroupID] = true, true
+		}
+	}
+	processes, e := platform.ProcessGroups(ctx, groups)
+	if e != nil {
+		return
+	}
+	owned := map[int]bool{}
+	for _, procs := range processes {
+		for _, p := range procs {
+			owned[p.PID] = true
+		}
+	}
+	listening, e := platform.Listeners(ctx, owned)
+	if e != nil {
+		return
+	}
+	defer m.forgetObservations(observing)
 	for i := range runs {
 		r := &runs[i]
 		// Docker Run'larının process'i yoktur; durumları sürücüden gelir.
-		if !r.Active() || r.Shell == dockerShell {
+		if !observing[r.ID] {
 			continue
 		}
-		observing[r.ID] = true
-		procs, _ := platform.Processes(ctx, r.ProcessGroupID)
+		procs := processes[r.ProcessGroupID]
 		pids := map[int]bool{}
 		r.CPUPercent = 0
 		r.MemoryBytes = 0
@@ -1778,7 +1802,12 @@ func (m *Manager) observe() {
 			r.CPUPercent += p.CPUPercent
 			r.MemoryBytes += p.MemoryBytes
 		}
-		listeners, _ := platform.Listeners(ctx, pids)
+		var listeners []domain.Listener
+		for _, l := range listening {
+			if pids[l.PID] {
+				listeners = append(listeners, l)
+			}
+		}
 		for j := range listeners {
 			listeners[j].RunID = r.ID
 			listeners[j].RunLabel = r.Label

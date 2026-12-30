@@ -517,6 +517,10 @@ export interface DayAlarm {
 // OpenChat bu makinede olup listede olmayan bir Claude Code sohbetidir; closed ise uygulamasında açılınca listeye gelir.
 export interface OpenChat { id: string; name: string; cwd: string; app?: ChatApp; busy: boolean; started_at: string; closed?: boolean; last_at?: string }
 // LoungeSeen kullanıcının neyi gördüğüdür: upTo'ya kadar gelen ajan mesajlarından yalnız missed ekrana hiç girmedi. upTo 0 ise kayıt yoktur.
+// Favorite kullanıcının yıldızladığı bir kayıttır; title yıldızlandığı andaki addır.
+export type FavoriteKind = 'item' | 'chat' | 'http' | 'message' | 'page'
+export interface Favorite { kind: FavoriteKind; id: string; title: string }
+
 export interface LoungeSeen { upTo: number; missed: number[] }
 // Watcher arkada bakan bir nöbetçi betiğinin son durumudur (PUT /api/watchers). live değilse not alır, kimseye bir şey göndermez.
 export interface WatcherNote { at: string; text: string; detail?: string; tone?: 'bad' | 'good' | 'unsure'; url?: string }

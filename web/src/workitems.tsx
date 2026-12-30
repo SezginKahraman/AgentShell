@@ -17,6 +17,7 @@ import { RefDetailsPanel } from './workRefPanel'
 import type { RefPanelState } from './workRefPanel'
 import { buildItemNetwork, daysText, refTreeOrder, journeyLanes, JourneyPanel, journeySummary, ItemNetworkPanel, REF_RELATION_LABEL, refRelation, reminderDraft } from './workNetwork'
 import type { AgentEvent, AgentSession, AgentState, BoardConversation, BoardGroup, BoardItem, PhaseDuration, TimelineEntry, WorkAgent, WorkBoard, WorkFieldChange, WorkGroupID, WorkItemConversation, WorkItemDetail, SprintOverride, WorkItemPatch, WorkPhase, WorkRef, WorkRefInput, WorkRefRelation, WorkRefKind, WorkStep, WorkStepStatus, WorkUpdateSource } from './types'
+import { StarButton } from './favorites'
 import { button, buttonPrimary, buttonDangerSubtle, buttonSmall, card, cn, field as fieldControl, fieldSmall, modalControl, modalCopy, modalFoot, modalIcon, modalIconSafe, modalLabel, modalScrim, modalShell as baseModalShell, modalTitle, segmentItem, segmentItemActive, segmented } from './ui'
 
 // Pano boşken gösterilen metin: madde bir sohbetten ya da "Madde ekle" ile eklenir (notlar okunmaz).
@@ -236,7 +237,7 @@ const chipButton = 'inline-flex w-fit max-w-full items-center truncate rounded-f
 function BoardRow({ item, onOpen, now, actions }: { item: BoardItem; onOpen: (key: string) => void; now: Date; actions?: RowActions }) {
   return <div role="group" aria-label={`${item.key} ${item.title}`} data-testid={`work-row-${item.key}`} className={cn(rowBase, item.blocked && 'bg-red-soft/40 hover:bg-red-soft/70')} onClick={() => onOpen(item.key)}>
     <span className="flex min-w-[min(100%,300px)] flex-[999_1_480px] flex-col gap-1.5">
-      <span className="flex min-w-0 items-baseline gap-2.5"><span className={keyChip}>{item.key}</span><button type="button" className={cn(titleButton, 'text-[15px] leading-[22px] font-semibold text-strong')}>{item.title}</button></span>
+      <span className="flex min-w-0 items-baseline gap-2.5"><span className={keyChip}>{item.key}</span><button type="button" className={cn(titleButton, 'text-[15px] leading-[22px] font-semibold text-strong')}>{item.title}</button><StarButton kind="item" id={item.key} title={item.title || item.key} className="size-6 self-center" quiet="text-faint" /></span>
       {item.status_note && <span className="line-clamp-2 text-[13px] leading-[19px] text-muted" data-testid="work-status-note" title={item.status_note}>{item.status_note}</span>}
       <BlockedNote item={item} inline />
       {!item.blocked && item.waiting_reason && <span className="text-[12px] leading-[18px] font-semibold text-amber-text" data-testid="work-waiting">{item.waiting_reason}</span>}
@@ -254,7 +255,7 @@ function BoardRow({ item, onOpen, now, actions }: { item: BoardItem; onOpen: (ke
 // BoardCard kart görünümündeki bir sütunun kartıdır; aynı veriyi dikey düzende gösterir.
 function BoardCard({ item, onOpen, now, actions }: { item: BoardItem; onOpen: (key: string) => void; now: Date; actions?: RowActions }) {
   return <div role="group" aria-label={`${item.key} ${item.title}`} data-testid={`work-row-${item.key}`} className={cn('flex w-full shrink-0 cursor-pointer flex-col gap-2 rounded-[10px] border bg-surface p-3 text-left text-inherit shadow-card hover:border-line-strong focus-within:border-line-strong', item.blocked ? 'border-red-border' : 'border-line')} onClick={() => onOpen(item.key)}>
-    <span className="flex flex-wrap items-center justify-between gap-2"><span className={keyChip}>{item.key}</span><ChatPill conversations={item.conversations} compact className="min-h-6" /></span>
+    <span className="flex flex-wrap items-center justify-between gap-2"><span className="flex items-center gap-1"><span className={keyChip}>{item.key}</span><StarButton kind="item" id={item.key} title={item.title || item.key} className="size-6" quiet="text-faint" /></span><ChatPill conversations={item.conversations} compact className="min-h-6" /></span>
     <button type="button" className={cn(titleButton, 'line-clamp-2 w-full whitespace-normal text-[14px] leading-5 font-bold text-strong')} title={item.title}>{item.title}</button>
     {item.status_note && <span className="line-clamp-2 text-[13px] leading-[19px] text-muted" data-testid="work-status-note" title={item.status_note}>{item.status_note}</span>}
     <BlockedNote item={item} />
@@ -1180,7 +1181,7 @@ export function WorkItemPage({ api, itemKey, refreshToken = 0, onChanged, onOpen
   return <div className="flex flex-col gap-5 pt-4" data-testid="work-item-page">
     <header className="flex flex-wrap items-start justify-between gap-4">
       <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-2.5">
-        <h1 className="m-0 text-[28px] leading-9 font-bold tracking-[-0.01em] [overflow-wrap:anywhere] max-[620px]:text-[22px] max-[620px]:leading-7" data-testid="work-item-title">{item.key} · {item.title || 'Başlıksız madde'}</h1>
+        <div className="flex items-start gap-1.5"><h1 className="m-0 text-[28px] leading-9 font-bold tracking-[-0.01em] [overflow-wrap:anywhere] max-[620px]:text-[22px] max-[620px]:leading-7" data-testid="work-item-title">{item.key} · {item.title || 'Başlıksız madde'}</h1><StarButton kind="item" id={item.key} title={item.title || item.key} className="[&_svg]:size-5" /></div>
         <div className="flex flex-wrap items-center gap-2 text-[13px] text-muted">
           <span className={cn('rounded-full px-2.5 py-0.5 text-[12px] leading-5 font-semibold', item.status ? 'bg-amber-soft text-amber-text' : 'bg-chip text-muted')} data-testid="work-item-status" title={phaseMismatchText(item)}>{phaseMismatchText(item) || item.status || 'Durum bilinmiyor'}</span>
           {item.status_unmapped && (onMapStatus

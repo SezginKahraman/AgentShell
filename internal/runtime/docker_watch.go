@@ -275,6 +275,7 @@ func (m *Manager) reattachDockerRun(ctx context.Context, client *dockerapi.Clien
 		m.docker.runMu.Unlock()
 		return
 	}
+	before := *run
 	if run.Status == domain.RunUnknown {
 		run.Status = domain.RunRunning
 		if strings.HasPrefix(run.StopReason, unreachableReasonTag) {
@@ -292,7 +293,7 @@ func (m *Manager) reattachDockerRun(ctx context.Context, client *dockerapi.Clien
 	applyDockerState(run, state, states, now.UTC())
 	_ = m.store.SaveRun(ctx, run)
 	m.docker.runMu.Unlock()
-	m.publish(*run)
+	m.publishDockerRun(before, *run)
 	if state.Closed {
 		m.closeDockerHandle(run.ID)
 		return
