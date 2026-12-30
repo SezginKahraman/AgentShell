@@ -1,4 +1,4 @@
-import type { LoungeMember, LoungeMessage, LoungePage, LoungeReply, Review } from '../types'
+import type { LoungeMember, LoungeMessage, LoungePage, LoungeReply, Review, Watcher } from '../types'
 
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
 const YATAK = '3f9c21ab-5d7e-4c1a-9b0e-0a1b2c3d4e5f'
@@ -67,6 +67,16 @@ export const demoLoungeMembers = (): LoungeMember[] => [
 
 // Deneme verisinde bekleyen MR yoktur; tarayıcı testi listeyi buradan doldurur.
 export const demoReviews = (): Review[] => []
+
+export const demoWatchers = (): Watcher[] => [
+  { name: 'review', title: 'MR', live: true, every_seconds: 300, looked_at: ago(2), checked_at: ago(2), working: ['hotel!8501 Oda listesinde sıralama'], notes: [
+    { at: ago(52), text: 'hotel !8473 incelendi: Rezervasyon okuma sınırı', detail: 'Onaylanabilir: bloklayan bulgu yok. Yayından önce açıklamadaki alarm adı düzeltilmeli.', url: 'https://git.example.com/hotel/-/merge_requests/8473' }] },
+  { name: 'parny', title: 'Parny', live: true, every_seconds: 180, looked_at: ago(1), checked_at: ago(1), notes: [
+    { at: ago(34), text: 'App Search BFF - Gateway 5xx: gerçek sorun', detail: 'İki pod bellek sınırını aşıp yeniden başladı, 85 saniye 503 döndü.\n\nEtki: 644 otel araması hata aldı, şu an sürmüyor.\n\nÖneri: bellek sınırını 2 Gi, en az pod sayısını 4 yap.', tone: 'bad' },
+    { at: ago(140), text: 'HOTEL - 404 NOT FOUND, 212 adet: boş uyarı', detail: 'Hepsi aynı botun taradığı eski adresler.', tone: 'good' }] },
+  { name: 'slack', title: 'Slack', live: false, every_seconds: 180, looked_at: ago(1), checked_at: ago(1), notes: [
+    { at: ago(48), text: '#hot-odeme · Ürün ekibi: cevap taslağı yazıldı', detail: 'Yayın tarihini soruyor.\n\nTaslak: stage testleri bugün bitiyor, yarın öğleden önce alırız' }] },
+]
 
 export const demoLoungeReplies = (): LoungeReply[] => [
   { id: 1, created_at: ago(6), updated_at: ago(4), status: 'ready', channel: '#hot-odeme', channel_id: 'C0DEMO', thread_ts: '1.0', message_ts: '1.1', person: 'Ürün ekibi', message: 'Yatak tipi seçimi ne zaman canlıda olur?', draft: 'Stage testleri bugün bitiyor. Sorun çıkmazsa yarın öğleden önce canlıya alırız.', work_item: 'HOT-38017', session_id: YATAK },

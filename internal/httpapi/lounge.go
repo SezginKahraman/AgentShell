@@ -178,6 +178,7 @@ func (s *Server) loungeAPI(w http.ResponseWriter, r *http.Request, rest []string
 				fail(w, err)
 				return
 			}
+			out["watchers"] = s.manager.Watchers()
 			if out["answers"], err = s.store.AnswersToUser(r.Context(), loungeAnswers); err != nil {
 				fail(w, err)
 				return

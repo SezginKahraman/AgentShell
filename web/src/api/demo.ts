@@ -8,7 +8,7 @@ import { parseCurl, rewriteURLWithVars } from '../parseCurl'
 import { assertionLine, evaluateAssertions } from '../checkAssertions'
 import { diffJSONBodies } from '../compareDiff'
 import { effectiveAgentState } from '../agents'
-import { demoLounge, demoLoungeMembers, demoLoungeReplies, demoPage, demoReviews } from './demoLounge'
+import { demoLounge, demoLoungeMembers, demoLoungeReplies, demoPage, demoReviews, demoWatchers } from './demoLounge'
 import { DemoChats } from './demoChat'
 import { DemoMarketplace } from './demoMarketplace'
 import { sprintsAround } from '../sprints'
@@ -986,7 +986,7 @@ export class DemoApi implements AgentShellApi {
     return { messages: list.slice(-100).map(named), members: [...demoLoungeMembers().map(item => {
       const requests = item.approval?.requests?.filter(ask => !this.answeredPermissions.has(ask.id))
       return !requests ? item : requests.length ? { ...item, approval: { ...item.approval, requests } } : { ...item, state: 'working' as const, approval: undefined }
-    }), ...this.addedChats.map(item => ({ session_id: item.id, nickname: item.name, title: item.name, state: 'your_turn' as const, last_event_at: new Date().toISOString(), color: 3 }))].map(named), open_chats: this.openChats, closed: [{ session_id: 'closed-1', app: 'desktop' as const, nickname: 'Nexo', title: 'Nexo', work_item: 'HOT-39734', state: 'ended' as const, last_event_at: iso(200), color: 2 }].filter(item => !this.untrackedAgents.has(item.session_id)), questions: this.loungeMessages.filter(item => item.question?.status === 'open').map(named), replies: this.loungeReplies, reviews: this.reviews, reminders: this.reminders, mac_notifications: this.loungeNotify, page_count: this.loungePageGone ? 0 : 1, answers: [7], seen: this.loungeSeen }
+    }), ...this.addedChats.map(item => ({ session_id: item.id, nickname: item.name, title: item.name, state: 'your_turn' as const, last_event_at: new Date().toISOString(), color: 3 }))].map(named), open_chats: this.openChats, closed: [{ session_id: 'closed-1', app: 'desktop' as const, nickname: 'Nexo', title: 'Nexo', work_item: 'HOT-39734', state: 'ended' as const, last_event_at: iso(200), color: 2 }].filter(item => !this.untrackedAgents.has(item.session_id)), questions: this.loungeMessages.filter(item => item.question?.status === 'open').map(named), replies: this.loungeReplies, reviews: this.reviews, watchers: demoWatchers(), reminders: this.reminders, mac_notifications: this.loungeNotify, page_count: this.loungePageGone ? 0 : 1, answers: [7], seen: this.loungeSeen }
   }
   private loungeNames = new Map<string, string>()
   async addFollowUp() { /* deneme verisi değişmez */ }

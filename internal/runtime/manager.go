@@ -108,6 +108,7 @@ type Manager struct {
 	stopFollowUps context.CancelFunc
 	notifiers     notifiers
 	permissions   permissions
+	watchers      watchers
 	checking      sync.Map
 	store         *store.Store
 	bus           *events.Bus

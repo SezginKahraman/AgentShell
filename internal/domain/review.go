@@ -3,10 +3,7 @@ package domain
 import (
 	"errors"
 	"fmt"
-	"net/url"
-	"strings"
 	"time"
-	"unicode/utf8"
 )
 
 const (
@@ -43,12 +40,9 @@ func NormalizeReviews(list []Review) ([]Review, error) {
 	seen, out := map[string]bool{}, make([]Review, 0, len(list))
 	for _, r := range list {
 		for _, field := range []*string{&r.URL, &r.Ref, &r.Title, &r.Author, &r.SHA, &r.Score, &r.Note} {
-			if *field = strings.Join(strings.Fields(*field), " "); utf8.RuneCountInString(*field) > reviewMaxText {
-				*field = string([]rune(*field)[:reviewMaxText-1]) + "…"
-			}
+			*field = shorten(*field, reviewMaxText)
 		}
-		parsed, err := url.Parse(r.URL)
-		if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil {
+		if !httpsLink(r.URL) {
 			return nil, fmt.Errorf("%w: adres https olmalı", ErrReview)
 		}
 		if r.Ref == "" || r.Title == "" || r.SHA == "" {

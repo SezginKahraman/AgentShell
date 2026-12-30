@@ -26,6 +26,7 @@ import { ChatLink, MentionButton, rowAction } from './chatLink'
 import { DigestCard } from './digest'
 import { ApprovalInbox, BlockedNote } from './loungeApprovals'
 import { ReviewInbox } from './loungeReviews'
+import { Watchers } from './watchers'
 import { BoxResizer, MentionBox, useBoxHeight } from './mentionBox'
 import type { LoungeTarget } from './notices'
 import { keep, recall, useKept } from './places'
@@ -447,6 +448,7 @@ export function LoungePage({ api, snapshot, waitingItems = [], onOpenItem, onOpe
         <ClosedChats chats={closed} now={now} api={api} onMention={mention} onOpenChat={onOpenChat} onOpenItem={onOpenItem} onChanged={onRefresh} />
       </AddChats></div>
       </>}
+      <Watchers items={snapshot?.watchers ?? []} now={now} />
       </>}
       <LoungeReminders open={agenda} onOpen={() => setAgenda(true)} onClose={() => setAgenda(false)} followUps={snapshot?.follow_ups ?? []} mine={snapshot?.reminders ?? []} notices={snapshot?.mac_notifications ?? true} paused={snapshot?.follow_ups_paused ?? false} api={api} onPause={paused => void act(async () => { await api.pauseFollowUps(paused); onRefresh?.() }, 'Ayar kaydedilemedi')} calendarHref={calendarHref} onOpenCalendar={() => setCalendarOpen(true)} onOpenItem={onOpenItem} onOpenChat={onOpenChat} onChanged={onRefresh} />
     </aside>
