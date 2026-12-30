@@ -7,7 +7,7 @@ import {
 
 describe('requestDeleteWarning', () => {
   it('names the request and says the delete cannot be undone', () => {
-    expect(requestDeleteWarning('Health')).toBe('Delete request “Health”? This cannot be undone.')
+    expect(requestDeleteWarning('Health')).toBe('“Health” isteği silinsin mi? Bu işlem geri alınamaz.')
   })
 })
 
@@ -31,6 +31,6 @@ describe('confirmedHTTPCollectionDelete', () => {
 describe('collectionDeletePrompt', () => {
   it('asks the operator to type the collection name', () => {
     expect(collectionDeletePrompt('Google Hotel Ads')).toContain('Google Hotel Ads')
-    expect(collectionDeletePrompt('Google Hotel Ads').toLowerCase()).toContain('type')
+    expect(collectionDeletePrompt('Google Hotel Ads').toLowerCase()).toContain('yaz')
   })
 })

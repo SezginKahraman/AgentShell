@@ -26,7 +26,7 @@ export function UntrackConfirm({ agents, onCancel, onConfirm }: { agents: AgentS
   const single = agents.length === 1
   return <><button type="button" className={modalScrim} aria-label="Vazgeç" onClick={onCancel} />
     <section className={cn(modalShell, 'w-[min(440px,calc(100vw-28px))]')} role="dialog" aria-modal="true" aria-labelledby="untrack-confirm-title" data-testid="untrack-confirm"><ModalClose />
-      <h2 className={modalTitle} id="untrack-confirm-title">{single ? 'Bu agent şu an çalışıyor. Takipten çıkarılsın mı?' : `Seçili agent'lardan ${busy.length} tanesi şu an çalışıyor. Takipten çıkarılsın mı?`}</h2>
+      <h2 className={modalTitle} id="untrack-confirm-title">{single ? 'Bu ajan şu an çalışıyor. Takipten çıkarılsın mı?' : `Seçili ajanlardan ${busy.length} tanesi şu an çalışıyor. Takipten çıkarılsın mı?`}</h2>
       <p className="m-0 text-[13px] leading-5 text-muted">{single ? agentTitle(agents[0]) : agents.map(agentTitle).join(', ')} takipten çıkarılır; konuşma kaydı silinmez ve istediğin zaman geri alabilirsin.</p>
       {stoppable.length > 0 && <label className="mt-4 flex cursor-pointer items-center gap-2 text-[13px] font-semibold text-strong"><input type="checkbox" className="size-4 accent-accent" checked={stop} onChange={event => setStop(event.target.checked)} data-testid="untrack-stop" />Çalışmayı da durdur</label>}
       <footer className={modalFoot}><button type="button" className={button} data-testid="untrack-confirm-cancel" onClick={onCancel}>Vazgeç</button><button type="button" className={cn(button, buttonPrimary)} data-testid="untrack-confirm-ok" onClick={() => onConfirm({ stop: stoppable.length > 0 && stop })}>Takipten çıkar</button></footer>

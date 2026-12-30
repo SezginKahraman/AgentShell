@@ -63,7 +63,7 @@ describe('work board', () => {
     expect(order).toEqual(['work-group-uat', 'work-group-unknown', 'work-group-todo'])
     const unknown = screen.getByTestId('work-group-unknown')
     expect(unknown).toHaveTextContent('Durum bilinmiyor')
-    expect(within(unknown).getByTestId('work-unknown-hint')).toHaveTextContent("Bir chat bu maddeyi Jira'da okuyunca durumu dolar.")
+    expect(within(unknown).getByTestId('work-unknown-hint')).toHaveTextContent("Bir sohbet bu maddeyi Jira'da okuyunca durumu dolar.")
     expect(within(unknown).getByTestId('work-row-HOT-7')).toBeInTheDocument()
     const bar = within(screen.getByTestId('work-row-HOT-7')).getByTestId('phase-bar')
     for (const phase of ['development', 'review', 'testing', 'uat', 'live']) expect(within(bar).getByTestId(`phase-${phase}`)).toHaveAttribute('data-state', 'todo')
@@ -72,12 +72,12 @@ describe('work board', () => {
   it('shows the last milestone with its age, the blocked reason, the dots and the waiting text', () => {
     render(<WorkBoardPage board={board()} onOpen={() => undefined} onLink={() => undefined} now={now} />)
     expect(screen.getByTestId('work-row-HOT-2')).toHaveTextContent('son: MR !7861 açıldı · 1 sa önce')
-    expect(screen.getByTestId('work-row-HOT-2')).toHaveTextContent('2 chat çalışıyor')
+    expect(screen.getByTestId('work-row-HOT-2')).toHaveTextContent('2 sohbet çalışıyor')
     expect(screen.getByTestId('work-dot-c1')).toBeInTheDocument()
     expect(within(screen.getByTestId('work-row-HOT-1')).getByTestId('work-blocked')).toHaveTextContent('DevOps SQL Request bekliyor')
     expect(within(screen.getByTestId('work-row-HOT-1')).queryByTestId('work-waiting')).not.toBeInTheDocument()
     expect(within(screen.getByTestId('work-row-HOT-4')).getByTestId('work-waiting')).toHaveTextContent('Onay bekleyen chat')
-    expect(screen.getByTestId('work-row-HOT-3')).toHaveTextContent('chat yok')
+    expect(screen.getByTestId('work-row-HOT-3')).toHaveTextContent('sohbet yok')
     // Faz çubuğu: Code Review'daki maddede Geliştirme tamam, Code Review turuncu.
     const bar = within(screen.getByTestId('work-row-HOT-2')).getByTestId('phase-bar')
     expect(within(bar).getByTestId('phase-development')).toHaveAttribute('data-state', 'done')
@@ -106,9 +106,9 @@ describe('work board', () => {
 
   it('summarizes conversations by state', () => {
     const c = (state: BoardItem['conversations'][number]['state']) => ({ id: state, title: state, short_id: state, state, color: 0 })
-    expect(conversationSummary([])).toBe('chat yok')
-    expect(conversationSummary([c('working'), c('working')])).toBe('2 chat çalışıyor')
-    expect(conversationSummary([c('working'), c('needs_approval'), c('dormant')])).toBe('3 chat · 1 çalışıyor · 1 onay bekliyor · 1 uykuda')
+    expect(conversationSummary([])).toBe('sohbet yok')
+    expect(conversationSummary([c('working'), c('working')])).toBe('2 sohbet çalışıyor')
+    expect(conversationSummary([c('working'), c('needs_approval'), c('dormant')])).toBe('3 sohbet · 1 çalışıyor · 1 onay bekliyor · 1 uykuda')
   })
 })
 
@@ -235,8 +235,8 @@ describe('item page', () => {
     expect(screen.getByTestId('work-item-status')).toHaveTextContent('Testing')
     expect(screen.getByTestId('work-item-jira')).toHaveAttribute('href', 'https://jira.example.com/browse/HOT-1')
     expect(screen.getByTestId('phase-label-development')).toHaveTextContent('Geliştirme · 2 gün')
-    expect(screen.getByTestId('phase-label-review')).toHaveTextContent('Code Review · 5 sa')
-    expect(screen.getByTestId('phase-label-testing')).toHaveTextContent('Testing · 3 sa')
+    expect(screen.getByTestId('phase-label-review')).toHaveTextContent('Kod incelemesi · 5 sa')
+    expect(screen.getByTestId('phase-label-testing')).toHaveTextContent('Test · 3 sa')
     expect(screen.getByTestId('phase-label-uat')).toHaveTextContent(/^UAT$/)
     expect(screen.getByTestId('work-conversation-s1')).toHaveTextContent('Claude Code')
     expect(screen.getByTestId('work-conversation-s1')).toHaveTextContent('feature/HOT-1')

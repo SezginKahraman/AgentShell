@@ -2,8 +2,8 @@ import { expect, test } from '@playwright/test'
 
 test('the sidebar counts active conversations and the filter narrows the list', async ({ page }) => {
   await page.goto('/')
-  const nav = page.getByRole('navigation', { name: 'Main navigation' })
-  const agentsButton = nav.getByRole('button', { name: 'Agents', exact: true })
+  const nav = page.getByRole('navigation', { name: 'Ana menü' })
+  const agentsButton = nav.getByRole('button', { name: 'Ajanlar', exact: true })
   await expect(agentsButton).toBeVisible()
   await expect(agentsButton.getByTestId('agents-count')).toHaveText('3')
   await agentsButton.click()
@@ -12,7 +12,7 @@ test('the sidebar counts active conversations and the filter narrows the list', 
   await expect(page.locator('[data-testid^="agent-row-"]')).toHaveCount(3)
   await expect(page.getByTestId('agents-hero')).toBeVisible()
   await expect(page.getByTestId('agents-card')).toHaveCount(2)
-  await expect(page.getByTestId('agents-subline')).toContainText("agent açık · 1'i seni bekliyor")
+  await expect(page.getByTestId('agents-subline')).toContainText("ajan açık · 1'i seni bekliyor")
   await page.getByTestId('agents-filter-approval').click()
   await expect(page.locator('[data-testid^="agent-row-"]')).toHaveCount(1)
   await expect(page.getByTestId('agents-hero-state')).toContainText(/onay bekliyor/i)
@@ -24,7 +24,7 @@ test('the sidebar counts active conversations and the filter narrows the list', 
 
 test('opening a conversation shows its milestones, collapsed activity and screenshots', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Agents', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Ana menü' }).getByRole('button', { name: 'Ajanlar', exact: true }).click()
   await page.locator('[data-testid^="agent-row-3f9c21ab"]').click()
   await expect(page.getByTestId('chat-page')).toBeVisible()
   await page.getByTestId('chat-open-drawer').click()
@@ -45,21 +45,21 @@ test('opening a conversation shows its milestones, collapsed activity and screen
 
 test('Takibi bırak removes the conversation from the list and the nav count', async ({ page }) => {
   await page.goto('/')
-  const nav = page.getByRole('navigation', { name: 'Main navigation' })
-  await nav.getByRole('button', { name: 'Agents', exact: true }).click()
+  const nav = page.getByRole('navigation', { name: 'Ana menü' })
+  await nav.getByRole('button', { name: 'Ajanlar', exact: true }).click()
   await expect(page.locator('[data-testid^="agent-row-"]')).toHaveCount(3)
   await page.locator('[data-testid^="agent-row-3f9c21ab"]').click()
   await page.getByTestId('chat-open-drawer').click()
   await page.getByTestId('agent-untrack').click()
   await expect(page.getByTestId('agent-detail-drawer')).toBeHidden()
-  await nav.getByRole('button', { name: 'Agents', exact: true }).click()
+  await nav.getByRole('button', { name: 'Ajanlar', exact: true }).click()
   await expect(page.locator('[data-testid^="agent-row-"]')).toHaveCount(2)
-  await expect(nav.getByRole('button', { name: 'Agents', exact: true }).getByTestId('agents-count')).toHaveText('2')
+  await expect(nav.getByRole('button', { name: 'Ajanlar', exact: true }).getByTestId('agents-count')).toHaveText('2')
 })
 
 test('Settings installs the Claude Code plugin only after the listed commands are confirmed', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('button', { name: 'Ayarlar', exact: true }).click()
   const panel = page.getByTestId('claude-code-settings')
   await expect(panel.getByTestId('claude-code-status')).toContainText('Kurulu değil')
   await expect(panel).toContainText('2.1.227')
@@ -90,7 +90,7 @@ test('Settings installs the Claude Code plugin only after the listed commands ar
 
 test('Settings shows the old hooks diff and removes them only after the confirmation', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('button', { name: 'Ayarlar', exact: true }).click()
   const panel = page.getByTestId('claude-code-settings')
   await expect(panel.getByTestId('claude-code-old-hooks')).toBeVisible()
   await page.getByTestId('claude-code-remove-old').click()
@@ -111,7 +111,7 @@ test('Settings shows the old hooks diff and removes them only after the confirma
 test('the Agents page shows the hero for the agent that needs you, character cards, and a card opens its chat', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.goto('/agents')
-  await expect(page.getByRole('heading', { name: 'Agents', level: 1 })).toHaveCount(1)
+  await expect(page.getByRole('heading', { name: 'Ajanlar', level: 1 })).toHaveCount(1)
   const hero = page.getByTestId('agents-hero')
   await expect(hero).toBeVisible()
   await expect(hero.getByTestId('agent-bot')).toHaveAttribute('data-state', 'approval')
@@ -119,7 +119,7 @@ test('the Agents page shows the hero for the agent that needs you, character car
   await expect(hero.getByTestId('agents-hero-title')).toContainText('OTS booking_room migration')
   await expect(hero.getByTestId('agents-hero-bubble')).not.toBeEmpty()
   await expect(hero.getByRole('link', { name: /Yanıtla/ })).toBeVisible()
-  await expect(page.getByTestId('agents-grid-title')).toContainText("Diğer agent'lar · 2")
+  await expect(page.getByTestId('agents-grid-title')).toContainText('Diğer ajanlar · 2')
   const cards = page.getByTestId('agents-card')
   await expect(cards).toHaveCount(2)
   await expect(cards.first().getByTestId('agent-bot')).toBeVisible()
@@ -151,7 +151,7 @@ test('the card menu keeps the old actions: details drawer and untrack', async ({
   await page.getByTestId(`agent-menu-${id}`).click()
   await page.getByTestId('agent-menu-untrack').click()
   // Çalışan agent: önce sorulur.
-  await expect(page.getByTestId('untrack-confirm')).toContainText('Bu agent şu an çalışıyor. Takipten çıkarılsın mı?')
+  await expect(page.getByTestId('untrack-confirm')).toContainText('Bu ajan şu an çalışıyor. Takipten çıkarılsın mı?')
   await page.getByTestId('untrack-confirm-ok').click()
   await expect(page.locator(`[data-testid="agent-row-${id}"]`)).toHaveCount(0)
 })
@@ -189,7 +189,7 @@ test('quick untrack: × on a finished card is immediate with an undo toast that 
   const workingID = (await working.getByRole('link').getAttribute('data-testid'))!.replace('agent-row-', '')
   await working.hover()
   await working.getByLabel('Takipten çıkar').click()
-  await expect(page.getByTestId('untrack-confirm')).toContainText('Bu agent şu an çalışıyor. Takipten çıkarılsın mı?')
+  await expect(page.getByTestId('untrack-confirm')).toContainText('Bu ajan şu an çalışıyor. Takipten çıkarılsın mı?')
   await page.getByTestId('untrack-confirm-cancel').click()
   await expect(page.locator(`[data-testid="agent-row-${workingID}"]`)).toHaveCount(1)
   await working.getByLabel('Takipten çıkar').click({ force: true })
@@ -210,10 +210,10 @@ test('bulk untrack: Seç, pick two cards, one confirm, one undo toast for the ba
   await cards.nth(1).getByRole('link').click()
   await expect(page.getByTestId('agents-bulk-count')).toHaveText('2 seçili')
   await page.getByTestId('agents-bulk-untrack').click()
-  await expect(page.getByTestId('untrack-confirm')).toContainText("Seçili agent'lardan 2 tanesi şu an çalışıyor")
+  await expect(page.getByTestId('untrack-confirm')).toContainText("Seçili ajanlardan 2 tanesi şu an çalışıyor")
   await page.getByTestId('untrack-confirm-ok').click()
   await expect(cards).toHaveCount(0)
-  await expect(page.getByTestId('untrack-toast-text')).toHaveText('2 agent takipten çıkarıldı')
+  await expect(page.getByTestId('untrack-toast-text')).toHaveText('2 ajan takipten çıkarıldı')
   await page.getByTestId('untrack-undo').click()
   await expect(cards).toHaveCount(2)
 })

@@ -81,7 +81,7 @@ function dragHit(event: { clientX: number; clientY: number }): DragHit {
 
 const methods: NonNullable<HTTPRequest['method']>[] = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']
 const emptyRequest = (collectionID: string): HTTPRequest => ({
-  id: '', collection_id: collectionID, name: 'New request', method: 'GET', url: '{{API_URL}}/', timeout_ms: 10000, sort_order: 0,
+  id: '', collection_id: collectionID, name: 'Yeni istek', method: 'GET', url: '{{API_URL}}/', timeout_ms: 10000, sort_order: 0,
 })
 const PANEL_STORAGE_KEY = 'agentshell.http.panels'
 
@@ -229,8 +229,8 @@ function SortableRow({
       type="button"
       className="http-drag-handle flex w-4 shrink-0 cursor-grab items-center justify-center border-0 bg-transparent p-0 text-muted opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100 active:cursor-grabbing [&_svg]:size-3.5"
       data-testid={dragTestId}
-      aria-label={`Reorder ${title}`}
-      title={`Reorder ${title}`}
+      aria-label={`Sırasını değiştir: ${title}`}
+      title={`Sırasını değiştir: ${title}`}
       onPointerDown={event => {
         event.preventDefault()
         event.stopPropagation()
@@ -261,11 +261,11 @@ function CurlStrip({ curl, testId, copied, onCopy, dark = false }: { curl: strin
   const curlText = cn(responsePre, dark ? 'text-terminal-text' : 'text-strong', collapsible && !open ? '!max-h-none !overflow-hidden !text-ellipsis !whitespace-nowrap' : 'max-h-[7.25em]')
   return <div className={cn('grid shrink-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2.5 px-3 py-2 max-[880px]:grid-cols-[auto_minmax(0,1fr)]', dark ? 'border-b border-terminal-line bg-terminal' : 'border-t border-line-soft bg-surface')}>
     <span className={cn('font-mono text-[12px] leading-[1.45] font-bold', dark ? 'text-terminal-green' : 'text-green')} aria-hidden="true">$</span>
-    {collapsible ? <button type="button" className="grid min-w-0 cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-start gap-2 border-0 bg-transparent p-0 text-left text-inherit max-[880px]:col-start-2" data-testid={`${testId}-curl`} aria-expanded={open} aria-label={open ? 'Collapse curl' : 'Expand curl'} onClick={() => setOpen(current => !current)}>
+    {collapsible ? <button type="button" className="grid min-w-0 cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-start gap-2 border-0 bg-transparent p-0 text-left text-inherit max-[880px]:col-start-2" data-testid={`${testId}-curl`} aria-expanded={open} aria-label={open ? "curl'ü daralt" : "curl'ü genişlet"} onClick={() => setOpen(current => !current)}>
       <pre className={curlText}>{shown}</pre>
       <ChevronDown aria-hidden="true" className={cn('mt-px size-3.5 shrink-0 transition-transform duration-150 ease-[ease] motion-reduce:transition-none', dark ? 'text-terminal-muted' : 'text-muted', open && 'rotate-180')} />
     </button> : <pre className={curlText} data-testid={`${testId}-curl`}>{curl}</pre>}
-    <button type="button" className={cn(dark ? paneButton : btnSmall, 'max-[880px]:col-span-full max-[880px]:justify-self-end')} data-testid={`${testId}-copy-request`} onClick={onCopy}>{copied ? 'Copied' : 'Copy request'}</button>
+    <button type="button" className={cn(dark ? paneButton : btnSmall, 'max-[880px]:col-span-full max-[880px]:justify-self-end')} data-testid={`${testId}-copy-request`} onClick={onCopy}>{copied ? 'Kopyalandı' : 'İsteği kopyala'}</button>
   </div>
 }
 
@@ -327,61 +327,61 @@ export function HTTPResponsePane({ result, sending, pendingLabel, testId, empty,
   }
 
   const tabs: { id: ResponseTab; label: string; count?: number }[] = [
-    { id: 'body', label: 'Body' },
-    { id: 'headers', label: 'Headers', count: headers.length },
-    ...(result?.script_log ? [{ id: 'log' as const, label: 'Script log' }] : []),
+    { id: 'body', label: 'Gövde' },
+    { id: 'headers', label: 'Başlıklar', count: headers.length },
+    ...(result?.script_log ? [{ id: 'log' as const, label: 'Betik günlüğü' }] : []),
   ]
   const copyBody = 'inline-flex cursor-pointer items-center gap-[5px] rounded-full border border-terminal-muted/40 bg-transparent px-[9px] py-[5px] font-mono text-[11px] leading-none tracking-[.04em] text-terminal-muted hover:border-green-border hover:text-terminal-text focus-visible:!border-green-border focus-visible:!text-terminal-text focus-visible:!outline-2 focus-visible:!outline-offset-2 focus-visible:!outline-green disabled:!cursor-default disabled:opacity-[.45] disabled:hover:border-terminal-line disabled:hover:text-terminal-muted [&_svg]:size-[11px]'
   const pane = <section className={cn('flex min-w-0 flex-col overflow-hidden rounded-xl border border-terminal-line bg-terminal p-0', fill && 'min-h-0 flex-1', expanded && 'fixed inset-4 z-50 shadow-float', className)} data-testid={testId} aria-busy={sending || undefined}>
     {curl ? <CurlStrip dark curl={curl} testId={testId} copied={copied === 'request'} onCopy={() => copy('request', curl)} /> : null}
     <header className="flex min-h-[44px] min-w-0 shrink-0 flex-wrap items-center gap-x-2.5 gap-y-2 border-b border-terminal-line px-4 py-1.5">
       <div className="grid min-w-0 flex-[1_1_120px] gap-0.5">
-        <strong className="text-[13px] text-white">Response</strong>
-        <small className="truncate font-mono text-[11px] leading-[1.3] text-terminal-muted" title={sending ? pendingLabel || undefined : summary || undefined}>{sending ? (pendingLabel || 'Sending…') : (summary || 'idle')}</small>
+        <strong className="text-[13px] text-white">Yanıt</strong>
+        <small className="truncate font-mono text-[11px] leading-[1.3] text-terminal-muted" title={sending ? pendingLabel || undefined : summary || undefined}>{sending ? (pendingLabel || 'Gönderiliyor…') : (summary || 'boşta')}</small>
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-        {dump && !sending ? <button type="button" className={paneButton} data-testid={`${testId}-copy-response`} onClick={() => copy('response', dump)}>{copied === 'response' ? 'Copied' : 'Copy response'}</button> : null}
+        {dump && !sending ? <button type="button" className={paneButton} data-testid={`${testId}-copy-response`} onClick={() => copy('response', dump)}>{copied === 'response' ? 'Kopyalandı' : 'Yanıtı kopyala'}</button> : null}
         {actions}
-        <button type="button" className={paneIconButton} data-testid={`${testId}-fullscreen`} aria-pressed={expanded} aria-label={expanded ? 'Exit full screen' : 'Full screen'} title={expanded ? 'Exit full screen (Esc)' : 'Full screen'} onClick={() => setExpanded(value => !value)}>{expanded ? <Minimize2 /> : <Maximize2 />}</button>
+        <button type="button" className={paneIconButton} data-testid={`${testId}-fullscreen`} aria-pressed={expanded} aria-label={expanded ? 'Tam ekrandan çık' : 'Tam ekran'} title={expanded ? 'Tam ekrandan çık (Esc)' : 'Tam ekran'} onClick={() => setExpanded(value => !value)}>{expanded ? <Minimize2 /> : <Maximize2 />}</button>
       </div>
     </header>
-    {sending ? <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-terminal-line px-4 py-2"><span className={cn(pill, statusToneClass.sending)}>Sending</span></div> : result ? <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-terminal-line px-4 py-2" data-testid={`${testId}-meta`}>
-      <span className={cn(pill, statusToneClass[tone])}>{result.status || 'error'}</span>
+    {sending ? <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-terminal-line px-4 py-2"><span className={cn(pill, statusToneClass.sending)}>Gönderiliyor</span></div> : result ? <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-terminal-line px-4 py-2" data-testid={`${testId}-meta`}>
+      <span className={cn(pill, statusToneClass[tone])}>{result.status || 'hata'}</span>
       {result.duration_ms ? <span className={cn(pill, paneNeutralPill)}>{result.duration_ms} ms</span> : null}
       {rawBody ? <span className={cn(pill, paneNeutralPill)}>{formatBytes(new TextEncoder().encode(rawBody).length)}</span> : null}
       {result.environment ? <span className={cn(pill, paneNeutralPill)}>{result.environment}</span> : null}
     </div> : null}
-    {result && !sending ? <div className="flex shrink-0 items-center gap-1 border-b border-terminal-line px-3" role="tablist" aria-label="Response">
+    {result && !sending ? <div className="flex shrink-0 items-center gap-1 border-b border-terminal-line px-3" role="tablist" aria-label="Yanıt">
       {tabs.map(item => <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} data-testid={`${testId}-tab-${item.id}`} className={cn(tabButtonClass, '-mb-px h-10', tab === item.id ? 'border-b-accent font-bold text-white' : 'border-b-transparent font-semibold text-terminal-muted hover:text-white')} onClick={() => setTab(item.id)}>{item.label}{item.count ? <span className="rounded-full bg-terminal-line px-1.5 text-[11px] leading-[18px] font-semibold text-terminal-muted">{item.count}</span> : null}</button>)}
     </div> : null}
     <div className={cn('http-response-screen grid min-h-[168px] min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-3 overflow-auto bg-terminal px-4 py-3.5 text-terminal-text', fill || expanded ? 'min-h-0 flex-1' : 'max-h-[min(52vh,520px)]')}>
       {sending ? <div className="flex min-h-[140px] flex-col items-center justify-center gap-2.5 text-center text-terminal-muted" data-testid={`${testId}-pending`}>
         <Loader2 className={cn('size-[18px]', spin)} aria-hidden="true" />
-        <p className="m-0 font-mono text-[13px] leading-[1.4] text-terminal-text">Waiting for response…</p>
+        <p className="m-0 font-mono text-[13px] leading-[1.4] text-terminal-text">Yanıt bekleniyor…</p>
         {pendingLabel ? <small className="font-mono text-[11px] leading-[1.4]">{pendingLabel}</small> : null}
       </div> : !result ? <div className="flex min-h-[200px] flex-col items-center justify-center gap-3 p-6 text-center">
         <span className="flex size-[52px] items-center justify-center rounded-[14px] bg-terminal-line text-terminal-muted [&_svg]:size-6" aria-hidden="true"><Play /></span>
-        <span className="text-[14px] leading-5 font-semibold text-white">No response yet</span>
+        <span className="text-[14px] leading-5 font-semibold text-white">Henüz yanıt yok</span>
         <p className="m-0 text-[13px] leading-[19px] text-terminal-muted">{empty}</p>
       </div> : <>
         {result.error && <pre className={cn(responsePre, 'text-terminal-red')}>{result.error}</pre>}
         {tab === 'log' && <pre className={cn(responsePre, 'text-terminal-muted')} data-testid={`${testId}-script-log`}>{result.script_log}</pre>}
-        {tab === 'headers' && (headers.length ? <dl className="m-0 grid gap-1 p-0" data-testid={headerTestId}>{headers.map(([key, value]) => <div className="grid grid-cols-[minmax(80px,220px)_minmax(0,1fr)] gap-3 font-mono text-[12px] leading-[1.5]" key={key}><dt className="font-medium text-terminal-muted">{key}</dt><dd className="m-0 wrap-anywhere text-terminal-text">{value}</dd></div>)}</dl> : <p className="m-0 font-mono text-[12px] text-terminal-muted">No headers</p>)}
-        {tab === 'body' && !body && !result.error && <p className="m-0 font-mono text-[12px] text-terminal-muted">Empty body</p>}
+        {tab === 'headers' && (headers.length ? <dl className="m-0 grid gap-1 p-0" data-testid={headerTestId}>{headers.map(([key, value]) => <div className="grid grid-cols-[minmax(80px,220px)_minmax(0,1fr)] gap-3 font-mono text-[12px] leading-[1.5]" key={key}><dt className="font-medium text-terminal-muted">{key}</dt><dd className="m-0 wrap-anywhere text-terminal-text">{value}</dd></div>)}</dl> : <p className="m-0 font-mono text-[12px] text-terminal-muted">Başlık yok</p>)}
+        {tab === 'body' && !body && !result.error && <p className="m-0 font-mono text-[12px] text-terminal-muted">Gövde boş</p>}
         {tab === 'body' && body && <div className="grid min-w-0 gap-2">
           <div className="sticky top-0 left-0 z-[1] flex w-max items-center justify-start gap-2 bg-terminal py-0.5">
-            <button type="button" className={copyBody} data-testid={`${testId}-copy-body`} aria-label={copied === 'body' ? 'Copied response body' : 'Copy response body'} onClick={() => copy('body', body)}><Copy />{copied === 'body' ? 'Copied' : 'Copy body'}</button>
-            <button type="button" className={copyBody} data-testid={`${testId}-beautify`} disabled={!canBeautify} onClick={() => setBeautified(true)}>Beautify</button>
+            <button type="button" className={copyBody} data-testid={`${testId}-copy-body`} aria-label={copied === 'body' ? 'Yanıt gövdesi kopyalandı' : 'Yanıt gövdesini kopyala'} onClick={() => copy('body', body)}><Copy />{copied === 'body' ? 'Kopyalandı' : 'Gövdeyi kopyala'}</button>
+            <button type="button" className={copyBody} data-testid={`${testId}-beautify`} disabled={!canBeautify} onClick={() => setBeautified(true)}>Biçimlendir</button>
           </div>
           <pre className={cn('http-response-body', responsePre, 'text-terminal-text')}>{body}</pre>
         </div>}
-        {result.truncated && <p className="m-0 font-mono text-[11px] leading-[1.5] text-terminal-muted">Body truncated</p>}
+        {result.truncated && <p className="m-0 font-mono text-[11px] leading-[1.5] text-terminal-muted">Gövde kısaltıldı</p>}
       </>}
     </div>
   </section>
   if (!expanded) return pane
   return createPortal(<>
-    <button type="button" className={modalScrim} aria-label="Exit full screen" onClick={() => setExpanded(false)} />
+    <button type="button" className={modalScrim} aria-label="Tam ekrandan çık" onClick={() => setExpanded(false)} />
     {pane}
   </>, document.body)
 }
@@ -518,7 +518,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
     let preview = ''
     if (draft.url) {
       try { preview = interpolateTemplate(draft.url, previewVars) }
-      catch (err) { preview = err instanceof Error ? err.message : 'Unable to interpolate' }
+      catch (err) { preview = err instanceof Error ? err.message : 'Değişkenler yerine konamadı' }
     }
     return { vars, preview, previewVars }
   }, [collection, draft.url, draft.packageEnv, httpEnv, library, packageInstances, stack])
@@ -554,7 +554,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
     const baseline = baselineRef.current ?? draftFromRequest(target)
     if (!isDraftDirty(baseline, next)) return true
     let headers: Record<string, string> = {}
-    try { headers = JSON.parse(next.headers || '{}') as Record<string, string> } catch { setError('Headers must be a JSON object'); return false }
+    try { headers = JSON.parse(next.headers || '{}') as Record<string, string> } catch { setError('Başlıklar bir JSON nesnesi olmalı'); return false }
     const timeout = Number(next.timeout)
     setError('')
     setSaving(true)
@@ -575,7 +575,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
       baselineRef.current = next
       return true
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to save request')
+      setError(err instanceof Error ? err.message : 'İstek kaydedilemedi')
       return false
     } finally {
       setSaving(false)
@@ -583,15 +583,15 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
   }
 
   const dirty = baselineRef.current ? isDraftDirty(baselineRef.current, draft) : false
-  const saveLabel = saving ? 'Saving…' : dirty ? 'Unsaved' : 'Saved'
+  const saveLabel = saving ? 'Kaydediliyor…' : dirty ? 'Kaydedilmedi' : 'Kaydedildi'
   const headerCount = (() => {
     try { return Object.keys(JSON.parse(draft.headers || '{}') as object).length } catch { return 0 }
   })()
   const editorTabs: { id: typeof editorTab; label: string; badge?: string | number }[] = [
-    { id: 'body', label: 'Body' },
-    { id: 'headers', label: 'Headers', badge: headerCount || undefined },
-    { id: 'scripts', label: 'Scripts', badge: draft.preScript.trim() || draft.postScript.trim() ? '●' : undefined },
-    { id: 'settings', label: 'Settings' },
+    { id: 'body', label: 'Gövde' },
+    { id: 'headers', label: 'Başlıklar', badge: headerCount || undefined },
+    { id: 'scripts', label: 'Betikler', badge: draft.preScript.trim() || draft.postScript.trim() ? '●' : undefined },
+    { id: 'settings', label: 'Ayarlar' },
   ]
 
   // ⌘/Ctrl+Enter gönderir, ⌘/Ctrl+S kaydeder; son render'daki fonksiyonlar ref'ten okunur.
@@ -620,7 +620,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
   const confirmDiscard = () => {
     const baseline = baselineRef.current
     if (!baseline || !isDraftDirty(baseline, draftRef.current)) return true
-    return window.confirm('You have unsaved changes. Leave anyway? They will be gone.')
+    return window.confirm('Kaydedilmemiş değişikliklerin var. Yine de çıkılsın mı? Değişiklikler silinir.')
   }
 
   const saveRequestName = async () => {
@@ -642,7 +642,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
       await refresh()
       return true
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to rename request')
+      setError(err instanceof Error ? err.message : 'İstek yeniden adlandırılamadı')
       return false
     }
   }
@@ -667,12 +667,12 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
     setError('')
     setNotice('')
     try {
-      const created = await api.createHTTPCollection({ name: 'New HTTP collection', sort_order: collections.length, project_id: workspaceID || undefined })
+      const created = await api.createHTTPCollection({ name: 'Yeni HTTP koleksiyonu', sort_order: collections.length, project_id: workspaceID || undefined })
       setSelectedCollectionID(created.id)
       setSelectedRequestID('')
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to create collection')
+      setError(err instanceof Error ? err.message : 'Koleksiyon oluşturulamadı')
     } finally {
       setCreating(false)
     }
@@ -685,7 +685,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
       await api.updateHTTPCollection(collection.id, { name: collectionName.trim() })
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to rename collection')
+      setError(err instanceof Error ? err.message : 'Koleksiyon yeniden adlandırılamadı')
     }
   }
 
@@ -696,7 +696,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
       await api.updateHTTPCollection(collection.id, { stack_id: stackID })
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to bind stack')
+      setError(err instanceof Error ? err.message : 'Yığın bağlanamadı')
     }
   }
 
@@ -707,7 +707,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
       await api.updateHTTPCollection(collection.id, { project_id: projectID })
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to move collection')
+      setError(err instanceof Error ? err.message : 'Koleksiyon taşınamadı')
     }
   }
 
@@ -722,7 +722,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
         await refresh()
       } catch (err) {
         setHttpEnv((stack ? stack.environment : collection?.environment) || 'local')
-        setError(err instanceof Error ? err.message : 'Unable to set environment')
+        setError(err instanceof Error ? err.message : 'Ortam ayarlanamadı')
       }
     })()
   }
@@ -741,7 +741,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
       setSelectedRequestID(created.id)
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to add request')
+      setError(err instanceof Error ? err.message : 'İstek eklenemedi')
     }
   }
 
@@ -751,7 +751,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
     try {
       downloadHTTPCollection(await api.exportHTTPCollection(collection.id))
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to export collection')
+      setError(err instanceof Error ? err.message : 'Koleksiyon dışa aktarılamadı')
     }
   }
 
@@ -768,7 +768,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
       setSelectedCollectionID(created.id)
       setSelectedRequestID(created.requests?.[0]?.id ?? '')
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to import collection')
+      setError(err instanceof Error ? err.message : 'Koleksiyon içe aktarılamadı')
     } finally {
       if (fileInputRef.current) fileInputRef.current.value = ''
     }
@@ -785,20 +785,20 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
       setSelectedRequestID(created.id)
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to import curl')
+      setError(err instanceof Error ? err.message : 'curl içe aktarılamadı')
     }
   }
 
   const send = async () => {
     if (!request || !accepting) return
-    try { JSON.parse(draft.headers || '{}') } catch { setError('Headers must be a JSON object'); return }
+    try { JSON.parse(draft.headers || '{}') } catch { setError('Başlıklar bir JSON nesnesi olmalı'); return }
     setSending(true)
     setError('')
     try {
       await api.sendHTTPRequest(request.id, sendOverlay(draft))
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to send request')
+      setError(err instanceof Error ? err.message : 'İstek gönderilemedi')
     } finally {
       setSending(false)
     }
@@ -814,7 +814,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
       setSelectedRequestID('')
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to delete collection')
+      setError(err instanceof Error ? err.message : 'Koleksiyon silinemedi')
     }
   }
 
@@ -826,7 +826,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
       setSelectedRequestID('')
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to delete request')
+      setError(err instanceof Error ? err.message : 'İstek silinemedi')
     }
   }
 
@@ -866,7 +866,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
       await Promise.all(patches.map(patch => api.updateHTTPCollection(patch.id, { sort_order: patch.sort_order })))
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to reorder collections')
+      setError(err instanceof Error ? err.message : 'Koleksiyonlar sıralanamadı')
     }
   }
 
@@ -878,14 +878,14 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
       await api.updateHTTPCollection(collectionID, { folder_id: folderID })
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to move collection')
+      setError(err instanceof Error ? err.message : 'Koleksiyon taşınamadı')
     }
   }
 
   const finishDrop = (current: DragGhost, hit: DragHit) => {
     if (current.kind === 'folder' && hit.rowID && hit.kind === 'folder' && hit.rowID !== current.id) {
       void persistFolderOrder(current.id, hit.rowID).catch(err => {
-        setError(err instanceof Error ? err.message : 'Unable to reorder folders')
+        setError(err instanceof Error ? err.message : 'Klasörler sıralanamadı')
       })
       return
     }
@@ -899,7 +899,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
     }
     if (current.kind === 'request' && hit.rowID && hit.kind === 'request' && hit.rowID !== current.id) {
       void persistRequestOrder(current.id, hit.rowID).catch(err => {
-        setError(err instanceof Error ? err.message : 'Unable to reorder requests')
+        setError(err instanceof Error ? err.message : 'İstekler sıralanamadı')
       })
     }
   }
@@ -932,7 +932,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
   }
 
   const renameCollection = async (item: HTTPCollection) => {
-    const typed = window.prompt('Rename collection', item.name)
+    const typed = window.prompt('Koleksiyonu yeniden adlandır', item.name)
     const name = typed?.trim() ?? ''
     if (!typed || !name || name === item.name) return
     setError('')
@@ -941,7 +941,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
       if (item.id === collection?.id) setCollectionName(name)
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to rename collection')
+      setError(err instanceof Error ? err.message : 'Koleksiyon yeniden adlandırılamadı')
     }
   }
 
@@ -949,7 +949,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
     setError('')
     try {
       const created = await api.createHTTPCollection({
-        name: `${item.name} copy`,
+        name: `${item.name} kopyası`,
         description: item.description,
         project_id: item.project_id,
         stack_id: item.stack_id,
@@ -977,7 +977,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
       setSelectedRequestID('')
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to duplicate collection')
+      setError(err instanceof Error ? err.message : 'Koleksiyon çoğaltılamadı')
     }
   }
 
@@ -992,7 +992,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
       }
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to delete collection')
+      setError(err instanceof Error ? err.message : 'Koleksiyon silinemedi')
     }
   }
 
@@ -1002,7 +1002,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
     try {
       const created = await api.createHTTPRequest({
         collection_id: collection.id,
-        name: `${item.name} copy`,
+        name: `${item.name} kopyası`,
         method: item.method,
         url: item.url,
         headers: item.headers,
@@ -1017,12 +1017,12 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
       setSelectedRequestID(created.id)
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to duplicate request')
+      setError(err instanceof Error ? err.message : 'İstek çoğaltılamadı')
     }
   }
 
   const renameRequest = async (item: HTTPRequest) => {
-    const typed = window.prompt('Rename request', item.id === request?.id ? draft.name : item.name)
+    const typed = window.prompt('İsteği yeniden adlandır', item.id === request?.id ? draft.name : item.name)
     const name = typed?.trim() ?? ''
     if (!typed || !name || name === item.name) return
     setError('')
@@ -1034,7 +1034,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
       }
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to rename request')
+      setError(err instanceof Error ? err.message : 'İstek yeniden adlandırılamadı')
     }
   }
 
@@ -1045,7 +1045,7 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
       if (item.id === request?.id) setSelectedRequestID('')
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to delete request')
+      setError(err instanceof Error ? err.message : 'İstek silinemedi')
     }
   }
 
@@ -1071,33 +1071,33 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
       setFolderDraft(null)
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to save folder')
+      setError(err instanceof Error ? err.message : 'Klasör kaydedilemedi')
     }
   }
 
   const removeFolder = async (folder: HTTPFolder) => {
-    if (!window.confirm(`Delete folder “${folder.name}”? Collections inside it stay in the list. Folders inside it move up.`)) return
+    if (!window.confirm(`“${folder.name}” klasörü silinsin mi? İçindeki koleksiyonlar listede kalır, alt klasörler bir üste taşınır.`)) return
     setError('')
     try {
       await api.deleteHTTPFolder(folder.id)
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to delete folder')
+      setError(err instanceof Error ? err.message : 'Klasör silinemedi')
     }
   }
 
   const collectionMenu = (item: HTTPCollection) => {
     const moves = folders.filter(folder => folder.id !== item.folder_id).map(folder => ({
       id: `folder-${folder.id}`,
-      label: `Move to ${folder.name}`,
+      label: `Taşı: ${folder.name}`,
       onSelect: () => { void moveCollectionToFolder(item.id, folder.id) },
     }))
-    if (item.folder_id) moves.push({ id: 'unfolder', label: 'Remove from folder', onSelect: () => { void moveCollectionToFolder(item.id, '') } })
+    if (item.folder_id) moves.push({ id: 'unfolder', label: 'Klasörden çıkar', onSelect: () => { void moveCollectionToFolder(item.id, '') } })
     return [
-      { id: 'rename', label: 'Rename', onSelect: () => { void renameCollection(item) } },
-      { id: 'duplicate', label: 'Duplicate', onSelect: () => { void duplicateCollection(item) } },
+      { id: 'rename', label: 'Yeniden adlandır', onSelect: () => { void renameCollection(item) } },
+      { id: 'duplicate', label: 'Çoğalt', onSelect: () => { void duplicateCollection(item) } },
       ...moves,
-      { id: 'delete', label: 'Delete', onSelect: () => { void removeCollectionItem(item) } },
+      { id: 'delete', label: 'Sil', onSelect: () => { void removeCollectionItem(item) } },
     ]
   }
 
@@ -1156,9 +1156,9 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
   const renderCollection = (item: HTTPCollection, indented = false) => {
     const bound = data.stacks.find(stackItem => stackItem.id === item.stack_id)
     const home = workspaceProjects.find(project => project.id === item.project_id)
-    return <SortableRow key={item.id} id={item.id} kind="collection" indented={indented} testId={`http-collection-${item.id}`} dragTestId={`http-collection-drag-${item.id}`} active={item.id === collection?.id} title={item.name} drag={drag} onDragStart={beginDrag('collection', item.name)} onSelect={() => selectCollection(item.id)} menu={<RowMenu testId={`http-collection-menu-${item.id}`} label={`Actions for ${item.name}`} items={collectionMenu(item)} />}>
+    return <SortableRow key={item.id} id={item.id} kind="collection" indented={indented} testId={`http-collection-${item.id}`} dragTestId={`http-collection-drag-${item.id}`} active={item.id === collection?.id} title={item.name} drag={drag} onDragStart={beginDrag('collection', item.name)} onSelect={() => selectCollection(item.id)} menu={<RowMenu testId={`http-collection-menu-${item.id}`} label={`${item.name} eylemleri`} items={collectionMenu(item)} />}>
       <Globe2 />
-      <span className="grid min-w-0"><strong className={cn('truncate text-[13px] leading-[18px]', item.id === collection?.id ? 'font-bold' : 'font-semibold')}>{item.name}</strong><small className="truncate text-[11px] leading-4 text-muted">{bound ? bound.name : home?.name ?? 'All Workspaces'} · {item.requests?.length ?? 0} request{(item.requests?.length ?? 0) === 1 ? '' : 's'}</small></span>
+      <span className="grid min-w-0"><strong className={cn('truncate text-[13px] leading-[18px]', item.id === collection?.id ? 'font-bold' : 'font-semibold')}>{item.name}</strong><small className="truncate text-[11px] leading-4 text-muted">{bound ? bound.name : home?.name ?? 'Tüm çalışma alanları'} · {item.requests?.length ?? 0} istek</small></span>
     </SortableRow>
   }
   const renderFolder = (folder: HTTPFolder): ReactNode => {
@@ -1198,8 +1198,8 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
           type="button"
           className="http-drag-handle flex w-4 shrink-0 cursor-grab items-center justify-center border-0 bg-transparent p-0 text-muted opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100 active:cursor-grabbing [&_svg]:size-3.5"
           data-testid={`http-folder-drag-${folder.id}`}
-          aria-label={`Reorder ${folder.name}`}
-          title={`Reorder ${folder.name}`}
+          aria-label={`Sırasını değiştir: ${folder.name}`}
+          title={`Sırasını değiştir: ${folder.name}`}
           onPointerDown={event => {
             event.preventDefault()
             event.stopPropagation()
@@ -1208,16 +1208,16 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
         >
           <GripVertical />
         </button>
-        <button type="button" className={cn(iconButtonGhost, 'http-folder-toggle size-6')} aria-expanded={open} aria-label={open ? `Collapse ${folder.name}` : `Expand ${folder.name}`} onClick={() => setOpenFolders(current => ({ ...current, [folder.id]: !open }))}>
+        <button type="button" className={cn(iconButtonGhost, 'http-folder-toggle size-6')} aria-expanded={open} aria-label={open ? `Daralt: ${folder.name}` : `Genişlet: ${folder.name}`} onClick={() => setOpenFolders(current => ({ ...current, [folder.id]: !open }))}>
           <ChevronDown className={cn('transition-transform duration-[120ms] ease-[ease]', !open && '-rotate-90')} />
         </button>
         <Folder className="size-4 shrink-0 text-faint" />
         <strong className="min-w-0 flex-1 truncate text-[13px] font-bold">{folder.name}</strong>
         <small className="text-[12px] font-semibold text-muted">{inside.length + children.length}</small>
-        <RowMenu testId={`http-folder-menu-${folder.id}`} label={`Actions for ${folder.name}`} items={[
-          { id: 'folder', label: 'Folder', testId: `http-folder-create-${folder.id}`, onSelect: () => setFolderDraft({ name: '', parentID: folder.id }) },
-          { id: 'rename', label: 'Rename', onSelect: () => setFolderDraft({ id: folder.id, name: folder.name }) },
-          { id: 'delete', label: 'Delete', onSelect: () => { void removeFolder(folder) } },
+        <RowMenu testId={`http-folder-menu-${folder.id}`} label={`${folder.name} eylemleri`} items={[
+          { id: 'folder', label: 'Klasör', testId: `http-folder-create-${folder.id}`, onSelect: () => setFolderDraft({ name: '', parentID: folder.id }) },
+          { id: 'rename', label: 'Yeniden adlandır', onSelect: () => setFolderDraft({ id: folder.id, name: folder.name }) },
+          { id: 'delete', label: 'Sil', onSelect: () => { void removeFolder(folder) } },
         ]} />
       </div>
       {open && (children.length > 0 || inside.length > 0) && <div className="ml-[22px] border-l border-line-soft">
@@ -1239,83 +1239,83 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
   return <section className={cn('grid min-h-[calc(100vh-120px)] min-w-0 min-[881px]:h-[calc(100vh-120px)] gap-0 overflow-hidden rounded-xl border border-line bg-surface', collapsed.collections ? 'grid-cols-[44px_minmax(0,1fr)]' : 'grid-cols-[var(--http-collections)_6px_minmax(0,1fr)]', oneColumn)} style={{ ['--http-collections' as string]: `${railWidths.collections}px` }} data-testid="http-page">
     <aside className={cn('http-rail', railPane(collapsed.collections), !collapsed.collections && 'pb-3 min-[881px]:border-r-0')}>
       <div className={railHead(collapsed.collections)}>
-        <strong className={cn('min-w-0 flex-[1_1_auto] truncate text-[15px] leading-[22px] font-bold', collapsed.collections && 'hidden')}>Collections</strong>
-        {!!folders.length && <button type="button" className={cn(iconBtn28, 'shrink-0', collapsed.collections && 'hidden')} data-testid="http-toggle-all-folders" aria-pressed={allFoldersClosed} aria-label={allFoldersClosed ? 'Expand all folders' : 'Collapse all folders'} title={allFoldersClosed ? 'Expand all folders' : 'Collapse all folders'} onClick={toggleAllFolders}>{allFoldersClosed ? <ChevronsUpDown /> : <ChevronsDownUp />}</button>}
+        <strong className={cn('min-w-0 flex-[1_1_auto] truncate text-[15px] leading-[22px] font-bold', collapsed.collections && 'hidden')}>Koleksiyonlar</strong>
+        {!!folders.length && <button type="button" className={cn(iconBtn28, 'shrink-0', collapsed.collections && 'hidden')} data-testid="http-toggle-all-folders" aria-pressed={allFoldersClosed} aria-label={allFoldersClosed ? 'Tüm klasörleri genişlet' : 'Tüm klasörleri daralt'} title={allFoldersClosed ? 'Tüm klasörleri genişlet' : 'Tüm klasörleri daralt'} onClick={toggleAllFolders}>{allFoldersClosed ? <ChevronsUpDown /> : <ChevronsDownUp />}</button>}
         <input ref={fileInputRef} type="file" accept="application/json,.json" hidden data-testid="import-http-collection" onChange={event => { void importCollectionFile(event.target.files?.[0]) }} />
-        <RowMenu flush className={cn(collapsed.collections && 'hidden')} testId="http-collections-menu" label="Collection actions" items={[
-          { id: 'import', label: 'Import', testId: 'import-http-collection-button', onSelect: () => fileInputRef.current?.click() },
-          { id: 'new', label: 'New', testId: 'new-http-collection', onSelect: () => { void createCollection() } },
-          { id: 'folder', label: 'Folder', testId: 'new-http-folder', onSelect: () => setFolderDraft({ name: '' }) },
+        <RowMenu flush className={cn(collapsed.collections && 'hidden')} testId="http-collections-menu" label="Koleksiyon eylemleri" items={[
+          { id: 'import', label: 'İçe aktar', testId: 'import-http-collection-button', onSelect: () => fileInputRef.current?.click() },
+          { id: 'new', label: 'Yeni', testId: 'new-http-collection', onSelect: () => { void createCollection() } },
+          { id: 'folder', label: 'Klasör', testId: 'new-http-folder', onSelect: () => setFolderDraft({ name: '' }) },
         ]} />
-        <button type="button" className={cn(iconBtn28, 'shrink-0')} data-testid="http-toggle-collections" aria-expanded={!collapsed.collections} aria-label={collapsed.collections ? 'Show collections' : 'Hide collections'} title={collapsed.collections ? 'Show collections' : 'Hide collections'} onClick={() => togglePanel('collections')}>
+        <button type="button" className={cn(iconBtn28, 'shrink-0')} data-testid="http-toggle-collections" aria-expanded={!collapsed.collections} aria-label={collapsed.collections ? 'Koleksiyonları göster' : 'Koleksiyonları gizle'} title={collapsed.collections ? 'Koleksiyonları göster' : 'Koleksiyonları gizle'} onClick={() => togglePanel('collections')}>
           {collapsed.collections ? <PanelLeftOpen /> : <PanelLeftClose />}
         </button>
       </div>
       {!collapsed.collections && !!notice && <p className="p-4 text-[12px] leading-[1.5] text-muted" data-testid="http-workspace-notice">{notice}</p>}
-      {!collapsed.collections && !collections.length && !folders.length && <p className="p-4 text-[12px] leading-[1.5] text-muted">No HTTP collections yet. Create one to save independent requests.</p>}
+      {!collapsed.collections && !collections.length && !folders.length && <p className="p-4 text-[12px] leading-[1.5] text-muted">Henüz HTTP koleksiyonu yok. Bağımsız istek kaydetmek için bir tane oluştur.</p>}
       {!collapsed.collections && rootFolders.map(renderFolder)}
       {!collapsed.collections && looseCollections.map(item => renderCollection(item))}
     </aside>
-    {!collapsed.collections && <div role="separator" aria-orientation="vertical" aria-label="Resize collections" aria-valuemin={MIN_RAIL} aria-valuemax={MAX_RAIL} aria-valuenow={railWidths.collections} tabIndex={0} data-testid="resize-http-collections" title="Drag to resize" className={railSplitter} onPointerDown={event => resizeRail('collections', event)} onKeyDown={event => { if (event.key === 'ArrowLeft') nudgeRail('collections', -16); if (event.key === 'ArrowRight') nudgeRail('collections', 16) }} />}
-    {!collection ? <div className="grid place-content-center gap-2 p-4 text-center text-[13px] leading-[1.5] text-muted"><strong>HTTP collections</strong><span>Saved API requests, separate from Tests. Assign a workspace to keep a collection in that Project; a stack bind is optional.</span></div> : <div className="@container/http flex min-h-0 min-w-0 flex-col">
+    {!collapsed.collections && <div role="separator" aria-orientation="vertical" aria-label="Koleksiyon sütununu boyutlandır" aria-valuemin={MIN_RAIL} aria-valuemax={MAX_RAIL} aria-valuenow={railWidths.collections} tabIndex={0} data-testid="resize-http-collections" title="Boyutlandırmak için sürükle" className={railSplitter} onPointerDown={event => resizeRail('collections', event)} onKeyDown={event => { if (event.key === 'ArrowLeft') nudgeRail('collections', -16); if (event.key === 'ArrowRight') nudgeRail('collections', 16) }} />}
+    {!collection ? <div className="grid place-content-center gap-2 p-4 text-center text-[13px] leading-[1.5] text-muted"><strong>HTTP koleksiyonları</strong><span>Kayıtlı API istekleri, Testlerden ayrı tutulur. Koleksiyonu bir projede tutmak için çalışma alanı seç; yığına bağlamak isteğe bağlı.</span></div> : <div className="@container/http flex min-h-0 min-w-0 flex-col">
       <header className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-2 border-b border-line-soft px-5 py-2.5">
-        <input className="max-w-[260px] min-w-[96px] flex-[1_1_100px] rounded-md border border-transparent bg-transparent px-1.5 py-1 text-[14px] leading-[1.3] font-semibold text-strong outline-none hover:border-line focus:border-blue" aria-label="Collection name" data-testid="http-collection-name" value={collectionName} onChange={event => setCollectionName(event.target.value)} onBlur={saveCollectionName} />
-        <label className={collectionField} title="Workspace"><span className={collectionFieldLabel}>Workspace</span><select className={collectionSelect} aria-label="Collection workspace" data-testid="http-collection-workspace" value={collection.project_id ?? ''} onChange={event => saveCollectionWorkspace(event.target.value)}><option value="">All Workspaces</option>{workspaceProjects.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-        <label className={collectionField} title="Stack"><span className={collectionFieldLabel}>Stack</span><select className={collectionSelect} aria-label="Bound stack" data-testid="http-collection-stack" value={collection.stack_id ?? ''} onChange={event => saveCollectionBind(event.target.value)}><option value="">No stack</option>{workspaceStacks.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-        {stack ? <button type="button" className={btnSmall} data-testid="http-open-stack" onClick={() => openStack(stack)}>Open stack</button> : null}
+        <input className="max-w-[260px] min-w-[96px] flex-[1_1_100px] rounded-md border border-transparent bg-transparent px-1.5 py-1 text-[14px] leading-[1.3] font-semibold text-strong outline-none hover:border-line focus:border-blue" aria-label="Koleksiyon adı" data-testid="http-collection-name" value={collectionName} onChange={event => setCollectionName(event.target.value)} onBlur={saveCollectionName} />
+        <label className={collectionField} title="Çalışma alanı"><span className={collectionFieldLabel}>Çalışma alanı</span><select className={collectionSelect} aria-label="Koleksiyonun çalışma alanı" data-testid="http-collection-workspace" value={collection.project_id ?? ''} onChange={event => saveCollectionWorkspace(event.target.value)}><option value="">Tüm çalışma alanları</option>{workspaceProjects.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        <label className={collectionField} title="Yığın"><span className={collectionFieldLabel}>Yığın</span><select className={collectionSelect} aria-label="Bağlı yığın" data-testid="http-collection-stack" value={collection.stack_id ?? ''} onChange={event => saveCollectionBind(event.target.value)}><option value="">Yığın yok</option>{workspaceStacks.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        {stack ? <button type="button" className={btnSmall} data-testid="http-open-stack" onClick={() => openStack(stack)}>Yığını aç</button> : null}
         <div className="ml-auto flex flex-wrap items-center gap-1.5 [&_.env-picker]:!w-auto [&_.env-picker]:min-w-0 [&_.env-picker-button]:!ml-0 [&_.env-picker-button]:!min-w-[112px]">
-          <EnvPicker compact names={envNames} value={httpEnv} testId="http-collection-environment" ariaLabel={stack ? 'Stack environment' : 'Collection environment'} onChange={saveEnvironment} />
-          {request && <button type="button" className={btnSmall} data-testid="http-save-request" title={`Save (${modKey}S)`} disabled={!dirty || saving} onClick={() => { void persistDraft() }}><Save /> Save<kbd className="font-sans text-[11px] opacity-60">{modKey}S</kbd></button>}
-          <button type="button" className={iconButton} data-testid="export-http-collection" aria-label="Export collection" title="Export collection" onClick={() => { void exportCollection() }}><Download /></button>
-          <button type="button" className={cn(iconButton, 'text-red-text hover:border-red-border hover:bg-red-soft')} data-testid="delete-http-collection" aria-label="Delete collection" title="Delete collection" onClick={removeCollection}><Trash2 /></button>
+          <EnvPicker compact names={envNames} value={httpEnv} testId="http-collection-environment" ariaLabel={stack ? 'Yığın ortamı' : 'Koleksiyon ortamı'} onChange={saveEnvironment} />
+          {request && <button type="button" className={btnSmall} data-testid="http-save-request" title={`Kaydet (${modKey}S)`} disabled={!dirty || saving} onClick={() => { void persistDraft() }}><Save /> Kaydet<kbd className="font-sans text-[11px] opacity-60">{modKey}S</kbd></button>}
+          <button type="button" className={iconButton} data-testid="export-http-collection" aria-label="Koleksiyonu dışa aktar" title="Koleksiyonu dışa aktar" onClick={() => { void exportCollection() }}><Download /></button>
+          <button type="button" className={cn(iconButton, 'text-red-text hover:border-red-border hover:bg-red-soft')} data-testid="delete-http-collection" aria-label="Koleksiyonu sil" title="Koleksiyonu sil" onClick={removeCollection}><Trash2 /></button>
         </div>
       </header>
       {error && <div className="bg-red-soft px-5 py-2 text-[13px] text-red-text" role="alert">{error}</div>}
       <div className={cn('grid min-h-0 min-w-0 flex-1', collapsed.requests ? 'grid-cols-[44px_minmax(0,1fr)]' : 'grid-cols-[var(--http-requests)_6px_minmax(0,1fr)]', oneColumn)} style={{ ['--http-requests' as string]: `${railWidths.requests}px` }}>
         <div className={cn('http-requests', railPane(collapsed.requests), !collapsed.requests && 'pb-3 min-[881px]:border-r-0')}>
           <div className={railHead(collapsed.requests)}>
-            <strong className={cn('min-w-0 flex-[1_1_auto] truncate text-[15px] leading-[22px] font-bold', collapsed.requests && 'hidden')}>Requests</strong>
-            <button type="button" className={cn(iconBtn28, 'flex-none', collapsed.requests && 'hidden')} data-testid="new-http-request" aria-label="New request" title="New request" onClick={addRequest} disabled={!collection}><Plus /></button>
-            <button type="button" className={cn(iconBtn28, 'shrink-0')} data-testid="http-toggle-requests" aria-expanded={!collapsed.requests} aria-label={collapsed.requests ? 'Show requests' : 'Hide requests'} title={collapsed.requests ? 'Show requests' : 'Hide requests'} onClick={() => togglePanel('requests')}>
+            <strong className={cn('min-w-0 flex-[1_1_auto] truncate text-[15px] leading-[22px] font-bold', collapsed.requests && 'hidden')}>İstekler</strong>
+            <button type="button" className={cn(iconBtn28, 'flex-none', collapsed.requests && 'hidden')} data-testid="new-http-request" aria-label="Yeni istek" title="Yeni istek" onClick={addRequest} disabled={!collection}><Plus /></button>
+            <button type="button" className={cn(iconBtn28, 'shrink-0')} data-testid="http-toggle-requests" aria-expanded={!collapsed.requests} aria-label={collapsed.requests ? 'İstekleri göster' : 'İstekleri gizle'} title={collapsed.requests ? 'İstekleri göster' : 'İstekleri gizle'} onClick={() => togglePanel('requests')}>
               {collapsed.requests ? <PanelLeftOpen /> : <PanelLeftClose />}
             </button>
           </div>
           {!collapsed.requests && listedRequests.map(item => {
             const title = item.id === request?.id ? draft.name : item.name
-            return <SortableRow key={item.id} id={item.id} kind="request" testId={`http-request-${item.id}`} dragTestId={`http-request-drag-${item.id}`} active={item.id === request?.id} title={title} drag={drag} onDragStart={beginDrag('request', title)} onSelect={() => selectRequest(item.id)} menu={<RowMenu testId={`http-request-menu-${item.id}`} label={`Actions for ${title}`} items={[
-              { id: 'rename', label: 'Rename', onSelect: () => { void renameRequest(item) } },
-              { id: 'duplicate', label: 'Duplicate', onSelect: () => { void duplicateRequest(item) } },
-              { id: 'delete', label: 'Delete', onSelect: () => { void removeRequestItem(item) } },
+            return <SortableRow key={item.id} id={item.id} kind="request" testId={`http-request-${item.id}`} dragTestId={`http-request-drag-${item.id}`} active={item.id === request?.id} title={title} drag={drag} onDragStart={beginDrag('request', title)} onSelect={() => selectRequest(item.id)} menu={<RowMenu testId={`http-request-menu-${item.id}`} label={`${title} eylemleri`} items={[
+              { id: 'rename', label: 'Yeniden adlandır', onSelect: () => { void renameRequest(item) } },
+              { id: 'duplicate', label: 'Çoğalt', onSelect: () => { void duplicateRequest(item) } },
+              { id: 'delete', label: 'Sil', onSelect: () => { void removeRequestItem(item) } },
             ]} />}>
               <em className={cn('w-12 shrink-0 text-left font-mono text-[10px] leading-4 font-bold not-italic', methodTone[item.method ?? 'GET'] ?? 'text-muted')}>{item.method ?? 'GET'}</em><span className={cn('min-w-0 truncate text-[13px] leading-[18px]', item.id === request?.id && 'font-bold')}>{title}</span>
             </SortableRow>
           })}
         </div>
-        {!collapsed.requests && <div role="separator" aria-orientation="vertical" aria-label="Resize requests" aria-valuemin={MIN_RAIL} aria-valuemax={MAX_RAIL} aria-valuenow={railWidths.requests} tabIndex={0} data-testid="resize-http-requests" title="Drag to resize" className={railSplitter} onPointerDown={event => resizeRail('requests', event)} onKeyDown={event => { if (event.key === 'ArrowLeft') nudgeRail('requests', -16); if (event.key === 'ArrowRight') nudgeRail('requests', 16) }} />}
+        {!collapsed.requests && <div role="separator" aria-orientation="vertical" aria-label="İstek sütununu boyutlandır" aria-valuemin={MIN_RAIL} aria-valuemax={MAX_RAIL} aria-valuenow={railWidths.requests} tabIndex={0} data-testid="resize-http-requests" title="Boyutlandırmak için sürükle" className={railSplitter} onPointerDown={event => resizeRail('requests', event)} onKeyDown={event => { if (event.key === 'ArrowLeft') nudgeRail('requests', -16); if (event.key === 'ArrowRight') nudgeRail('requests', 16) }} />}
         {request ? <div className="flex min-h-0 min-w-0 flex-col gap-4 px-5 pt-[18px] pb-5">
           <div className="flex min-w-0 shrink-0 flex-col gap-3.5">
           <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2">
             <div className="flex min-w-0 flex-[1_1_240px] items-center gap-2.5">
-              <input className="m-0 min-w-0 flex-1 truncate rounded-md border border-transparent bg-transparent px-1.5 py-0.5 text-[20px] leading-7 font-bold text-strong outline-none hover:border-line focus:border-blue" aria-label="Request name" data-testid="http-request-name" value={draft.name} onChange={event => setDraft(current => ({ ...current, name: event.target.value }))} onBlur={() => { void saveRequestName() }} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur() } }} />
+              <input className="m-0 min-w-0 flex-1 truncate rounded-md border border-transparent bg-transparent px-1.5 py-0.5 text-[20px] leading-7 font-bold text-strong outline-none hover:border-line focus:border-blue" aria-label="İstek adı" data-testid="http-request-name" value={draft.name} onChange={event => setDraft(current => ({ ...current, name: event.target.value }))} onBlur={() => { void saveRequestName() }} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur() } }} />
               <StarButton kind="http" id={request.id} title={request.name} />
               <span className={cn('inline-flex shrink-0 items-center gap-[5px] text-[12px] font-semibold whitespace-nowrap', saving ? 'text-muted' : dirty ? 'text-amber-text' : 'text-green')}><i className={cn('size-[7px] rounded-full', saving ? 'bg-muted' : dirty ? 'bg-amber' : 'bg-accent')} aria-hidden="true" /><span data-testid="http-save-state">{saveLabel}</span></span>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
-              <button type="button" className={btnSmall} data-testid="save-as-test" title="Turn this request into a saved test" onClick={() => setTestDialogOpen(true)}><TestTube2 /> Save as test</button>
-              <button type="button" className={cn(btnSmall, importOpen && buttonPrimary)} data-testid="import-curl" aria-pressed={importOpen} title={importOpen ? 'Hide curl' : 'Edit as curl or import a curl command'} onClick={() => setImportOpen(open => !open)}><SquareTerminal /> curl</button>
-              <button type="button" className={btnSmall} data-testid="compare-http-request" title="Send to two environments and compare the responses" onClick={() => setCompareOpen(true)} disabled={!accepting}><GitCompare /> Compare</button>
-              <button type="button" className={cn(iconButton, 'text-red-text hover:border-red-border hover:bg-red-soft')} data-testid="delete-http-request" aria-label="Delete request" title="Delete request" onClick={removeRequest}><Trash2 /></button>
+              <button type="button" className={btnSmall} data-testid="save-as-test" title="Bu isteği kayıtlı teste çevir" onClick={() => setTestDialogOpen(true)}><TestTube2 /> Test olarak kaydet</button>
+              <button type="button" className={cn(btnSmall, importOpen && buttonPrimary)} data-testid="import-curl" aria-pressed={importOpen} title={importOpen ? "curl'ü gizle" : 'curl olarak düzenle ya da bir curl komutu içe aktar'} onClick={() => setImportOpen(open => !open)}><SquareTerminal /> curl</button>
+              <button type="button" className={btnSmall} data-testid="compare-http-request" title="İki ortama gönder ve yanıtları karşılaştır" onClick={() => setCompareOpen(true)} disabled={!accepting}><GitCompare /> Karşılaştır</button>
+              <button type="button" className={cn(iconButton, 'text-red-text hover:border-red-border hover:bg-red-soft')} data-testid="delete-http-request" aria-label="İsteği sil" title="İsteği sil" onClick={removeRequest}><Trash2 /></button>
             </div>
           </div>
           <div className="flex h-12 items-stretch overflow-hidden rounded-[10px] border border-line bg-surface focus-within:border-accent focus-within:shadow-[0_0_0_3px_var(--green-soft)]">
-            <select className={cn('h-full w-[104px] shrink-0 cursor-pointer rounded-none border-0 border-r border-line-soft pl-3 font-mono text-[14px] font-extrabold outline-none', methodTone[draft.method], methodSoft[draft.method])} aria-label="HTTP method" value={draft.method} onChange={event => setDraft(current => ({ ...current, method: event.target.value as HTTPRequestDraft['method'] }))}>{methods.map(method => <option key={method}>{method}</option>)}</select>
-            <TemplateField bare ariaLabel="Request URL" testId="http-request-url" value={draft.url} vars={resolved.vars} envName={httpEnv} onDefineVar={saveVar} onChange={url => setDraft(current => ({ ...current, url }))} />
-            <button type="button" className="flex shrink-0 cursor-pointer items-center gap-2 border-0 bg-accent px-5 text-[14px] font-bold text-on-primary hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:size-[15px]" data-testid="send-http-request" title={`Send (${modKey}Enter)`} onClick={send} disabled={sending || busy === request.id || !accepting}>{sending ? <Loader2 className={spin} /> : <Play />} {sending ? 'Sending…' : 'Send'}<kbd className="font-sans text-[11px] font-semibold opacity-85 max-[620px]:hidden">{modKey}↵</kbd></button>
+            <select className={cn('h-full w-[104px] shrink-0 cursor-pointer rounded-none border-0 border-r border-line-soft pl-3 font-mono text-[14px] font-extrabold outline-none', methodTone[draft.method], methodSoft[draft.method])} aria-label="HTTP yöntemi" value={draft.method} onChange={event => setDraft(current => ({ ...current, method: event.target.value as HTTPRequestDraft['method'] }))}>{methods.map(method => <option key={method}>{method}</option>)}</select>
+            <TemplateField bare ariaLabel="İstek URL'si" testId="http-request-url" value={draft.url} vars={resolved.vars} envName={httpEnv} onDefineVar={saveVar} onChange={url => setDraft(current => ({ ...current, url }))} />
+            <button type="button" className="flex shrink-0 cursor-pointer items-center gap-2 border-0 bg-accent px-5 text-[14px] font-bold text-on-primary hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:size-[15px]" data-testid="send-http-request" title={`Gönder (${modKey}Enter)`} onClick={send} disabled={sending || busy === request.id || !accepting}>{sending ? <Loader2 className={spin} /> : <Play />} {sending ? 'Gönderiliyor…' : 'Gönder'}<kbd className="font-sans text-[11px] font-semibold opacity-85 max-[620px]:hidden">{modKey}↵</kbd></button>
           </div>
-          {envTone(httpEnv) === 'prod' && <div className="flex items-center gap-2.5 rounded-lg bg-red-soft px-3 py-2 text-[13px] leading-[19px] text-secondary" role="status"><TriangleAlert className="size-4 shrink-0 text-red" aria-hidden="true" /><span><strong className="text-red-text">prod</strong> environment is selected — this request goes to the live endpoint.</span></div>}
+          {envTone(httpEnv) === 'prod' && <div className="flex items-center gap-2.5 rounded-lg bg-red-soft px-3 py-2 text-[13px] leading-[19px] text-secondary" role="status"><TriangleAlert className="size-4 shrink-0 text-red" aria-hidden="true" /><span><strong className="text-red-text">prod</strong> ortamı seçili: bu istek canlı adrese gider.</span></div>}
           <p className="m-0 overflow-hidden font-mono text-[12px] leading-[1.4] text-ellipsis whitespace-nowrap text-muted" data-testid="http-url-preview" title={resolved.preview}>{resolved.preview}</p>
           {importOpen && <div className="grid gap-2 rounded-xl border border-line bg-subtle p-3">
-            <div className={editorLabel}><div className="flex items-center justify-between gap-2"><span>curl for this request</span><button type="button" className={btnSmall} data-testid="copy-curl" title="Copies the curl with every variable, secrets included, replaced by its value" onClick={() => { void navigator.clipboard?.writeText(curlWithValues()).then(() => setCopiedCurl(true)) }}><Copy /> {copiedCurl ? 'Copied' : 'Copy'}</button></div><TemplateField multiline minHeight={90} ariaLabel="curl for this request" testId="curl-preview" value={requestCurl} vars={resolved.vars} envName={httpEnv} onDefineVar={saveVar} onFocus={() => { curlFocusedRef.current = true }} onChange={value => {
+            <div className={editorLabel}><div className="flex items-center justify-between gap-2"><span>Bu isteğin curl komutu</span><button type="button" className={btnSmall} data-testid="copy-curl" title="curl'ü, gizli olanlar dahil bütün değişkenler değerleriyle doldurulmuş olarak kopyalar" onClick={() => { void navigator.clipboard?.writeText(curlWithValues()).then(() => setCopiedCurl(true)) }}><Copy /> {copiedCurl ? 'Kopyalandı' : 'Kopyala'}</button></div><TemplateField multiline minHeight={90} ariaLabel="Bu isteğin curl komutu" testId="curl-preview" value={requestCurl} vars={resolved.vars} envName={httpEnv} onDefineVar={saveVar} onFocus={() => { curlFocusedRef.current = true }} onChange={value => {
               setRequestCurl(value)
               const next = applyCurlToDraft(value, draftRef.current)
               if (next) { setDraft(next); setError('') }
@@ -1325,31 +1325,31 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
               if (next) {
                 setDraft(next)
                 setRequestCurl(curlFromDraft(next))
-              } else if (requestCurl.trim()) setError('curl is invalid')
+              } else if (requestCurl.trim()) setError('curl geçersiz')
             }} /></div>
-            <label className={editorLabel}>Import another request<TemplateField multiline minHeight={90} ariaLabel="curl command" testId="curl-input" value={curl} vars={resolved.vars} envName={httpEnv} onDefineVar={saveVar} placeholder="Paste a curl command to add a new request" onChange={setCurl} /></label>
-            <button type="button" className={btnSmallPrimary} data-testid="import-curl-submit" onClick={importCurl} disabled={!curl.trim()}>Import</button>
+            <label className={editorLabel}>Başka bir istek içe aktar<TemplateField multiline minHeight={90} ariaLabel="curl komutu" testId="curl-input" value={curl} vars={resolved.vars} envName={httpEnv} onDefineVar={saveVar} placeholder="Yeni istek eklemek için bir curl komutu yapıştır" onChange={setCurl} /></label>
+            <button type="button" className={btnSmallPrimary} data-testid="import-curl-submit" onClick={importCurl} disabled={!curl.trim()}>İçe aktar</button>
           </div>}
           </div>
           <div className="flex min-h-0 flex-1 flex-col gap-4 @min-[960px]/http:flex-row">
-          <section className="flex max-h-[55%] min-h-0 min-w-0 shrink-0 flex-col overflow-hidden rounded-xl border border-line @min-[960px]/http:max-h-none @min-[960px]/http:flex-1 @min-[960px]/http:basis-0 @min-[960px]/http:shrink" aria-label="Request">
-          <div className="flex shrink-0 items-center gap-1 border-b border-line-soft px-3" role="tablist" aria-label="Request editor">
+          <section className="flex max-h-[55%] min-h-0 min-w-0 shrink-0 flex-col overflow-hidden rounded-xl border border-line @min-[960px]/http:max-h-none @min-[960px]/http:flex-1 @min-[960px]/http:basis-0 @min-[960px]/http:shrink" aria-label="İstek">
+          <div className="flex shrink-0 items-center gap-1 border-b border-line-soft px-3" role="tablist" aria-label="İstek düzenleyici">
             {editorTabs.map(item => <button key={item.id} type="button" role="tab" aria-selected={editorTab === item.id} data-testid={`http-tab-${item.id}`} className={cn(tabButtonClass, editorTab === item.id ? 'border-b-accent font-bold text-strong' : 'border-b-transparent font-semibold text-muted hover:text-strong')} onClick={() => setEditorTab(item.id)}>{item.label}{item.badge ? <span className={tabBadge}>{item.badge}</span> : null}</button>)}
           </div>
           <div className="min-h-0 flex-1 overflow-auto">
           {editorTab === 'body' && <div className="flex h-full flex-col">
             {/* Kayıtlı gövdeler çip olarak: tıkla geç, çift tıkla adlandır, × ile sil, + ile mevcut gövdeden yenisini aç. */}
             <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-3 py-2.5">
-              <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[12px] text-muted"><span>Example</span><div className="flex min-w-0 flex-wrap items-center gap-1.5" role="tablist" aria-label="Saved bodies" data-testid="http-body-template">
+              <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[12px] text-muted"><span>Örnek</span><div className="flex min-w-0 flex-wrap items-center gap-1.5" role="tablist" aria-label="Kayıtlı gövdeler" data-testid="http-body-template">
                 {draft.bodyTemplates.map(item => {
                   const active = item.id === draft.activeBodyID
                   return <div key={item.id} className={cn('flex h-7 max-w-64 min-w-0 items-center rounded-full border border-line bg-surface text-[12px] leading-[1.35] font-semibold text-muted hover:border-line-strong', active && 'border-green-border bg-green-soft font-bold text-green-strong hover:border-green-border')}>
                     {renamingBody === item.id
-                      ? <input className="m-0 w-auto max-w-56 min-w-20 border-0 bg-transparent px-2.5 py-1 text-[12px] leading-[1.35] text-strong outline-none [field-sizing:content]" autoFocus aria-label="Body template name" data-testid="http-body-template-name" value={item.name}
+                      ? <input className="m-0 w-auto max-w-56 min-w-20 border-0 bg-transparent px-2.5 py-1 text-[12px] leading-[1.35] text-strong outline-none [field-sizing:content]" autoFocus aria-label="Gövde şablonunun adı" data-testid="http-body-template-name" value={item.name}
                         onChange={event => setDraft(current => ({ ...current, bodyTemplates: current.bodyTemplates.map(template => template.id === item.id ? { ...template, name: event.target.value } : template) }))}
                         onBlur={() => { setDraft(current => renameBodyTemplate(current, item.id, item.name)); setRenamingBody(null) }}
                         onKeyDown={event => { if (event.key === 'Enter' || event.key === 'Escape') { event.preventDefault(); event.currentTarget.blur() } }} />
-                      : <button type="button" role="tab" aria-selected={active} data-testid={`http-body-template-tab-${item.id}`} className="min-w-0 cursor-pointer truncate border-0 bg-transparent px-2.5 py-1 text-inherit" title={active ? `${item.name} · double-click to rename` : item.name}
+                      : <button type="button" role="tab" aria-selected={active} data-testid={`http-body-template-tab-${item.id}`} className="min-w-0 cursor-pointer truncate border-0 bg-transparent px-2.5 py-1 text-inherit" title={active ? `${item.name} · yeniden adlandırmak için çift tıkla` : item.name}
                         onClick={() => {
                           if (active) return
                           const next = switchBodyTemplate(draft, item.id)
@@ -1357,21 +1357,21 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
                           if (!dirty) void persistDraft(request, next)
                         }}
                         onDoubleClick={() => { if (active) setRenamingBody(item.id) }}>{item.name}</button>}
-                    {active && draft.bodyTemplates.length > 1 && <button type="button" className="-ml-1 mr-1 flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-inherit opacity-70 hover:bg-green-border/40 hover:opacity-100 [&_svg]:size-3" data-testid="http-delete-body-template" aria-label={`Delete ${item.name}`} title={`Delete ${item.name}`} onMouseDown={event => event.preventDefault()} onClick={() => { setRenamingBody(null); setDraft(current => removeBodyTemplate(current, item.id)) }}><X /></button>}
+                    {active && draft.bodyTemplates.length > 1 && <button type="button" className="-ml-1 mr-1 flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-inherit opacity-70 hover:bg-green-border/40 hover:opacity-100 [&_svg]:size-3" data-testid="http-delete-body-template" aria-label={`Sil: ${item.name}`} title={`Sil: ${item.name}`} onMouseDown={event => event.preventDefault()} onClick={() => { setRenamingBody(null); setDraft(current => removeBodyTemplate(current, item.id)) }}><X /></button>}
                   </div>
                 })}
-                <button type="button" className={cn(iconButtonGhost, 'size-7 rounded-full border border-dashed border-line-strong')} data-testid="http-add-body-template" aria-label="New saved body" title="New saved body from the current body" disabled={draft.bodyTemplates.length >= MAX_BODY_TEMPLATES} onClick={() => {
+                <button type="button" className={cn(iconButtonGhost, 'size-7 rounded-full border border-dashed border-line-strong')} data-testid="http-add-body-template" aria-label="Yeni kayıtlı gövde" title="Şu anki gövdeden yeni kayıtlı gövde" disabled={draft.bodyTemplates.length >= MAX_BODY_TEMPLATES} onClick={() => {
                   const id = newBodyTemplateID()
-                  setDraft(addBodyTemplate(draft, id, `Template ${draft.bodyTemplates.length + 1}`, draft.body))
+                  setDraft(addBodyTemplate(draft, id, `Şablon ${draft.bodyTemplates.length + 1}`, draft.body))
                   setRenamingBody(id)
                 }}><Plus /></button>
               </div></div>
               <button type="button" className={cn(btnSmall, 'min-h-7 px-2.5 text-[12px]')} data-testid="http-beautify-body" disabled={beautifyHTTPBody(draft.body) === draft.body} onClick={() => setDraft(current => {
                 const body = beautifyHTTPBody(current.body)
                 return { ...current, body, bodyTemplates: current.bodyTemplates.map(item => item.id === current.activeBodyID ? { ...item, body } : item) }
-              })}>Beautify</button>
+              })}>Biçimlendir</button>
             </div>
-            <label className="flex min-h-0 flex-1 flex-col border-t border-line-soft bg-subtle" title="Send uses this body without saving it. Save writes the selected template."><span className="sr-only">Body</span><TemplateField multiline flush fill minHeight={96} ariaLabel="Request body" value={draft.body} vars={resolved.vars} envName={httpEnv} onDefineVar={saveVar} onChange={body => setDraft(current => ({
+            <label className="flex min-h-0 flex-1 flex-col border-t border-line-soft bg-subtle" title="Gönder bu gövdeyi kaydetmeden kullanır. Kaydet seçili şablona yazar."><span className="sr-only">Gövde</span><TemplateField multiline flush fill minHeight={96} ariaLabel="İstek gövdesi" value={draft.body} vars={resolved.vars} envName={httpEnv} onDefineVar={saveVar} onChange={body => setDraft(current => ({
               ...current,
               body,
               bodyTemplates: current.bodyTemplates.map(item => item.id === current.activeBodyID ? { ...item, body } : item),
@@ -1381,31 +1381,31 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
           {editorTab === 'scripts' && <div className="grid gap-2 p-3">
             <section className="overflow-hidden rounded-lg border border-line-soft">
               <header className="flex items-center justify-between py-1.5 pr-2 pl-3">
-                <span className="text-[13px] font-semibold">Pre-request</span>
-                <button type="button" className={cn(iconButtonGhost, 'size-6')} data-testid="http-pre-script-toggle" aria-expanded={scriptsOpen.pre} aria-label={scriptsOpen.pre ? 'Collapse pre-request' : 'Expand pre-request'} onClick={() => setScriptsOpen(current => ({ ...current, pre: !current.pre }))}><ChevronDown className={cn('transition-transform duration-[120ms] ease-[ease]', !scriptsOpen.pre && '-rotate-90')} /></button>
+                <span className="text-[13px] font-semibold">İstek öncesi</span>
+                <button type="button" className={cn(iconButtonGhost, 'size-6')} data-testid="http-pre-script-toggle" aria-expanded={scriptsOpen.pre} aria-label={scriptsOpen.pre ? 'İstek öncesi betiğini daralt' : 'İstek öncesi betiğini genişlet'} onClick={() => setScriptsOpen(current => ({ ...current, pre: !current.pre }))}><ChevronDown className={cn('transition-transform duration-[120ms] ease-[ease]', !scriptsOpen.pre && '-rotate-90')} /></button>
               </header>
-              {scriptsOpen.pre && <textarea className="min-h-[140px] w-full resize-y border-t border-line-soft bg-subtle px-3.5 py-3 font-mono text-[13px] leading-[22px] text-strong outline-none" aria-label="Pre-request script" data-testid="http-pre-script" spellCheck={false} placeholder={'package hook\n\nfunc Pre(req *Request) error {\n\treturn nil\n}'} value={draft.preScript} onChange={event => setDraft(current => ({ ...current, preScript: event.target.value }))} />}
+              {scriptsOpen.pre && <textarea className="min-h-[140px] w-full resize-y border-t border-line-soft bg-subtle px-3.5 py-3 font-mono text-[13px] leading-[22px] text-strong outline-none" aria-label="İstek öncesi betiği" data-testid="http-pre-script" spellCheck={false} placeholder={'package hook\n\nfunc Pre(req *Request) error {\n\treturn nil\n}'} value={draft.preScript} onChange={event => setDraft(current => ({ ...current, preScript: event.target.value }))} />}
             </section>
             <section className="overflow-hidden rounded-lg border border-line-soft">
               <header className="flex items-center justify-between py-1.5 pr-2 pl-3">
-                <span className="text-[13px] font-semibold">Post-response</span>
-                <button type="button" className={cn(iconButtonGhost, 'size-6')} data-testid="http-post-script-toggle" aria-expanded={scriptsOpen.post} aria-label={scriptsOpen.post ? 'Collapse post-response' : 'Expand post-response'} onClick={() => setScriptsOpen(current => ({ ...current, post: !current.post }))}><ChevronDown className={cn('transition-transform duration-[120ms] ease-[ease]', !scriptsOpen.post && '-rotate-90')} /></button>
+                <span className="text-[13px] font-semibold">Yanıt sonrası</span>
+                <button type="button" className={cn(iconButtonGhost, 'size-6')} data-testid="http-post-script-toggle" aria-expanded={scriptsOpen.post} aria-label={scriptsOpen.post ? 'Yanıt sonrası betiğini daralt' : 'Yanıt sonrası betiğini genişlet'} onClick={() => setScriptsOpen(current => ({ ...current, post: !current.post }))}><ChevronDown className={cn('transition-transform duration-[120ms] ease-[ease]', !scriptsOpen.post && '-rotate-90')} /></button>
               </header>
-              {scriptsOpen.post && <textarea className="min-h-[140px] w-full resize-y border-t border-line-soft bg-subtle px-3.5 py-3 font-mono text-[13px] leading-[22px] text-strong outline-none" aria-label="Post-response script" data-testid="http-post-script" spellCheck={false} placeholder={'package hook\n\nfunc Post(req *Request, res *Response) error {\n\treturn nil\n}'} value={draft.postScript} onChange={event => setDraft(current => ({ ...current, postScript: event.target.value }))} />}
+              {scriptsOpen.post && <textarea className="min-h-[140px] w-full resize-y border-t border-line-soft bg-subtle px-3.5 py-3 font-mono text-[13px] leading-[22px] text-strong outline-none" aria-label="Yanıt sonrası betiği" data-testid="http-post-script" spellCheck={false} placeholder={'package hook\n\nfunc Post(req *Request, res *Response) error {\n\treturn nil\n}'} value={draft.postScript} onChange={event => setDraft(current => ({ ...current, postScript: event.target.value }))} />}
             </section>
           </div>}
           {editorTab === 'settings' && <>
           <div className="grid grid-cols-[160px] items-end gap-2 p-3">
-            <label className={editorLabel}>Timeout (ms)<input className={field32} aria-label="Request timeout" data-testid="http-request-timeout" inputMode="numeric" value={draft.timeout} onChange={event => setDraft(current => ({ ...current, timeout: event.target.value }))} /></label>
+            <label className={editorLabel}>Zaman aşımı (ms)<input className={field32} aria-label="İstek zaman aşımı" data-testid="http-request-timeout" inputMode="numeric" value={draft.timeout} onChange={event => setDraft(current => ({ ...current, timeout: event.target.value }))} /></label>
           </div>
           <PackageEnvPicker instances={packageInstances} selected={draft.packageEnv} onChange={packageEnv => setDraft(current => ({ ...current, packageEnv }))} />
           </>}
           </div>
           <RequestCurl curl={paneCurl} testId="http-response" />
           </section>
-          <HTTPResponsePane fill className="@min-[960px]/http:flex-1 @min-[960px]/http:basis-0" testId="http-response" headerTestId="http-response-headers" result={viewEntry ? historyResult(viewEntry) : request.last_result} actions={<>{viewEntry && <HistoryViewing entry={viewEntry} onBack={() => setViewEntry(null)} />}<HTTPHistoryControl requestID={request.id} api={api} refreshKey={request.last_result?.sent_at} onView={setViewEntry} onCompare={(leftID, rightID) => setHistoryCompare({ leftID, rightID })} /></>} sending={sending} pendingLabel={`${draft.method} ${resolved.preview || draft.url}`.trim()} empty={`Press Send (${modKey}Enter) to see the response here.`} />
+          <HTTPResponsePane fill className="@min-[960px]/http:flex-1 @min-[960px]/http:basis-0" testId="http-response" headerTestId="http-response-headers" result={viewEntry ? historyResult(viewEntry) : request.last_result} actions={<>{viewEntry && <HistoryViewing entry={viewEntry} onBack={() => setViewEntry(null)} />}<HTTPHistoryControl requestID={request.id} api={api} refreshKey={request.last_result?.sent_at} onView={setViewEntry} onCompare={(leftID, rightID) => setHistoryCompare({ leftID, rightID })} /></>} sending={sending} pendingLabel={`${draft.method} ${resolved.preview || draft.url}`.trim()} empty={`Yanıtı burada görmek için Gönder'e bas (${modKey}Enter).`} />
           </div>
-        </div> : <div className="grid place-content-center gap-2 p-4 text-center text-[13px] leading-[1.5] text-muted"><strong>No requests</strong><span>Add a request or import curl.</span></div>}
+        </div> : <div className="grid place-content-center gap-2 p-4 text-center text-[13px] leading-[1.5] text-muted"><strong>İstek yok</strong><span>Bir istek ekle ya da curl içe aktar.</span></div>}
       </div>
     </div>}
     {drag && <div className="pointer-events-none fixed top-0 left-0 z-40 max-w-[240px] translate-x-[14px] translate-y-4 overflow-hidden rounded-lg border border-line bg-surface px-3 py-2 text-[13px] text-ellipsis whitespace-nowrap shadow-float" style={{ left: drag.x, top: drag.y }}>{drag.title}</div>}
@@ -1413,15 +1413,15 @@ export function HTTPCollectionsPage({ data, api, busy, accepting, refresh, openS
     {historyCompare && request && <HTTPCompareView request={request} collection={collection} stack={stack} library={library} dirty={dirty} api={api} history={historyCompare} close={() => setHistoryCompare(null)} />}
     {testDialogOpen && request && <SaveAsTestDialog request={request} collection={collection} stacks={data.stacks} dirty={dirty} api={api} refresh={refresh} close={() => setTestDialogOpen(false)} openTests={openTests} />}
     {folderDraft && <>
-      <button type="button" className={modalScrim} aria-label="Cancel folder" onClick={() => setFolderDraft(null)} />
+      <button type="button" className={modalScrim} aria-label="Klasör penceresini kapat" onClick={() => setFolderDraft(null)} />
       <form className={cn(modalShell, 'w-[min(540px,calc(100vw-28px))]')} role="dialog" aria-modal="true" aria-labelledby="http-folder-title" data-testid="http-folder-dialog" onSubmit={event => { event.preventDefault(); void saveFolderDraft() }}>
-        <button type="button" className={cn(iconButtonGhost, 'absolute top-3 right-3')} aria-label="Close dialog" title="Close (Esc)" onClick={() => setFolderDraft(null)}><X /></button>        <span className={cn(modalIcon, modalIconSafe)}><Folder /></span>
-        <h2 id="http-folder-title" className={modalTitle}>{folderDraft.id ? 'Rename folder' : 'New folder'}</h2>
-        <p className={modalCopy}>{folderDraft.parentID ? `Creates a folder inside ${folders.find(folder => folder.id === folderDraft.parentID)?.name ?? 'this folder'}.` : 'Groups collections on this page. Requests stay inside their collection.'}</p>
-        <label className={modalLabel}>Name<input className={modalControl} autoFocus data-testid="http-folder-name" value={folderDraft.name} placeholder="Availability" onChange={event => setFolderDraft(current => current ? { ...current, name: event.target.value } : current)} required /></label>
+        <button type="button" className={cn(iconButtonGhost, 'absolute top-3 right-3')} aria-label="Pencereyi kapat" title="Kapat (Esc)" onClick={() => setFolderDraft(null)}><X /></button>        <span className={cn(modalIcon, modalIconSafe)}><Folder /></span>
+        <h2 id="http-folder-title" className={modalTitle}>{folderDraft.id ? 'Klasörü yeniden adlandır' : 'Yeni klasör'}</h2>
+        <p className={modalCopy}>{folderDraft.parentID ? `${folders.find(folder => folder.id === folderDraft.parentID)?.name ?? 'Bu klasör'} içinde bir klasör oluşturur.` : 'Bu sayfadaki koleksiyonları gruplar. İstekler kendi koleksiyonunda kalır.'}</p>
+        <label className={modalLabel}>Ad<input className={modalControl} autoFocus data-testid="http-folder-name" value={folderDraft.name} placeholder="Müsaitlik" onChange={event => setFolderDraft(current => current ? { ...current, name: event.target.value } : current)} required /></label>
         <footer className={modalFoot}>
-          <button type="button" className={btn} onClick={() => setFolderDraft(null)}>Cancel</button>
-          <button type="submit" className={btnPrimary} data-testid="http-folder-save" disabled={!folderDraft.name.trim()}>{folderDraft.id ? 'Rename' : 'Create'}</button>
+          <button type="button" className={btn} onClick={() => setFolderDraft(null)}>Vazgeç</button>
+          <button type="submit" className={btnPrimary} data-testid="http-folder-save" disabled={!folderDraft.name.trim()}>{folderDraft.id ? 'Yeniden adlandır' : 'Oluştur'}</button>
         </footer>
       </form>
     </>}
@@ -1458,7 +1458,7 @@ export function StackHTTPPanel({ collections, stack, library, environment, api, 
       setSelectedID(sent.id)
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to send request')
+      setError(err instanceof Error ? err.message : 'İstek gönderilemedi')
     } finally {
       setSending('')
     }
@@ -1466,11 +1466,11 @@ export function StackHTTPPanel({ collections, stack, library, environment, api, 
 
   return <div className="grid gap-3" data-testid="stack-http-panel">
     <div className="flex items-start justify-between gap-3">
-      <div><h3 className="mb-1.5 text-[13px]">Bound HTTP</h3><p className="m-0 text-[11px] leading-[1.45] text-muted">Send collection requests with this stack’s environment. Last result is not a process Run.</p></div>
-      <button type="button" className={btnSmall} data-testid="stack-open-http" onClick={openHTTP}>Open HTTP</button>
+      <div><h3 className="mb-1.5 text-[13px]">Bağlı HTTP</h3><p className="m-0 text-[11px] leading-[1.45] text-muted">Koleksiyon isteklerini bu yığının ortamıyla gönder. Son sonuç bir süreç çalıştırması değildir.</p></div>
+      <button type="button" className={btnSmall} data-testid="stack-open-http" onClick={openHTTP}>HTTP sayfasını aç</button>
     </div>
     {error && <div className="bg-red-soft px-4 py-2 text-[11px] text-red-text" role="alert">{error}</div>}
-    {!requests.length ? <p className="p-4 text-[11px] leading-[1.5] text-muted">No HTTP collections bound to this stack. Bind one from HTTP.</p> : <>
+    {!requests.length ? <p className="p-4 text-[11px] leading-[1.5] text-muted">Bu yığına bağlı HTTP koleksiyonu yok. HTTP sayfasından bağla.</p> : <>
       <div className="overflow-hidden rounded-xl border border-line">
         {requests.map(item => <button key={item.id} type="button" className={cn('flex w-full cursor-pointer items-center gap-2.5 border-0 border-b border-line-soft bg-transparent px-3 py-2.5 text-left text-inherit last:border-b-0', item.id === selected?.id && 'bg-green-soft')} data-testid={`stack-http-request-${item.id}`} onClick={() => setSelectedID(item.id)}>
           <em className={cn('min-w-[46px] font-mono text-[10px] leading-normal font-bold not-italic', methodTone[item.method ?? 'GET'] ?? 'text-muted')}>{item.method ?? 'GET'}</em>
@@ -1482,9 +1482,9 @@ export function StackHTTPPanel({ collections, stack, library, environment, api, 
         result={selected.last_result}
         sending={sending === selected.id}
         pendingLabel={`${selected.method ?? 'GET'} ${selected.url}`}
-        empty="Send to capture the last result here."
+        empty="Son sonucu burada görmek için gönder."
         curl={selectedCurl}
-        actions={<button type="button" className={btnSmallPrimary} data-testid={`stack-send-http-${selected.id}`} onClick={() => send(selected.id)} disabled={!!sending || !accepting}>{sending === selected.id ? <Loader2 className={spin} /> : <Play />} {sending === selected.id ? 'Sending…' : 'Send'}</button>}
+        actions={<button type="button" className={btnSmallPrimary} data-testid={`stack-send-http-${selected.id}`} onClick={() => send(selected.id)} disabled={!!sending || !accepting}>{sending === selected.id ? <Loader2 className={spin} /> : <Play />} {sending === selected.id ? 'Gönderiliyor…' : 'Gönder'}</button>}
       />}
     </>}
   </div>

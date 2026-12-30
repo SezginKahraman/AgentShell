@@ -2,6 +2,7 @@ import { ExternalLink, X } from 'lucide-react'
 import { useEffect } from 'react'
 import type { ReactNode } from 'react'
 import { agoText } from './agents'
+import { upperLang } from './labels'
 import { safeHref } from './markdown'
 import { COLOR_STYLES, REF_COLOR_LABEL, REF_COLORS, refAppearance, refTypeName } from './palette'
 import type { RefColor } from './palette'
@@ -32,7 +33,7 @@ function RefCard({ entry, focused, allRefs, conversations, now }: { entry: WorkR
   return <li className={cn('flex flex-col gap-1.5 rounded-lg border bg-raised p-3', focused ? 'border-blue' : 'border-line', look.edge && `border-l-4 ${look.edge}`)} data-testid={`ref-detail-${idOf(entry)}`} aria-current={focused ? 'true' : undefined}>
     <div className="flex flex-wrap items-center gap-1.5">
       <strong className="text-[14px] leading-5 text-strong [overflow-wrap:anywhere]">{refName(entry)}</strong>
-      <span className={cn('inline-flex items-center gap-1 rounded px-1.5 text-[10px] leading-4 font-bold tracking-[.04em] uppercase [&_svg]:size-3', look.edge ? look.soft : 'bg-chip text-secondary')} data-testid="ref-detail-type">{look.edge && <span aria-hidden="true">{look.icon}</span>}{refTypeName(entry) ?? refKindLabel[entry.kind]}</span>
+      <span className={cn('inline-flex items-center gap-1 rounded px-1.5 text-[10px] leading-4 font-bold tracking-[.04em] uppercase [&_svg]:size-3', look.edge ? look.soft : 'bg-chip text-secondary')} lang={upperLang(refTypeName(entry) ?? refKindLabel[entry.kind])} data-testid="ref-detail-type">{look.edge && <span aria-hidden="true">{look.icon}</span>}{refTypeName(entry) ?? refKindLabel[entry.kind]}</span>
       {color && <span className={cn('rounded px-1.5 text-[10px] leading-4 font-bold', COLOR_STYLES[color].soft)}>{REF_COLOR_LABEL[color]}</span>}
     </div>
     {entry.title && entry.title !== refName(entry) && <div className="text-[13px] leading-[18px] text-strong">{entry.title}</div>}

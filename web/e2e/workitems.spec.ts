@@ -9,32 +9,32 @@ test.beforeEach(async ({ page }, info) => {
 
 test('the nav lists Work items right before Agents with the waiting count', async ({ page }) => {
   await page.goto('/')
-  const nav = page.getByRole('navigation', { name: 'Main navigation' })
+  const nav = page.getByRole('navigation', { name: 'Ana menü' })
   const labels = await nav.getByRole('button').allInnerTexts()
   const names = labels.map(text => text.split('\n')[0].trim())
-  expect(names.indexOf('Work items')).toBeGreaterThan(-1)
-  expect(names.indexOf('Work items')).toBe(names.indexOf('Agents') - 1)
-  await expect(nav.getByRole('button', { name: 'Work items', exact: true }).getByTestId('work-items-count')).toHaveText('2')
+  expect(names.indexOf('Maddeler')).toBeGreaterThan(-1)
+  expect(names.indexOf('Maddeler')).toBe(names.indexOf('Ajanlar') - 1)
+  await expect(nav.getByRole('button', { name: 'Maddeler', exact: true }).getByTestId('work-items-count')).toHaveText('2')
 })
 
 test('the board shows the groups, and a row opens the item page with phases, conversations and the timeline', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Work items', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Ana menü' }).getByRole('button', { name: 'Maddeler', exact: true }).click()
   const board = page.getByTestId('work-board')
   await expect(board).toContainText('Bloklu')
-  await expect(board).toContainText('Geliştirme · Code Review')
-  await expect(board).toContainText('Testing')
+  await expect(board).toContainText('Geliştirme · Kod incelemesi')
+  await expect(board).toContainText('Test')
   await expect(board).toContainText('UAT · Canlıda')
-  await expect(board).toContainText("Maddesiz chat'ler")
+  await expect(board).toContainText('Maddesiz sohbetler')
   await expect(board).toContainText('DevOps SQL Request bekliyor')
   // Durumu bilinmeyen madde "Yapılacak"ta değil, UAT'den sonra kendi grubunda görünür.
   const unknown = page.getByTestId('work-group-unknown')
   await expect(unknown).toContainText('Durum bilinmiyor')
-  await expect(unknown).toContainText("Bir chat bu maddeyi Jira'da okuyunca durumu dolar.")
+  await expect(unknown).toContainText("Bir sohbet bu maddeyi Jira'da okuyunca durumu dolar.")
   await expect(unknown.getByTestId('work-row-HOT-39880')).toBeVisible()
   await expect(page.getByTestId('work-group-todo')).toHaveCount(0)
   await expect(page.getByTestId('work-row-HOT-38017')).toContainText('Onay bekleyen chat')
-  await expect(page.getByTestId('work-row-HOT-40480')).toContainText('2 chat çalışıyor')
+  await expect(page.getByTestId('work-row-HOT-40480')).toContainText('2 sohbet çalışıyor')
   await expect(page.getByTestId('work-group-done')).toBeVisible()
   await expect(page.getByTestId('work-row-HOT-39200')).toHaveCount(0)
   await page.getByTestId('work-done-toggle').click()
@@ -46,7 +46,7 @@ test('the board shows the groups, and a row opens the item page with phases, con
   await expect(item.getByTestId('work-item-status')).toHaveText('Testing')
   await expect(item.getByTestId('work-item-jira')).toHaveAttribute('href', 'https://jira.example.com/browse/HOT-38017')
   await expect(item.getByTestId('phase-label-development')).toHaveText('Geliştirme · 2 gün')
-  await expect(item.getByTestId('phase-label-testing')).toHaveText('Testing · 3 sa')
+  await expect(item.getByTestId('phase-label-testing')).toHaveText('Test · 3 sa')
   await expect(item.locator('[data-testid^="work-conversation-"]')).toHaveCount(3)
   await expect(item.getByTestId('work-conversation-5713d0cc-423c-4903-b705-e36d5ee087ac')).toContainText('bitti')
   await expect(item.getByTestId('work-timeline')).toContainText('Jira: Code Review → Testing')
@@ -66,7 +66,7 @@ test('the board shows the groups, and a row opens the item page with phases, con
 
 test('clicking a conversation filters the timeline and clicking again clears the filter', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Work items', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Ana menü' }).getByRole('button', { name: 'Maddeler', exact: true }).click()
   await page.getByTestId('work-row-HOT-38017').click()
   const item = page.getByTestId('work-item-page')
   await expect(item.getByTestId('work-timeline')).toContainText('Migration yazdı · SQL Request yok')
@@ -83,8 +83,8 @@ test('clicking a conversation filters the timeline and clicking again clears the
 
 test('"maddeye bağla" moves a conversation out of the chats without an item', async ({ page }) => {
   await page.goto('/')
-  const nav = page.getByRole('navigation', { name: 'Main navigation' })
-  await nav.getByRole('button', { name: 'Work items', exact: true }).click()
+  const nav = page.getByRole('navigation', { name: 'Ana menü' })
+  await nav.getByRole('button', { name: 'Maddeler', exact: true }).click()
   await expect(page.getByTestId('work-count-unlinked')).toHaveText('1')
   await page.locator('[data-testid^="link-work-item-"]').click()
   const dialog = page.getByTestId('link-dialog')
@@ -98,13 +98,13 @@ test('"maddeye bağla" moves a conversation out of the chats without an item', a
   await dialog.getByTestId('link-submit').click()
   await expect(dialog).toBeHidden()
   await expect(page.getByTestId('work-group-unlinked')).toHaveCount(0)
-  await expect(page.getByTestId('work-row-HOT-40093')).toContainText('2 chat')
+  await expect(page.getByTestId('work-row-HOT-40093')).toContainText('2 sohbet')
 })
 
 test('the Agents drawer offers "Maddeye bağla" and can remove the link again', async ({ page }) => {
   await page.goto('/')
-  const nav = page.getByRole('navigation', { name: 'Main navigation' })
-  await nav.getByRole('button', { name: 'Agents', exact: true }).click()
+  const nav = page.getByRole('navigation', { name: 'Ana menü' })
+  await nav.getByRole('button', { name: 'Ajanlar', exact: true }).click()
   await page.locator('[data-testid^="agent-row-b71e04d2"]').click()
   await page.getByTestId('chat-open-drawer').click()
   await page.getByTestId('agent-link-work-item').click()
@@ -114,15 +114,15 @@ test('the Agents drawer offers "Maddeye bağla" and can remove the link again', 
   await expect(dialog).toBeHidden()
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('agent-detail-drawer')).toBeHidden()
-  await nav.getByRole('button', { name: 'Work items', exact: true }).click()
+  await nav.getByRole('button', { name: 'Maddeler', exact: true }).click()
   await expect(page.getByTestId('work-count-unlinked')).toHaveText('2')
   // Onay bekleyen konuşma maddeden ayrıldığı için HOT-38017'nin bekleme nedeni kalkar ve rozet düşer.
-  await expect(nav.getByRole('button', { name: 'Work items', exact: true }).getByTestId('work-items-count')).toHaveText('1')
+  await expect(nav.getByRole('button', { name: 'Maddeler', exact: true }).getByTestId('work-items-count')).toHaveText('1')
 })
 
 test('the item page shows the record, and editing Durum adds an update row to the timeline', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Work items', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Ana menü' }).getByRole('button', { name: 'Maddeler', exact: true }).click()
   await page.getByTestId('work-row-HOT-38017').click()
   const item = page.getByTestId('work-item-page')
   const record = item.getByTestId('work-record')
@@ -159,7 +159,7 @@ test('the item page shows the record, and editing Durum adds an update row to th
 
 test('links can be added and removed on the item page', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Work items', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Ana menü' }).getByRole('button', { name: 'Maddeler', exact: true }).click()
   await page.getByTestId('work-row-HOT-40480').click()
   const refs = page.getByTestId('record-refs')
   await expect(refs.getByTestId('record-refs-empty')).toContainText("Sohbetten 'maddenin güncel halini AgentShell'e yaz' diyebilirsin.")
@@ -179,7 +179,7 @@ test('links can be added and removed on the item page', async ({ page }) => {
 
 test('the board shows the Durum line and Kim blokluyor, and "+ Madde" adds an item', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Work items', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Ana menü' }).getByRole('button', { name: 'Maddeler', exact: true }).click()
   const blocked = page.getByTestId('work-row-HOT-39734')
   await expect(blocked.getByTestId('work-status-note')).toContainText('Webhook gövdesi tamam')
   await expect(blocked.getByTestId('work-blocked-by')).toContainText('Kim blokluyor: DEV-21407')
@@ -197,7 +197,7 @@ test('the board shows the Durum line and Kim blokluyor, and "+ Madde" adds an it
 
 test('the board has no notes import', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Work items', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Ana menü' }).getByRole('button', { name: 'Maddeler', exact: true }).click()
   await expect(page.getByTestId('work-board')).toBeVisible()
   await expect(page.getByTestId('work-create-open')).toBeVisible()
   await expect(page.getByTestId('work-import-open')).toHaveCount(0)
@@ -207,7 +207,7 @@ test('the board has no notes import', async ({ page }) => {
 test('the Kart view of Work items has five columns and no horizontal overflow at 1440 px, and remembers Liste', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.goto('/')
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Work items', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Ana menü' }).getByRole('button', { name: 'Maddeler', exact: true }).click()
   const kanban = page.getByTestId('work-kanban')
   await expect(kanban).toBeVisible()
   await expect(kanban.locator('> section')).toHaveCount(5)
@@ -216,7 +216,7 @@ test('the Kart view of Work items has five columns and no horizontal overflow at
   await expect(page.getByTestId('work-group-done').getByRole('heading')).toHaveText('Canlıda')
   await page.getByTestId('work-view-list').click()
   await page.reload()
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Work items', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Ana menü' }).getByRole('button', { name: 'Maddeler', exact: true }).click()
   await expect(page.getByTestId('work-view-list')).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByTestId('work-kanban')).toHaveCount(0)
 })
@@ -224,7 +224,7 @@ test('the Kart view of Work items has five columns and no horizontal overflow at
 test('the item page draws the Bağlantılar network, the Yolculuk panel and the blocked banner with a copyable reminder', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.goto('/')
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Work items', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Ana menü' }).getByRole('button', { name: 'Maddeler', exact: true }).click()
   await page.getByTestId('work-row-HOT-39734').click()
   await page.getByTestId('work-network-show').click()
   const network = page.getByTestId('work-network')
@@ -259,7 +259,7 @@ test('the item page draws the Bağlantılar network, the Yolculuk panel and the 
 
 test('an item without relations shows the one-line empty network state', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Work items', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Ana menü' }).getByRole('button', { name: 'Maddeler', exact: true }).click()
   await page.getByTestId('work-row-HOT-39880').click()
   await expect(page.getByTestId('work-network-empty')).toContainText('Henüz bağlantı yok')
   await expect(page.getByTestId('journey-jira')).toContainText('bilinmiyor')
@@ -269,7 +269,7 @@ test('graph nodes are links painted by type: Jira opens a new tab, a path is cop
   await context.route('https://jira.example.com/**', route => route.fulfill({ contentType: 'text/html', body: '<title>Jira</title>' }))
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.goto('/')
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Work items', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Ana menü' }).getByRole('button', { name: 'Maddeler', exact: true }).click()
   await page.getByTestId('work-row-HOT-38017').click()
   await page.getByTestId('work-network-show').click()
   const network = page.getByTestId('work-network')
@@ -313,7 +313,7 @@ test('graph nodes are links painted by type: Jira opens a new tab, a path is cop
 
 test('the item page has its own URL: reload keeps it, back returns to the board, chat back returns to the item, an unknown key says so', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Work items', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Ana menü' }).getByRole('button', { name: 'Maddeler', exact: true }).click()
   await expect(page).toHaveURL(/\/work-items(\?view=list)?$/)
   await page.getByTestId('work-row-HOT-38017').click()
   await expect(page).toHaveURL(/\/work-items\/HOT-38017$/)
@@ -430,7 +430,7 @@ test('a status name missing from the Settings map shows the chip, which opens th
   await testing.getByTestId('phase-map-remove').click()
   await map.getByTestId('phase-map-save').click()
   await expect(map.getByTestId('phase-map-message')).toContainText('Eşleme kaydedildi')
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Work items', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Ana menü' }).getByRole('button', { name: 'Maddeler', exact: true }).click()
   await page.getByTestId('work-view-list').click()
   const chip = page.getByTestId('work-row-HOT-38017').getByTestId('status-unmapped')
   await expect(chip).toHaveText('Bilinmeyen statü: Testing · eşle')
@@ -444,13 +444,13 @@ test('a status name missing from the Settings map shows the chip, which opens th
   await rows.last().getByTestId('phase-map-phase').selectOption('testing')
   await page.getByTestId('phase-map-save').click()
   await expect(page.getByTestId('phase-map-message')).toContainText('Eşleme kaydedildi')
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Work items', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Ana menü' }).getByRole('button', { name: 'Maddeler', exact: true }).click()
   await expect(page.getByTestId('work-row-HOT-38017').getByTestId('status-unmapped')).toHaveCount(0)
 })
 
 test('a card whose Jira status was never read says so and "Jira\'yı oku" copies the request when no web conversation can take it', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Work items', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Ana menü' }).getByRole('button', { name: 'Maddeler', exact: true }).click()
   const row = page.getByTestId('work-row-HOT-39880')
   await expect(row.getByTestId('work-unread-reason')).toHaveText('Bu madde için Jira hiç okunmadı')
   await row.getByTestId('work-read-jira-HOT-39880').click()
@@ -519,7 +519,7 @@ test('Settings lists the sprints; renaming the current one shows on the board se
   await section.getByTestId('sprint-save').click()
   await expect(section.getByTestId('sprint-message')).toContainText('Sprintler kaydedildi')
   await expect(current.getByTestId('sprint-reset')).toBeEnabled()
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Work items', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Ana menü' }).getByRole('button', { name: 'Maddeler', exact: true }).click()
   await expect(page.getByTestId('work-sprint-range')).toContainText('Odak sprinti')
 })
 
@@ -785,7 +785,7 @@ test('Kart view summary chips filter the board, survive a view switch and a relo
 test('a three-link chain added in Linkler shows type badges, left-to-right columns and "sonra" arrows in the network, and a row can be recoloured', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.goto('/')
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Work items', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Ana menü' }).getByRole('button', { name: 'Maddeler', exact: true }).click()
   await page.getByTestId('work-row-HOT-40480').click()
   const refs = page.getByTestId('record-refs')
   const add = async (url: string, label: string, kind: string, type: string, after?: string) => {
@@ -985,7 +985,7 @@ test('back returns to the board where it was left, scrolled to the same row', as
   await row.click()
   await expect(page.getByTestId('work-item-title')).toBeVisible()
   await expect.poll(() => page.evaluate(() => document.scrollingElement!.scrollTop)).toBe(0)
-  await expect(page.getByTestId('page-back')).toContainText('Work items')
+  await expect(page.getByTestId('page-back')).toContainText('Maddeler')
   await page.getByTestId('page-back').click()
   await expect(row).toBeInViewport()
   await expect.poll(() => page.evaluate(() => document.scrollingElement!.scrollTop)).toBe(top)

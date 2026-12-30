@@ -87,15 +87,15 @@ describe('buildAssertions', () => {
     expect(buildAssertions([{ path: ' ', op: 'exists' }, { path: ' status ', op: 'not_empty', value: 'leftover' }, { path: 'state', op: 'equals', value: 'ok' }])).toEqual([{ path: 'status', op: 'not_empty' }, { path: 'state', op: 'equals', value: 'ok' }])
   })
   it('rejects invalid paths, empty contains and too many rows', () => {
-    expect(() => buildAssertions([{ path: 'a[', op: 'exists' }])).toThrow(/not valid/)
-    expect(() => buildAssertions([{ path: 'a', op: 'contains', value: '' }])).toThrow(/needs a value/)
-    expect(() => buildAssertions(Array.from({ length: 21 }, () => ({ path: 'a', op: 'exists' as const })))).toThrow(/At most 20/)
+    expect(() => buildAssertions([{ path: 'a[', op: 'exists' }])).toThrow(/geçersiz/)
+    expect(() => buildAssertions([{ path: 'a', op: 'contains', value: '' }])).toThrow(/değer gerekiyor/)
+    expect(() => buildAssertions(Array.from({ length: 21 }, () => ({ path: 'a', op: 'exists' as const })))).toThrow(/En çok 20/)
   })
 })
 
 describe('describeAssertion', () => {
   it('reads like a sentence', () => {
-    expect(describeAssertion({ path: 'hotels[0].final_rate', op: 'not_empty' })).toBe('hotels[0].final_rate is not empty')
-    expect(describeAssertion({ path: 'state', op: 'equals', value: 'ok' })).toBe('state equals ok')
+    expect(describeAssertion({ path: 'hotels[0].final_rate', op: 'not_empty' })).toBe('hotels[0].final_rate boş değil')
+    expect(describeAssertion({ path: 'state', op: 'equals', value: 'ok' })).toBe('state eşittir ok')
   })
 })

@@ -87,9 +87,9 @@ export function SessionPanel({ agent, stateLabel, itemStatus, onOpenItem, resume
       </PanelRow>
       <PanelRow icon={<ShieldCheck />} label="İzin modu" testId="panel-mode"><span className="truncate">{CHAT_MODE_LABEL[mode ?? agent.permission_mode ?? 'default']}</span></PanelRow>
       <PanelRow icon={<Cpu />} label="Model" testId="panel-model"><span className="truncate font-mono text-[12.5px]">{agent.model || '-'}</span></PanelRow>
-      <PanelRow icon={<Fingerprint />} label="Session" testId="panel-session">
+      <PanelRow icon={<Fingerprint />} label="Oturum" testId="panel-session">
         <span className="min-w-0 truncate font-mono text-[12.5px]" title={agent.id}>{shortId(agent.id)}</span>
-        <button type="button" className={cn(miniButton, 'ml-auto')} aria-label="Session kimliğini kopyala" title="Kimliği kopyala" data-testid="panel-session-copy" onClick={() => void copy('id', agent.id)}>{copied === 'id' ? <Check /> : <Copy />}</button>
+        <button type="button" className={cn(miniButton, 'ml-auto')} aria-label="Oturum kimliğini kopyala" title="Kimliği kopyala" data-testid="panel-session-copy" onClick={() => void copy('id', agent.id)}>{copied === 'id' ? <Check /> : <Copy />}</button>
       </PanelRow>
       {subagents.length > 0 && <PanelRow icon={<Bot />} label="Alt ajanlar" testId="panel-subagents"><span className="truncate" title={subagents.map(sub => sub.agent_type ?? sub.agent_id).join(', ')}>{subagents.length} çalışıyor</span></PanelRow>}
     </div>

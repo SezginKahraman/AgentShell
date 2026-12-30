@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 
-const nav = (page: import('@playwright/test').Page) => page.getByRole('navigation', { name: 'Main navigation' })
+const nav = (page: import('@playwright/test').Page) => page.getByRole('navigation', { name: 'Ana menü' })
 
 test('installs the built-in Redis from Keşfet, approves it, sees it ready and uninstalls it', async ({ page }) => {
   await page.goto('/')
@@ -64,7 +64,7 @@ test('a secret parameter is typed on the install sheet and the value is masked o
 test('an agent request waits on the Agents page and opens its install sheet', async ({ page }) => {
   await page.goto('/?agent_install=agentshell/postgres')
   await expect(nav(page).getByTestId('marketplace-pending-count')).toHaveText('1')
-  await nav(page).getByRole('button', { name: 'Agents', exact: true }).click()
+  await nav(page).getByRole('button', { name: 'Ajanlar', exact: true }).click()
   await expect(page.getByTestId('agents-subline')).toContainText("2'yi seni bekliyor")
   await page.getByTestId('pending-install-pi_demo_agent').click()
   await expect(page).toHaveURL(/\/marketplace\/installs\/pi_demo_agent$/)
@@ -145,7 +145,7 @@ test('installs a demo MCP connector, approves one write call and denies another,
   await expect(card.locator('pre')).toContainText('E2E kaydı')
   await expect(card.locator('[data-testid^="approval-countdown-"]')).toContainText('Kalan süre 1:')
   await expect(page.getByTestId('marketplace-approval-count')).toHaveText('1')
-  await nav(page).getByRole('button', { name: 'Agents', exact: true }).click()
+  await nav(page).getByRole('button', { name: 'Ajanlar', exact: true }).click()
   // Demoda bir ajan zaten seni bekliyor; bağlayıcı onayı onu 2'ye çıkarır.
   await expect(page.getByTestId('agents-subline')).toContainText("2'yi seni bekliyor")
   await expect(page.getByTestId('agents-pending-approvals')).toContainText('Onay bekleyen bağlayıcı çağrıları · 1')

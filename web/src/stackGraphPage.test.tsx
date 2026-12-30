@@ -25,13 +25,13 @@ describe('StackGraphPage', () => {
   it('draws the header, the graph with its prerequisite node and the connected stacks', () => {
     renderPage()
     expect(screen.getByTestId('stack-graph-title')).toHaveTextContent('UI (tam)')
-    expect(screen.getByTestId('stack-graph-count')).toHaveTextContent('1/3 running')
+    expect(screen.getByTestId('stack-graph-count')).toHaveTextContent('1/3 çalışıyor')
     expect(screen.getByTestId('stack-graph-node-stack-infra')).toHaveTextContent('Altyapı (docker)')
-    expect(screen.getByTestId('stack-graph-label-gw-core')).toHaveTextContent('ready · 120s')
+    expect(screen.getByTestId('stack-graph-label-gw-core')).toHaveTextContent('hazır olma · 120 sn')
     const connected = screen.getByTestId('stack-graph-connected')
-    expect(within(connected).getByTestId('stack-graph-connected-infra')).toHaveTextContent('Prerequisite · must run first')
+    expect(within(connected).getByTestId('stack-graph-connected-infra')).toHaveTextContent('Önkoşul · önce çalışmalı')
     expect(within(connected).getByTestId('stack-graph-connected-infra')).toHaveTextContent('7/9')
-    expect(within(connected).getByTestId('stack-graph-connected-debug')).toHaveTextContent('Shares gw, core')
+    expect(within(connected).getByTestId('stack-graph-connected-debug')).toHaveTextContent('Ortak: gw, core')
   })
 
   it('shows the selected member with Waits for, Needed by, the wait condition and its existing actions', () => {
@@ -41,7 +41,7 @@ describe('StackGraphPage', () => {
     expect(screen.getByTestId('stack-graph-selected')).toHaveTextContent('core')
     expect(screen.getByTestId('stack-graph-waits')).toHaveTextContent('gw')
     expect(screen.getByTestId('stack-graph-needed')).toHaveTextContent('funnel')
-    expect(screen.getByTestId('stack-graph-wait')).toHaveTextContent('ready · 120s')
+    expect(screen.getByTestId('stack-graph-wait')).toHaveTextContent('hazır olma · 120 sn')
     expect(screen.getByTestId('stack-graph-panel')).toHaveTextContent(':8081')
     expect(screen.getByTestId('stack-graph-panel')).toHaveTextContent('/work/core')
     fireEvent.click(screen.getByTestId('stack-graph-start'))

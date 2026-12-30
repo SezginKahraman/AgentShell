@@ -102,7 +102,7 @@ describe('NetworkSection', () => {
     expect(screen.getByTestId('work-network-graph')).toBeInTheDocument()
     expect(screen.getByTestId('work-network-legend')).toHaveTextContent('Bloklayan')
     expect(screen.getByTestId('work-network-legend')).toHaveTextContent('İlişkili')
-    expect(screen.getByTestId('work-network-legend')).toHaveTextContent('Kaynak · chat')
+    expect(screen.getByTestId('work-network-legend')).toHaveTextContent('Kaynak · sohbet')
     expect(screen.getByTestId('work-network-graph-edges')).toHaveTextContent('HOT-5, B tarafından bloklanıyor')
     unmount()
     render(<NetworkSection network={network()} />)

@@ -22,7 +22,7 @@ export const NODE_STYLES: Record<NodeType, NodeStyle> = {
   item: { label: 'Madde', box: 'border-navy bg-navy text-white', ring: 'ring-navy', soft: 'bg-navy text-white', text: 'text-white', bar: 'bg-navy' },
   jira: { label: 'Jira', box: 'border-blue-border bg-blue-soft text-strong', ring: 'ring-blue-border', soft: 'bg-blue-soft text-blue-text', text: 'text-blue-text', bar: 'bg-blue' },
   git: { label: 'Git · GitLab', box: 'border-green-border bg-green-soft text-strong', ring: 'ring-green-border', soft: 'bg-green-soft text-green-strong', text: 'text-green-strong', bar: 'bg-accent' },
-  chat: { label: 'Chat · Claude Code', box: 'border-orange-border bg-orange-soft text-strong', ring: 'ring-orange-border', soft: 'bg-orange-soft text-orange-text', text: 'text-orange-text', bar: 'bg-orange' },
+  chat: { label: 'Sohbet · Claude Code', box: 'border-orange-border bg-orange-soft text-strong', ring: 'ring-orange-border', soft: 'bg-orange-soft text-orange-text', text: 'text-orange-text', bar: 'bg-orange' },
   build: { label: 'Build · Jenkins', box: 'border-indigo-border bg-indigo-soft text-strong', ring: 'ring-indigo-border', soft: 'bg-indigo-soft text-indigo-text', text: 'text-indigo-text', bar: 'bg-indigo' },
   doc: { label: 'Doküman · kaynak', box: 'border-line bg-raised text-strong', ring: 'ring-line', soft: 'bg-chip text-secondary', text: 'text-secondary', bar: 'bg-line-strong' },
   analysis: { label: 'Analiz', box: 'border-purple-border bg-purple-soft text-strong', ring: 'ring-purple-border', soft: 'bg-purple-soft text-purple-text', text: 'text-purple-text', bar: 'bg-purple' },

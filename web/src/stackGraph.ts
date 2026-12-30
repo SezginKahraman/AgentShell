@@ -1,4 +1,5 @@
 import type { GraphEdgeModel, GraphNodeModel, GraphTone } from './graph'
+import { stateText, waitName } from './labels'
 
 // Yığın başlatma sırası grafı: üyelerin depends_on bağlarından topolojik katmanlar ve önkoşul yığınlarından düğümler üretir.
 
@@ -23,7 +24,7 @@ const toneOf = (state: string): GraphTone => {
   return 'neutral'
 }
 
-const seconds = (ms: number | undefined, fallback: number) => `${Math.round((ms ?? fallback) / 1000)}s`
+const seconds = (ms: number | undefined, fallback: number) => `${Math.round((ms ?? fallback) / 1000)} sn`
 
 // layerMembers üyeleri bağımlılık derinliğine göre katmanlar (Kahn). Döngüdeki ve döngüye bağlı üyeler son katmandan sonraki ayrı bir katmana düşer ve cycle olarak döner:
 // algoritma her durumda biter, kenarlar yine çizilir.
@@ -53,7 +54,7 @@ export function buildStackGraph(members: StackGraphMember[], prerequisites: Stac
   const edges: GraphEdgeModel[] = []
   const layerLabels: Record<number, string> = {}
   prerequisites.forEach(item => nodes.push({
-    id: `stack:${item.id}`, layer: 0, title: item.name, badge: 'stack', tone: 'prereq', dashed: true,
+    id: `stack:${item.id}`, layer: 0, title: item.name, badge: 'yığın', tone: 'prereq', dashed: true,
     subtitle: item.total !== undefined ? `Önkoşul · ${item.running ?? 0}/${item.total} çalışıyor` : 'Önkoşul yığın',
     testId: `stack-graph-node-stack-${item.id}`,
   }))
@@ -63,8 +64,8 @@ export function buildStackGraph(members: StackGraphMember[], prerequisites: Stac
     const layer = (layers.get(member.id) ?? 0) + offset
     sizes.set(layer, (sizes.get(layer) ?? 0) + 1)
     nodes.push({
-      id: member.id, layer, title: member.name, tone: toneOf(member.state), badge: member.external ? 'external' : member.docker ? 'docker' : undefined,
-      subtitle: member.state.replaceAll('_', ' '), testId: `stack-graph-node-${member.id}`,
+      id: member.id, layer, title: member.name, tone: toneOf(member.state), badge: member.external ? 'harici' : member.docker ? 'docker' : undefined,
+      subtitle: stateText(member.state), testId: `stack-graph-node-${member.id}`,
     })
   })
   sizes.forEach((count, layer) => { layerLabels[layer] = `Adım ${layer - offset + 1}${count > 1 ? ' · paralel' : ''}` })
@@ -72,8 +73,8 @@ export function buildStackGraph(members: StackGraphMember[], prerequisites: Stac
   const memberName = new Map(members.map(member => [member.id, member.name]))
   members.forEach(member => {
     const own = (member.depends_on ?? []).filter(id => known.has(id) && id !== member.id)
-    const wait = `${member.wait_for ?? 'spawn'} · ${seconds(member.wait_timeout_ms, 30000)}`
-    own.forEach(dep => edges.push({ from: dep, to: member.id, label: wait, tone: 'neutral', description: `${memberName.get(dep)} ${member.name} için ${member.wait_for ?? 'spawn'} koşuluyla beklenir (en çok ${seconds(member.wait_timeout_ms, 30000)})` }))
+    const wait = `${waitName(member.wait_for ?? 'spawn')} · ${seconds(member.wait_timeout_ms, 30000)}`
+    own.forEach(dep => edges.push({ from: dep, to: member.id, label: wait, tone: 'neutral', description: `${member.name}, ${memberName.get(dep)} için "${waitName(member.wait_for ?? 'spawn')}" koşulunu bekler (en çok ${seconds(member.wait_timeout_ms, 30000)})` }))
     if (!own.length) prerequisites.forEach(item => edges.push({ from: `stack:${item.id}`, to: member.id, label: seconds(item.wait_timeout_ms, 90000), line: 'dashed', tone: 'prereq', description: `${item.name} yığını ${member.name} için önkoşuldur (en çok ${seconds(item.wait_timeout_ms, 90000)})` }))
   })
   const warnings = cycle.length ? [`Dairesel bağımlılık: ${cycle.map(id => memberName.get(id) ?? id).join(', ')}. Bu üyelerin sırası belirlenemedi.`] : []

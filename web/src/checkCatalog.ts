@@ -34,13 +34,13 @@ export const checkMethod = (check: CheckDefinition, httpRequests?: HTTPRequest[]
 
 export const checkTargetText = (check: CheckDefinition, commands: SavedCommand[], httpRequests?: HTTPRequest[]) => {
   if (check.kind === 'http' && check.http_request_id) {
-    if (!httpRequests) return 'Linked HTTP request'
+    if (!httpRequests) return 'Bağlı HTTP isteği'
     const request = linkedRequest(check, httpRequests)
-    return request ? `${request.method ?? 'GET'} ${request.name} · ${request.url}` : 'Missing HTTP request'
+    return request ? `${request.method ?? 'GET'} ${request.name} · ${request.url}` : 'HTTP isteği bulunamadı'
   }
   if (check.kind === 'http') return `${check.http_method ?? 'GET'} ${check.http_url ?? ''}`.trim()
   const command = commands.find(item => item.id === check.command_id)
-  return command ? `${command.name} · ${command.command}` : 'Missing task launcher'
+  return command ? `${command.name} · ${command.command}` : 'Görev komutu bulunamadı'
 }
 
 export const checkOwnerExists = (check: CheckDefinition, catalog: { stacks: Stack[]; commands: SavedCommand[]; runs: Run[] }) => {

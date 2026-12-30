@@ -113,7 +113,7 @@ export function TemplateField({
       missing,
       value: resolved,
       packageOutput,
-      label: packageOutput ? `${key} · paket çıktısı, gönderimde çözülür` : missing ? `${key} = unresolved · click to set` : `${key} = ${resolved || '""'} · click to edit`,
+      label: packageOutput ? `${key} · paket çıktısı, gönderimde çözülür` : missing ? `${key} = çözülmedi · belirlemek için tıkla` : `${key} = ${resolved || '""'} · düzenlemek için tıkla`,
       x: Math.min(Math.max(8, chipRect.left - wrap.left), Math.max(8, wrap.width - 268)),
       y: chipRect.bottom - wrap.top + 8,
     }
@@ -166,7 +166,7 @@ export function TemplateField({
       await onDefineVar(editor.key, next)
       setEditor(null)
     } catch (err) {
-      setEditor(current => current ? { ...current, busy: false, error: err instanceof Error ? err.message : 'Unable to save' } : null)
+      setEditor(current => current ? { ...current, busy: false, error: err instanceof Error ? err.message : 'Kaydedilemedi' } : null)
     }
   }
 
@@ -220,14 +220,14 @@ export function TemplateField({
     {editor && onDefineVar ? <form className={cn('http-var-editor absolute z-[5] grid min-w-[min(280px,calc(100%-16px))] gap-2 rounded-xl border border-line !border-l-[3px] bg-surface p-3 shadow-float', editorBorder[tone])} data-testid="http-var-editor" style={{ left: editor.x, top: editor.y }} onMouseDown={event => event.stopPropagation()} onSubmit={event => { event.preventDefault(); void saveEditor() }}>
       <header className="flex min-h-0 items-center justify-between gap-2 p-0">
         <code className="font-mono text-[11px] leading-none text-strong">{editor.key}</code>
-        <em className={cn('m-0 inline-block align-middle rounded-full border px-2 py-1 font-mono text-[11px] leading-none tracking-[.06em] whitespace-nowrap uppercase not-italic', badgeTone[tone])}>{envName}</em>
+        <em className={cn('m-0 inline-block align-middle rounded-full border px-2 py-1 font-mono text-[11px] leading-none tracking-[.06em] whitespace-nowrap uppercase not-italic', badgeTone[tone])} lang="en">{envName}</em>
       </header>
-      <p className="m-0 text-[12px] leading-[1.45] text-muted">Saves to this profile in the workspace library. Mark the key secret in Settings to keep it out of chat.</p>
+      <p className="m-0 text-[12px] leading-[1.45] text-muted">Çalışma alanı kitaplığında bu profile kaydedilir. Sohbete gitmemesi için anahtarı Ayarlar'da gizli işaretle.</p>
       <input ref={editorInputRef} className={cn(field, fieldSmall, 'w-full font-mono')} data-testid="http-var-editor-value" value={editor.value} placeholder="http://127.0.0.1:8091" onChange={event => setEditor(current => current ? { ...current, value: event.target.value } : null)} disabled={editor.busy} />
       {editor.error ? <span className="text-[12px] text-red-text">{editor.error}</span> : null}
       <div className="flex justify-end gap-1.5">
-        <button type="button" className={btnSmall} onClick={() => setEditor(null)} disabled={editor.busy}>Cancel</button>
-        <button type="submit" className={btnSmallPrimary} data-testid="http-var-editor-save" disabled={editor.busy || !editor.value.trim()}>{editor.busy ? 'Saving…' : 'Save'}</button>
+        <button type="button" className={btnSmall} onClick={() => setEditor(null)} disabled={editor.busy}>Vazgeç</button>
+        <button type="submit" className={btnSmallPrimary} data-testid="http-var-editor-save" disabled={editor.busy || !editor.value.trim()}>{editor.busy ? 'Kaydediliyor…' : 'Kaydet'}</button>
       </div>
     </form> : null}
   </div>

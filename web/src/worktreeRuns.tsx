@@ -184,7 +184,7 @@ export function WorktreeStartDialog({ command, commands, runs, api, close, start
             {upstream.stale && <p className="m-0 text-[12px] text-red-text" role="alert">Seçilen {upstream.name} çalışması durdu; yeniden seçin.</p>}
           </div>)}
           {!!command.parameters?.length && <div className="mt-3 grid gap-3 rounded-lg border border-line p-3.5">
-            {command.parameters.map(parameter => <ParameterField key={parameter.key} id={`worktree-${parameter.key}`} parameter={parameter} value={values[parameter.key] ?? ''} turkish onChange={value => { setValues(current => ({ ...current, [parameter.key]: value })); setTouched(current => new Set(current).add(parameter.key)) }} />)}
+            {command.parameters.map(parameter => <ParameterField key={parameter.key} id={`worktree-${parameter.key}`} parameter={parameter} value={values[parameter.key] ?? ''} onChange={value => { setValues(current => ({ ...current, [parameter.key]: value })); setTouched(current => new Set(current).add(parameter.key)) }} />)}
           </div>}
         </fieldset>
         {error && <p className="mt-3 mb-0 max-h-[180px] overflow-auto rounded-md border border-red-border bg-red-soft px-3 py-2 text-[12px] whitespace-pre-wrap text-red-text [overflow-wrap:anywhere]" role="alert">{error}</p>}

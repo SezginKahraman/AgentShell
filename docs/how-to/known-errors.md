@@ -21,6 +21,6 @@ Create `.claude/lessons/error-signatures.md` in the project folder or in any fol
 - **Çözüm** (or `Fix`) is required. Indented lines continue it. Addresses become links.
 - **Ders** (or `Lesson`) is optional, relative to the file.
 
-Changes work at once, without a restart. A failed run shows the fix above its output, and History marks the row with **Çözümü var**. A tracked Claude conversation gets the fix together with the error of its own command.
+Changes work at once, without a restart. A failed run shows the fix above its output, and **Geçmiş** marks the row with **Çözümü var**. A tracked Claude conversation gets the fix together with the error of its own command.
 
 Do not write secrets in this file.

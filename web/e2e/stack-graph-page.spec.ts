@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test'
 test('the Graph action opens the full-width stack graph page; selecting a node shows its neighbours; nothing overflows at 1440 px', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.goto('/')
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Stacks', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Ana menü' }).getByRole('button', { name: 'Yığınlar', exact: true }).click()
   await page.getByTestId('stack-graph-open-stack-internal').click()
   await expect(page).toHaveURL(/\/stacks\/stack-internal\/graph$/)
   await expect(page.getByTestId('stack-graph-title')).toHaveText('Internal Microservices')
@@ -15,12 +15,12 @@ test('the Graph action opens the full-width stack graph page; selecting a node s
   await graph.getByTestId('stack-graph-node-cmd-api').click()
   await expect(page.getByTestId('stack-graph-selected')).toHaveText('Backend API')
   await expect(page.getByTestId('stack-graph-needed')).toContainText('Notification Worker')
-  await expect(page.getByTestId('stack-graph-wait')).toContainText('ready · 30s')
+  await expect(page.getByTestId('stack-graph-wait')).toContainText('hazır olma · 30 sn')
   await graph.getByTestId('stack-graph-node-cmd-worker').click()
   await expect(page.getByTestId('stack-graph-waits')).toContainText('Backend API')
-  await expect(page.getByTestId('stack-graph-actions').getByRole('button', { name: /Start|Run/ })).toBeVisible()
+  await expect(page.getByTestId('stack-graph-actions').getByRole('button', { name: /Başlat|Çalıştır/ })).toBeVisible()
   // Bağlı yığınlar: önkoşul yığın up/total ile.
-  await expect(page.getByTestId('stack-graph-connected-stack-external')).toContainText('Prerequisite · must run first')
+  await expect(page.getByTestId('stack-graph-connected-stack-external')).toContainText('Önkoşul · önce çalışmalı')
   await expect(page.getByTestId('stack-graph-connected-stack-external')).toContainText('1/1')
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0)
   expect(await graph.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0)
@@ -28,7 +28,7 @@ test('the Graph action opens the full-width stack graph page; selecting a node s
   // Bağlı yığın bağlantısı onun grafiğini açar; geri düğmesi önce gelinen grafiğe, sonra Stacks'e döner.
   await page.getByTestId('stack-graph-connected-stack-external').click()
   await expect(page.getByTestId('stack-graph-title')).toHaveText('External infrastructure')
-  await expect(page.getByTestId('stack-graph-connected-stack-internal')).toContainText('Depends on this stack')
+  await expect(page.getByTestId('stack-graph-connected-stack-internal')).toContainText('Bu yığına bağımlı')
   await page.getByTestId('page-back').click()
   await expect(page.getByTestId('stack-graph-title')).toHaveText('Internal Microservices')
   await page.getByTestId('page-back').click()

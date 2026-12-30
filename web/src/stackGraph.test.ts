@@ -33,10 +33,10 @@ describe('buildStackGraph', () => {
       [{ id: 'infra', name: 'Altyapı', wait_timeout_ms: 90000, running: 7, total: 9 }],
     )
     const byPair = Object.fromEntries(model.edges.map(edge => [`${edge.from}>${edge.to}`, edge]))
-    expect(byPair['gw>core'].label).toBe('ready · 120s')
-    expect(byPair['core>job'].label).toBe('exit · 45s')
+    expect(byPair['gw>core'].label).toBe('hazır olma · 120 sn')
+    expect(byPair['core>job'].label).toBe('bitiş · 45 sn')
     // Önkoşul yalnız kök üyeye bağlanır, kesikli mor.
-    expect(byPair['stack:infra>gw']).toMatchObject({ label: '90s', line: 'dashed', tone: 'prereq' })
+    expect(byPair['stack:infra>gw']).toMatchObject({ label: '90 sn', line: 'dashed', tone: 'prereq' })
     expect(byPair['stack:infra>core']).toBeUndefined()
     const layers = Object.fromEntries(model.nodes.map(node => [node.id, node.layer]))
     expect(layers).toEqual({ 'stack:infra': 0, gw: 1, core: 2, job: 3 })

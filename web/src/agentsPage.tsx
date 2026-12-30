@@ -88,7 +88,7 @@ function AgentMenu({ agent, actions, className, dark }: { agent: AgentSession; a
     <button type="button" aria-haspopup="menu" aria-expanded={open} aria-label={`${agentTitle(agent)} eylemleri`} data-testid={`agent-menu-${agent.id}`}
       className={cn('inline-flex size-8 cursor-pointer items-center justify-center rounded-full border-0 [&_svg]:size-4', dark ? 'bg-white/10 text-white hover:bg-white/20' : 'bg-surface/85 text-secondary hover:bg-surface hover:text-strong')} onClick={() => setOpen(value => !value)}><Ellipsis /></button>
     {open && <div role="menu" className="absolute top-9 right-0 w-52 rounded-xl border border-line bg-surface p-1 shadow-card" data-testid={`agent-menu-list-${agent.id}`}>
-      <button type="button" role="menuitem" className={item} onClick={run(actions.onOpen)}>Chat'i aç</button>
+      <button type="button" role="menuitem" className={item} onClick={run(actions.onOpen)}>Sohbeti aç</button>
       {star && <button type="button" role="menuitem" className={item} data-testid="agent-menu-star" onClick={run(star.toggle)}>{favoriteLabel(star.on)}</button>}
       {actions.onResume && <button type="button" role="menuitem" className={item} onClick={run(actions.onResume)}>{openLabel(agent.app)}</button>}
       {actions.onLink && <button type="button" role="menuitem" className={item} data-testid="agent-menu-link" onClick={run(actions.onLink)}>Maddeye bağla</button>}
@@ -123,7 +123,7 @@ function HeroCard({ agent, text, extra, onMore, actions, selection, leaving, now
   return <section className={cn('group relative flex flex-wrap items-center gap-x-9 gap-y-6 rounded-3xl bg-hero px-9 py-8  text-white shadow-[0_28px_56px_-28px_rgba(20,60,140,.55)] transition-all duration-200 max-[700px]:flex-col max-[700px]:items-start max-[700px]:px-5 max-[700px]:py-6', leaving && 'pointer-events-none scale-[.98] opacity-0')} data-leaving={leaving ? 'true' : undefined} data-testid="agents-hero" data-agent-id={agent.id} data-state={state}>
     <div className="relative flex h-[170px] w-[150px] shrink-0 items-end justify-center">
       <span className="agbot-halo absolute top-5 left-[15px] size-[120px] rounded-full" style={{ background: `radial-gradient(circle, color-mix(in srgb, ${c1} 55%, transparent) 0%, transparent 70%)` }} aria-hidden="true" />
-      <AgentBot color={agent.color} state={state} size={130} label={`${agentTitle(agent)} agent, ${approval ? 'onay bekliyor' : 'seni bekliyor'}`} className="relative" />
+      <AgentBot color={agent.color} state={state} size={130} label={`${agentTitle(agent)} ajan, ${approval ? 'onay bekliyor' : 'seni bekliyor'}`} className="relative" />
       <span className={cn('absolute top-1.5 -right-1.5 inline-flex size-[30px] items-center justify-center rounded-full text-[15px] font-extrabold text-white shadow-[0_0_0_4px_var(--hero)]', approval ? 'bg-orange' : 'bg-[#0087ff]')} aria-hidden="true" data-testid="agents-hero-badge">!</span>
     </div>
     <div className="flex min-w-[min(480px,100%)] flex-[1_1_480px] flex-col gap-4">
@@ -153,7 +153,7 @@ function AgentCard({ agent, actions, selection, leaving, now }: { agent: AgentSe
   return <div className={cn('agcard group relative flex flex-col overflow-hidden rounded-[20px] bg-surface shadow-[0_1px_2px_rgba(19,23,23,.04),0_12px_28px_-18px_rgba(19,23,23,.28)] transition-[opacity,transform] duration-200', quiet && 'opacity-95', picked && 'ring-2 ring-accent', leaving && 'pointer-events-none scale-95 opacity-0')} data-leaving={leaving ? 'true' : undefined} data-selected={picked ? 'true' : undefined} data-testid="agents-card" data-state={state}>
     <a href={`/agents/${agent.id}`} data-testid={`agent-row-${agent.id}`} className="flex flex-col text-inherit no-underline focus-visible:outline-2 focus-visible:outline-blue" onClick={event => plainClick(event, () => (selection.active ? selection.toggle(agent.id) : actions.onOpen(agent)))}>
       <span className="relative flex h-32 items-center justify-center" style={{ background: `linear-gradient(180deg, color-mix(in srgb, ${c1} 33%, transparent) 0%, color-mix(in srgb, ${c1} 13%, transparent) 100%)` }}>
-        <AgentBot color={agent.color} state={state} size={64} label={`${agentTitle(agent)} agent, ${botLabel(agent, now, asks)}`} />
+        <AgentBot color={agent.color} state={state} size={64} label={`${agentTitle(agent)} ajan, ${botLabel(agent, now, asks)}`} />
         <span className={cn('absolute top-3 left-3 inline-flex h-6 items-center gap-1.5 rounded-full bg-surface/85 px-[9px] text-[11px] font-bold', quiet ? 'text-muted' : 'text-secondary')} data-testid="agents-card-badge"><span className={cn('size-1.5 rounded-full', DOT[state])} aria-hidden="true" />{botLabel(agent, now, asks)}</span>
       </span>
       <span className="flex flex-col gap-2 px-[18px] pt-4 pb-[18px]">
@@ -232,8 +232,8 @@ export function AgentsPage({ agents, onOpen, onNewChat, onResume, onDetails, onL
   return <section className="mx-auto flex w-full max-w-[1120px] flex-col gap-7 pt-2 pb-6" data-testid="agents-page">
     <header className="flex flex-wrap items-center justify-between gap-4">
       <div className="flex flex-col gap-0.5">
-        <h1 className={cn(DISPLAY, 'm-0 text-[32px] leading-10 font-bold tracking-[-0.02em]')}>Agents</h1>
-        <span className="text-[14px] text-muted" data-testid="agents-subline">{activeCount} agent açık · {waitingAll > 0 ? `${accusative(waitingAll)} seni bekliyor` : 'hiçbiri seni beklemiyor'}</span>
+        <h1 className={cn(DISPLAY, 'm-0 text-[32px] leading-10 font-bold tracking-[-0.02em]')}>Ajanlar</h1>
+        <span className="text-[14px] text-muted" data-testid="agents-subline">{activeCount} ajan açık · {waitingAll > 0 ? `${accusative(waitingAll)} seni bekliyor` : 'hiçbiri seni beklemiyor'}</span>
       </div>
       <div className="flex flex-wrap items-center gap-2.5">
         <div role="tablist" aria-label="Sohbetler" className="flex gap-0.5 rounded-xl bg-inset p-1">
@@ -270,9 +270,9 @@ export function AgentsPage({ agents, onOpen, onNewChat, onResume, onDetails, onL
     </section>}
     {hero && <HeroCard agent={hero} text={messages[hero.id] ?? ''} extra={waiting.length - 1} onMore={() => setOnlyWaiting(true)} actions={actions} selection={selection} leaving={leaving.has(hero.id)} now={now} />}
     {shown.length > 0
-      ? <section className="flex flex-col gap-3.5" aria-label="Agent'lar">
+      ? <section className="flex flex-col gap-3.5" aria-label="Ajanlar">
         <div className="flex flex-wrap items-center gap-2">
-          <h2 className="m-0 text-[13px] leading-[18px] font-bold text-muted" data-testid="agents-grid-title">{hero ? "Diğer agent'lar" : "Agent'lar"} · {grid.length}</h2>
+          <h2 className="m-0 text-[13px] leading-[18px] font-bold text-muted" data-testid="agents-grid-title">{hero ? 'Diğer ajanlar' : 'Ajanlar'} · {grid.length}</h2>
           {onlyWaiting && <button type="button" className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-full border-0 bg-blue-soft px-2.5 text-[11px] font-bold text-blue-text [&_svg]:size-3" data-testid="agents-waiting-filter" onClick={() => setOnlyWaiting(false)}>Yalnız seni bekleyenler<X aria-hidden="true" /></button>}
         </div>
         <div className="grid grid-cols-1 gap-4 min-[700px]:grid-cols-2 min-[1100px]:grid-cols-3" data-testid="agents-grid">{grid.map(agent => <AgentCard key={agent.id} agent={agent} actions={actions} selection={selection} leaving={leaving.has(agent.id)} now={now} />)}</div>

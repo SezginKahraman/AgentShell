@@ -127,11 +127,11 @@ export function workspaceStats(data: Snapshot, projectID: string): WorkspaceStat
 }
 
 export function workspaceStatusLabel(stats: WorkspaceStats): string {
-  if (stats.running && stats.failed) return `${stats.running} running · ${stats.failed} failed`
-  if (stats.running && stats.ports) return `${stats.running} running · ${stats.ports} ports`
-  if (stats.running) return `${stats.running} running`
-  if (stats.failed) return `${stats.failed} failed`
-  return 'Stopped'
+  if (stats.running && stats.failed) return `${stats.running} çalışıyor · ${stats.failed} hata`
+  if (stats.running && stats.ports) return `${stats.running} çalışıyor · ${stats.ports} port`
+  if (stats.running) return `${stats.running} çalışıyor`
+  if (stats.failed) return `${stats.failed} hata`
+  return 'Durdu'
 }
 
 export function scopeSnapshot(data: Snapshot, projectID: string | null): Snapshot {

@@ -317,7 +317,7 @@ export interface ChatPageProps {
 
 // ChatView bir konuşmanın görünümüdür (geçmiş, akış, composer, üst çubuk ve panel). ChatPage onu oturum kimliğiyle anahtarlar: konuşma değişince mesajlar, sayfalama imleci,
 // canlı akış aboneliği, taslak ve devam eden istekler birlikte sıfırlanır; bir önceki konuşmanın hiçbir durumu yenisine sızmaz.
-function ChatView({ api, agent, backLabel = 'Agents', onBack, onDetails, onOpenItem, itemStatus, leading, theme, onToggleTheme, now = new Date() }: Omit<ChatPageProps, 'agents' | 'onSwitch' | 'onNewChat' | 'onUntrack'>) {
+function ChatView({ api, agent, backLabel = 'Ajanlar', onBack, onDetails, onOpenItem, itemStatus, leading, theme, onToggleTheme, now = new Date() }: Omit<ChatPageProps, 'agents' | 'onSwitch' | 'onNewChat' | 'onUntrack'>) {
   const [history, setHistory] = useState<ChatMessage[]>([])
   const [next, setNext] = useState('')
   const [historyError, setHistoryError] = useState('')
@@ -474,7 +474,7 @@ function ChatView({ api, agent, backLabel = 'Agents', onBack, onDetails, onOpenI
         <span className="shrink-0 text-[13px] leading-5 text-muted" data-testid="chat-client">{clientLabel(agent.client)}{agent.model ? ` · ${agent.model}` : ''}</span>
         <div className="ml-auto flex items-center gap-1">
           {state.turn && <button type="button" className={cn(headerButton, 'text-red-text hover:bg-red-soft hover:text-red-text')} data-testid="chat-stop" onClick={() => void api.interruptChat(id).catch(() => undefined)}><Square /> Durdur</button>}
-          {onToggleTheme && <button type="button" className={cn(headerButton, 'w-8 justify-center px-0')} aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`} title={theme === 'dark' ? 'Açık tema' : 'Koyu tema'} aria-pressed={theme === 'dark'} data-testid="chat-theme-toggle" onClick={onToggleTheme}>{theme === 'dark' ? <Sun /> : <Moon />}</button>}
+          {onToggleTheme && <button type="button" className={cn(headerButton, 'w-8 justify-center px-0')} aria-label={theme === 'dark' ? 'Açık temaya geç' : 'Koyu temaya geç'} title={theme === 'dark' ? 'Açık tema' : 'Koyu tema'} aria-pressed={theme === 'dark'} data-testid="chat-theme-toggle" onClick={onToggleTheme}>{theme === 'dark' ? <Sun /> : <Moon />}</button>}
           <button type="button" className={headerButton} data-testid="chat-open-vscode" onClick={() => place ? openInApp(id, agent.app) : void copyResume()} title={place ? undefined : 'Komutu panoya kopyalar'}>{place ? <SquareArrowOutUpRight /> : <Copy />} {openLabel(agent.app)}</button>
           <button type="button" className={cn(headerButton, panelOpen && 'bg-hover text-strong')} aria-pressed={panelOpen} data-testid="chat-details" onClick={togglePanel}>Ayrıntılar</button>
         </div>

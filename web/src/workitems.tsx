@@ -21,8 +21,10 @@ import { StarButton } from './favorites'
 import { button, buttonPrimary, buttonDangerSubtle, buttonSmall, card, cn, field as fieldControl, fieldSmall, modalControl, modalCopy, modalFoot, modalIcon, modalIconSafe, modalLabel, modalScrim, modalShell as baseModalShell, modalTitle, segmentItem, segmentItemActive, segmented } from './ui'
 
 // Pano boşken gösterilen metin: madde bir sohbetten ya da "Madde ekle" ile eklenir (notlar okunmaz).
-const KANBAN_LABELS: Partial<Record<WorkGroupID, string>> = { blocked: 'Bloklu', development: 'Geliştirme · Code Review', testing: 'Testing', uat: 'UAT', done: 'Canlıda' }
-const UNKNOWN_HINT = "Bir chat bu maddeyi Jira'da okuyunca durumu dolar."
+// Sunucunun İngilizce ad verdiği grup başlıkları burada Türkçeye çevrilir.
+const GROUP_LABELS: Partial<Record<WorkGroupID, string>> = { development: 'Geliştirme · Kod incelemesi', testing: 'Test' }
+const KANBAN_LABELS: Partial<Record<WorkGroupID, string>> = { ...GROUP_LABELS, blocked: 'Bloklu', uat: 'UAT', done: 'Canlıda' }
+const UNKNOWN_HINT = "Bir sohbet bu maddeyi Jira'da okuyunca durumu dolar."
 const EMPTY_BOARD = "Henüz madde yok. Bir sohbette 'HOT-123'ü AgentShell'e al' de ya da Madde ekle bağlantısını kullan."
 
 // ---- Yardımcılar ----
@@ -41,8 +43,8 @@ export function workItemSuggestions(board: WorkBoard | null): { key: string; tit
   return (board?.groups ?? []).flatMap(group => group.items.map(item => ({ key: item.key, title: item.title })))
 }
 
-// PHASE_LABELS fazların Türkçe adlarıdır (sunucudaki Phase.Label ile aynı).
-export const PHASE_LABELS: Record<WorkPhase, string> = { unknown: 'Durum bilinmiyor', todo: 'Yapılacak', development: 'Geliştirme', review: 'Code Review', testing: 'Testing', uat: 'UAT', live: 'Canlı' }
+// PHASE_LABELS fazların Türkçe adlarıdır.
+export const PHASE_LABELS: Record<WorkPhase, string> = { unknown: 'Durum bilinmiyor', todo: 'Yapılacak', development: 'Geliştirme', review: 'Kod incelemesi', testing: 'Test', uat: 'UAT', live: 'Canlı' }
 const SELECTABLE_PHASES: WorkPhase[] = ['todo', 'development', 'review', 'testing', 'uat', 'live']
 
 // phaseMismatchText AgentShell fazı ile Jira fazı ikisi de biliniyorsa ve farklıysa "AgentShell: Geliştirme · Jira: Backlog" yazısıdır (Jira tarafında durum adı varsa o), yoksa boş.
@@ -58,7 +60,7 @@ function PhaseMismatch({ item }: { item: { agentshell_phase?: WorkPhase | ''; ji
   return text ? <span className="w-fit max-w-full truncate rounded-full bg-amber-soft px-2 py-0.5 text-[11px] leading-4 font-semibold text-amber-text" data-testid="phase-mismatch" title={text}>{text}</span> : null
 }
 
-const WORK_PHASES: [WorkPhase, string][] = [['development', 'Geliştirme'], ['review', 'Code Review'], ['testing', 'Testing'], ['uat', 'UAT'], ['live', 'Canlı']]
+const WORK_PHASES: [WorkPhase, string][] = [['development', 'Geliştirme'], ['review', 'Kod incelemesi'], ['testing', 'Test'], ['uat', 'UAT'], ['live', 'Canlı']]
 
 export interface PhaseSegment { phase: WorkPhase; label: string; state: 'done' | 'current' | 'todo'; seconds?: number }
 
@@ -85,7 +87,7 @@ function PhaseBar({ phase, durations, labels = false }: { phase: WorkPhase; dura
   </li>)}</ol>
 }
 
-// StageLabel satırdaki çubuğun altındaki "Testing 3/5" yazısıdır; Yapılacak ve Durum bilinmiyor aşamasında sıra numarası yoktur.
+// StageLabel satırdaki çubuğun altındaki "Test 3/5" yazısıdır; Yapılacak ve Durum bilinmiyor aşamasında sıra numarası yoktur.
 function StageLabel({ phase }: { phase: WorkPhase }) {
   const index = WORK_PHASES.findIndex(([id]) => id === phase)
   const label = index >= 0 ? WORK_PHASES[index][1] : phase === 'todo' ? 'Yapılacak' : 'Durum bilinmiyor'
@@ -98,11 +100,11 @@ const stateWord: Record<AgentState, string> = { working: 'çalışıyor', needs_
 
 // conversationSummary tahta satırındaki konuşma özetidir: "chat yok", "2 chat çalışıyor", "3 chat · 1 çalışıyor · 1 onay bekliyor · 1 uykuda".
 export function conversationSummary(conversations: BoardConversation[]): string {
-  if (!conversations.length) return 'chat yok'
+  if (!conversations.length) return 'sohbet yok'
   const counts = new Map<AgentState, number>()
   for (const item of conversations) counts.set(item.state, (counts.get(item.state) ?? 0) + 1)
-  if (counts.size === 1) return `${conversations.length} chat ${stateWord[conversations[0].state]}`
-  return `${conversations.length} chat · ${[...counts].map(([state, count]) => `${count} ${stateWord[state]}`).join(' · ')}`
+  if (counts.size === 1) return `${conversations.length} sohbet ${stateWord[conversations[0].state]}`
+  return `${conversations.length} sohbet · ${[...counts].map(([state, count]) => `${count} ${stateWord[state]}`).join(' · ')}`
 }
 
 // ---- Tahta ----
@@ -119,7 +121,7 @@ function ChatPill({ conversations, compact = false, className }: { conversations
   // Kart görünümünde dar sütuna "chat" sözcüğü sığmaz: tek durumda yalnız durum, karışıkta yalnız sayı yazılır; tam özet title'da kalır.
   const summary = conversationSummary(conversations)
   const states = new Set(conversations.map(item => item.state))
-  const text = !compact || !conversations.length ? summary : states.size > 1 ? `${conversations.length} chat` : conversations.length > 1 ? `${conversations.length} ${stateWord[conversations[0].state]}` : stateWord[conversations[0].state]
+  const text = !compact || !conversations.length ? summary : states.size > 1 ? `${conversations.length} sohbet` : conversations.length > 1 ? `${conversations.length} ${stateWord[conversations[0].state]}` : stateWord[conversations[0].state]
   return <span title={compact ? summary : undefined} className={cn('inline-flex min-h-7 items-center gap-1.5 rounded-full px-2.5 text-[12px] leading-4 font-semibold', tone, className)}>
     {conversations.length
       ? <span className="flex items-center gap-1">{conversations.map(conversation => <span key={conversation.id} data-testid={`work-dot-${conversation.id}`} title={`${conversation.title} · ${stateWord[conversation.state]}`} className={cn('inline-block size-[7px] rounded-full', dotTone(conversation.state))} />)}</span>
@@ -279,7 +281,7 @@ function UnlinkedRow({ agent, onLink, onOpenChat, now }: { agent: WorkAgent; onL
 
 function UnlinkedSection({ agents, onLink, onOpenChat, now }: { agents: WorkAgent[]; onLink: (agent: WorkAgent) => void; onOpenChat?: (agent: WorkAgent) => void; now: Date }) {
   return <section data-testid="work-group-unlinked" className="flex flex-col gap-2">
-    <div className="flex items-center gap-2.5 px-1"><span className="size-2.5 rounded-full bg-faint" /><h2 className={groupTitle}>Maddesiz chat'ler</h2><span className={countPill} data-testid="work-count-unlinked">{agents.length}</span></div>
+    <div className="flex items-center gap-2.5 px-1"><span className="size-2.5 rounded-full bg-faint" /><h2 className={groupTitle}>Maddesiz sohbetler</h2><span className={countPill} data-testid="work-count-unlinked">{agents.length}</span></div>
     <div className={cn(card, 'overflow-hidden')}>{agents.map(agent => <UnlinkedRow key={agent.id} agent={agent} onLink={onLink} onOpenChat={onOpenChat} now={now} />)}</div>
   </section>
 }
@@ -434,13 +436,13 @@ export function WorkBoardPage({ board, onOpen, onLink, onCreate, onNewChat, onOp
   const scopeEmpty = !board.groups.some(group => group.items.length) && !board.unlinked.length
   // Süzgeç seçiliyse tahta daraltılır; sayılar (stats) ve kapsam boşluğu (scopeEmpty) süzülmemiş tahtadan gelir.
   const visible = filter ? filterBoard(board, filter) : board
-  const groups = visible.groups.filter(group => group.items.length)
+  const groups = visible.groups.filter(group => group.items.length).map(group => ({ ...group, label: GROUP_LABELS[group.id] ?? group.label }))
   const empty = !groups.length && !visible.unlinked.length
   const filterEmpty = !!filter && empty && !scopeEmpty
   const sprintFiltered = !!onSprint && sprint !== 'all'
   // Süzgeç hiç madde bırakmadıysa (maddesiz sohbetler görünse bile) boş durum yine söylenir.
   const showEmpty = scopeEmpty || (sprintFiltered && !filter && !groups.length)
-  const tabs: { id: string; label: string; count: number }[] = [{ id: 'all', label: 'Tümü', count: stats.total }, ...groups.map(group => ({ id: group.id, label: group.label, count: group.items.length })), ...(visible.unlinked.length ? [{ id: 'unlinked', label: "Maddesiz chat'ler", count: visible.unlinked.length }] : [])]
+  const tabs: { id: string; label: string; count: number }[] = [{ id: 'all', label: 'Tümü', count: stats.total }, ...groups.map(group => ({ id: group.id, label: group.label, count: group.items.length })), ...(visible.unlinked.length ? [{ id: 'unlinked', label: 'Maddesiz sohbetler', count: visible.unlinked.length }] : [])]
   const activeTab = tabs.some(item => item.id === tab) ? tab : 'all'
   const shown = view === 'list' && activeTab !== 'all' ? groups.filter(group => group.id === activeTab) : groups
   const showUnlinked = visible.unlinked.length > 0 && (view === 'cards' || activeTab === 'all' || activeTab === 'unlinked')
@@ -450,7 +452,7 @@ export function WorkBoardPage({ board, onOpen, onLink, onCreate, onNewChat, onOp
   const doneToggle = (done: BoardGroup) => <button type="button" data-testid="work-done-toggle" aria-expanded={doneShown} className="flex cursor-pointer items-center gap-2.5 border-0 bg-transparent p-0 text-left" onClick={() => setDoneOpen(!doneOpen)}>
     <ChevronRight className={cn('size-4 text-muted transition-transform', doneShown && 'rotate-90')} aria-hidden="true" /><span className={groupTitle}>{done.label}</span><span className={countPill} data-testid="work-count-done">{done.items.length}</span>
   </button>
-  // Kart görünümü tasarımdaki beş eşit sütundur: Bloklu, Geliştirme · Code Review, Testing, UAT · Canlıda ve Canlıda (biten maddeler). Tasarımda olmayan
+  // Kart görünümü tasarımdaki beş eşit sütundur: Bloklu, Geliştirme · Kod incelemesi, Test, UAT · Canlıda ve Canlıda (biten maddeler). Tasarımda olmayan
   // "Durum bilinmiyor" ve "Yapılacak" sütunlara girmez: sütunların altında kendi satır listelerinde görünür.
   const columnIDs: WorkGroupID[] = ['blocked', 'development', 'testing', 'uat', 'done']
   const kanbanColumns = columnIDs.map(id => { const group = groups.find(item => item.id === id); return { id, label: KANBAN_LABELS[id] ?? group?.label ?? id, items: group?.items ?? [] } })
@@ -474,15 +476,15 @@ export function WorkBoardPage({ board, onOpen, onLink, onCreate, onNewChat, onOp
     {(!scopeEmpty || sprintFiltered) && view === 'list' && <section aria-label="Özet" className="flex flex-wrap gap-3">
       <StatCard testId="work-stat-total" icon={<ClipboardList />} value={stats.total} label="Toplam madde" pressed={!filter} onClick={clearFilter} />
       <StatCard testId="work-stat-blocked" icon={<OctagonAlert />} value={stats.blocked} label="Bloklu" tone={stats.blocked ? 'red' : 'neutral'} pressed={filter === 'blocked'} disabled={!stats.blocked && filter !== 'blocked'} onClick={() => setFilter(filter === 'blocked' ? null : 'blocked')} />
-      <StatCard testId="work-stat-working" icon={<MessageSquare />} value={stats.working} label="Çalışan chat" tone="green" pressed={filter === 'working'} disabled={!stats.working && filter !== 'working'} onClick={() => setFilter(filter === 'working' ? null : 'working')} />
-      <StatCard testId="work-stat-quiet" icon={<Clock />} value={stats.quiet} label="Sessiz chat" tone="neutral" pressed={filter === 'quiet'} disabled={!stats.quiet && filter !== 'quiet'} onClick={() => setFilter(filter === 'quiet' ? null : 'quiet')} />
+      <StatCard testId="work-stat-working" icon={<MessageSquare />} value={stats.working} label="Çalışan sohbet" tone="green" pressed={filter === 'working'} disabled={!stats.working && filter !== 'working'} onClick={() => setFilter(filter === 'working' ? null : 'working')} />
+      <StatCard testId="work-stat-quiet" icon={<Clock />} value={stats.quiet} label="Sessiz sohbet" tone="neutral" pressed={filter === 'quiet'} disabled={!stats.quiet && filter !== 'quiet'} onClick={() => setFilter(filter === 'quiet' ? null : 'quiet')} />
       <StatCard testId="work-stat-waiting" icon={<Hourglass />} value={stats.waiting} label="Senden bekleyen" tone="amber" pressed={filter === 'waiting'} disabled={!stats.waiting && filter !== 'waiting'} onClick={() => setFilter(filter === 'waiting' ? null : 'waiting')} />
     </section>}
     {(!scopeEmpty || sprintFiltered) && view === 'cards' && <div className="flex flex-wrap items-center gap-2 text-[13px] leading-5 text-secondary" role="group" aria-label="Özet ve süzgeç" data-testid="work-summary">
       <button type="button" className={filterChip(!filter)} aria-pressed={!filter} data-testid="work-filter-total" onClick={clearFilter}><strong className="text-strong">{stats.total}</strong> madde</button>
       {([
         ['blocked', stats.blocked, 'bloklu', stats.blocked ? 'text-red-text' : 'text-strong'],
-        ['working', stats.working, 'chat çalışıyor', 'text-green-strong'],
+        ['working', stats.working, 'sohbet çalışıyor', 'text-green-strong'],
         ['quiet', stats.quiet, 'sessiz', 'text-amber-text'],
         ['waiting', stats.waiting, 'senden bekleyen', 'text-amber-text'],
       ] as const).map(([id, count, text, tone]) => <button key={id} type="button" className={filterChip(filter === id)} aria-pressed={filter === id} disabled={!count && filter !== id} data-testid={`work-filter-${id}`} onClick={() => setFilter(filter === id ? null : id)}><strong className={tone}>{count}</strong> {text}</button>)}
@@ -1050,7 +1052,8 @@ function PhaseSelector({ item, onChange }: { item: { agentshell_phase?: WorkPhas
     setBusy(true); setError('')
     onChange(value).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : 'Faz yazılamadı')).finally(() => setBusy(false))
   }
-  const jira = item.status ? `${item.status} · ${item.jira_phase_label ?? ''}`.replace(/ · $/, '') : (item.jira_phase_label ?? 'Durum bilinmiyor')
+  const jiraLabel = item.jira_phase ? PHASE_LABELS[item.jira_phase] : item.jira_phase_label
+  const jira = item.status ? `${item.status} · ${jiraLabel ?? ''}`.replace(/ · $/, '') : (jiraLabel ?? 'Durum bilinmiyor')
   return <div className="flex !basis-auto flex-wrap items-center gap-x-3 gap-y-1.5 text-[13px]" data-testid="work-phase-control">
     <label className="flex items-center gap-2 font-semibold text-secondary">Faz
       <select className={cn(fieldControl, fieldSmall, 'w-auto min-w-[200px] font-normal')} value={item.agentshell_phase ?? ''} disabled={busy} data-testid="work-phase-select" onChange={event => change(event.target.value as WorkPhase | '')}>

@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 
 test('a saved HTTP request becomes a test with a field assertion and runs from the Tests page', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'HTTP', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Ana menü' }).getByRole('button', { name: 'HTTP', exact: true }).click()
   await expect(page.getByTestId('http-page')).toBeVisible()
   await page.getByTestId('http-request-http-health').click()
   await page.getByTestId('send-http-request').click()
@@ -29,7 +29,7 @@ test('a saved HTTP request becomes a test with a field assertion and runs from t
   const card = page.getByTestId(/^test-card-/).filter({ hasText: 'Health returns a status' })
   await expect(card).toBeVisible()
   await expect(card).toContainText('GET Health · {{API_URL}}/health')
-  await expect(card).toContainText('1 assertion')
+  await expect(card).toContainText('1 beklenti')
 
   await card.locator('[data-testid^="run-test-"]').click()
   await expect(page.getByTestId('test-detail-drawer')).toBeVisible()
@@ -38,7 +38,7 @@ test('a saved HTTP request becomes a test with a field assertion and runs from t
 
 test('Save as test warns about unsaved edits and works without a last response', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'HTTP', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Ana menü' }).getByRole('button', { name: 'HTTP', exact: true }).click()
   await expect(page.getByTestId('http-page')).toBeVisible()
   await page.getByTestId('http-request-http-health').click()
   await page.getByTestId('save-as-test').click()
@@ -49,11 +49,11 @@ test('Save as test warns about unsaved edits and works without a last response',
   await expect(page.getByTestId('save-as-test-assertions-row')).toHaveCount(1)
   await page.getByTestId('save-as-test-assertions-remove').click()
   await expect(page.getByTestId('save-as-test-assertions-row')).toHaveCount(0)
-  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await page.getByRole('button', { name: 'Vazgeç', exact: true }).click()
   await expect(page.getByTestId('save-as-test-dialog')).toHaveCount(0)
 
   await page.getByTestId('http-request-url').fill('http://127.0.0.1:8080/health?edited=1')
-  await expect(page.getByTestId('http-save-state')).toHaveText('Unsaved')
+  await expect(page.getByTestId('http-save-state')).toHaveText('Kaydedilmedi')
   await page.getByTestId('save-as-test').click()
-  await expect(page.getByTestId('save-as-test-dirty')).toContainText('last saved version')
+  await expect(page.getByTestId('save-as-test-dirty')).toContainText('son kaydedilen hâli')
 })

@@ -9,7 +9,7 @@ test('Meydan shows the stream and members, sends a message and clears the unread
   await page.addInitScript(() => localStorage.getItem('agentshell.lounge.seen') ?? localStorage.setItem('agentshell.lounge.seen', '2'))
   await page.goto('/')
   await expect(page.getByTestId('lounge-count')).toHaveText('4') // okunmamış cevap ve sıradaki üç iş
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Meydan', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Ana menü' }).getByRole('button', { name: 'Meydan', exact: true }).click()
   await expect(page).toHaveURL(/\/lounge$/)
   await expect(page.getByTestId('lounge-count')).toHaveText('3') // Slack cevabı, soru kartı ve izin
   await showAgents(page)
@@ -45,7 +45,7 @@ for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]] as const) {
 
 test('Runs, History and Logs are tabs of one page with their own addresses', async ({ page }) => {
   await page.goto('/runs')
-  const link = page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Runs', exact: true })
+  const link = page.getByRole('navigation', { name: 'Ana menü' }).getByRole('button', { name: 'Çalıştırmalar', exact: true })
   for (const id of ['history', 'logs', 'runs']) {
     await page.getByTestId(`runs-tab-${id}`).click()
     await expect(page).toHaveURL(new RegExp(`/${id}$`))
@@ -117,7 +117,7 @@ test('Cmd+K lists the shortcuts and goes to a page, Cmd+Shift+R loads the panel 
   await expect(page.getByLabel('Meydana yaz')).toBeVisible()
   await page.keyboard.press('Control+k')
   await expect(page.getByTestId('shortcuts')).toContainText('Pencereyi yeniden yükle')
-  await page.keyboard.type('ports')
+  await page.keyboard.type('portlar')
   await page.keyboard.press('Enter')
   await expect(page).toHaveURL(/\/ports$/)
   await expect(page.getByTestId('shortcuts')).toHaveCount(0)

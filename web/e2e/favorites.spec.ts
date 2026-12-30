@@ -5,7 +5,7 @@ test('a starred record opens from the sidebar and the shortcut list until its st
   const favorites = page.getByTestId('favorites')
   await expect(favorites.getByTitle(/^HOT-38017 · /)).toBeVisible()
 
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'HTTP', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Ana menü' }).getByRole('button', { name: 'HTTP', exact: true }).click()
   const name = await page.getByTestId('http-request-name').inputValue()
   await page.locator('[data-testid^="star-http-"]').click()
   await expect(favorites).toContainText(name)

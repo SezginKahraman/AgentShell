@@ -100,7 +100,7 @@ export function AgentBot({ color, state, size = 64, animate = true, colors, labe
   const body = moving ? (state === 'working' ? 'agbot-bob-fast' : state === 'sleeping' ? 'agbot-breathe' : state === 'done' ? '' : 'agbot-bob') : ''
   const eyes = moving && open ? 'agbot-blink' : ''
   const look = moving && (state === 'approval' || state === 'waiting' || state === 'idle') ? 'agbot-look' : ''
-  const text = label ?? `agent, ${{ working: 'çalışıyor', approval: 'onay bekliyor', waiting: 'seni bekliyor', idle: 'boşta', sleeping: 'uyuyor', done: 'bitti' }[state]}`
+  const text = label ?? `ajan, ${{ working: 'çalışıyor', approval: 'onay bekliyor', waiting: 'seni bekliyor', idle: 'boşta', sleeping: 'uyuyor', done: 'bitti' }[state]}`
   return <span className={cn('agbot-hop relative inline-flex shrink-0', className)} data-testid="agent-bot" data-state={state} data-color={((color % 8) + 8) % 8} data-animated={moving ? 'true' : 'false'}>
     <svg role="img" aria-label={text} width={size} height={Math.round(size * 1.25)} viewBox="0 0 100 124" className={body} style={desaturated ? { filter: 'saturate(.7)' } : undefined}>
       <defs><linearGradient id={`g${id}`} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor={c1} /><stop offset="1" stopColor={c2} /></linearGradient></defs>

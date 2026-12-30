@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 
 async function openHealthRequest(page: Page) {
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'HTTP', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Ana menü' }).getByRole('button', { name: 'HTTP', exact: true }).click()
   await expect(page.getByTestId('http-page')).toBeVisible()
   await page.getByTestId('http-request-http-health').click()
 }
@@ -28,7 +28,7 @@ test('every send is listed in the response history and a past response can be vi
 
   // Listedeki ikinci satır en eski yanıttır (sıra yeniden eskiye).
   await entries.nth(1).click()
-  await expect(page.getByTestId('history-viewing')).toContainText('Past response')
+  await expect(page.getByTestId('history-viewing')).toContainText('Eski yanıt')
   await expect(page.getByTestId('http-response')).toContainText('"sequence": 1')
   await page.getByTestId('history-back-to-latest').click()
   await expect(page.getByTestId('history-viewing')).toHaveCount(0)
@@ -49,7 +49,7 @@ test('two history entries open in the compare view without environment pickers o
   await page.getByTestId('history-compare').click()
 
   const compare = page.getByTestId('http-compare')
-  await expect(compare).toContainText('Compare responses')
+  await expect(compare).toContainText('Yanıtları karşılaştır')
   await expect(page.getByTestId('compare-left-env')).toHaveCount(0)
   await expect(page.getByTestId('compare-right-env')).toHaveCount(0)
   await expect(page.getByTestId('compare-run')).toHaveCount(0)
@@ -68,10 +68,10 @@ test('the history limit is a Settings field with validation and caps the stored 
   await expect(limit).toHaveValue('5')
   await limit.fill('51')
   await page.getByTestId('http-history-limit-save').click()
-  await expect(page.getByTestId('http-history-limit-message')).toContainText('from 1 to 50')
+  await expect(page.getByTestId('http-history-limit-message')).toContainText('1 ile 50 arasında')
   await limit.fill('2')
   await page.getByTestId('http-history-limit-save').click()
-  await expect(page.getByTestId('http-history-limit-message')).toContainText('Saved')
+  await expect(page.getByTestId('http-history-limit-message')).toContainText('Kaydedildi')
 
   await openHealthRequest(page)
   await send(page, 1)

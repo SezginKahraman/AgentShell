@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test'
 test('the stack drawer draws the start order as a graph that fits at 1440 px', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.goto('/')
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Stacks', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Ana menü' }).getByRole('button', { name: 'Yığınlar', exact: true }).click()
   await page.getByTestId('stack-card-stack-internal').click()
   const graph = page.getByTestId('stack-graph')
   await expect(graph).toBeVisible()
@@ -11,8 +11,8 @@ test('the stack drawer draws the start order as a graph that fits at 1440 px', a
   await expect(graph.getByTestId('stack-graph-node-stack-stack-external')).toContainText('External infrastructure')
   await expect(graph.getByTestId('stack-graph-node-cmd-api')).toContainText('Backend API')
   await expect(graph.getByTestId('stack-graph-node-cmd-worker')).toContainText('Notification Worker')
-  await expect(graph.getByTestId('stack-graph-label-stack:stack-external-cmd-api')).toHaveText('90s')
-  await expect(graph.getByTestId('stack-graph-label-cmd-api-cmd-worker')).toHaveText('spawn · 30s')
+  await expect(graph.getByTestId('stack-graph-label-stack:stack-external-cmd-api')).toHaveText('90 sn')
+  await expect(graph.getByTestId('stack-graph-label-cmd-api-cmd-worker')).toHaveText('başlatma · 30 sn')
   // Kenarlar ekran okuyucu listesinde de anlatılır; eski numaralı liste gizli yedek olarak durur.
   await expect(graph.getByTestId('stack-graph-edges').locator('li')).toHaveCount(2)
   await expect(page.getByTestId('stack-flow-list')).toContainText('Backend API')

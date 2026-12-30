@@ -119,8 +119,8 @@ describe('workspace scope', () => {
 
   it('summarizes picker rows', () => {
     const data = snapshot()
-    expect(workspaceStatusLabel(workspaceStats(data, 'project-api'))).toBe('1 running · 1 ports')
-    expect(workspaceStatusLabel(workspaceStats(data, 'project-web'))).toBe('1 failed')
+    expect(workspaceStatusLabel(workspaceStats(data, 'project-api'))).toBe('1 çalışıyor · 1 port')
+    expect(workspaceStatusLabel(workspaceStats(data, 'project-web'))).toBe('1 hata')
   })
 })
 

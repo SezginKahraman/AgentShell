@@ -1,9 +1,9 @@
 export function requestDeleteWarning(name: string): string {
-  return `Delete request “${name}”? This cannot be undone.`
+  return `“${name}” isteği silinsin mi? Bu işlem geri alınamaz.`
 }
 
 export function collectionDeletePrompt(name: string): string {
-  return `This permanently deletes the collection and every request in it. Type “${name}” to confirm.`
+  return `Koleksiyon ve içindeki bütün istekler kalıcı olarak silinir. Onaylamak için “${name}” yaz.`
 }
 
 export function confirmedHTTPCollectionDelete(name: string, typed: string | null): boolean {

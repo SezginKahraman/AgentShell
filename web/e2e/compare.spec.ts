@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 
 async function openHTTP(page: Page) {
   await page.goto('/')
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'HTTP', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Ana menü' }).getByRole('button', { name: 'HTTP', exact: true }).click()
   await expect(page.getByTestId('http-page')).toBeVisible()
   await expect(page.getByTestId('http-request-name')).toHaveValue('Health')
 }
@@ -96,5 +96,5 @@ test('compare refuses two identical environments', async ({ page }) => {
   await page.getByTestId('compare-http-request').click()
   await page.getByTestId('compare-right-env').selectOption('local')
   await page.getByTestId('compare-run').click()
-  await expect(page.getByTestId('compare-error')).toContainText('two different environments')
+  await expect(page.getByTestId('compare-error')).toContainText('İki farklı ortam')
 })

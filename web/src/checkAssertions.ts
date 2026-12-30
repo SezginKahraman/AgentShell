@@ -4,10 +4,10 @@ export const MAX_ASSERTIONS = 20
 export const MAX_ASSERTION_PATH = 256
 
 export const ASSERTION_OPS: { id: CheckAssertionOp; label: string }[] = [
-  { id: 'exists', label: 'exists' },
-  { id: 'not_empty', label: 'is not empty' },
-  { id: 'equals', label: 'equals' },
-  { id: 'contains', label: 'contains' },
+  { id: 'exists', label: 'var' },
+  { id: 'not_empty', label: 'boş değil' },
+  { id: 'equals', label: 'eşittir' },
+  { id: 'contains', label: 'içerir' },
 ]
 
 export const assertionNeedsValue = (op: CheckAssertionOp) => op === 'equals' || op === 'contains'
@@ -85,7 +85,7 @@ export function evaluateAssertions(body: string, assertions: CheckAssertion[]): 
 export const assertionLabel = (assertion: CheckAssertion) => `${assertion.path} ${assertion.op}${assertionNeedsValue(assertion.op) ? ` ${assertion.value ?? ''}` : ''}`
 export const assertionLine = (result: AssertionResult) => result.passed ? `✓ ${assertionLabel(result.assertion)}` : `✗ ${assertionLabel(result.assertion)}: ${result.detail}`
 
-// Okunabilir tek satır: "hotels[0].final_rate is not empty", "state equals ok".
+// Okunabilir tek satır: "hotels[0].final_rate boş değil", "state eşittir ok".
 export const describeAssertion = (assertion: CheckAssertion) => {
   const op = ASSERTION_OPS.find(item => item.id === assertion.op)?.label ?? assertion.op
   return `${assertion.path} ${op}${assertionNeedsValue(assertion.op) ? ` ${assertion.value ?? ''}` : ''}`
@@ -116,11 +116,11 @@ export function buildAssertions(rows: CheckAssertion[]): CheckAssertion[] {
   for (const row of rows) {
     const path = row.path.trim()
     if (!path) continue
-    if (path.length > MAX_ASSERTION_PATH) throw new Error(`Assertion path "${path.slice(0, 24)}…" is longer than ${MAX_ASSERTION_PATH} characters.`)
-    if (!parseAssertionPath(path)) throw new Error(`Assertion path "${path}" is not valid. Use dots and [index], for example hotels[0].final_rate.`)
-    if (row.op === 'contains' && !(row.value ?? '')) throw new Error(`Assertion "${path} contains" needs a value.`)
+    if (path.length > MAX_ASSERTION_PATH) throw new Error(`"${path.slice(0, 24)}…" beklenti yolu ${MAX_ASSERTION_PATH} karakterden uzun.`)
+    if (!parseAssertionPath(path)) throw new Error(`"${path}" beklenti yolu geçersiz. Nokta ve [sıra] kullan, örneğin hotels[0].final_rate.`)
+    if (row.op === 'contains' && !(row.value ?? '')) throw new Error(`"${path} içerir" beklentisine bir değer gerekiyor.`)
     out.push(assertionNeedsValue(row.op) ? { path, op: row.op, value: row.value ?? '' } : { path, op: row.op })
   }
-  if (out.length > MAX_ASSERTIONS) throw new Error(`At most ${MAX_ASSERTIONS} assertions are allowed.`)
+  if (out.length > MAX_ASSERTIONS) throw new Error(`En çok ${MAX_ASSERTIONS} beklenti eklenebilir.`)
   return out
 }

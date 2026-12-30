@@ -2,6 +2,7 @@ import { AppWindow, BarChart3, Cloud, CircleDot, Database, GitBranch, Mail, Mess
 import type { ReactNode } from 'react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { AgentShellApi } from './api/client'
+import { parameterTypeName } from './labels'
 import { describeError, filterPackages, packagePath, permissionRows, shortDigest, trustLabel, typeLabel } from './marketplaceKit'
 import type { TrustFilter, TypeFilter } from './marketplaceKit'
 import type { MarketplaceDetail, MarketplaceExternalSource, MarketplacePackage, MarketplaceUnverifiedError } from './types'
@@ -168,7 +169,7 @@ export function PackageDetail({ api, source, name, go }: { api: AgentShellApi; s
     {(manifest?.provides ?? []).length > 0 && <Section title="Sağladıkları" testId="package-provides"><ul className="m-0 flex list-none flex-col gap-1.5 p-0">{manifest!.provides.map(item => <li key={`${item.type}-${item.id}`} className="flex items-center gap-2 text-[13px]"><span className={kindBadge}>{typeLabel[item.type] ?? item.type}</span><span className="font-mono text-secondary">{item.id}</span>{item.services && item.services.length > 0 && <span className="text-muted">servis: {item.services.join(', ')}</span>}</li>)}</ul></Section>}
     <Section title="Parametreler" testId="package-parameters">
       {parameters.length === 0 ? <span className="text-[13px] text-muted">Parametre yok.</span> : <ul className="m-0 flex list-none flex-col gap-2 p-0">{parameters.map(param => <li key={param.name} className="flex flex-col gap-0.5 text-[13px]" data-testid={`param-${param.name}`}>
-        <span className="flex flex-wrap items-center gap-2"><code className="font-mono font-bold text-strong">{param.name}</code><span className={kindBadge}>{param.type === 'secret' ? 'gizli' : param.type}</span>{param.required && <span className="text-[12px] text-red-text">zorunlu</span>}{param.default !== undefined && param.type !== 'secret' && <span className="text-muted">varsayılan: {String(param.default)}</span>}{param.generate && <span className="text-muted">kurulumda üretilebilir</span>}</span>
+        <span className="flex flex-wrap items-center gap-2"><code className="font-mono font-bold text-strong">{param.name}</code><span className={kindBadge}>{parameterTypeName(param.type)}</span>{param.required && <span className="text-[12px] text-red-text">zorunlu</span>}{param.default !== undefined && param.type !== 'secret' && <span className="text-muted">varsayılan: {String(param.default)}</span>}{param.generate && <span className="text-muted">kurulumda üretilebilir</span>}</span>
         {param.description && <span className="text-muted">{param.description}</span>}
       </li>)}</ul>}
     </Section>

@@ -181,28 +181,28 @@ export function AgentHeading({ agent, now = new Date() }: { agent: AgentSession;
 }
 
 // demoScreenshotHref demo modunda ekran görüntüsü bağlantısı için küçük bir yer tutucu görüntü üretir.
-export const demoScreenshotHref = () => `data:image/svg+xml;utf8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360" fill="#1f2937"/><text x="320" y="185" fill="#9ca3af" font-family="sans-serif" font-size="20" text-anchor="middle">demo screenshot</text></svg>')}`
+export const demoScreenshotHref = () => `data:image/svg+xml;utf8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360" fill="#1f2937"/><text x="320" y="185" fill="#9ca3af" font-family="sans-serif" font-size="20" text-anchor="middle">demo ekran görüntüsü</text></svg>')}`
 
 // AgentDetail bir konuşmanın künyesini, alt ajanlarını ve gün gün zaman çizelgesini gösterir.
 export function AgentDetail({ agent, events, now = new Date(), screenshotHref = defaultScreenshotHref, hasMore, onMore }: { agent: AgentSession; events: AgentEvent[]; now?: Date; screenshotHref?: (event: AgentEvent) => string; hasMore?: boolean; onMore?: () => void }) {
   const repo = latestRepo(agent)
   const days = timelineDays(events, now)
   const meta: [string, string][] = [
-    ['Client', clientLabel(agent.client)], ['Conversation', shortId(agent.id)], ['Folder', agent.cwd || repo?.repo_root || '-'],
-    ['Branch', repo?.branch ? `${repo.branch}${repo.worktree ? ' (worktree)' : ''}` : '-'], ['Work item', agent.work_item || '-'], ['Model', agent.model || '-'],
+    ['İstemci', clientLabel(agent.client)], ['Sohbet', shortId(agent.id)], ['Klasör', agent.cwd || repo?.repo_root || '-'],
+    ['Dal', repo?.branch ? `${repo.branch}${repo.worktree ? ' (worktree)' : ''}` : '-'], ['Madde', agent.work_item || '-'], ['Model', agent.model || '-'],
   ]
   return <div data-testid="agent-detail">
     <dl className="m-0">{meta.map(([key, value]) => <div className="mb-3 grid grid-cols-[105px_1fr]" key={key}><dt className="text-[12px] text-muted">{key}</dt><dd className="m-0 font-mono text-[12px] [overflow-wrap:anywhere]">{value}</dd></div>)}</dl>
-    {(agent.repos?.length ?? 0) > 1 && <><h3>Repos ({agent.repos?.length})</h3><ul className="m-0 mb-4 list-none p-0 text-[12px]">{agent.repos?.map(item => <li className="py-0.5" key={item.repo_root}><span className={mono}>{baseName(item.repo_root)}</span> <span className="text-muted">· {item.branch || '-'}{item.worktree ? ' · worktree' : ''}</span></li>)}</ul></>}
-    {!!agent.subagents?.length && <><h3>Subagents ({agent.subagents.length})</h3><ul className="m-0 mb-4 list-none p-0 text-[12px]">{agent.subagents.map(sub => <li className="py-0.5" key={sub.agent_id}><strong>{sub.agent_type || sub.agent_id}</strong> <span className="text-muted">· {sub.tool_count} araç çağrısı · {sub.stopped_at ? 'bitti' : 'çalışıyor'}</span></li>)}</ul></>}
-    <h3>Timeline</h3>
+    {(agent.repos?.length ?? 0) > 1 && <><h3>Depolar ({agent.repos?.length})</h3><ul className="m-0 mb-4 list-none p-0 text-[12px]">{agent.repos?.map(item => <li className="py-0.5" key={item.repo_root}><span className={mono}>{baseName(item.repo_root)}</span> <span className="text-muted">· {item.branch || '-'}{item.worktree ? ' · worktree' : ''}</span></li>)}</ul></>}
+    {!!agent.subagents?.length && <><h3>Alt ajanlar ({agent.subagents.length})</h3><ul className="m-0 mb-4 list-none p-0 text-[12px]">{agent.subagents.map(sub => <li className="py-0.5" key={sub.agent_id}><strong>{sub.agent_type || sub.agent_id}</strong> <span className="text-muted">· {sub.tool_count} araç çağrısı · {sub.stopped_at ? 'bitti' : 'çalışıyor'}</span></li>)}</ul></>}
+    <h3>Zaman çizelgesi</h3>
     {days.length ? days.map(day => <div key={day.key}>
       <div className="mt-4 mb-1.5 text-[11px] font-semibold tracking-[.05em] text-muted uppercase">{day.label}</div>
       {day.rows.map(row => row.type === 'activity'
         ? <ActivityRun key={row.events[0].id} agent={agent} row={row} screenshotHref={screenshotHref} />
         : <EventRow key={row.event.id} agent={agent} event={row.event} screenshotHref={screenshotHref} />)}
-    </div>) : <div className="py-6 text-center text-[12px] text-faint" data-testid="agent-timeline-empty">No events recorded yet.</div>}
-    {hasMore && <button type="button" className={cn(button, 'mt-4')} data-testid="agent-events-more" onClick={onMore}>Older events</button>}
+    </div>) : <div className="py-6 text-center text-[12px] text-faint" data-testid="agent-timeline-empty">Henüz olay kaydı yok.</div>}
+    {hasMore && <button type="button" className={cn(button, 'mt-4')} data-testid="agent-events-more" onClick={onMore}>Daha eski olaylar</button>}
   </div>
 }
 

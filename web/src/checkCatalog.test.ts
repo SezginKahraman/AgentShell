@@ -42,15 +42,15 @@ describe('check catalog labels', () => {
   test('shows the HTTP target or task command', () => {
     expect(checkTargetText(checks[0], commands)).toBe('GET http://127.0.0.1:8080/health')
     expect(checkTargetText(checks[2], commands)).toBe('Backend Tests · go test ./...')
-    expect(checkTargetText({ ...checks[2], command_id: 'gone' }, commands)).toBe('Missing task launcher')
+    expect(checkTargetText({ ...checks[2], command_id: 'gone' }, commands)).toBe('Görev komutu bulunamadı')
   })
 
   test('shows the linked request name and URL template for a linked check', () => {
     const linked: CheckDefinition = { id: 'check-linked', owner_type: 'stack', owner_id: 'stack-internal', name: 'Search works', kind: 'http', http_request_id: 'req-1' }
     const requests: HTTPRequest[] = [{ id: 'req-1', collection_id: 'col', name: 'Trivago search', method: 'POST', url: '{{API_URL}}/trivago/search' }]
     expect(checkTargetText(linked, commands, requests)).toBe('POST Trivago search · {{API_URL}}/trivago/search')
-    expect(checkTargetText(linked, commands, [])).toBe('Missing HTTP request')
-    expect(checkTargetText(linked, commands)).toBe('Linked HTTP request')
+    expect(checkTargetText(linked, commands, [])).toBe('HTTP isteği bulunamadı')
+    expect(checkTargetText(linked, commands)).toBe('Bağlı HTTP isteği')
     expect(checkMethod(linked, requests)).toBe('POST')
     expect(checkMethod(linked)).toBe('GET')
     expect(filterChecks([linked], { query: 'trivago' }, { stacks, commands, runs, httpRequests: requests }).map(check => check.id)).toEqual(['check-linked'])

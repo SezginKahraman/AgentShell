@@ -10,8 +10,8 @@ tags: [http, collection, workspace]
 
 Related: [HTTP collections](../http-collections.md), [Switch workspace](switch-workspace.md).
 
-1. Open **HTTP**. Use **All Workspaces** if the collection is not in the current Project.
-2. Select the collection. In **Workspace**, pick the Project that should list it.
-3. Leave **Stack** on **No stack** unless Send should interpolate that stack’s extras.
+1. Open **HTTP**. Use **Tüm çalışma alanları** if the collection is not in the current Project.
+2. Select the collection. In **Çalışma alanı**, pick the Project that should list it.
+3. Leave **Bağlı yığın** on **Yığın yok** unless **Gönder** should interpolate that stack’s extras.
 
 A collection created or imported while a workspace is selected is already in that Project. Changing workspace does not require a stack. If the current stack belongs to another Project, the bind is cleared.

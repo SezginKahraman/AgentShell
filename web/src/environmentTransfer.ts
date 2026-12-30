@@ -31,21 +31,21 @@ export function environmentLibraryJSON(library: EnvironmentLibrary, revealSecret
 }
 
 export function parseEnvironmentLibraryImport(raw: unknown): EnvironmentLibrary {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('environment file must be a JSON object')
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Ortam dosyası bir JSON nesnesi olmalı')
   const doc = raw as Record<string, unknown>
-  if (doc.kind != null && doc.kind !== environmentLibraryKind) throw new Error('unsupported settings file')
-  if (!Array.isArray(doc.names) || doc.names.some(item => typeof item !== 'string')) throw new Error('names must be a list of strings')
-  if (!Array.isArray(doc.keys) || doc.keys.some(item => typeof item !== 'string')) throw new Error('keys must be a list of strings')
+  if (doc.kind != null && doc.kind !== environmentLibraryKind) throw new Error('Desteklenmeyen ayar dosyası')
+  if (!Array.isArray(doc.names) || doc.names.some(item => typeof item !== 'string')) throw new Error('names bir metin listesi olmalı')
+  if (!Array.isArray(doc.keys) || doc.keys.some(item => typeof item !== 'string')) throw new Error('keys bir metin listesi olmalı')
   const secret_keys = doc.secret_keys == null ? [] : doc.secret_keys
-  if (!Array.isArray(secret_keys) || secret_keys.some(item => typeof item !== 'string')) throw new Error('secret_keys must be a list of strings')
+  if (!Array.isArray(secret_keys) || secret_keys.some(item => typeof item !== 'string')) throw new Error('secret_keys bir metin listesi olmalı')
   const values = doc.values == null ? {} : doc.values
-  if (!values || typeof values !== 'object' || Array.isArray(values)) throw new Error('values must be an object')
+  if (!values || typeof values !== 'object' || Array.isArray(values)) throw new Error('values bir nesne olmalı')
   const parsed: Record<string, Record<string, string>> = {}
   for (const [key, row] of Object.entries(values as Record<string, unknown>)) {
-    if (!row || typeof row !== 'object' || Array.isArray(row)) throw new Error(`values.${key} must be an object`)
+    if (!row || typeof row !== 'object' || Array.isArray(row)) throw new Error(`values.${key} bir nesne olmalı`)
     const next: Record<string, string> = {}
     for (const [name, value] of Object.entries(row as Record<string, unknown>)) {
-      if (typeof value !== 'string') throw new Error(`values.${key}.${name} must be a string`)
+      if (typeof value !== 'string') throw new Error(`values.${key}.${name} bir metin olmalı`)
       next[name] = value
     }
     parsed[key] = next
@@ -74,7 +74,7 @@ export interface PostmanEnvironmentDocument {
 const exportedByAgentShell = 'AgentShell'
 
 export function postmanEnvironmentDocument(library: EnvironmentLibrary, column: string, revealSecrets: boolean): PostmanEnvironmentDocument {
-  if (!library.names.includes(column)) throw new Error(`unknown environment "${column}"`)
+  if (!library.names.includes(column)) throw new Error(`Bilinmeyen ortam: "${column}"`)
   const secrets = new Set(library.secret_keys ?? [])
   return {
     name: column,
@@ -110,7 +110,7 @@ export function downloadPostmanEnvironment(doc: PostmanEnvironmentDocument) {
 
 // Demo adaptörü için sunucudaki ImportPostmanEnvironment'ın sade karşılığı.
 export function importPostmanEnvironmentDocument(library: EnvironmentLibrary, raw: unknown): { library: EnvironmentLibrary; warnings: string[] } {
-  if (!isPostmanEnvironment(raw)) throw new Error('expected a Postman environment file')
+  if (!isPostmanEnvironment(raw)) throw new Error('Postman ortam dosyası bekleniyordu')
   const doc = raw as { name: string; values: { key?: string; value?: string; type?: string; enabled?: boolean }[]; _postman_exported_using?: string }
   const column = doc.name.trim().toLowerCase()
   const trustType = doc._postman_exported_using === exportedByAgentShell

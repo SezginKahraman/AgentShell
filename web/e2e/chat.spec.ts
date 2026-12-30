@@ -3,12 +3,12 @@ import { expect, test } from '@playwright/test'
 // Work items Takvim'le açılır; buradaki testler satırları kullanır.
 test.beforeEach(async ({ page }) => { await page.addInitScript(() => window.localStorage.setItem('agentshell.work.view2', 'cards')) })
 
-const nav = (page: import('@playwright/test').Page) => page.getByRole('navigation', { name: 'Main navigation' })
+const nav = (page: import('@playwright/test').Page) => page.getByRole('navigation', { name: 'Ana menü' })
 const OTS = 'b71e04d2-8a31-4f6b-a2c4-1d2e3f405162'
 
 test('an Agents row opens the chat page at /agents/{id} with the transcript, a pending approval and the one-writer rule elsewhere', async ({ page }) => {
   await page.goto('/')
-  await nav(page).getByRole('button', { name: 'Agents', exact: true }).click()
+  await nav(page).getByRole('button', { name: 'Ajanlar', exact: true }).click()
   await page.locator('[data-testid^="agent-row-3f9c21ab"]').click()
   await expect(page).toHaveURL(/\/agents\/3f9c21ab/)
   await expect(page.getByTestId('chat-page')).toBeVisible()
@@ -44,7 +44,7 @@ test('a pending approval is answered inline and the turn ends with a result row 
 
 test('Yeni sohbet starts a chat from the board, asks for permission, accepts a denial and lets the user keep writing', async ({ page }) => {
   await page.goto('/')
-  await nav(page).getByRole('button', { name: 'Work items', exact: true }).click()
+  await nav(page).getByRole('button', { name: 'Maddeler', exact: true }).click()
   await expect(page.getByTestId('work-new-chat')).toBeVisible()
   await expect(page.getByTestId('work-create-open')).toHaveText('Madde ekle')
   await page.getByTestId('work-new-chat').click()
@@ -73,7 +73,7 @@ test('Yeni sohbet starts a chat from the board, asks for permission, accepts a d
 
 test('Yeni sohbet from an item page prefills the key and links the chat to the item', async ({ page }) => {
   await page.goto('/')
-  await nav(page).getByRole('button', { name: 'Work items', exact: true }).click()
+  await nav(page).getByRole('button', { name: 'Maddeler', exact: true }).click()
   await page.getByTestId('work-row-HOT-40093').click()
   await page.getByTestId('work-item-new-chat').click()
   const dialog = page.getByTestId('new-chat-dialog')
@@ -88,7 +88,7 @@ test('Yeni sohbet from an item page prefills the key and links the chat to the i
 
 test('an unlinked board row opens its chat and an item conversation row opens its chat', async ({ page }) => {
   await page.goto('/')
-  await nav(page).getByRole('button', { name: 'Work items', exact: true }).click()
+  await nav(page).getByRole('button', { name: 'Maddeler', exact: true }).click()
   await page.locator('[data-testid^="chat-open-a9d3e6f1"]').click()
   await expect(page.getByTestId('chat-page')).toBeVisible()
   await expect(page.getByTestId('chat-title')).toHaveText('AgentShell')
@@ -100,7 +100,7 @@ test('an unlinked board row opens its chat and an item conversation row opens it
 
 test('Settings shows the resolved claude binary and saves claude_cli_path', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('button', { name: 'Ayarlar', exact: true }).click()
   const cli = page.getByTestId('claude-cli')
   await expect(cli.getByTestId('claude-cli-path')).toContainText('anthropic.claude-code-2.1.340')
   await expect(cli.getByTestId('claude-cli-path')).toContainText('VS Code eklentisinden')
@@ -122,13 +122,13 @@ test('a deep link to a chat that is not tracked shows a not-found notice', async
 test('the wide chat page: switch conversations from the rail, collapse the tool run, toggle the Oturum panel and unlock the composer', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
-  await nav(page).getByRole('button', { name: 'Agents', exact: true }).click()
+  await nav(page).getByRole('button', { name: 'Ajanlar', exact: true }).click()
   await page.locator('[data-testid^="agent-row-3f9c21ab"]').click()
   await expect(page).toHaveURL(/\/agents\/3f9c21ab/)
   // Tam genişlik: kabuk başlığı yok, üç sütun görünür.
   await expect(page.getByTestId('chat-rail')).toBeVisible()
   await expect(page.getByTestId('chat-panel')).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Agents', level: 1 })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Ajanlar', level: 1 })).toHaveCount(0)
   const rail = (await page.getByTestId('chat-rail').boundingBox())!
   expect(Math.round(rail.width)).toBe(280)
   await expect(page.getByTestId('rail-agent-3f9c21ab-5d7e-4c1a-9b0e-0a1b2c3d4e5f')).toHaveAttribute('aria-current', 'true')

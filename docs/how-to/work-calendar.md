@@ -8,7 +8,7 @@ tags: [agents, work-items]
 
 # See the day of your agents (Takvim)
 
-Open **Work items**. The **Takvim** view is the first one; **Liste** and **Kart** are next to it, and the page remembers your choice.
+Open **Maddeler**. The **Takvim** view is the first one; **Liste** and **Kart** are next to it, and the page remembers your choice.
 
 - Each row is an agent. Left of the black line is what it did, with the work item of each part; right of it is what will ring.
 - Grey is finished work, green is work going on now, blue is a reminder to come, amber waits for you.
@@ -24,7 +24,7 @@ Hold the pointer over a part, or reach it with Tab: a card shows its time and wo
 
 ## Go back
 
-The link above the page title ("← Meydan", "← Work items") returns to the page you came from, as you left it: the calendar is open again on the same day and the list is scrolled to the same place. The back button of the browser and Cmd+[ in the Mac app do the same.
+The link above the page title ("← Meydan", "← Maddeler") returns to the page you came from, as you left it: the calendar is open again on the same day and the list is scrolled to the same place. The back button of the browser and Cmd+[ in the Mac app do the same.
 
 ## In Meydan
 
@@ -36,7 +36,7 @@ On weekdays Meydan shows a short card from 09:00 to 12:00 with what waits for yo
 
 ## Who has it now
 
-**Kimde** in Work items puts every open item under the one whose turn it is: you, review, the test team, product, going live, another team or an agent. The longest wait is first; from two days on the number is amber, from seven days red.
+**Kimde** in **Maddeler** puts every open item under the one whose turn it is: you, review, the test team, product, going live, another team or an agent. The longest wait is first; from two days on the number is amber, from seven days red.
 
 - The place comes from what a conversation wrote in the record (`waiting_on`), else from the blocker, the phase and open merge requests. An open question to you puts the item under **Sende**.
 - **Hatırlatma hazırla** asks the agent of the item for a Slack reminder. The draft comes as a Slack answer card and goes out only after you approve it.

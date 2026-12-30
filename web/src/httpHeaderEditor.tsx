@@ -114,16 +114,16 @@ export function HeaderEditor({
     return <div className="grid gap-2">
       <div className="flex items-center justify-between text-[12px] font-semibold text-muted">
         <span>JSON</span>
-        <button type="button" className={btnSmall} data-testid="http-headers-rows" disabled={rowsFromHeaderJSON(value) == null} onClick={() => setBulk(false)}>Key-value</button>
+        <button type="button" className={btnSmall} data-testid="http-headers-rows" disabled={rowsFromHeaderJSON(value) == null} onClick={() => setBulk(false)}>Anahtar-değer</button>
       </div>
-      <TemplateField multiline minHeight={72} ariaLabel="Request headers" testId="http-request-headers" value={value} vars={vars} envName={envName} onDefineVar={onDefineVar} onChange={next => { written.current = next; onChange(next) }} />
+      <TemplateField multiline minHeight={72} ariaLabel="İstek başlıkları" testId="http-request-headers" value={value} vars={vars} envName={envName} onDefineVar={onDefineVar} onChange={next => { written.current = next; onChange(next) }} />
     </div>
   }
 
   return <div className="grid gap-2">
     <div className="flex items-center justify-between text-[12px] font-semibold text-muted">
-      <span>Headers</span>
-      <button type="button" className={btnSmall} data-testid="http-headers-bulk" onClick={() => setBulk(true)}>Bulk edit</button>
+      <span>Başlıklar</span>
+      <button type="button" className={btnSmall} data-testid="http-headers-bulk" onClick={() => setBulk(true)}>Toplu düzenle</button>
     </div>
     <div className="grid gap-1.5">
       {rows.map((row, index) => {
@@ -145,7 +145,7 @@ export function HeaderEditor({
               setSuggest(null)
             }}
           >
-            <input className={nameField} aria-label={`Header name ${index + 1}`} data-testid={`http-header-name-${index}`} value={row.name} placeholder="Accept" spellCheck={false} onChange={event => updateRow(row.id, { name: event.target.value })} />
+            <input className={nameField} aria-label={`${index + 1}. başlık adı`} data-testid={`http-header-name-${index}`} value={row.name} placeholder="Accept" spellCheck={false} onChange={event => updateRow(row.id, { name: event.target.value })} />
           </SuggestBox>
           <SuggestBox
             value={row.value}
@@ -160,9 +160,9 @@ export function HeaderEditor({
               setSuggest(null)
             }}
           >
-            <TemplateField ariaLabel={`Header value ${index + 1}`} testId={`http-header-value-${index}`} value={row.value} vars={vars} envName={envName} onDefineVar={onDefineVar} placeholder="application/json" onChange={headerValue => updateRow(row.id, { value: headerValue })} />
+            <TemplateField ariaLabel={`${index + 1}. başlık değeri`} testId={`http-header-value-${index}`} value={row.value} vars={vars} envName={envName} onDefineVar={onDefineVar} placeholder="application/json" onChange={headerValue => updateRow(row.id, { value: headerValue })} />
           </SuggestBox>
-          <button type="button" className={cn(iconButtonGhost, 'size-9 hover:bg-red-soft hover:text-red-text')} aria-label={`Remove header ${index + 1}`} data-testid={`http-header-remove-${index}`} disabled={!row.name && !row.value} onClick={() => removeRow(row.id)}><Trash2 /></button>
+          <button type="button" className={cn(iconButtonGhost, 'size-9 hover:bg-red-soft hover:text-red-text')} aria-label={`${index + 1}. başlığı kaldır`} data-testid={`http-header-remove-${index}`} disabled={!row.name && !row.value} onClick={() => removeRow(row.id)}><Trash2 /></button>
         </div>
       })}
     </div>

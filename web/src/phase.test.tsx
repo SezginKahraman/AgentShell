@@ -65,7 +65,7 @@ describe('item page phase', () => {
     const api = apiFor(detail())
     render(<WorkItemPage api={api} itemKey="HOT-1" now={now} />)
     const select = await screen.findByTestId('work-phase-select')
-    expect(within(select).getAllByRole('option').map(option => option.textContent)).toEqual(["Jira'dan türet (Backlog · Yapılacak)", 'Yapılacak', 'Geliştirme', 'Code Review', 'Testing', 'UAT', 'Canlı'])
+    expect(within(select).getAllByRole('option').map(option => option.textContent)).toEqual(["Jira'dan türet (Backlog · Yapılacak)", 'Yapılacak', 'Geliştirme', 'Kod incelemesi', 'Test', 'UAT', 'Canlı'])
     fireEvent.change(select, { target: { value: 'testing' } })
     await waitFor(() => expect(api.updateWorkItem).toHaveBeenCalledWith('HOT-1', { phase: 'testing' }))
     fireEvent.change(screen.getByTestId('work-phase-select'), { target: { value: '' } })

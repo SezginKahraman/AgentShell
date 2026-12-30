@@ -13,11 +13,11 @@ A star keeps a record within reach. Starred records are listed under **Favoriler
 | Record | Where the star is |
 |---|---|
 | Work item | next to its title, on its page and in the list and card views |
-| Chat | next to its title, and in the `⋯` menu of its card on **Agents** |
+| Chat | next to its title, and in the `⋯` menu of its card on **Ajanlar** |
 | HTTP request | next to its name |
 | Lounge message | at the end of the line when the pointer is on it |
 | Lounge page | next to its title |
-| Service, task, stack | on its card (these stay on **Dashboard**, and are also in the shortcut list) |
+| Service, task, stack | on its card (these stay on **Ana sayfa**, and are also in the shortcut list) |
 
 Click the star again to remove it, or click **×** on the row in the sidebar. Removing a star never deletes the record.
 

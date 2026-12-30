@@ -35,12 +35,12 @@ describe('summary counts as filters (cards view)', () => {
     const text = (id: string) => screen.getByTestId(`work-filter-${id}`).textContent
     expect(text('total')).toBe('6 madde')
     expect(text('blocked')).toBe('1 bloklu')
-    expect(text('working')).toBe('3 chat çalışıyor') // HOT-2, HOT-5 ve maddesiz u1
+    expect(text('working')).toBe('3 sohbet çalışıyor') // HOT-2, HOT-5 ve maddesiz u1
     expect(text('quiet')).toBe('2 sessiz') // HOT-3 ve maddesiz u2
     expect(text('waiting')).toBe('3 senden bekleyen') // sunucunun waiting_count'u (99) değil, kapsamdaki kartlar
     fireEvent.click(screen.getByTestId('work-filter-blocked'))
     expect(text('total')).toBe('6 madde')
-    expect(text('working')).toBe('3 chat çalışıyor')
+    expect(text('working')).toBe('3 sohbet çalışıyor')
   })
 
   it.each([

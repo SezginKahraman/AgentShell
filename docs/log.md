@@ -88,3 +88,4 @@ timestamp: 2026-08-17T17:20:00Z
 - 2026-12-30: Finished talks can be put away under **Bakılanlar** by you, agents and watchers, and come back with a new answer ([how-to](how-to/lounge.md)).
 - 2026-12-30: The **MR** tab puts approvable merge requests on top and keeps the ones you looked at; **Seni bekliyor** means an open permission or question on every page ([how-to](how-to/lounge.md)).
 - 2026-12-30: The shortcut list finds every work item, chat, service and HTTP request, and sections of the sidebar can be closed ([how-to](how-to/favorites.md)).
+- 2026-12-30: The whole panel is in Turkish; how-to and reference pages use the Turkish button names.

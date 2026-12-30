@@ -16,7 +16,7 @@ describe('DockerBanner', () => {
 
   it('names the tried paths once a check found Docker unreachable', () => {
     render(<DockerBanner status={{ reachable: false, checked: true, tried: ['/a/docker.sock', '/b/docker.sock'] }} />)
-    expect(screen.getByTestId('docker-banner')).toHaveTextContent('Docker is not reachable (tried /a/docker.sock, /b/docker.sock)')
+    expect(screen.getByTestId('docker-banner')).toHaveTextContent("Docker'a ulaşılamıyor (denenen: /a/docker.sock, /b/docker.sock)")
   })
 })
 
@@ -39,7 +39,7 @@ describe('dockerDisplayState', () => {
 describe('DockerHealthBadge and DockerNote', () => {
   it('labels containers without a healthcheck', () => {
     render(<DockerHealthBadge health="none" />)
-    expect(screen.getByTestId('docker-health')).toHaveTextContent('no healthcheck')
+    expect(screen.getByTestId('docker-health')).toHaveTextContent('Sağlık denetimi yok')
   })
 
   it('uses amber for degraded notes and blue for adoption notes', () => {

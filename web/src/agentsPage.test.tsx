@@ -99,7 +99,7 @@ describe('AgentBot', () => {
     rerender(<AgentBot color={0} state="sleeping" size={64} />)
     expect(screen.getByTestId('agent-bot-zz').getAttribute('class')).not.toContain('agbot-zz')
     // Durum yine anlatılır.
-    expect(container.querySelector('svg')).toHaveAttribute('aria-label', 'agent, uyuyor')
+    expect(container.querySelector('svg')).toHaveAttribute('aria-label', 'ajan, uyuyor')
   })
 })
 
@@ -142,8 +142,8 @@ describe('AgentsPage', () => {
 
   it('renders the header, the tabs with counts, the hero and the other agents as cards', () => {
     renderPage(fleet(), { onNewChat: () => undefined })
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Agents')
-    expect(screen.getByTestId('agents-subline')).toHaveTextContent("4 agent açık · 2'yi seni bekliyor")
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Ajanlar')
+    expect(screen.getByTestId('agents-subline')).toHaveTextContent("4 ajan açık · 2'yi seni bekliyor")
     expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['Aktif · 4', 'Onay bekleyen · 1', 'Biten · 1'])
     expect(screen.getByRole('tab', { name: 'Aktif · 4' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByTestId('agents-new-chat')).toHaveTextContent('Yeni sohbet')
@@ -153,17 +153,17 @@ describe('AgentsPage', () => {
     expect(within(hero).getByTestId('agents-hero-title')).toHaveTextContent('Onay bekleyen iş')
     expect(within(hero).getByTestId('agents-hero-meta')).toHaveTextContent('Claude Code · hotel · main · HOT-')
     expect(within(hero).getByRole('link', { name: /Yanıtla/ })).toHaveAttribute('href', `/agents/${fleet()[1].id}`)
-    expect(screen.getByTestId('agents-grid-title')).toHaveTextContent("Diğer agent'lar · 3")
+    expect(screen.getByTestId('agents-grid-title')).toHaveTextContent('Diğer ajanlar · 3')
     expect(cards()).toHaveLength(3)
     expect(cards().map(card => card.getAttribute('data-state'))).toEqual(['working', 'waiting', 'sleeping'])
     expect(within(cards()[2]).getByTestId('agents-card-badge')).toHaveTextContent('Uyuyor · 21 sa')
     expect(within(cards()[0]).getByTestId('agent-bot')).toHaveAttribute('data-state', 'working')
   })
 
-  it('shows "Agent\'lar" and no hero when nobody waits, and keeps the old filter semantics on the tabs', () => {
+  it('shows "Ajanlar" and no hero when nobody waits, and keeps the old filter semantics on the tabs', () => {
     renderPage(fleet().filter(item => item.effective_state === 'working' || item.effective_state === 'stale' || item.effective_state === 'ended'))
     expect(screen.queryByTestId('agents-hero')).toBeNull()
-    expect(screen.getByTestId('agents-grid-title')).toHaveTextContent("Agent'lar · 2")
+    expect(screen.getByTestId('agents-grid-title')).toHaveTextContent('Ajanlar · 2')
     expect(screen.getByTestId('agents-subline')).toHaveTextContent('hiçbiri seni beklemiyor')
     fireEvent.click(screen.getByTestId('agents-filter-ended'))
     expect(cards()).toHaveLength(1)

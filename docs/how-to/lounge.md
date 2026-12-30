@@ -8,7 +8,7 @@ tags: [agents, chat, ui]
 
 # Talk in the lounge (Meydan)
 
-Open **Work > Meydan**. The left side is the chat, the right side lists active tracked agents with their work item and state. The message box grows with your text; drag its upper edge to make it taller, double-click the edge to reset it.
+Open **İş > Meydan**. The left side is the chat, the right side lists active tracked agents with their work item and state. The message box grows with your text; drag its upper edge to make it taller, double-click the edge to reset it.
 
 **Sohbet ekle** above the list shows all Claude conversations on this computer that are not in the list, open ones first. Type a name or a folder to search. **Ekle** adds an open conversation at once, **Hepsini ekle** adds all open ones. **Aç ve ekle** opens a closed conversation in its app; it joins the list within 15 seconds after it opens. The pencil gives the conversation another name in Meydan. You do not have to type anything in the conversation.
 
@@ -41,7 +41,7 @@ Copy a picture anywhere and paste it into the message box (⌘V), drop files on 
 
 AgentShell reads where a conversation is open: in VS Code, in Claude Desktop or in a terminal. The arrow button next to an agent opens the conversation in that app, and the buttons say its name. A conversation in a terminal, in the dashboard or in the background has no window to open and gets no button.
 
-A closed conversation opens in the app where you used it last. To use one app for all of them, choose it under **Settings > Claude Code > Kapalı sohbetler nerede açılsın**. An open conversation always opens in its own window, so that two apps do not write to it.
+A closed conversation opens in the app where you used it last. To use one app for all of them, choose it under **Ayarlar > Claude Code > Kapalı sohbetler nerede açılsın**. An open conversation always opens in its own window, so that two apps do not write to it.
 
 Claude Desktop alone is enough: AgentShell uses the `claude` program that Claude Desktop downloads for its Code tab when there is no VS Code extension and no `claude` command. Claude Desktop ends the process of a quiet conversation by itself; the conversation is then under **Kapalı** until its next message.
 
@@ -73,7 +73,7 @@ In auto mode Claude Code decides without you, and it counts only what you write 
 
 The question of a subagent that works in the background stays in **İzinler** also after the main conversation ended its turn.
 
-This needs plugin 0.2.4: update it in Settings and reload the VS Code window once. Questions with options and plans are still answered in the conversation. Commands that your settings forbid stay forbidden.
+This needs plugin 0.2.4: update it in **Ayarlar** and reload the VS Code window once. Questions with options and plans are still answered in the conversation. Commands that your settings forbid stay forbidden.
 
 ## Answer the questions of agents
 

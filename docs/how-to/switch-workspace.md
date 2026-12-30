@@ -10,10 +10,10 @@ tags: [workspace, sidebar, ui]
 
 The logo row is followed by a permanent workspace picker. This is not a sidebar page.
 
-1. Click the picker under **AgentShell**. The menu lists **All Workspaces**, then product workspaces, then focus workspaces when any exist.
-2. Choose a Project. The URL becomes `/w/{slug}` (or `/w/{slug}/logs` if you were on Logs). Every list filters to items owned by that Project or referenced into it.
-3. Choose **All Workspaces** to restore the unfiltered snapshot. The URL drops the `/w/...` prefix.
-4. Use **New workspace** to create a Project from a name and root folder. **Manage workspaces** lists roots without leaving the current page.
+1. Click the picker under **AgentShell**. The menu lists **Tüm çalışma alanları**, then product workspaces, then focus workspaces when any exist.
+2. Choose a Project. The URL becomes `/w/{slug}` (or `/w/{slug}/logs` if you were on **Günlükler**). Every list filters to items owned by that Project or referenced into it.
+3. Choose **Tüm çalışma alanları** to restore the unfiltered snapshot. The URL drops the `/w/...` prefix.
+4. Use **Yeni çalışma alanı** to create a Project from a name and root folder. **Çalışma alanlarını yönet** lists roots without leaving the current page.
 
 Refresh and back/forward keep the same workspace because it lives in the URL. The page subtitle repeats the name (`Butcembu API workspace`) so the filter stays visible.
 

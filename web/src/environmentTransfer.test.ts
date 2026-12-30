@@ -26,7 +26,7 @@ describe('environment library transfer', () => {
     const parsed = parseEnvironmentLibraryImport(JSON.parse(environmentLibraryJSON(library, false)))
     expect(parsed.secret_keys).toEqual(['EXPEDIA_API_KEY'])
     expect(parsed.values?.EXPEDIA_API_KEY?.prod).toBe('***')
-    expect(() => parseEnvironmentLibraryImport({ kind: 'agentshell.http_collection', names: [], keys: [] })).toThrow(/unsupported/)
+    expect(() => parseEnvironmentLibraryImport({ kind: 'agentshell.http_collection', names: [], keys: [] })).toThrow(/Desteklenmeyen/)
   })
 })
 

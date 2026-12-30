@@ -6,8 +6,8 @@ import { cn } from './ui'
 export const freeGigabytes = (disk: DiskInfo) => (disk.free_bytes / 1e9).toFixed(1)
 
 export function diskBannerText(disk: DiskInfo): string | null {
-  if (disk.level === 'critical') return `Disk is almost full: ${freeGigabytes(disk)} GB free. AgentShell will not start new runs until you free space.`
-  if (disk.level === 'low') return `Disk space is low: ${freeGigabytes(disk)} GB free`
+  if (disk.level === 'critical') return `Disk neredeyse dolu: ${freeGigabytes(disk)} GB boş. Yer açana kadar AgentShell yeni çalıştırma başlatmaz.`
+  if (disk.level === 'low') return `Disk alanı azaldı: ${freeGigabytes(disk)} GB boş`
   return null
 }
 
