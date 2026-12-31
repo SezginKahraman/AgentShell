@@ -685,7 +685,7 @@ test('main sidebar can collapse, expand on hover, and pin open', async ({ page }
 test('HTTP collections send interpolated requests', async ({ page }) => {
   await page.goto('/')
   const nav = page.getByRole('navigation', { name: 'Ana menü' })
-  await expect(nav.locator('.nav-group').first().locator('button > span')).toHaveText(['Ana sayfa', 'Meydan', 'Maddeler', 'Ajanlar'])
+  await expect(nav.locator('.nav-group').first().locator('button > span')).toHaveText(['Ana sayfa', 'Meydan', 'Maddeler', 'Ajanlar', 'Akışlar'])
   await expect(nav.locator('.nav-group').nth(1).locator('button > span')).toHaveText(['Servisler', 'Görevler', 'Yığınlar', 'Testler', 'HTTP', 'Çalıştırmalar', 'Portlar'])
   await nav.getByRole('button', { name: 'HTTP', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'HTTP koleksiyonları' })).toBeVisible()
