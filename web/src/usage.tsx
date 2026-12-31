@@ -39,7 +39,7 @@ function locative(at: Date): string {
 // resetText sınır penceresinin ne zaman yenileneceğini söyler.
 export function resetText(resetsAt: string, now: number): string {
   const at = new Date(resetsAt), key = dateKey(at)
-  if (at.getTime() <= now) return 'Süresi doldu, yeni ölçüm bekleniyor'
+  if (at.getTime() <= now) return 'Yenilendi, yeni ölçüm bekleniyor'
   const day = isToday(key, now) ? 'Bugün' : isTomorrow(key, now) ? 'Yarın'
     : at.toLocaleDateString('tr-TR', at.getTime() - now < 6 * 24 * HOUR_MS ? { weekday: 'long' } : { day: 'numeric', month: 'long' })
   return `${day} ${clock(resetsAt)}'${locative(at)} yenilenir`
@@ -60,11 +60,12 @@ function ShareBar({ share, tone = 'bg-accent' }: { share: number; tone?: string 
 }
 
 function LimitBar({ name, account, window: limit, now }: { name: string; account: string; window: UsageWindow; now: number }) {
-  const used = Math.round(limit.used * 100)
+  const over = Date.parse(limit.resets_at) <= now // pencere yenilendi: eski yüzde artık doğru değil
+  const used = over ? 0 : Math.round(limit.used * 100)
   const [fill, text] = used >= 95 ? ['bg-red', 'text-red-text'] : used >= 80 ? ['bg-amber', 'text-amber-text'] : ['bg-accent', 'text-strong']
   return <div className="flex flex-col gap-1">
-    <p className="m-0 flex justify-between gap-2 text-[14px] leading-5"><span className="font-semibold text-secondary">{name}</span><strong className={text}>%{used}</strong></p>
-    <span role="meter" aria-label={`${account}: ${name.toLocaleLowerCase('tr')} sınır`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={used} aria-valuetext={`%${used}`} className="block h-2.5 overflow-hidden rounded-full bg-inset"><span className={cn('block h-full rounded-full', fill)} style={{ width: `${Math.min(100, used)}%` }} /></span>
+    <p className="m-0 flex justify-between gap-2 text-[14px] leading-5"><span className="font-semibold text-secondary">{name}</span>{!over && <strong className={text}>%{used}</strong>}</p>
+    <span role="meter" aria-label={`${account}: ${name.toLocaleLowerCase('tr')} sınır`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={used} aria-valuetext={over ? 'yeni ölçüm bekleniyor' : `%${used}`} className="block h-2.5 overflow-hidden rounded-full bg-inset"><span className={cn('block h-full rounded-full', fill)} style={{ width: `${Math.min(100, used)}%` }} /></span>
     <p className="m-0 text-[14px] leading-5 text-muted">{resetText(limit.resets_at, now)}</p>
   </div>
 }

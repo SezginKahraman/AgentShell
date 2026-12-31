@@ -97,6 +97,11 @@ func (m *Manager) searchChats(ctx context.Context, query domain.SearchQuery, gro
 			continue
 		}
 		seen[match.Session] = true
+		// Betiğin açtığı ve panelin tanımadığı oturum açılamaz (PastChats de atlar).
+		if _, err := m.store.AgentSession(ctx, match.Session); err != nil && strings.HasPrefix(agents.ReadEntrypoint(match.Path), "sdk") {
+			group.Total--
+			continue
+		}
 		text := agents.ReadLineText(match.Path, match.Offset)
 		if text == "" {
 			continue // dosya bu arada değişti

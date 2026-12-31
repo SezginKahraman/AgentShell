@@ -40,7 +40,7 @@ describe('usage page', () => {
     expect(at('2026-12-31T12:30:00')).toBe("Bugün 12:30'da yenilenir")
     expect(at('2027-01-01T11:45:00')).toBe("Yarın 11:45'te yenilenir")
     expect(at('2027-01-09T17:00:00')).toBe("9 Ocak 17:00'de yenilenir")
-    expect(at('2026-12-31T09:00:00')).toBe('Süresi doldu, yeni ölçüm bekleniyor')
+    expect(at('2026-12-31T09:00:00')).toBe('Yenilendi, yeni ölçüm bekleniyor')
   })
 
   it('shows the limits of each account, amber from 80 and red from 95', async () => {
