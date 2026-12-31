@@ -1,7 +1,6 @@
 package chat
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -38,6 +37,8 @@ type CheckSpec struct {
 	// Light kullanıcı ayarlarını, eklentileri ve yerel MCP sunucularını yüklemez; claude.ai bağlayıcıları (Slack) kalır. Kısa bakışın gideri üçte bire iner.
 	Light   bool
 	Started func(pid int)
+	// Report çağrı bitince, sonuç vermese de, harcananı bildirir.
+	Report func(RunUsage)
 }
 
 // gitSafety okunan depodaki dosyaların git'e komut çalıştırtmasını kapatır: incelenen MR, içine git ayarı konmuş bir klasör ekleyebilir.
@@ -87,7 +88,7 @@ func (c *Checker) Check(ctx context.Context, spec CheckSpec) (json.RawMessage, e
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	args := []string{"-p", "--session-id=" + spec.SessionID, "--name=" + spec.Title, "--model=" + model, "--effort=" + effort, "--permission-mode=dontAsk",
-		"--settings=" + string(settings), "--json-schema=" + spec.Schema, "--output-format=json"}
+		"--settings=" + string(settings), "--json-schema=" + spec.Schema, "--output-format=stream-json", "--verbose"}
 	if spec.Ephemeral {
 		args = append(args, "--no-session-persistence")
 	}
@@ -97,9 +98,9 @@ func (c *Checker) Check(ctx context.Context, spec CheckSpec) (json.RawMessage, e
 	cmd := exec.CommandContext(ctx, path, args...)
 	cmd.Dir, cmd.Env, cmd.Stdin = spec.Cwd, slices.Concat(cleanEnv(os.Environ()), gitSafety, c.Env), strings.NewReader(spec.Prompt)
 	groupKill(cmd)
-	var stdout bytes.Buffer
+	stdout := &streamReader{}
 	errTail := &tail{}
-	cmd.Stdout, cmd.Stderr = &stdout, errTail
+	cmd.Stdout, cmd.Stderr = stdout, errTail
 	if err = cmd.Start(); err != nil {
 		return nil, fmt.Errorf("claude başlatılamadı: %w", err)
 	}
@@ -107,15 +108,15 @@ func (c *Checker) Check(ctx context.Context, spec CheckSpec) (json.RawMessage, e
 		spec.Started(cmd.Process.Pid)
 	}
 	waitErr := cmd.Wait()
+	stdout.flush()
+	if spec.Report != nil {
+		spec.Report(stdout.usage())
+	}
 	if ctx.Err() == context.DeadlineExceeded {
 		return nil, fmt.Errorf("kontrol %d dakikada bitmedi", int(timeout.Minutes()))
 	}
-	var reply struct {
-		IsError bool            `json:"is_error"`
-		Result  string          `json:"result"`
-		Output  json.RawMessage `json:"structured_output"`
-	}
-	if json.Unmarshal(stdout.Bytes(), &reply) != nil {
+	reply := stdout.reply
+	if reply == nil {
 		return nil, fmt.Errorf("claude yanıt vermedi: %v %s", waitErr, errTail.String())
 	}
 	if reply.IsError || len(reply.Output) == 0 || string(reply.Output) == "null" {

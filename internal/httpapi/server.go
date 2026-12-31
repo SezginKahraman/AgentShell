@@ -274,6 +274,12 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 	case "http-requests":
 		s.httpRequestsAPI(w, r, parts[2:])
 		return
+	case "usage":
+		s.usageAPI(w, r, parts[2:])
+		return
+	case "search":
+		s.searchAPI(w, r, parts[2:])
+		return
 	case "events":
 		s.sse(w, r)
 		return

@@ -312,6 +312,9 @@ INSERT OR IGNORE INTO environment_library(id, names, keys, value_json) VALUES('w
 	if err != nil {
 		return err
 	}
+	if _, err = s.db.Exec(usageSchema); err != nil {
+		return err
+	}
 	if err = s.migrateLegacyAgentTracking(); err != nil {
 		return err
 	}

@@ -110,6 +110,7 @@ type Manager struct {
 	permissions   permissions
 	watchers      watchers
 	flows         flows
+	usage         usageState
 	checking      sync.Map
 	store         *store.Store
 	bus           *events.Bus
@@ -190,6 +191,9 @@ func (m *Manager) Close() {
 	m.closeOnce.Do(func() {
 		if m.stopFollowUps != nil {
 			m.stopFollowUps()
+		}
+		if m.usage.stop != nil {
+			m.usage.stop()
 		}
 		m.packageEnvMu.RLock()
 		hooks := append([]func(){}, m.closeHooks...)
