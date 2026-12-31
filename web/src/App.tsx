@@ -42,6 +42,7 @@ import type { CheckKindFilter, CheckOwnerFilter } from './checkCatalog'
 import { EnvBadge, EnvPicker, EnvironmentsPanel, emptyEnvironmentLibrary, envTone } from './environments'
 import { DiskBanner } from './diskBanner'
 import { HTTPHistorySetting } from './httpHistory'
+import { RunRetentionSetting } from './runRetention'
 import { ModalClose } from './modalClose'
 import { ComposeImportDialog, ConvertDockerButton, DockerBanner, DockerContainerRows, DockerHealthBadge, DockerContainersSection, DockerNote, dockerDisplayState, dockerOverviewRows } from './dockerLauncher'
 import { HTTPCollectionsPage, methodTone, StackHTTPPanel } from './httpCollections'
@@ -1686,7 +1687,7 @@ function AgentDrawer({ agent, api, close, untrack, onLink }: { agent: AgentSessi
 }
 
 // Settings sayfasının bölümleri: sol gezinme bağlantıları ve her bölümün kart kimliği buradan türer.
-const settingsSectionIDs = ['runtime', 'claude', 'mcp', 'env', 'http', 'statuses', 'sprints', 'shutdown'] as const
+const settingsSectionIDs = ['runtime', 'claude', 'mcp', 'env', 'http', 'storage', 'statuses', 'sprints', 'shutdown'] as const
 type SettingsSectionID = typeof settingsSectionIDs[number]
 const settingsAnchor = (id: SettingsSectionID) => `settings-${id}`
 
@@ -1736,6 +1737,7 @@ function SettingsPage({ runtime, mode, api, onShutdown, onPhaseMapSaved }: { run
       {nav('mcp', 'MCP istemcileri', clients.length ? 'bg-accent' : 'bg-line-strong', { count: runtime?.mcp.count ?? 0 })}
       {nav('env', 'Ortamlar', 'bg-transparent')}
       {nav('http', 'HTTP istekleri', 'bg-transparent')}
+      {nav('storage', 'Temizlik', 'bg-transparent')}
       {nav('statuses', 'Durum eşlemesi', 'bg-transparent')}
       {nav('sprints', 'Sprintler', 'bg-transparent')}
       {nav('shutdown', 'Kapatma', 'bg-transparent', { danger: true })}
@@ -1758,6 +1760,7 @@ function SettingsPage({ runtime, mode, api, onShutdown, onPhaseMapSaved }: { run
       </SettingsSection>
       <div id={settingsAnchor('env')} className={cn(card, 'scroll-mt-4 overflow-hidden')}><EnvironmentsPanel api={api} /></div>
       <SettingsSection id="http" title="HTTP istekleri"><HTTPHistorySetting api={api} /></SettingsSection>
+      <SettingsSection id="storage" title="Temizlik"><RunRetentionSetting api={api} /></SettingsSection>
       <SettingsSection id="statuses" title="Jira durum eşlemesi" subtitle="Durum adı → faz (Maddeler tahtası)"><PhaseMapSetting api={api} onSaved={onPhaseMapSaved} /></SettingsSection>
       <SettingsSection id="sprints" title="Sprintler" subtitle="Takvim ayları; ad ve tarihler değiştirilebilir"><SprintSettings api={api} onSaved={onPhaseMapSaved} /></SettingsSection>
       <SettingsSection id="shutdown" title="Kapatma" danger

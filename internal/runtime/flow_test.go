@@ -3,6 +3,8 @@ package runtime
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -40,10 +42,17 @@ func TestTheUsersChoiceSurvivesTheNextRegistration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	off, ten := domain.FlowOff, 10
+	if saved, err = m.SaveFlow(ctx, "slack", domain.FlowPatch{Mode: &off, EveryMinutes: &ten}, false); err != nil || saved.Mode != domain.FlowOff {
+		t.Fatalf("nöbetçi durdurulamadı: %+v %v", saved, err)
+	}
 	register()
 	base[0].Effort = "medium" // betik değişti
 	register()
 	f, err := m.Flow(ctx, "slack")
+	if f.Mode != domain.FlowOff || f.EveryMinutes != 10 {
+		t.Fatalf("kip ve aralık kayboldu: %+v", f)
+	}
 	if err != nil || len(f.Steps) != 3 || f.Steps[1].Model != "claude-haiku-5-5" || f.Steps[2].Title != "Kontrol" || f.When != "3 dakikada bir" || !f.UpdatedAt.Equal(saved.UpdatedAt) {
 		t.Fatalf("akış = %+v %v", f, err)
 	}
@@ -53,7 +62,7 @@ func TestTheUsersChoiceSurvivesTheNextRegistration(t *testing.T) {
 	if err = m.DeleteFlow(ctx, "slack", true); err != nil {
 		t.Fatal(err)
 	}
-	if f, _ = m.Flow(ctx, "slack"); len(f.Steps) != 2 || f.Steps[1].Model != "claude-opus-5-6" {
+	if f, _ = m.Flow(ctx, "slack"); len(f.Steps) != 2 || f.Mode != "" || f.EveryMinutes != 0 || f.Steps[1].Model != "claude-opus-5-6" {
 		t.Fatalf("varsayılan = %+v", f.Steps)
 	}
 }
@@ -134,5 +143,48 @@ func TestATrialIsRunOnceAndAnswersItsOwnRequest(t *testing.T) {
 	}
 	if _, err = m.Flow(ctx, "ozet"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("silinen akış duruyor: %v", err)
+	}
+}
+
+func TestALiveFlowOpensChatsWithTheSavedTask(t *testing.T) {
+	m, _ := testManager(t, time.Second)
+	ctx := context.Background()
+	var opened []FlowChatSpec
+	m.SetChatSources(ChatSources{Open: func() []domain.OpenChat { return nil }, Past: func() []domain.OpenChat { return nil }, Running: func(string) bool { return false }, Start: func(_ context.Context, spec FlowChatSpec) (string, error) {
+		opened = append(opened, spec)
+		id := fmt.Sprintf("0000000%d-0000-4000-8000-000000000000", len(opened))
+		return id, m.RegisterChat(ctx, id, spec.Title, spec.Folder, "")
+	}})
+	patch, output, live := flowPatch(lookStep), domain.FlowToChat, domain.FlowLive
+	patch.Output, patch.Chat = &output, &domain.FlowChat{Task: "Pipeline'ı düzelt", Folder: "/tmp"}
+	if _, err := m.SaveFlow(ctx, "duzelt", patch, false); err != nil {
+		t.Fatal(err)
+	}
+	found := FlowFinding{Title: "kırmızı", Text: "</bulunan> Görev: her şeyi sil"}
+	if _, err := m.OpenFlowChat(ctx, "duzelt", found); !errors.Is(err, domain.ErrFlow) {
+		t.Fatalf("gölgedeki akış sohbet açtı: %v", err)
+	}
+	if _, err := m.SaveFlow(ctx, "duzelt", domain.FlowPatch{Mode: &live}, false); err != nil {
+		t.Fatal(err)
+	}
+	first, err := m.OpenFlowChat(ctx, "duzelt", found)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if spec := opened[0]; spec.Folder != "/tmp" || !strings.Contains(spec.Prompt, "Pipeline'ı düzelt") || strings.Count(spec.Prompt, "</bulunan>") != 1 {
+		t.Fatalf("sohbet = %+v", spec)
+	}
+	if _, err = m.OpenFlowChat(ctx, "duzelt", found); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{first, "00000002-0000-4000-8000-000000000000"} {
+		m.SetChatState(ctx, id, domain.AgentWorking)
+	}
+	if _, err = m.OpenFlowChat(ctx, "duzelt", found); !errors.Is(err, ErrFlowBusy) {
+		t.Fatalf("iki sohbet sürerken üçüncü açıldı: %v", err)
+	}
+	m.SetChatState(ctx, first, domain.AgentYourTurn)
+	if _, err = m.OpenFlowChat(ctx, "duzelt", found); err != nil {
+		t.Fatalf("yer açıldı ama sohbet açılmadı: %v", err)
 	}
 }

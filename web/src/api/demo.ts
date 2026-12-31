@@ -837,8 +837,11 @@ export class DemoApi implements AgentShellApi {
   decideChat(id: string, requestID: string, decision: ChatDecision) { return this.chats.decide(id, requestID, decision) }
   subscribeChat(id: string, onEvent: (event: ChatEvent) => void) { return this.chats.subscribe(id, onEvent) }
 	private claudeApp: NonNullable<WorkspaceSettings['claude_app']> = ''
-	async getSettings(): Promise<WorkspaceSettings> { return { http_history_limit: httpHistoryLimit, claude_cli_path: this.claudeCLIPath, claude_app: this.claudeApp, work_item_phase_map: { ...this.phaseMap }, work_sprints: { ...this.sprintOverrides } } }
+	private runRetention = 30
+	async runStorage() { return this.runRetention === 7 ? { runs: 291, run_bytes: 112e6 } : { runs: 2165, run_bytes: 386e6 } }
+	async getSettings(): Promise<WorkspaceSettings> { return { run_retention_days: this.runRetention, http_history_limit: httpHistoryLimit, claude_cli_path: this.claudeCLIPath, claude_app: this.claudeApp, work_item_phase_map: { ...this.phaseMap }, work_sprints: { ...this.sprintOverrides } } }
 	async updateSettings(input: Partial<WorkspaceSettings>): Promise<WorkspaceSettings> {
+		if (input.run_retention_days !== undefined) this.runRetention = input.run_retention_days
 		if (input.http_history_limit !== undefined) {
 			if (!Number.isInteger(input.http_history_limit) || input.http_history_limit < 1 || input.http_history_limit > 50) throw demoError('http_history_limit must be between 1 and 50', 400)
 			httpHistoryLimit = input.http_history_limit
@@ -865,7 +868,7 @@ export class DemoApi implements AgentShellApi {
 			this.sprintOverrides = { ...input.work_sprints }
 			this.emit()
 		}
-		return { http_history_limit: httpHistoryLimit, claude_cli_path: this.claudeCLIPath, claude_app: this.claudeApp, work_item_phase_map: { ...this.phaseMap }, work_sprints: { ...this.sprintOverrides } }
+		return { run_retention_days: this.runRetention, http_history_limit: httpHistoryLimit, claude_cli_path: this.claudeCLIPath, claude_app: this.claudeApp, work_item_phase_map: { ...this.phaseMap }, work_sprints: { ...this.sprintOverrides } }
 	}
   async importHTTPRequest(collectionID: string, curl: string) {
 		const collection = httpCollections.find(value => value.id === collectionID)

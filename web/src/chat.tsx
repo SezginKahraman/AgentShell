@@ -4,6 +4,7 @@ import { Check, ChevronLeft, ChevronRight, Copy, MessageSquarePlus, Monitor, Moo
 import { agentTitle, clientLabel, stateText } from './agents'
 import { inApp, openInApp, openLabel } from './chatApp'
 import type { AgentShellApi } from './api/client'
+import { whileVisible } from './api/eventStream'
 import { AttachButton, AttachmentTray, DropHint, MessageFiles, splitFiles, takesFiles, useAttachments, withFiles } from './attachments'
 import type { Attachments } from './attachments'
 import { pickFolder } from './agentRequest'
@@ -374,11 +375,11 @@ function ChatView({ api, agent, backLabel = 'Ajanlar', onBack, onDetails, onOpen
     }, attempt === 0 ? 600 : 1500)
   }, [loadNewest])
 
-  useEffect(() => api.subscribeChat(id, event => {
+  useEffect(() => whileVisible(() => api.subscribeChat(id, event => {
     if (event.type === 'state') setStateKnown(true)
     setLive(current => applyChatEvent(current, event))
     if (event.type === 'result') reconcile()
-  }), [api, id, reconcile])
+  }), reconcile), [api, id, reconcile])
 
   const rows = useMemo(() => buildRows(history, live), [history, live])
 

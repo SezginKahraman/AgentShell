@@ -216,13 +216,23 @@ func serverCommand(args []string) error {
 	manager.SetBell(sessionBell{Bell: &chat.Bell{CLI: resolveCLI, Home: homeDir, Dir: *dataDir}, runner: chatRunner, manager: manager})
 	manager.SetChatSources(runtimepkg.ChatSources{Open: func() []domain.OpenChat {
 		return slices.DeleteFunc(chat.OpenChats(homeDir), func(c domain.OpenChat) bool { return chatRunner.Owns(c.ID, c.PID) })
-	}, Past: func() []domain.OpenChat { return chat.PastChats(homeDir) }, Running: chatRunner.Running, Release: chatRunner.Release, Asks: chatRunner.Asks, Answer: chatRunner.Answer, DefaultApp: func() string { return chat.DefaultApp(homeDir) }})
+	}, Past: func() []domain.OpenChat { return chat.PastChats(homeDir) }, Running: chatRunner.Running, Release: chatRunner.Release, Start: func(ctx context.Context, spec runtimepkg.FlowChatSpec) (string, error) {
+		id, startErr := chatRunner.Start(ctx, chat.StartSpec{Cwd: spec.Folder, Prompt: spec.Prompt, Model: spec.Model, Title: spec.Title, WorkItem: spec.WorkItem})
+		if errors.Is(startErr, chat.ErrTooMany) {
+			return "", runtimepkg.ErrFlowBusy
+		}
+		if errors.Is(startErr, chat.ErrInvalid) {
+			return "", domain.FlowError(startErr.Error())
+		}
+		return id, startErr
+	}, Asks: chatRunner.Asks, Answer: chatRunner.Answer, DefaultApp: func() string { return chat.DefaultApp(homeDir) }})
 	manager.ResumeWakes()
 	// Takvim konuşma dosyalarını ilk seferde baştan okur; kullanıcı sayfayı açınca beklemesin.
 	go func() { _, _ = manager.WorkDay(context.Background(), time.Now(), time.Now(), nil) }()
 	if self, selfErr := os.Executable(); selfErr == nil {
 		manager.StartFollowUps(&chat.Checker{CLI: resolveCLI, Self: self})
 	}
+	manager.StartRunRetention()
 	go manager.StartTagged(context.Background())
 	apiOptions = append(apiOptions, httpapi.WithChats(chatRunner))
 	// Pazar yeri: yerleşik tarifler veri klasörüne açılır; yerel kaynaklar ~/.agentshell/packages ve marketplace_local_dirs ayarındaki klasörlerdir.

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -18,16 +19,17 @@ const (
 	FlowLive   = "live"
 )
 
-// Sonucun gideceği yer: Meydan'da bir satır, bildirim (Meydan'a da yazılır) ya da onay bekleyen Slack cevap kartı.
+// Sonucun gideceği yer: Meydan'da bir satır, bildirim (Meydan'a da yazılır), onay bekleyen Slack cevap kartı ya da işi yapan yeni bir sohbet.
 const (
 	FlowToLounge = "lounge"
 	FlowToNotify = "notify"
 	FlowToReply  = "reply"
+	FlowToChat   = "chat"
 )
 
 const (
-	FlowsMax           = 15
-	flowStepsMax       = 8
+	FlowsMax           = 40
+	flowStepsMax       = 12
 	flowInstructionMax = 4000
 	flowMinMinutes     = 3
 	flowMaxMinutes     = 24 * 60
@@ -35,8 +37,11 @@ const (
 	flowTrialItemsMax  = 10
 )
 
+// FlowCheckName takip saatinin adıdır: onu betik değil AgentShell çalıştırır, kipi ve zamanı yoktur.
+const FlowCheckName = "takip"
+
 // builtinFlowNames nöbetçilerin adlarıdır: henüz kaydolmamış bir nöbetçinin adını başka akış alamasın.
-var builtinFlowNames = []string{"slack", "parny", "review", "takip"}
+var builtinFlowNames = []string{"slack", "parny", "review", FlowCheckName}
 
 var (
 	// ErrFlow akış kaydının geçersiz olduğunu söyler.
@@ -109,7 +114,7 @@ type FlowTrial struct {
 type Flow struct {
 	Name  string `json:"name"`
 	Title string `json:"title"`
-	// Builtin adımlarını kendi betiği koyan nöbetçidir; zamanı, kipi ve çıktısı da o betiktedir.
+	// Builtin adımlarını kendi betiği koyan nöbetçidir; çıktısı da o betiktedir. Mode'u off ya da boştur, EveryMinutes betiğin kendi aralığının yerine geçer.
 	Builtin bool `json:"builtin,omitempty"`
 	// When ve Result yerleşik nöbetçinin ne zaman baktığını ve sonucun nereye gittiğini anlatan kısa metinlerdir; betik bildirir.
 	When   string `json:"when,omitempty"`
@@ -123,8 +128,10 @@ type Flow struct {
 	From     string `json:"from,omitempty"`
 	To       string `json:"to,omitempty"`
 	// Private kullanıcının özel Slack yazışmalarını da okutur; yalnız kullanıcı panelden açar. Yerleşik nöbetçide betik bildirir.
-	Private   bool       `json:"private,omitempty"`
-	Output    string     `json:"output,omitempty"`
+	Private bool   `json:"private,omitempty"`
+	Output  string `json:"output,omitempty"`
+	// Chat sonucu işe çeviren sohbettir (output=chat).
+	Chat      *FlowChat  `json:"chat,omitempty"`
 	Steps     []FlowStep `json:"steps"`
 	UpdatedAt time.Time  `json:"updated_at"`
 	// UpdatedBy son değiştirendir: user ya da agent.
@@ -134,17 +141,27 @@ type Flow struct {
 	Proposal *FlowProposal `json:"proposal,omitempty"`
 }
 
+// FlowChat her sonuç için açılan sohbettir. Adımların tersine her aracı kullanabilir; değiştiren adımlarda izni kullanıcıya sorar.
+type FlowChat struct {
+	// Task sohbete verilen iştir, Folder çalışacağı klasör.
+	Task   string `json:"task"`
+	Folder string `json:"folder"`
+	Model  string `json:"model,omitempty"`
+}
+
 // FlowProposal özel yazışma okuyan akışın görevinde bir ajanın istediği değişikliktir: kullanıcı panelde uygulamadan geçerli olmaz.
 type FlowProposal struct {
 	At     time.Time  `json:"at"`
 	Title  string     `json:"title"`
 	Output string     `json:"output,omitempty"`
+	Chat   *FlowChat  `json:"chat,omitempty"`
 	Steps  []FlowStep `json:"steps"`
 }
 
 // SameTask iki kaydın ajanlara aynı işi yaptırıp yaptırmadığıdır; model, düşünme düzeyi, zaman ve kip görevi değiştirmez.
 func (f Flow) SameTask(other Flow) bool {
-	return f.Title == other.Title && f.Output == other.Output && slices.EqualFunc(f.Steps, other.Steps, func(a, b FlowStep) bool {
+	sameChat := f.Chat == other.Chat || (f.Chat != nil && other.Chat != nil && f.Chat.Task == other.Chat.Task && f.Chat.Folder == other.Chat.Folder)
+	return f.Title == other.Title && f.Output == other.Output && sameChat && slices.EqualFunc(f.Steps, other.Steps, func(a, b FlowStep) bool {
 		return a.ID == b.ID && a.Title == b.Title && a.Instruction == b.Instruction
 	})
 }
@@ -160,6 +177,7 @@ type FlowPatch struct {
 	To           *string     `json:"to"`
 	Private      *bool       `json:"private"`
 	Output       *string     `json:"output"`
+	Chat         *FlowChat   `json:"chat"`
 	Steps        *[]FlowStep `json:"steps"`
 	// Seen düzenleyenin gördüğü kaydın updated_at değeridir; kayıt o arada değiştiyse yazılmaz.
 	Seen *time.Time `json:"seen"`
@@ -176,14 +194,31 @@ func (e FlowError) Is(target error) bool { return target == ErrFlow }
 
 func flowError(format string, args ...any) error { return FlowError(fmt.Sprintf(format, args...)) }
 
-// Apply değişikliği işler ve sonucu denetler. Yerleşik akışta yalnız adımlar değişir.
+// Apply değişikliği işler ve sonucu denetler. Yerleşik akışta yalnız adımlar, kip ve aralık değişir.
 func (f Flow) Apply(p FlowPatch) (Flow, error) {
 	if f.Builtin {
-		if p.Title != nil || p.Mode != nil || p.EveryMinutes != nil || p.At != nil || p.Weekdays != nil || p.From != nil || p.To != nil || p.Private != nil || p.Output != nil {
-			return f, flowError("%s yerleşik bir nöbetçi, yalnız adımları (steps) değişir", f.Title)
+		if p.Title != nil || p.At != nil || p.Weekdays != nil || p.From != nil || p.To != nil || p.Private != nil || p.Output != nil || p.Chat != nil {
+			return f, flowError("%s yerleşik bir nöbetçi: adımları (steps), kipi (mode: off ya da live) ve aralığı (every_minutes) değişir", f.Title)
+		}
+		if p.Mode != nil || p.EveryMinutes != nil {
+			mode, every := f.Mode, f.EveryMinutes
+			set(&mode, p.Mode)
+			set(&every, p.EveryMinutes)
+			switch {
+			case f.Name == FlowCheckName:
+				return f, flowError("%s kendi zamanında çalışır, yalnız adımları (steps) değişir", f.Title)
+			case !slices.Contains([]string{"", FlowOff, FlowLive}, mode):
+				return f, flowError("yerleşik nöbetçinin kipi off ya da live olabilir")
+			case every != 0 && (every < flowMinMinutes || every > flowMaxMinutes):
+				return f, flowError("every_minutes %d ile %d arasında olmalı, 0 nöbetçinin kendi aralığıdır", flowMinMinutes, flowMaxMinutes)
+			}
+			f.Mode, f.EveryMinutes = strings.TrimPrefix(mode, FlowLive), every
+			if p.Steps == nil {
+				return f, nil
+			}
 		}
 		if p.Steps == nil {
-			return f, flowError("steps gerekli")
+			return f, flowError("steps, mode ya da every_minutes gerekli")
 		}
 		steps, err := normalizeFlowSteps(*p.Steps, f.Steps)
 		if err != nil {
@@ -217,6 +252,10 @@ func (f Flow) Apply(p FlowPatch) (Flow, error) {
 	set(&f.To, p.To)
 	set(&f.Private, p.Private)
 	set(&f.Output, p.Output)
+	if p.Chat != nil {
+		chat := *p.Chat
+		f.Chat = &chat
+	}
 	if p.Steps != nil {
 		steps, err := normalizeFlowSteps(*p.Steps, nil)
 		if err != nil {
@@ -246,8 +285,8 @@ func (f Flow) normalize() (Flow, error) {
 		return f, flowError("title gerekli")
 	case !slices.Contains([]string{FlowOff, FlowShadow, FlowLive}, f.Mode):
 		return f, flowError("mode off, shadow ya da live olmalı")
-	case !slices.Contains([]string{FlowToLounge, FlowToNotify, FlowToReply}, f.Output):
-		return f, flowError("output lounge, notify ya da reply olmalı")
+	case !slices.Contains([]string{FlowToLounge, FlowToNotify, FlowToReply, FlowToChat}, f.Output):
+		return f, flowError("output lounge, notify, reply ya da chat olmalı")
 	case (f.EveryMinutes == 0) == (len(f.At) == 0):
 		return f, flowError("every_minutes ya da at, ikisinden biri verilmeli")
 	case f.EveryMinutes != 0 && (f.EveryMinutes < flowMinMinutes || f.EveryMinutes > flowMaxMinutes):
@@ -263,12 +302,43 @@ func (f Flow) normalize() (Flow, error) {
 	case f.Output == FlowToReply && len(f.Steps) < 2:
 		return f, flowError("Slack cevabı için en az iki adım gerekli: ilki mesajı bulur, sonraki cevabı yazar")
 	}
+	if err := f.checkChat(); err != nil {
+		return f, err
+	}
 	for _, at := range slices.Concat(f.At, []string{f.From, f.To}) {
 		if at != "" && !flowClock.MatchString(at) {
 			return f, flowError("saat 09:30 biçiminde olmalı: %s", shorten(at, 20))
 		}
 	}
 	return f, nil
+}
+
+func (f *Flow) checkChat() error {
+	if f.Output != FlowToChat {
+		f.Chat = nil
+		return nil
+	}
+	if f.Chat == nil {
+		return flowError("output=chat için chat gerekli: task (sohbetin yapacağı iş) ve folder (çalışacağı klasör)")
+	}
+	chat := FlowChat{Task: strings.TrimSpace(f.Chat.Task), Folder: strings.TrimSpace(f.Chat.Folder)}
+	switch {
+	case chat.Task == "":
+		return flowError("chat.task boş: sohbetin ne yapacağını yaz")
+	case utf8.RuneCountInString(chat.Task) > flowInstructionMax:
+		return flowError("chat.task en çok %d karakter olabilir", flowInstructionMax)
+	case !filepath.IsAbs(chat.Folder):
+		return flowError("chat.folder mutlak bir yol olmalı, ör. /Users/ad/projects")
+	}
+	if f.Chat.Model != "" {
+		model, known := FlowModelID(f.Chat.Model)
+		if !known {
+			return flowError("chat.model haiku, sonnet, opus ya da fable olmalı")
+		}
+		chat.Model = model
+	}
+	f.Chat = &chat
+	return nil
 }
 
 // normalizeFlowSteps adımları denetler, boş kimlikleri doldurur. base yerleşik akışın kendi adımlarıdır: onların görevi betikte yazılıdır, yönerge istenmez.

@@ -1,14 +1,16 @@
 package httpapi
 
 import (
+	"errors"
 	"net/http"
 	"time"
 
 	"github.com/agentshell/agentshell/internal/domain"
+	runtimepkg "github.com/agentshell/agentshell/internal/runtime"
 )
 
 // flowsAPI /api/flows yollarıdır: GET (liste ya da tek akış), PUT /{name} (kurar ya da verilen alanları değiştirir), DELETE /{name}, POST /{name}/try,
-// POST /{name}/proposal (yalnız panel: ajanın önerdiği görevi uygular ya da atar) ve çalıştırıcının yazdığı PUT /{name}/trial. Çalıştırıcı listeyi ?runner=1 ile sorar.
+// POST /{name}/proposal (yalnız panel: ajanın önerdiği görevi uygular ya da atar) ve çalıştırıcının çağırdığı PUT /{name}/trial (deneme sonucu) ile POST /{name}/chat (canlı akışın sonucu için sohbet açar). Çalıştırıcı listeyi ?runner=1 ile sorar.
 func (s *Server) flowsAPI(w http.ResponseWriter, r *http.Request, rest []string) {
 	ctx, byUser := r.Context(), s.dashboardRequest(r)
 	respondFlow := func(status int, f domain.Flow, err error) {
@@ -74,6 +76,21 @@ func (s *Server) flowsAPI(w http.ResponseWriter, r *http.Request, rest []string)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
+	case len(rest) == 2 && rest[1] == "chat" && r.Method == http.MethodPost:
+		var found runtimepkg.FlowFinding
+		if !decode(w, r, &found) {
+			return
+		}
+		id, err := s.manager.OpenFlowChat(ctx, rest[0], found)
+		if errors.Is(err, runtimepkg.ErrFlowBusy) {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]string{"id": id})
 	case len(rest) <= 2:
 		method(w)
 	default:

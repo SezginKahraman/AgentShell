@@ -183,6 +183,14 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 	case "docker":
 		s.dockerAPI(w, r, parts[2:])
 		return
+	case "storage":
+		if r.Method != http.MethodGet || len(parts) != 2 {
+			writeError(w, 404, "not found")
+			return
+		}
+		count, bytes := s.manager.RunStorage()
+		writeJSON(w, http.StatusOK, map[string]int64{"runs": int64(count), "run_bytes": bytes})
+		return
 	case "settings":
 		if len(parts) != 2 {
 			writeError(w, 404, "not found")

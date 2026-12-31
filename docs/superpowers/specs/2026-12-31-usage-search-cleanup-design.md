@@ -46,7 +46,7 @@ Chats: a contentless FTS5 table over the text of user and assistant lines (no to
 
 ## Cleanup
 
-Once an hour, finished runs older than 30 days are deleted with their folder and their row. A run stays while it is running, or while it is the last run of its command, check or stack. The setting `run_retention_days` (0 = never, 7, 14, 30, 90) is in Settings with the space used. Files under `~/.agentshell/files` are not touched: messages and cards show them.
+Once an hour, finished runs older than 30 days are deleted with their folder and their row. A run stays while it is running, or while it is the last run of its saved command or check. The setting `run_retention_days` (0 = never, 7, 14, 30, 90) is in Settings with the space used. Files under `~/.agentshell/files` are not touched: messages and cards show them.
 
 ## One event stream for all tabs
 

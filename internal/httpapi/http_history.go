@@ -1,13 +1,16 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/agentshell/agentshell/internal/domain"
+	"github.com/agentshell/agentshell/internal/store"
 )
 
 type httpHistoryCompareInput struct {
@@ -55,7 +58,9 @@ func (s *Server) httpHistoryAPI(w http.ResponseWriter, r *http.Request, request 
 }
 
 type settingsPatch struct {
-	HTTPHistoryLimit    *int    `json:"http_history_limit"`
+	HTTPHistoryLimit *int `json:"http_history_limit"`
+	// RunRetentionDays yalnız panelden yazılabilir: kısaltmak kayıt siler.
+	RunRetentionDays    *int    `json:"run_retention_days"`
 	WorkItemURLTemplate *string `json:"work_item_url_template"`
 	ClaudeCLIPath       *string `json:"claude_cli_path"`
 	ClaudeApp           *string `json:"claude_app"`
@@ -96,6 +101,21 @@ func (s *Server) settingsAPI(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			s.catalog("settings.updated", map[string]string{"work_item_url_template": *patch.WorkItemURLTemplate})
+		}
+		if patch.RunRetentionDays != nil {
+			if !s.dashboardOnly(w, r) {
+				return
+			}
+			if err := s.store.SetRunRetentionDays(ctx, *patch.RunRetentionDays); err != nil {
+				if errors.Is(err, store.ErrRunRetention) {
+					writeError(w, http.StatusBadRequest, err.Error())
+					return
+				}
+				fail(w, err)
+				return
+			}
+			s.catalog("settings.updated", map[string]int{"run_retention_days": *patch.RunRetentionDays})
+			go s.manager.PruneRuns(context.WithoutCancel(ctx), time.Now())
 		}
 		if patch.WorkItemPhaseMap != nil {
 			if !s.dashboardOnly(w, r) {

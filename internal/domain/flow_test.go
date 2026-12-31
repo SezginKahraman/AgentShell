@@ -70,8 +70,8 @@ func TestBuiltinFlowKeepsItsOwnSteps(t *testing.T) {
 			t.Errorf("%s kabul edildi: %v", name, err)
 		}
 	}
-	if _, err := f.Apply(FlowPatch{Mode: ptr(FlowOff), Steps: &[]FlowStep{}}); !errors.Is(err, ErrFlow) {
-		t.Error("yerleşik akışın kipi değişti")
+	if _, err := f.Apply(FlowPatch{Output: ptr(FlowToNotify), Steps: &[]FlowStep{}}); !errors.Is(err, ErrFlow) {
+		t.Error("yerleşik akışın çıktısı değişti")
 	}
 }
 
@@ -136,5 +136,53 @@ func TestAReorderedScriptAndNewDefaultsKeepTheUsersChoice(t *testing.T) {
 	got := f.WithSavedSteps(saved)
 	if stepIDs(got) != "news draft look" || got.Steps[0].Model != "claude-haiku-5-5" || got.Steps[1].Model != "claude-fable-5-2" || got.Steps[2].Model != "claude-sonnet-5-6" {
 		t.Fatalf("adımlar = %+v", got.Steps)
+	}
+}
+
+func TestAFlowThatOpensAChatNeedsATaskAndAFolder(t *testing.T) {
+	title, minutes, output := "Düzelt", 30, FlowToChat
+	patch := FlowPatch{Title: &title, EveryMinutes: &minutes, Output: &output, Steps: &[]FlowStep{{Title: "Bak", Model: "haiku", Instruction: "bak"}}}
+	for name, chat := range map[string]*FlowChat{"yok": nil, "iş boş": {Folder: "/tmp"}, "klasör göreli": {Task: "düzelt", Folder: "projects"}, "model": {Task: "düzelt", Folder: "/tmp", Model: "gpt"}} {
+		patch.Chat = chat
+		if _, err := (Flow{Name: "duzelt"}).Apply(patch); !errors.Is(err, ErrFlow) {
+			t.Errorf("%s: kabul edildi: %v", name, err)
+		}
+	}
+	patch.Chat = &FlowChat{Task: " düzelt ", Folder: "/tmp", Model: "sonnet"}
+	f, err := (Flow{Name: "duzelt"}).Apply(patch)
+	if err != nil || *f.Chat != (FlowChat{Task: "düzelt", Folder: "/tmp", Model: "claude-sonnet-5-6"}) {
+		t.Fatalf("akış = %+v %v", f.Chat, err)
+	}
+	other := f
+	other.Chat = &FlowChat{Task: "sil", Folder: "/tmp"}
+	if f.SameTask(other) {
+		t.Fatal("sohbetin işi değişti, görev aynı sayıldı")
+	}
+	lounge := FlowToLounge
+	if f, err = f.Apply(FlowPatch{Output: &lounge}); err != nil || f.Chat != nil {
+		t.Fatalf("sohbet açmayan akışta iş kaldı: %+v %v", f.Chat, err)
+	}
+}
+
+func TestABuiltinFlowCanBePausedAndSlowedDown(t *testing.T) {
+	f, err := NewBuiltinFlow(Flow{Name: "parny", Title: "Parny", Steps: []FlowStep{{ID: "look", Title: "Bakar", Model: "haiku"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	off, live, shadow, ten, one := FlowOff, FlowLive, FlowShadow, 10, 1
+	if f, err = f.Apply(FlowPatch{Mode: &off, EveryMinutes: &ten}); err != nil || f.Mode != FlowOff || f.EveryMinutes != 10 || len(f.Steps) != 1 {
+		t.Fatalf("akış = %+v %v", f, err)
+	}
+	if f, err = f.Apply(FlowPatch{Mode: &live}); err != nil || f.Mode != "" || f.EveryMinutes != 10 {
+		t.Fatalf("akış = %+v %v", f, err)
+	}
+	for name, patch := range map[string]FlowPatch{"gölge": {Mode: &shadow}, "sık": {EveryMinutes: &one}, "boş": {}} {
+		if _, err = f.Apply(patch); !errors.Is(err, ErrFlow) {
+			t.Errorf("%s: kabul edildi: %v", name, err)
+		}
+	}
+	f.Name = FlowCheckName
+	if _, err = f.Apply(FlowPatch{Mode: &off}); !errors.Is(err, ErrFlow) {
+		t.Fatalf("takip saati kapatıldı: %v", err)
 	}
 }

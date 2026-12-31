@@ -23,7 +23,9 @@ func TestFlowsAreBuiltByAgentsAndPrivateResultsStayInTheDashboard(t *testing.T) 
 	// Nöbetçi kendi adımlarını her turda bildirir.
 	do(http.MethodPut, "/api/watchers", map[string]any{"name": "slack", "title": "Slack", "every_seconds": 180, "steps": []map[string]any{{"id": "draft", "title": "Yazar", "model": "opus", "effort": "high", "open": true}}}, agent, http.StatusNoContent)
 	do(http.MethodPut, "/api/flows/slack", map[string]any{"steps": []map[string]any{{"id": "draft", "model": "sonnet"}}}, agent, http.StatusOK)
-	do(http.MethodPut, "/api/flows/slack", map[string]any{"mode": "off"}, agent, http.StatusBadRequest)
+	do(http.MethodPut, "/api/flows/slack", map[string]any{"mode": "shadow"}, agent, http.StatusBadRequest)
+	do(http.MethodPut, "/api/flows/slack", map[string]any{"mode": "off", "every_minutes": 10}, agent, http.StatusOK)
+	do(http.MethodPost, "/api/flows/slack/chat", map[string]any{"title": "x", "text": "y"}, agent, http.StatusBadRequest)
 
 	do(http.MethodPost, "/api/flows/slack/proposal", map[string]any{"accept": true}, agent, http.StatusForbidden)
 

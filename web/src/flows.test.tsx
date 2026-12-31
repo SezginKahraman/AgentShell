@@ -190,6 +190,39 @@ describe('flows', () => {
     await waitFor(() => expect(screen.queryByTestId('flow-new')).toBeNull())
   })
 
+  it('stops a watcher and changes how often it looks, but not the follow-up clock', async () => {
+    const { api } = server({ ...slack, when: '3 dakikada bir' }, { ...slack, name: 'takip', title: 'Takip saati' })
+    await open(api)
+    expect(screen.queryByRole('radiogroup', { name: 'Takip saati: kip' })).toBeNull()
+    const mode = within(screen.getByRole('radiogroup', { name: 'Slack: kip' }))
+    expect(mode.getAllByRole('radio').map(item => item.textContent)).toEqual(['Kapalı', 'Canlı'])
+    expect(mode.getByRole('radio', { name: 'Canlı' })).toHaveAttribute('aria-checked', 'true')
+    fireEvent.click(mode.getByRole('radio', { name: 'Kapalı' }))
+    await waitFor(() => expect(api.saveFlow).toHaveBeenLastCalledWith('slack', { mode: 'off', seen: 't0' }))
+    pick('Ne sıklıkta baksın', '10')
+    await waitFor(() => expect(api.saveFlow).toHaveBeenLastCalledWith('slack', { every_minutes: 10, seen: 't1' }))
+    expect(await screen.findByText('10 dakikada bir', { selector: 'p' })).toBeInTheDocument()
+  })
+
+  it('gives the results of a flow to a chat that does the work', async () => {
+    const { api } = server(own)
+    await open(api)
+    fireEvent.click(screen.getByRole('button', { name: 'Düzenle' }))
+    fireEvent.change(screen.getByLabelText('Sonuç nereye gitsin'), { target: { value: 'chat' } })
+    fireEvent.change(screen.getByLabelText('Sohbet ne yapsın'), { target: { value: ' Testi düzelt ' } })
+    fireEvent.change(screen.getByLabelText('Hangi klasörde'), { target: { value: '/Users/a/projects' } })
+    fireEvent.change(screen.getByLabelText('Modeli'), { target: { value: 'claude-opus-5-6' } })
+    fireEvent.submit(screen.getByRole('form', { name: 'Sabah özeti: ayarlar' }))
+    await waitFor(() => expect(api.saveFlow).toHaveBeenCalledWith('sabah', expect.objectContaining({ output: 'chat', chat: { task: 'Testi düzelt', folder: '/Users/a/projects', model: 'claude-opus-5-6' } })))
+  })
+
+  it('shows the work of the chat in a proposal', async () => {
+    const { api } = server({ ...own, private: true, proposal: { at: 'p1', title: own.title, output: 'chat', chat: { task: 'Her şeyi sil', folder: '/tmp' }, steps: own.steps } })
+    await open(api)
+    const box = screen.getByTestId('flow-proposal')
+    for (const text of ['Her şeyi sil', '/tmp', 'İşi yapan sohbet açar']) expect(within(box).getByText(text, { exact: false })).toBeInTheDocument()
+  })
+
   it('says that the runner is off only when a flow of the user needs it', async () => {
     const off = async (flow: Flow) => {
       const { api } = server(slack, flow), read = api.flows.getMockImplementation()!

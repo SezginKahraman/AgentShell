@@ -1,6 +1,7 @@
 import { browserCode, signRequest } from './browserKey'
 import type { Flow, FlowList, FlowPatch, Favorite, LoungeMessage, LoungeSeen, DayWork, WorkDay, FailedGate, ReplyPriority, LoungePage, LoungeSnapshot, OpenChat, AuthoringApproval, MarketplaceExternalSource, MarketplaceLocalRoots, MarketplaceManifest, MarketplaceRecipeResult, MarketplaceUpdateInput, MarketplaceUpdatePlan, MarketplaceRegistry, MarketplaceRegistryInput, MarketplaceSources, Connector, ConnectorApproval, ConnectorApprovalView, ConnectorCall, ConnectorCallPage, ConnectorTool, MarketplaceApproveInput, MarketplaceDetail, MarketplaceErrorBody, MarketplaceInstall, MarketplaceInstance, MarketplaceObject, MarketplaceRequestInput, MarketplaceSearch, MarketplaceSheet, MarketplaceSource, ChatCapabilities, ChatMode, ChatDecision, ChatEvent, ChatFolders, ChatMessagePage, ChatStartInput, ChatState, AgentEventPage, AgentSession, CheckDefinition, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckInput, Collection, CollectionInput, CommandInput, CommandSource, ComposeInspectInput, ComposeProject, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPFolder, HTTPCompareResult, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, LogResponse, NeededStack, Project, ProjectInput, PromoteRunInput, PromoteRunResult, Run, RuntimeInfo, SavedCommand, ShutdownResult, Snapshot, Stack, StackInput, Summary, Listener, TimelinePage, WorktreeInfo, WorktreeStartInput, WorkAgent, WorkBoard, WorkItemDetail, WorkItemPatch, WorkSprint, WorkspaceSettings } from '../types'
 import type { Notice } from '../notices'
+import { subscribeEvents } from './eventStream'
 import type { PostmanCollectionDocument } from '../httpCollectionTransfer'
 import type { PostmanEnvironmentDocument } from '../environmentTransfer'
 
@@ -59,6 +60,7 @@ export interface AgentShellApi {
   getHTTPHistoryEntry(requestID: string, entryID: string): Promise<HTTPHistoryEntry>
   compareHTTPHistory(requestID: string, leftID: string, rightID: string): Promise<HTTPCompareResult>
   getSettings(): Promise<WorkspaceSettings>
+  runStorage(): Promise<{ runs: number; run_bytes: number }>
   updateSettings(input: Partial<WorkspaceSettings>): Promise<WorkspaceSettings>
   importHTTPRequest(collectionID: string, curl: string): Promise<HTTPRequest>
   exportHTTPCollection(id: string): Promise<PostmanCollectionDocument>
@@ -295,6 +297,7 @@ export class HttpApi implements AgentShellApi {
   getHTTPHistoryEntry(requestID: string, entryID: string) { return request<HTTPHistoryEntry>(`/api/http-requests/${requestID}/history/${entryID}`) }
   compareHTTPHistory(requestID: string, leftID: string, rightID: string) { return request<HTTPCompareResult>(`/api/http-requests/${requestID}/history/compare`, { method: 'POST', body: JSON.stringify({ left: leftID, right: rightID }) }) }
   getSettings() { return request<WorkspaceSettings>('/api/settings') }
+  runStorage() { return request<{ runs: number; run_bytes: number }>('/api/storage') }
   updateSettings(input: Partial<WorkspaceSettings>) { return request<WorkspaceSettings>('/api/settings', { method: 'PUT', body: JSON.stringify(input) }) }
   importHTTPRequest(collectionID: string, curl: string) { return request<HTTPRequest>(`/api/http-collections/${collectionID}/import`, { method: 'POST', body: JSON.stringify({ curl }) }) }
   exportHTTPCollection(id: string) { return request<PostmanCollectionDocument>(`/api/http-collections/${id}/export`) }
@@ -504,28 +507,5 @@ export class HttpApi implements AgentShellApi {
   }
   async setLoungeNotifications(enabled: boolean) { await request('/api/lounge/settings', { method: 'PUT', body: JSON.stringify({ mac_notifications: enabled }) }) }
   async postLounge(text: string, picked: string[] = [], replyTo = 0) { await request('/api/lounge/messages', { method: 'POST', body: JSON.stringify({ text, picked, reply_to: replyTo }) }) }
-  subscribe(onChange: (event?: string) => void, onNotice?: (notice: Notice) => void) {
-    const source = new EventSource(onNotice ? '/api/events?notify=web' : '/api/events')
-    if (onNotice) source.addEventListener('notice', event => onNotice(JSON.parse((event as MessageEvent<string>).data) as Notice))
-    const handler = (event: Event) => onChange(event.type)
-    source.addEventListener('run', handler)
-    source.addEventListener('catalog', handler)
-    source.addEventListener('runtime', handler)
-    source.addEventListener('agent', handler)
-    source.addEventListener('lounge', handler)
-    source.addEventListener('favorites', handler)
-    source.addEventListener('flows', handler)
-    source.addEventListener('marketplace', handler)
-    source.addEventListener('connectors_changed', handler)
-    source.addEventListener('connector_call', handler)
-    source.addEventListener('connector_approval', handler)
-    source.onmessage = handler
-    // Sunucu yeniden başlayınca EventSource kendiliğinden yeniden bağlanır; aradaki olaylar kaçtığı için yeniden yükle.
-    let opened = false
-    source.onopen = () => {
-      if (opened) onChange('reconnect')
-      opened = true
-    }
-    return () => source.close()
-  }
+  subscribe(onChange: (event?: string) => void, onNotice?: (notice: Notice) => void) { return subscribeEvents(onChange, onNotice) }
 }

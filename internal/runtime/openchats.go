@@ -13,12 +13,17 @@ import (
 	"github.com/agentshell/agentshell/internal/store"
 )
 
+// FlowChatSpec bir akışın açacağı sohbettir.
+type FlowChatSpec struct{ Folder, Model, Title, WorkItem, Prompt string }
+
 // ChatSources bu makinedeki sohbetlerin kaynaklarıdır (chat.OpenChats ve chat.PastChats). Open ucuzdur, sık çağrılır; Past dosyaları okur. Running ve Release
 // arka planda sürdürülen sohbetler içindir (chat.Runner).
 type ChatSources struct {
 	Open, Past func() []domain.OpenChat
 	Running    func(sessionID string) bool
 	Release    func(sessionID string) bool
+	// Start akışın sonucu için yeni bir sohbet açar.
+	Start func(ctx context.Context, spec FlowChatSpec) (string, error)
 	// Asks arka planda sürdürülen sohbetin bekleyen izinleridir, Answer birini cevaplar.
 	Asks   func(sessionID string) []domain.ChatAsk
 	Answer func(ctx context.Context, sessionID, requestID string, allow bool) error

@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import type { AgentRequest } from './agentRequest'
 import { useMediaQuery } from './chatRail'
 import { FlowCanvas } from './flowCanvas'
-import { addButton, AddSection, BUILTIN_HINT, canAddAfter, EmptyOwn, FlowDecision, FlowFooter, ModeSwitch, MODE_HINT, NewFlow, Outcome, Picker, PrivateTag, resultText, RunnerWarning, small, StepNote, StepTools, useFlows, useStepEdit, whenText } from './flowParts'
+import { addButton, AddSection, BUILTIN_HINT, canAddAfter, canPause, EmptyOwn, FlowDecision, FlowFooter, ModeSwitch, MODE_HINT, NewFlow, Outcome, Picker, PrivateTag, resultText, RunnerWarning, small, StepNote, StepTools, useFlows, useStepEdit, whenText } from './flowParts'
 import type { Actions, Change, FlowApi } from './flowParts'
 import { PageActions } from './pageKit'
 import type { Flow, FlowModel, Watcher } from './types'
@@ -47,14 +47,14 @@ function FlowCard({ flow, models, efforts, actions }: { flow: Flow; models: Flow
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <h3 id={titleID} className="m-0 min-w-0 flex-1 text-[18px] leading-7 font-bold [overflow-wrap:anywhere]">{flow.title}</h3>
         {flow.builtin && flow.private && <PrivateTag />}
-        {!flow.builtin && <ModeSwitch flow={flow} actions={actions} />}
+        {canPause(flow) && <ModeSwitch flow={flow} actions={actions} />}
       </div>
       {ends && <p className="m-0 text-[14px] leading-5 text-secondary">{ends}{!flow.builtin && flow.private && ' · Özel yazışmalarını da okur'}</p>}
       {!flow.builtin && MODE_HINT[flow.mode ?? ''] && <p className="m-0 text-[14px] leading-5 text-muted">{MODE_HINT[flow.mode ?? '']}</p>}
     </header>
     <FlowDecision flow={flow} models={models} actions={actions} />
     <ol className="m-0 list-none p-0">{flow.steps.map((step, index) => <StepRow key={step.id || `new-${index}`} flow={flow} index={index} models={models} efforts={efforts} save={change => actions.save(flow.name, change)} />)}</ol>
-    <FlowFooter flow={flow} actions={actions} />
+    <FlowFooter flow={flow} models={models} actions={actions} />
   </section>
 }
 

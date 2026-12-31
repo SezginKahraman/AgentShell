@@ -441,8 +441,16 @@ type FlowFields struct {
 	Weekdays     *bool            `json:"weekdays,omitempty" jsonschema:"true: yalnız hafta içi"`
 	From         *string          `json:"from,omitempty" jsonschema:"every_minutes ile: günün başladığı saat, ör. 09:00; boşsa bütün gün"`
 	To           *string          `json:"to,omitempty" jsonschema:"every_minutes ile: günün bittiği saat, ör. 19:00"`
-	Output       *string          `json:"output,omitempty" jsonschema:"lounge (Meydan'da bir satır), notify (bildirim ve Meydan) ya da reply (onay bekleyen Slack cevap kartı)"`
+	Output       *string          `json:"output,omitempty" jsonschema:"lounge (Meydan'da bir satır), notify (bildirim ve Meydan), reply (onay bekleyen Slack cevap kartı) ya da chat (sonucu işe çeviren yeni sohbet; chat alanı gerekir)"`
+	Chat         *FlowChatInput   `json:"chat,omitempty" jsonschema:"Yalnız output chat iken: her sonuç için açılacak sohbet"`
 	Steps        *[]FlowStepInput `json:"steps,omitempty" jsonschema:"Adımların tam listesi, çalışacakları sırayla"`
+}
+
+// FlowChatInput akışın her sonucu için açılan sohbettir.
+type FlowChatInput struct {
+	Task   string `json:"task" jsonschema:"Sohbetin yapacağı iş, kendi başına anlaşılır yazılmış; bulunan şey ayrıca verilir"`
+	Folder string `json:"folder" jsonschema:"Çalışacağı klasörün mutlak yolu"`
+	Model  string `json:"model,omitempty" jsonschema:"haiku, sonnet, opus ya da fable; boşsa kullanıcının varsayılanı"`
 }
 
 type SaveFlowInput struct {

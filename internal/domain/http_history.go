@@ -43,6 +43,8 @@ type HTTPHistoryEntry struct {
 // Settings çalışma alanı ayarlarıdır; ayar tablosunun anahtarlarını tipli alanlara çevirir.
 type Settings struct {
 	HTTPHistoryLimit int `json:"http_history_limit"`
+	// RunRetentionDays biten çalıştırma kayıtlarının kaç gün saklanacağıdır; 0 hiç silmez.
+	RunRetentionDays int `json:"run_retention_days"`
 	// WorkItemURLTemplate iş maddesi bağlantı şablonudur (ör. https://jira.example.com/browse/{key}); boşsa maddeler bağlantısızdır.
 	WorkItemURLTemplate string `json:"work_item_url_template"`
 	// ClaudeCLIPath web sohbetlerinin kullandığı claude ikilisinin yoludur; boşsa VS Code eklentisinden, PATH'ten ya da Claude Desktop'tan çözülür.

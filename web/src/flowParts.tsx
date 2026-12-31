@@ -14,9 +14,9 @@ export type FlowApi = Pick<AgentShellApi, 'flows' | 'saveFlow' | 'deleteFlow' | 
 
 const MODES = [['off', 'Kapalı'], ['shadow', 'Gölge'], ['live', 'Canlı']] as const
 export const MODE_HINT: Record<string, string> = { off: 'Kapalı: çalışmaz.', shadow: 'Gölge: bakar, kimseye bir şey göndermez.' }
-export const OUTPUTS = { lounge: "Meydan'a yazar", notify: 'Bildirim gönderir', reply: 'Onayına Slack cevabı koyar' }
-export const STEPS_MAX = 8
-export const BUILTIN_HINT = 'Adımların modeli ve düşünme düzeyi bir sonraki bakışta geçerli olur. Zaman ve kip nöbetçinin kendi ayarında durur.'
+export const OUTPUTS = { lounge: "Meydan'a yazar", notify: 'Bildirim gönderir', reply: 'Onayına Slack cevabı koyar', chat: 'İşi yapan sohbet açar' }
+export const STEPS_MAX = 12
+export const BUILTIN_HINT = 'Değiştirdiğin bir sonraki bakışta geçerli olur.'
 export const EMPTY_OWN = 'Henüz kendi akışın yok. İstediğini Ajana anlat ile söyleyebilir ya da Yeni akış ile kendin kurabilirsin.'
 
 export const small = cn(button, 'min-h-9 px-3 text-[14px] [&_svg]:size-4')
@@ -34,13 +34,13 @@ export function scheduleText(flow: Pick<Flow, 'every_minutes' | 'at' | 'weekdays
   const days = flow.weekdays ? 'Hafta içi' : 'Her gün'
   const times = flow.at ?? []
   if (times.length) return `${days} ${times.length > 1 ? `${times.slice(0, -1).join(', ')} ve ${times[times.length - 1]}` : times[0]}`
-  const minutes = flow.every_minutes ?? 0
-  const every = minutes % 60 ? `${minutes} dakikada bir` : minutes === 60 ? 'saatte bir' : `${minutes / 60} saatte bir`
-  return `${days}${flow.from ? ` ${flow.from}-${flow.to} arası,` : ''} ${every}`
+  return `${days}${flow.from ? ` ${flow.from}-${flow.to} arası,` : ''} ${minutesText(flow.every_minutes ?? 0)}`
 }
 
+const minutesText = (minutes: number) => minutes % 60 ? `${minutes} dakikada bir` : minutes === 60 ? 'saatte bir' : `${minutes / 60} saatte bir`
+
 // whenText ve resultText akışın iki ucudur; yerleşik nöbetçide betik bildirir, boşsa o uç yoktur.
-export const whenText = (flow: Flow) => flow.builtin ? flow.when ?? '' : scheduleText(flow)
+export const whenText = (flow: Flow) => !flow.builtin ? scheduleText(flow) : flow.every_minutes ? minutesText(flow.every_minutes) : flow.when ?? ''
 export const resultText = (flow: Flow) => flow.builtin ? flow.result ?? '' : OUTPUTS[flow.output ?? 'lounge']
 
 // flowName başlıktan adreste kullanılabilen, başka akışta olmayan bir ad türetir.
@@ -254,22 +254,24 @@ export function AddSection({ flow, step, models, efforts, edit, children }: { fl
 
 export const addButton = (flow: Flow, step: FlowStep, open: () => void) => <button type="button" className={linkButton} aria-label={`Adım ekle: ${step.title} adımından sonra`} disabled={!step.id} onClick={open}><Plus aria-hidden="true" />Adım ekle</button>
 
-interface FormValue { title: string; kind: 'every' | 'at'; every: string; at: string; weekdays: boolean; from: string; to: string; output: NonNullable<Flow['output']>; private: boolean }
+interface FormValue { title: string; kind: 'every' | 'at'; every: string; at: string; weekdays: boolean; from: string; to: string; output: NonNullable<Flow['output']>; private: boolean; task: string; folder: string; chatModel: string }
 
 const formOf = (flow?: Flow): FormValue => ({
   title: flow?.title ?? '', kind: flow?.at?.length ? 'at' : 'every', every: String(flow?.every_minutes || 30), at: flow?.at?.join(', ') ?? '',
   weekdays: flow?.weekdays ?? false, from: flow?.from ?? '', to: flow?.to ?? '', output: flow?.output ?? 'lounge', private: flow?.private ?? false,
+  task: flow?.chat?.task ?? '', folder: flow?.chat?.folder ?? '', chatModel: flow?.chat?.model ?? '',
 })
 
 // patchOf formu kayda çevirir: iki zaman biçiminden seçilmeyeni boşaltılır.
 const patchOf = (value: FormValue): FlowPatch => ({
   title: value.title.trim(), output: value.output, private: value.private, weekdays: value.weekdays,
+  ...(value.output === 'chat' ? { chat: { task: value.task.trim(), folder: value.folder.trim(), ...(value.chatModel ? { model: value.chatModel } : {}) } } : {}),
   ...(value.kind === 'every'
     ? { every_minutes: Number(value.every), at: [], from: value.from, to: value.to }
     : { every_minutes: 0, at: value.at.split(/[\s,]+/).filter(Boolean).map(time => time.replace(/^(\d):/, '0$1:')), from: '', to: '' }),
 })
 
-function ScheduleFields({ value, onChange }: { value: FormValue; onChange: (value: FormValue) => void }) {
+function ScheduleFields({ value, models, onChange }: { value: FormValue; models: FlowModel[]; onChange: (value: FormValue) => void }) {
   const set = (patch: Partial<FormValue>) => onChange({ ...value, ...patch })
   return <>
     <label className={label}>Ad<input autoFocus required maxLength={40} aria-label="Akışın adı" className={cn(control, 'w-full')} value={value.title} onChange={event => set({ title: event.target.value })} /></label>
@@ -287,6 +289,12 @@ function ScheduleFields({ value, onChange }: { value: FormValue; onChange: (valu
     <label className={label}>Sonuç nereye gitsin
       <select className={cn(control, 'w-full')} value={value.output} onChange={event => set({ output: event.target.value as FormValue['output'] })}>{Object.entries(OUTPUTS).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select>
     </label>
+    {value.output === 'chat' && <div className="flex flex-col gap-2 rounded-lg border border-line p-3">
+      <p className="m-0 text-[14px] leading-5 text-muted">Her sonuç için yeni bir sohbet açılır. Bir şeyi değiştirmeden önce sana izin sorar.</p>
+      <label className={label}>Sohbet ne yapsın<textarea required rows={3} maxLength={4000} className={textBox} value={value.task} onChange={event => set({ task: event.target.value })} /></label>
+      <label className={label}>Hangi klasörde<input required pattern="/.*" title="Klasörün tam yolu, / ile başlar" placeholder="/Users/ad/projects" className={cn(control, 'w-full')} value={value.folder} onChange={event => set({ folder: event.target.value })} /></label>
+      <label className={label}>Modeli<select className={cn(control, 'w-full')} value={value.chatModel} onChange={event => set({ chatModel: event.target.value })}><option value="">Claude Code varsayılanı</option>{models.map(model => <option key={model.id} value={model.id}>{model.name}</option>)}</select></label>
+    </div>}
     <label className={check}><input type="checkbox" role="switch" className="size-4 shrink-0 accent-[var(--accent)]" checked={value.private} onChange={event => set({ private: event.target.checked })} />Özel Slack yazışmalarımı da okuyabilir</label>
   </>
 }
@@ -319,7 +327,7 @@ export function NewFlow({ models, efforts, taken, actions, onClose, className }:
   }
   return <form className={cn('flex flex-col gap-3', className)} aria-label="Yeni akış" data-testid="flow-new" onSubmit={event => void submit(event)}>
     <h3 className="m-0 text-[18px] leading-7 font-bold">Yeni akış</h3>
-    <ScheduleFields value={value} onChange={next => setDraft({ value: next, first })} />
+    <ScheduleFields value={value} models={models} onChange={next => setDraft({ value: next, first })} />
     <label className={label}>İlk adım neye baksın, neyi listelesin<textarea required rows={3} maxLength={4000} className={textBox} value={first.instruction} onChange={event => setDraft({ value, first: { ...first, instruction: event.target.value } })} /></label>
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2"><Picker step={first} models={models} efforts={efforts} onPick={patch => setDraft({ value, first: { ...first, ...patch } })} /></div>
     <p className="m-0 text-[14px] leading-5 text-muted">Gölgede başlar: bakar, kimseye bir şey göndermez.</p>
@@ -356,6 +364,10 @@ function proposalDiff(flow: Flow, proposal: FlowProposal, models: FlowModel[]): 
   const compare = (title: string, before: string, after: string) => { if (before !== after) out.push({ title, before, after }) }
   compare('Akışın adı', flow.title, proposal.title)
   if (!flow.builtin) compare('Sonucun gideceği yer', OUTPUTS[flow.output ?? 'lounge'], OUTPUTS[proposal.output || flow.output || 'lounge'])
+  const model = (id?: string) => models.find(item => item.id === id)?.name ?? id ?? ''
+  compare('Açılan sohbetin işi', flow.chat?.task ?? '', proposal.chat?.task ?? '')
+  compare('Açılan sohbetin klasörü', flow.chat?.folder ?? '', proposal.chat?.folder ?? '')
+  compare('Açılan sohbetin modeli', model(flow.chat?.model), model(proposal.chat?.model))
   proposal.steps.forEach((step, index) => {
     const old = flow.steps.find(item => item.id === step.id)
     if (!old) return void out.push({ title: `Eklenen adım: ${step.title} (${index + 1}. sırada; ${setting(step)})`, after: step.instruction ?? '' })
@@ -403,8 +415,24 @@ export function FlowDecision({ flow, models, actions }: { flow: Flow; models: Fl
   </>
 }
 
+const PACES = [3, 5, 10, 15, 30, 60, 120]
+
+// PaceField nöbetçinin gündüz kaç dakikada bir baktığıdır; seçilmezse kendi aralığı geçerlidir.
+function PaceField({ flow, actions }: { flow: Flow; actions: Actions }) {
+  const [outcome, report] = useOutcome()
+  const chosen = flow.every_minutes ?? 0
+  return <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+    <label className="flex items-center gap-2 text-[14px] text-muted">Ne sıklıkta baksın
+      <select className={control} value={chosen} onChange={event => void report(actions.save(flow.name, () => ({ every_minutes: Number(event.target.value) })))}>
+        <option value={0}>Kendi aralığı{flow.when ? ` (${flow.when})` : ''}</option>
+        {(chosen && !PACES.includes(chosen) ? [chosen, ...PACES] : PACES).map(minutes => <option key={minutes} value={minutes}>{minutesText(minutes)}</option>)}
+      </select></label>
+    <Outcome value={outcome} />
+  </div>
+}
+
 // FlowFooter akışın ayar formu, Dene, deneme sonucu ve Sil (yerleşikte Varsayılana döndür) eylemleridir.
-export function FlowFooter({ flow, actions }: { flow: Flow; actions: Actions }) {
+export function FlowFooter({ flow, models, actions }: { flow: Flow; models: FlowModel[]; actions: Actions }) {
   const editor = useDraft(`flow-form/${flow.name}`, formOf(flow))
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
@@ -421,12 +449,13 @@ export function FlowFooter({ flow, actions }: { flow: Flow; actions: Actions }) 
   const remove = (question: string) => { if (window.confirm(question)) void run('remove', () => actions.remove(flow.name)) }
   return <>
     {editor.draft && <form className="flex flex-col gap-3 rounded-lg bg-inset p-3" aria-label={`${flow.title}: ayarlar`} onSubmit={event => void submit(event)}>
-      <ScheduleFields value={editor.draft} onChange={editor.change} />
+      <ScheduleFields value={editor.draft} models={models} onChange={editor.change} />
       <FormFoot error={error} clash={editor.clash} busy={busy === 'save'} submit="Kaydet" onCancel={() => { editor.close(); setError('') }} />
     </form>}
+    {flow.builtin && canPause(flow) && <PaceField flow={flow} actions={actions} />}
     <div className="flex flex-wrap gap-2 border-t border-line-soft pt-3">
       {flow.builtin
-        ? <button type="button" className={cn(small, 'ml-auto')} disabled={!!busy} onClick={() => remove(`${flow.title} adımları varsayılana dönsün mü? Seçtiğin modeller, notlar ve eklediğin adımlar silinir.`)}>Varsayılana döndür</button>
+        ? <button type="button" className={cn(small, 'ml-auto')} disabled={!!busy} onClick={() => remove(`${flow.title} varsayılana dönsün mü? Seçtiğin aralık, modeller, notlar ve eklediğin adımlar silinir.`)}>Varsayılana döndür</button>
         : <>
           <button type="button" className={small} disabled={busy === 'try'} onClick={() => void run('try', () => actions.tryOnce(flow.name))}><Play />Dene</button>
           {!editor.draft && <button type="button" className={small} onClick={() => { setError(''); editor.open() }}><Pencil />Düzenle</button>}
@@ -438,11 +467,15 @@ export function FlowFooter({ flow, actions }: { flow: Flow; actions: Actions }) 
   </>
 }
 
-// ModeSwitch kendi akışının kipidir.
+// canPause: takip saati dışındaki nöbetçi de durdurulur ve aralığı değişir.
+export const canPause = (flow: Flow) => flow.name !== 'takip'
+
+// ModeSwitch akışın kipidir; nöbetçide gölge yoktur.
 export function ModeSwitch({ flow, actions, compact }: { flow: Flow; actions: Actions; compact?: boolean }) {
   const [outcome, report] = useOutcome()
+  const shown = flow.mode || (flow.builtin ? 'live' : '')
   return <>
-    <div role="radiogroup" aria-label={`${flow.title}: kip`} className={cn(segmented, compact && 'h-9')}>{MODES.map(([mode, name]) => <button key={mode} type="button" role="radio" aria-checked={flow.mode === mode} className={cn(segmentItem, 'px-3 text-[14px]', flow.mode === mode && segmentItemActive)} onClick={() => { if (flow.mode !== mode) void report(actions.save(flow.name, () => ({ mode }))) }}>{name}</button>)}</div>
+    <div role="radiogroup" aria-label={`${flow.title}: kip`} className={cn(segmented, compact && 'h-9')}>{(flow.builtin ? MODES.filter(([mode]) => mode !== 'shadow') : MODES).map(([mode, name]) => <button key={mode} type="button" role="radio" aria-checked={shown === mode} className={cn(segmentItem, 'px-3 text-[14px]', shown === mode && segmentItemActive)} onClick={() => { if (shown !== mode) void report(actions.save(flow.name, () => ({ mode }))) }}>{name}</button>)}</div>
     <Outcome value={outcome} />
   </>
 }

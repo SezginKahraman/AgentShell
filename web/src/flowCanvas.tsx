@@ -2,7 +2,7 @@ import { Clock, Plus, Send, X } from 'lucide-react'
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { FocusEvent, KeyboardEvent, ReactNode } from 'react'
 import { centreOn, firstView, fitFlows, layoutFlows, type Box, type Lane, type LaneSpec } from './flowLayout'
-import { addButton, addKey, AddSection, BUILTIN_HINT, canAddAfter, EmptyOwn, FlowDecision, FlowFooter, ModeSwitch, MODE_HINT, newStep, NewFlow, Picker, PrivateTag, resultText, RunnerWarning, Spinner, StepNote, StepTools, useStepEdit, whenText, Outcome } from './flowParts'
+import { addButton, addKey, AddSection, BUILTIN_HINT, canAddAfter, canPause, EmptyOwn, FlowDecision, FlowFooter, ModeSwitch, MODE_HINT, newStep, NewFlow, Picker, PrivateTag, resultText, RunnerWarning, Spinner, StepNote, StepTools, useStepEdit, whenText, Outcome } from './flowParts'
 import type { Actions } from './flowParts'
 import { effortName } from './labels'
 import { keep, recall } from './places'
@@ -64,7 +64,7 @@ function LaneView({ lane, flow, watcher, now, selection, flash, data, actions, o
     <header className="absolute top-0 left-0 flex h-9 items-center gap-2.5 whitespace-nowrap" data-node={`${flow.name}/`}>
       <h3 id={titleID} className="m-0 text-[17px] leading-6 font-bold"><button type="button" className={cn('max-w-[340px] cursor-pointer truncate rounded-md border-0 bg-transparent px-1 py-0.5 align-middle font-bold text-strong hover:bg-hover focus-visible:outline-2 focus-visible:outline-blue', mine && !mine.step && 'bg-selected')} aria-pressed={!!mine && !mine.step} title={flow.title} onClick={() => onOpen()}>{flow.title}</button></h3>
       {flow.proposal && <button type="button" className="h-8 cursor-pointer rounded-full border border-amber-border bg-amber-soft px-3 text-[13px] font-bold text-amber-text hover:border-amber focus-visible:outline-2 focus-visible:outline-blue" onClick={() => onOpen()}>Ajan değişiklik önerdi</button>}
-      {!flow.builtin && <ModeSwitch compact flow={flow} actions={actions} />}
+      {canPause(flow) && <ModeSwitch compact flow={flow} actions={actions} />}
       {flow.private && <PrivateTag />}
       {watcher && <span className={cn('text-[13px]', problemOf(watcher, now) ? 'font-semibold text-amber-text' : 'text-muted')} data-testid="flow-state">{stateOf(watcher, now)}</span>}
     </header>
@@ -113,7 +113,7 @@ function FlowPanel({ flow, data, actions, watcher, now }: Shared & { flow: Flow;
       {!flow.builtin && MODE_HINT[flow.mode ?? ''] && <p className="m-0 text-[14px] leading-5 text-muted">{MODE_HINT[flow.mode ?? '']}</p>}
     </div>
     <FlowDecision flow={flow} models={data.models} actions={actions} />
-    <FlowFooter flow={flow} actions={actions} />
+    <FlowFooter flow={flow} models={data.models} actions={actions} />
   </>
 }
 
