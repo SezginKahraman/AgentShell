@@ -714,7 +714,7 @@ final class Island {
     // settle yeni görünen işin tık almadığı süredir: çift tık sonrakini cevaplamasın. İnsan bu sürede okuyup basamaz, bekleme hissedilmez.
     static let settle = 0.4, warySettle = 1.2, peekTime = 5.0
     let model = IslandModel()
-    let panel: NSPanel
+    private(set) var panel: NSPanel
     // takesKeyboard deneme programında kapalıdır: kullanıcının yazdığı yer değişmesin.
     var takesKeyboard = true
     // pointer imlecin yeridir; deneme programı kendi yerini verir.
@@ -730,12 +730,9 @@ final class Island {
     // tall ada açıkken ulaştığı yüksekliktir: sıradaki istek kısaysa ada küçülüp imlecin altından çekilmesin.
     private var tall: CGFloat = 0
 
-    // send cevabı gönderir; hata metni ya da nil ile döner.
-    // upload dosyayı kaydeder; yolu ya da hata metniyle döner.
-    init(send: @escaping (Ask, Answer, @escaping (String?) -> Void) -> Void, upload: @escaping (Pasted, @escaping (Result<String, UploadError>) -> Void) -> Void, openPanel: @escaping (String) -> Void, openURL: @escaping (String) -> Void) {
+    private static func makePanel(_ model: IslandModel) -> NSPanel {
         let panel = IslandPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.model = model
-        self.panel = panel
         let host = IslandHost(rootView: IslandView(model: model))
         host.sizingOptions = []
         panel.contentView = host
@@ -747,6 +744,13 @@ final class Island {
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         panel.animationBehavior = .none
+        return panel
+    }
+
+    // send cevabı gönderir; hata metni ya da nil ile döner.
+    // upload dosyayı kaydeder; yolu ya da hata metniyle döner.
+    init(send: @escaping (Ask, Answer, @escaping (String?) -> Void) -> Void, upload: @escaping (Pasted, @escaping (Result<String, UploadError>) -> Void) -> Void, openPanel: @escaping (String) -> Void, openURL: @escaping (String) -> Void) {
+        panel = Self.makePanel(model)
         model.answer = { [weak self] answer in
             guard let self, let ask = self.model.current, !self.model.busy, self.settled else { return }
             self.model.busy = true
@@ -808,7 +812,9 @@ final class Island {
             self.say("Kopyalandı. \(url == nil ? "Sohbetin penceresinde" : "Açılan sohbette") ⌘V yap, Enter'a bas. İzin o zaman geçerli olur.")
         }
         // Kullanıcı başka yere tıkladı: yazdığı durur, ada normal hâline döner.
-        NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: panel, queue: .main) { [weak self] _ in self?.write(nil) }
+        NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: nil, queue: .main) { [weak self] note in
+            if let self, note.object as? NSPanel === self.panel { self.write(nil) }
+        }
         model.openPanel = { [weak self] in
             guard let path = self?.model.current?.panel else { return }
             self?.close()
@@ -816,6 +822,33 @@ final class Island {
         }
         model.openURL = openURL
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in self?.place(animated: false) }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.follow(after: [0, 0.5]) // ikincisi geçiş animasyonu bitince
+        }
+    }
+
+    private func follow(after delays: [Double]) {
+        for delay in delays { DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.follow() } }
+    }
+
+    // follow bekleyen iş varken bulunulan masaüstünde görünmeyen adayı oraya getirir. macOS uzun yaşayan paneli bütün masaüstlerinde durması istendiği hâlde bir tam
+    // ekran uygulamanın masaüstüne bağlı bırakabiliyor (26.7'de ölçüldü); yeni kurulan panel hepsinde görünür.
+    private func follow() {
+        guard !model.asks.isEmpty, !onScreen else { return }
+        write(nil)
+        let old = panel
+        panel = Self.makePanel(model)
+        panel.setFrame(old.frame, display: true)
+        old.contentView = nil
+        old.close()
+        panel.orderFrontRegardless()
+        place(animated: false)
+    }
+
+    // onScreen pencere sunucusunun söylediğidir: panel.isVisible başka masaüstünde kalan panel için de doğrudur.
+    private var onScreen: Bool {
+        let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(panel.windowNumber)) as? [[String: Any]]
+        return info?.first?[kCGWindowIsOnscreen as String] as? Bool ?? false
     }
 
     private var settled: Bool { ProcessInfo.processInfo.systemUptime - shownAt > Self.settle }
@@ -906,6 +939,7 @@ final class Island {
         }
         place(animated: true)
         panel.orderFrontRegardless()
+        follow(after: [0.3])
         if lookTimer == nil {
             lookTimer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { [weak self] _ in self?.look() }
             lookTimer?.tolerance = 0.05 // MR'lar saatlerce bekler: sistem uyanmaları birleştirsin

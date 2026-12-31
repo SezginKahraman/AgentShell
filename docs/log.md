@@ -91,3 +91,4 @@ timestamp: 2026-08-17T17:20:00Z
 - 2026-12-30: The whole panel is in Turkish; how-to and reference pages use the Turkish button names.
 - 2026-12-30: Permission requests of conversations that AgentShell runs in the background open the same window and are answered there ([how-to](how-to/lounge.md)).
 - 2026-12-31: The **Akışlar** page sets the model of every watcher step, adds steps to a watcher and holds your own flows; agents build them with `save_flow` and `try_flow` ([how-to](how-to/flows.md)).
+- 2026-12-31: The notch of the Mac follows you to every desktop and every full-screen app; before, a card could stay behind on one of them ([how-to](how-to/mac-app.md)).
