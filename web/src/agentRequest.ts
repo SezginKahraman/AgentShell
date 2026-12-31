@@ -2,7 +2,8 @@ import { splitFiles } from './attachments'
 import type { ChatFolders, LoungeMessage } from './types'
 
 // AgentRequest "yeni ajan lazım" diyen Meydan mesajından doldurulan yeni sohbettir; kullanıcı başlatmadan önce hepsini değiştirebilir.
-export interface AgentRequest { text: string; prompt: string; workItem?: string; repo?: string }
+// model önceden seçilen modeldir. unfinished dolu mesajı kullanıcının tamamlayacağını söyler: imleç sonda açılır, klasör pencerenin kendi varsayılanıdır.
+export interface AgentRequest { text: string; prompt: string; workItem?: string; repo?: string; model?: string; unfinished?: boolean }
 
 const WANTS = /(?:^|[^\p{L}])(?:yeni|ayrı|başka)\s+(?:bir\s+)?(?:tane\s+)?(?:agent|ajan|sohbet)\p{L}*/u
 const QUESTION = /\?|(?:^|\s)m[ıiuü](?:\s|$)/u

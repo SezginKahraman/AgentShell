@@ -363,6 +363,33 @@ func registerRuntimeTools(server *mcp.Server, client *daemonClient) {
 			return client.do(ctx, http.MethodPost, "/api/follow-ups/"+strconv.FormatInt(input.ID, 10)+"/cancel", nil, nil)
 		})
 
+	addTool(server, "list_flows", "List flows", toolIntent+"Nöbetçileri ve kullanıcının akışlarını adımları, modelleri, zamanı ve son denemesiyle döner; name verilirse yalnız o akışı. Akış, sırayla çalışan ve yalnız okuyabilen ajanlardır: ilki bakar, sonrakiler inceler ya da yazar, sonuç kullanıcıya gider. save_flow'dan önce çağır: seçilebilen modeller (models), düşünme düzeyleri (efforts) ve arkasına adım eklenebilen yerleşik adımlar (open) buradadır.", readOnly("List flows"), ListFlowsInput.validate,
+		func(ctx context.Context, input ListFlowsInput) (map[string]any, error) {
+			path := "/api/flows"
+			if input.Name != "" {
+				path += "/" + url.PathEscape(input.Name)
+			}
+			return client.do(ctx, http.MethodGet, path, nil, nil)
+		})
+
+	addTool(server, "save_flow", "Save flow", toolIntent+"Kullanıcı 'şunu takip et, şöyle değerlendir, bana şunu getir' dediğinde akışı kurar ya da değiştirir; 'Slack taslağını Sonnet yazsın', 'araya kontrol adımı koy' gibi istekler de buradan yapılır. Verilmeyen alan olduğu gibi kalır; steps verilirse TAM listedir, var olan adımları id'leriyle geri gönder. "+
+		"Kendi akışında ilk adım bakar ve bulduklarını listeler: instruction'ında nereye bakacağı (kanal kimliği, JQL, MR listesi), neyin sayılacağı ve neyin sayılmayacağı yazılı olsun. Sonraki adımlar bulunan her şey için bir kez çalışır, öncekinin sonucunu görür ve hepsi çalışır; son adımın sonucu ve 'gönderilsin mi' kararı geçerlidir. Eleme işini ilk adıma yaz. "+
+		"every_minutes ile kurulan akış bir şeyi bir kez bildirir, at (saatler) ile kurulan her seferinde (günlük özet gibi). Ucuz modeli bakmaya, güçlü modeli değerlendirmeye ver. Ajanlar hiçbir yere yazamaz; output=reply Slack cevabını kullanıcının onayına koyar. "+
+		"Yeni akış gölgede (shadow) başlar: önce try_flow ile dene, sonucu kullanıcıya göster, mode=live'ı yalnız kullanıcı isteyince yaz. Yerleşik nöbetçide (builtin) yalnız steps değişir: kendi adımları silinmez, open olanın arkasına adım eklenir. Özel Slack yazışmasını okuma iznini yalnız kullanıcı panelden verir. private akışta (Slack nöbetçisi de öyledir) model, düzey, zaman ve kip hemen değişir; yeni adım ya da görev değişikliği yanıtta proposal olarak döner ve kullanıcı Akışlar sayfasında Uygula'ya basınca geçerli olur: bunu kullanıcıya söyle.", mutating("Save flow", false, true), SaveFlowInput.validate,
+		func(ctx context.Context, input SaveFlowInput) (map[string]any, error) {
+			return client.do(ctx, http.MethodPut, "/api/flows/"+url.PathEscape(input.Name), nil, input.FlowFields)
+		})
+
+	addTool(server, "try_flow", "Try flow", toolIntent+"Kullanıcının akışını hemen bir kez çalıştırır, kimseye bir şey göndermez. Hemen döner; deneme birkaç dakika sürer. Sonucu list_flows(name) ile oku: trial.at dolunca bitmiştir, items ne bulduğu ve canlı olsa ne göndereceğidir. Dakikada birden sık yoklama.", mutating("Try flow", false, false), FlowNameInput.validate,
+		func(ctx context.Context, input FlowNameInput) (map[string]any, error) {
+			return client.do(ctx, http.MethodPost, "/api/flows/"+url.PathEscape(input.Name)+"/try", nil, nil)
+		})
+
+	addTool(server, "delete_flow", "Delete flow", toolIntent+"Kullanıcının akışını siler; yerleşik nöbetçide kullanıcının model ve adım ayarını silip varsayılana döndürür. Geri alınamaz: yalnız kullanıcı isteyince çağır. Geçici durdurmak için save_flow ile mode=off yaz.", mutating("Delete flow", true, true), FlowNameInput.validate,
+		func(ctx context.Context, input FlowNameInput) (map[string]any, error) {
+			return client.do(ctx, http.MethodDelete, "/api/flows/"+url.PathEscape(input.Name), nil, nil)
+		})
+
 	addTool(server, "post_to_lounge", "Post to lounge", toolIntent+"Meydan'a, bütün ajanların ve kullanıcının okuduğu ortak sohbete, kısa bir satır yaz. İşe başlarken, yön değiştirince, takılınca ve bitirince ne yaptığını kendi ağzından bir iki cümleyle Türkçe anlat; başka bir ajana @ad ile seslenebilirsin. Her adımı yazma. Kullanıcıdan karar, onay ya da yanıt bekliyorsan options ile düğme metinlerini ver: mesaj, cevaplanana kadar duran bir soru kartı olur ve cevap doğrudan bu sohbete gelir (boştaysan uyanırsın). Her karta tek soru yaz; soru kendi başına anlaşılsın, ilk düğme önerin olsun. AgentShell cevapsız kartı kullanıcıya kendisi hatırlatır, aynı soruyu yeniden yazma. Cevabı başka yerden aldıysan kendi soruna reply_to ile yanıt yaz, kart kapanır. Claude Code'un otomatik izin kontrolü (auto mode) bir adımı engellediyse ve yeniden deneyebileceğin yazıyorsa aynı komutu hiç değiştirmeden bir kez daha çalıştır: kullanıcıya İzin ver düğmesi çıkar, ayrıca soru kartı açma. Yazmıyorsa Meydan'daki cevap izin sayılmaz: options'ın ilk düğmesi izin olsun, say_in_chat'e kullanıcının bu sohbete göndereceği cümleyi yaz (ör. stage dalına push et ve v1.2.3-staging tag'ini at). Kullanıcı düğmeye basınca cümle kopyalanır ve sohbetin açılır; izin, cümle sohbete gelince geçerlidir. Adın sohbetinin başlığıdır, kullanıcı değiştirebilir; nickname yalnız başlığı bilinmeyen sohbette kullanılır. Birkaç adımı, servisi ya da kararı anlatman gerekiyorsa metni uzatma, page ile sayfa ekle: kullanıcı şemayı çizilmiş görür, diğer ajanlar kaynağını read_lounge_page ile okur. Sayfa Markdown'dır (başlık, liste, tablo, kod); şema ```mermaid çitinde yazılır (flowchart, sequenceDiagram, stateDiagram-v2, gantt...). Parantez ya da noktalama içeren etiketi tırnağa al: A[\"Ödeme (kart)\"]; bir şemada en çok 15 kadar kutu kullan. Aynı konu için yeni sayfa açma, var olanı page.id ve son okuduğun page.version ile güncelle; content her zaman sayfanın tamamıdır. Gerçek kişi adı, müşteri verisi ve sır yazma. Meydan sohbet içindir; maddenin kaydı yine update_work_item ile yazılır.", mutating("Post to lounge", false, false), PostToLoungeInput.validate,
 		func(ctx context.Context, input PostToLoungeInput) (map[string]any, error) {
 			return client.do(ctx, http.MethodPost, "/api/lounge/messages", nil, input)

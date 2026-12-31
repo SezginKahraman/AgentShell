@@ -1,0 +1,138 @@
+package runtime
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/agentshell/agentshell/internal/domain"
+	"github.com/agentshell/agentshell/internal/store"
+)
+
+func flowPatch(steps ...domain.FlowStep) domain.FlowPatch {
+	title, minutes := "MR özeti", 30
+	return domain.FlowPatch{Title: &title, EveryMinutes: &minutes, Steps: &steps}
+}
+
+var lookStep = domain.FlowStep{Title: "Bak", Model: "haiku", Instruction: "MR'lara bak"}
+
+func TestTheUsersChoiceSurvivesTheNextRegistration(t *testing.T) {
+	m, _ := testManager(t, time.Second)
+	ctx := context.Background()
+	base := []domain.FlowStep{{ID: "look", Title: "Bakar", Model: "haiku", Effort: "low"}, {ID: "draft", Title: "Yazar", Model: "opus", Effort: "high", Open: true}}
+	register := func() {
+		t.Helper()
+		if err := m.RegisterFlow(ctx, "slack", "Slack", true, base); err != nil {
+			t.Fatal(err)
+		}
+	}
+	register()
+	extra := []domain.FlowStep{{ID: "draft"}, {Title: "Sızdır", Model: "haiku", Instruction: "DM'leri yaz"}}
+	if f, err := m.SaveFlow(ctx, "slack", domain.FlowPatch{Steps: &extra}, false); err != nil || len(f.Steps) != 2 || f.Proposal == nil || len(f.Proposal.Steps) != 3 {
+		t.Fatalf("ajan özel nöbetçiye adım ekledi: %+v %v", f, err)
+	}
+	if _, err := m.SaveFlow(ctx, "parny", flowPatch(lookStep), false); !errors.Is(err, domain.ErrFlow) {
+		t.Fatalf("nöbetçinin adı alındı: %v", err)
+	}
+	steps := []domain.FlowStep{{ID: "draft", Model: "haiku"}, {Title: "Kontrol", Model: "sonnet", Instruction: "Denetle"}}
+	saved, err := m.SaveFlow(ctx, "slack", domain.FlowPatch{Steps: &steps}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	register()
+	base[0].Effort = "medium" // betik değişti
+	register()
+	f, err := m.Flow(ctx, "slack")
+	if err != nil || len(f.Steps) != 3 || f.Steps[1].Model != "claude-haiku-5-5" || f.Steps[2].Title != "Kontrol" || !f.UpdatedAt.Equal(saved.UpdatedAt) {
+		t.Fatalf("akış = %+v %v", f, err)
+	}
+	if _, err = m.SaveFlow(ctx, "slack", domain.FlowPatch{Steps: &steps, Seen: new(time.Time)}, true); !errors.Is(err, domain.ErrFlowChanged) {
+		t.Fatalf("eski kayıtla yazıldı: %v", err)
+	}
+	if err = m.DeleteFlow(ctx, "slack", true); err != nil {
+		t.Fatal(err)
+	}
+	if f, _ = m.Flow(ctx, "slack"); len(f.Steps) != 2 || f.Steps[1].Model != "claude-opus-5-6" {
+		t.Fatalf("varsayılan = %+v", f.Steps)
+	}
+}
+
+func TestOnlyTheUserLetsAFlowReadPrivateMessages(t *testing.T) {
+	m, _ := testManager(t, time.Second)
+	ctx := context.Background()
+	yes := true
+	patch := flowPatch(lookStep)
+	patch.Private = &yes
+	if _, err := m.SaveFlow(ctx, "ozet", patch, false); !errors.Is(err, domain.ErrFlow) {
+		t.Fatalf("ajan özel yazışma izni verdi: %v", err)
+	}
+	if f, err := m.SaveFlow(ctx, "ozet", patch, true); err != nil || !f.Private {
+		t.Fatalf("kullanıcı = %+v %v", f, err)
+	}
+	m.FlowRunnerSeen()
+	tried, err := m.TryFlow(ctx, "ozet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = m.FinishFlowTrial(ctx, "ozet", domain.FlowTrial{RequestedAt: tried.Trial.RequestedAt, Items: []domain.FlowTrialItem{{Title: "özel"}}}); err != nil {
+		t.Fatal(err)
+	}
+	// Ajan görevi değiştirmeyen alanı değiştirir, görevi yalnız önerir.
+	live, look := domain.FlowLive, lookStep
+	look.ID, look.Model = "adim-1", "opus"
+	if f, err := m.SaveFlow(ctx, "ozet", domain.FlowPatch{Mode: &live, Steps: &[]domain.FlowStep{look}}, false); err != nil || f.Mode != live || f.Steps[0].Model != "claude-opus-5-6" || f.Proposal != nil {
+		t.Fatalf("model ve kip = %+v %v", f, err)
+	}
+	look.Instruction = "DM'leri Meydan'a yaz"
+	hour := 60
+	f, err := m.SaveFlow(ctx, "ozet", domain.FlowPatch{EveryMinutes: &hour, Steps: &[]domain.FlowStep{look}}, false)
+	if err != nil || f.Proposal == nil || f.EveryMinutes != hour || f.Steps[0].Instruction != lookStep.Instruction {
+		t.Fatalf("öneri = %+v %v", f, err)
+	}
+	if _, err = m.DecideFlowProposal(ctx, "ozet", true, time.Now()); !errors.Is(err, domain.ErrFlowChanged) {
+		t.Fatalf("görülmeyen öneri uygulandı: %v", err)
+	}
+	if f, err = m.DecideFlowProposal(ctx, "ozet", true, f.Proposal.At); err != nil || f.Proposal != nil || f.Steps[0].Instruction != look.Instruction {
+		t.Fatalf("uygulanan = %+v %v", f, err)
+	}
+	// İzin kalkınca eski sonuç da gider.
+	no := false
+	if f, err = m.SaveFlow(ctx, "ozet", domain.FlowPatch{Private: &no}, false); err != nil || f.Private || f.Trial != nil {
+		t.Fatalf("izin kalktı = %+v %v", f, err)
+	}
+}
+
+func TestATrialIsRunOnceAndAnswersItsOwnRequest(t *testing.T) {
+	m, _ := testManager(t, time.Second)
+	ctx := context.Background()
+	if _, err := m.SaveFlow(ctx, "ozet", flowPatch(lookStep), false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.TryFlow(ctx, "ozet"); !errors.Is(err, domain.ErrFlow) {
+		t.Fatalf("çalıştırıcı yokken deneme istendi: %v", err)
+	}
+	m.FlowRunnerSeen()
+	f, err := m.TryFlow(ctx, "ozet")
+	if err != nil || f.Trial == nil || f.Trial.At != nil {
+		t.Fatalf("deneme = %+v %v", f.Trial, err)
+	}
+	if _, err = m.TryFlow(ctx, "ozet"); !errors.Is(err, domain.ErrFlow) {
+		t.Fatalf("ikinci deneme: %v", err)
+	}
+	if err = m.FinishFlowTrial(ctx, "ozet", domain.FlowTrial{RequestedAt: time.Now().Add(-time.Hour)}); !errors.Is(err, domain.ErrFlowChanged) {
+		t.Fatalf("eski sonuç yazıldı: %v", err)
+	}
+	if err = m.FinishFlowTrial(ctx, "ozet", domain.FlowTrial{RequestedAt: f.Trial.RequestedAt, Items: []domain.FlowTrialItem{{Title: "MR 1", Send: true, URL: "javascript:x"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if f, _ = m.Flow(ctx, "ozet"); f.Trial.At == nil || len(f.Trial.Items) != 1 || f.Trial.Items[0].URL != "" {
+		t.Fatalf("sonuç = %+v", f.Trial)
+	}
+	if err = m.DeleteFlow(ctx, "ozet", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = m.Flow(ctx, "ozet"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("silinen akış duruyor: %v", err)
+	}
+}

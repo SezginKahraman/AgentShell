@@ -211,6 +211,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 	case "watchers":
 		s.watchersAPI(w, r, parts[2:])
 		return
+	case "flows":
+		s.flowsAPI(w, r, parts[2:])
+		return
 	case "permissions":
 		s.permissionsAPI(w, r, parts[2:])
 		return
@@ -2112,13 +2115,13 @@ func fail(w http.ResponseWriter, e error) {
 		status = http.StatusConflict
 	} else if errors.Is(e, store.ErrNotFound) {
 		status = 404
-	} else if errors.Is(e, store.ErrConflict) {
+	} else if errors.Is(e, store.ErrConflict) || errors.Is(e, domain.ErrFlowChanged) {
 		status = http.StatusConflict
 	} else if errors.Is(e, runtimepkg.ErrConnectorRun) {
 		status = http.StatusConflict
 	} else if errors.Is(e, runtimepkg.ErrDiskCritical) {
 		status = http.StatusInsufficientStorage
-	} else if errors.Is(e, domain.ErrInvalidCommandParameters) || errors.Is(e, domain.ErrInvalidEnvironment) || errors.Is(e, domain.ErrHTTPRequest) || errors.Is(e, domain.ErrWorkItemRef) || errors.Is(e, domain.ErrWorkItemPhase) || errors.Is(e, domain.ErrWorkItemDate) || errors.Is(e, domain.ErrWorkItemStep) || errors.Is(e, domain.ErrWorkItemRefDependency) || errors.Is(e, domain.ErrWorkItemRefParent) || errors.Is(e, domain.ErrWorkSprints) || errors.Is(e, domain.ErrReminder) || errors.Is(e, domain.ErrReview) || errors.Is(e, domain.ErrWatcher) || errors.Is(e, domain.ErrFavorite) {
+	} else if errors.Is(e, domain.ErrInvalidCommandParameters) || errors.Is(e, domain.ErrInvalidEnvironment) || errors.Is(e, domain.ErrHTTPRequest) || errors.Is(e, domain.ErrWorkItemRef) || errors.Is(e, domain.ErrWorkItemPhase) || errors.Is(e, domain.ErrWorkItemDate) || errors.Is(e, domain.ErrWorkItemStep) || errors.Is(e, domain.ErrWorkItemRefDependency) || errors.Is(e, domain.ErrWorkItemRefParent) || errors.Is(e, domain.ErrWorkSprints) || errors.Is(e, domain.ErrReminder) || errors.Is(e, domain.ErrReview) || errors.Is(e, domain.ErrWatcher) || errors.Is(e, domain.ErrFlow) || errors.Is(e, domain.ErrFavorite) {
 		status = http.StatusBadRequest
 	}
 	writeError(w, status, e.Error())

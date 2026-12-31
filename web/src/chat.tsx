@@ -553,7 +553,7 @@ export function NewChatDialog({ api, workItemKey: givenKey, request, attachments
   const [folders, setFolders] = useState<ChatFolders>({ recent: [], projects: [] })
   const [folder, setFolder] = useState('')
   const [custom, setCustom] = useState('')
-  const [model, setModel] = useState('')
+  const [model, setModel] = useState(request?.model ?? '')
   const [mode, setMode] = useState('')
   const [prompt, setPrompt] = useState(request?.prompt ?? (workItemKey ? `${workItemKey} ` : ''))
   const own = useAttachments(file => api.uploadFile(file)), attachments = shared ?? own
@@ -564,7 +564,7 @@ export function NewChatDialog({ api, workItemKey: givenKey, request, attachments
     api.chatFolders().then(value => {
       if (cancelled) return
       setFolders(value)
-      setFolder(current => current || (request && pickFolder(value, request)) || value.recent[0]?.path || value.projects[0]?.path || CUSTOM_FOLDER)
+      setFolder(current => current || (request && !request.unfinished && pickFolder(value, request)) || value.recent[0]?.path || value.projects[0]?.path || CUSTOM_FOLDER)
     }).catch(() => { if (!cancelled) setFolder(current => current || CUSTOM_FOLDER) })
     return () => { cancelled = true }
   }, [api, request])
@@ -582,7 +582,7 @@ export function NewChatDialog({ api, workItemKey: givenKey, request, attachments
   }
   return <><button className={modalScrim} aria-label="Vazgeç" onClick={onClose} /><form {...attachments.zone} className={cn(modalShell, 'w-[min(560px,calc(100vw-28px))]')} role="dialog" aria-modal="true" aria-labelledby="new-chat-title" data-testid="new-chat-dialog" onSubmit={event => { event.preventDefault(); void submit() }}><ModalClose /><DropHint attachments={attachments} />
     <span className={cn(modalIcon, modalIconSafe)}><MessageSquarePlus /></span>
-    <h2 className={modalTitle} id="new-chat-title">{request ? 'Yeni ajan açılsın mı?' : 'Yeni sohbet'}</h2>
+    <h2 className={modalTitle} id="new-chat-title">{request && !request.unfinished ? 'Yeni ajan açılsın mı?' : 'Yeni sohbet'}</h2>
     <p className={modalCopy}>Claude Code bu klasörde AgentShell tarafından çalıştırılır. Sohbet baştan takibe alınır; araç izinlerini bu sayfadan verirsin.</p>
     <label className={modalLabel}>Klasör
       <select className={modalControl} data-testid="new-chat-folder" value={folder} onChange={event => { setFolder(event.target.value); setError('') }}>
@@ -598,7 +598,7 @@ export function NewChatDialog({ api, workItemKey: givenKey, request, attachments
       <label className={cn(modalLabel, 'mt-0')}>İzin kipi<select className={modalControl} data-testid="new-chat-mode" value={mode} onChange={event => setMode(event.target.value)}>{CHAT_MODES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
     </div>
     <label className={modalLabel}>İlk mesaj
-      <textarea {...takesFiles} className={cn(modalControl, 'h-auto min-h-24 py-2.5')} data-testid="new-chat-prompt" value={prompt} autoFocus={!!workItemKey} onChange={event => { setPrompt(event.target.value); setError('') }} />
+      <textarea {...takesFiles} className={cn(modalControl, 'h-auto min-h-24 py-2.5')} data-testid="new-chat-prompt" value={prompt} autoFocus={!!workItemKey || request?.unfinished} onFocus={request?.unfinished ? event => event.target.setSelectionRange(event.target.value.length, event.target.value.length) : undefined} onChange={event => { setPrompt(event.target.value); setError('') }} />
     </label>
     <div className="mt-2 flex items-start gap-2"><AttachButton attachments={attachments} /><AttachmentTray attachments={attachments} className="min-w-0 flex-1" /></div>
     {workItemKey && <p className="m-0 mt-1.5 text-[13px] text-muted">Sohbet <strong className="font-mono text-ink">{workItemKey}</strong> maddesine bağlanır.</p>}

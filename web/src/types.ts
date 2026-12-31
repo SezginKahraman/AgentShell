@@ -528,6 +528,17 @@ export interface LoungeSeen { upTo: number; missed: number[] }
 // Watcher arkada bakan bir nöbetçi betiğinin son durumudur (PUT /api/watchers). live değilse not alır, kimseye bir şey göndermez.
 export interface WatcherNote { at: string; text: string; detail?: string; tone?: 'bad' | 'good' | 'unsure'; url?: string }
 export interface Watcher { name: string; title: string; live: boolean; every_seconds: number; resting?: string; error?: string; working?: string[]; notes: WatcherNote[]; looked_at: string; checked_at: string }
+// Akışlar: alan adları internal/domain/flow.go ile aynıdır.
+export interface FlowModel { id: string; name: string }
+export interface FlowStep { id: string; title: string; model: string; effort: string; instruction?: string; /** Adımı betik koyar: silinemez, yeri değişmez. */ fixed?: boolean; /** Arkasına adım eklenebilir. */ open?: boolean }
+export interface FlowTrialItem { title: string; text?: string; url?: string; send: boolean; why?: string }
+export interface FlowTrial { requested_at: string; at?: string; items?: FlowTrialItem[]; error?: string }
+/** FlowProposal özel yazışma okuyan akışta ajanın istediği, kullanıcının onayını bekleyen değişikliktir; steps önerilen tam listedir. */
+export interface FlowProposal { at: string; title: string; output?: Flow['output']; steps: FlowStep[] }
+export interface Flow { proposal?: FlowProposal; name: string; title: string; builtin?: boolean; mode?: 'off' | 'shadow' | 'live'; every_minutes?: number; at?: string[]; weekdays?: boolean; from?: string; to?: string; private?: boolean; output?: 'lounge' | 'notify' | 'reply'; steps: FlowStep[]; updated_at: string; updated_by?: string; trial?: FlowTrial }
+export type FlowPatch = Partial<Pick<Flow, 'title' | 'mode' | 'every_minutes' | 'at' | 'weekdays' | 'from' | 'to' | 'private' | 'output' | 'steps'>> & { seen?: string }
+/** runner akışları çalıştıran servisin son iki dakikada sorup sormadığıdır. */
+export interface FlowList { flows: Flow[]; models: FlowModel[]; efforts: string[]; runner: boolean }
 export interface LoungeSnapshot { messages: LoungeMessage[]; members: LoungeMember[]; closed?: LoungeMember[]; open_chats?: OpenChat[]; questions?: LoungeMessage[]; replies?: LoungeReply[]; mac_notifications?: boolean; /** Tıklanınca paneli açabilen bir gösterici (Mac uygulaması, izinli sekme) bağlı mı. */ has_notifier?: boolean; follow_ups?: FollowUp[]; follow_ups_paused?: boolean; reminders?: MyReminder[]; reviews?: Review[]; watchers?: Watcher[]; page_count?: number; done_count?: number; reviews_seen?: Review[]; /** Kullanıcının mesajlarına verilmiş son cevapların kimlikleri; son sayfadan eski olabilirler. */ answers?: number[]; /** Bütün pencerelerde görülenlerin birleşimi; sunucuya hiç bildirilmediyse yoktur. */ seen?: LoungeSeen }
 // before_start: geçmeden yığın başlamaz; after_ready: yığın hazır olunca koşar.
 export type CheckTrigger = 'manual' | 'before_start' | 'after_ready'

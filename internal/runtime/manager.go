@@ -109,6 +109,7 @@ type Manager struct {
 	notifiers     notifiers
 	permissions   permissions
 	watchers      watchers
+	flows         flows
 	checking      sync.Map
 	store         *store.Store
 	bus           *events.Bus

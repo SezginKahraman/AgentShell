@@ -402,6 +402,56 @@ func (in CancelFollowUpInput) validate() error {
 	return nil
 }
 
+type ListFlowsInput struct {
+	Name string `json:"name,omitempty" jsonschema:"Akışın adı (slack, parny, review, takip ya da kullanıcının akışı); boşsa hepsi"`
+}
+
+func (in ListFlowsInput) validate() error {
+	if in.Name == "" {
+		return nil
+	}
+	return FlowNameInput(in).validate()
+}
+
+type FlowNameInput struct {
+	Name string `json:"name" jsonschema:"Akışın adı"`
+}
+
+func (in FlowNameInput) validate() error {
+	if !domain.ValidFlowName(in.Name) {
+		return errors.New("name yalnız a-z, 0-9 ve - içerebilir, en çok 30 karakter")
+	}
+	return nil
+}
+
+type FlowStepInput struct {
+	ID          string `json:"id,omitempty" jsonschema:"Var olan adımın id'si; yeni adımda boş"`
+	Title       string `json:"title,omitempty" jsonschema:"Kısa ad, ör. Taslağı yazar; yerleşik adımda gerekmez"`
+	Model       string `json:"model,omitempty" jsonschema:"haiku, sonnet, opus ya da fable"`
+	Effort      string `json:"effort,omitempty" jsonschema:"low, medium, high, xhigh ya da max; boşsa medium"`
+	Instruction string `json:"instruction,omitempty" jsonschema:"Ajanın görevi, kendi başına anlaşılır; en çok 4000 karakter. Yerleşik adımda isteğe bağlı ek not"`
+}
+
+// FlowFields save_flow'un gövdesidir: verilmeyen alan gönderilmez ve değişmez.
+type FlowFields struct {
+	Title        *string          `json:"title,omitempty" jsonschema:"Kullanıcının göreceği kısa ad"`
+	Mode         *string          `json:"mode,omitempty" jsonschema:"off, shadow (bakar, kimseye bir şey göndermez) ya da live"`
+	EveryMinutes *int             `json:"every_minutes,omitempty" jsonschema:"Kaç dakikada bir bakılacağı, en az 3; at ile birlikte verilmez"`
+	At           *[]string        `json:"at,omitempty" jsonschema:"Günün hangi saatlerinde bakılacağı, ör. 09:00; every_minutes ile birlikte verilmez"`
+	Weekdays     *bool            `json:"weekdays,omitempty" jsonschema:"true: yalnız hafta içi"`
+	From         *string          `json:"from,omitempty" jsonschema:"every_minutes ile: günün başladığı saat, ör. 09:00; boşsa bütün gün"`
+	To           *string          `json:"to,omitempty" jsonschema:"every_minutes ile: günün bittiği saat, ör. 19:00"`
+	Output       *string          `json:"output,omitempty" jsonschema:"lounge (Meydan'da bir satır), notify (bildirim ve Meydan) ya da reply (onay bekleyen Slack cevap kartı)"`
+	Steps        *[]FlowStepInput `json:"steps,omitempty" jsonschema:"Adımların tam listesi, çalışacakları sırayla"`
+}
+
+type SaveFlowInput struct {
+	Name string `json:"name" jsonschema:"Akışın değişmeyen adı: a-z, 0-9 ve -, ör. mr-ozeti"`
+	FlowFields
+}
+
+func (in SaveFlowInput) validate() error { return FlowNameInput{in.Name}.validate() }
+
 type PostToLoungeInput struct {
 	Text     string `json:"text" jsonschema:"Mesaj, en çok 500 karakter düz metin"`
 	Nickname string `json:"nickname,omitempty" jsonschema:"Yalnız başlığı bilinmeyen sohbet için ad: 3-20 harf, rakam ya da alt çizgi"`

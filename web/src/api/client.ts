@@ -1,5 +1,5 @@
 import { browserCode, signRequest } from './browserKey'
-import type { Favorite, LoungeMessage, LoungeSeen, DayWork, WorkDay, FailedGate, ReplyPriority, LoungePage, LoungeSnapshot, OpenChat, AuthoringApproval, MarketplaceExternalSource, MarketplaceLocalRoots, MarketplaceManifest, MarketplaceRecipeResult, MarketplaceUpdateInput, MarketplaceUpdatePlan, MarketplaceRegistry, MarketplaceRegistryInput, MarketplaceSources, Connector, ConnectorApproval, ConnectorApprovalView, ConnectorCall, ConnectorCallPage, ConnectorTool, MarketplaceApproveInput, MarketplaceDetail, MarketplaceErrorBody, MarketplaceInstall, MarketplaceInstance, MarketplaceObject, MarketplaceRequestInput, MarketplaceSearch, MarketplaceSheet, MarketplaceSource, ChatCapabilities, ChatMode, ChatDecision, ChatEvent, ChatFolders, ChatMessagePage, ChatStartInput, ChatState, AgentEventPage, AgentSession, CheckDefinition, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckInput, Collection, CollectionInput, CommandInput, CommandSource, ComposeInspectInput, ComposeProject, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPFolder, HTTPCompareResult, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, LogResponse, NeededStack, Project, ProjectInput, PromoteRunInput, PromoteRunResult, Run, RuntimeInfo, SavedCommand, ShutdownResult, Snapshot, Stack, StackInput, Summary, Listener, TimelinePage, WorktreeInfo, WorktreeStartInput, WorkAgent, WorkBoard, WorkItemDetail, WorkItemPatch, WorkSprint, WorkspaceSettings } from '../types'
+import type { Flow, FlowList, FlowPatch, Favorite, LoungeMessage, LoungeSeen, DayWork, WorkDay, FailedGate, ReplyPriority, LoungePage, LoungeSnapshot, OpenChat, AuthoringApproval, MarketplaceExternalSource, MarketplaceLocalRoots, MarketplaceManifest, MarketplaceRecipeResult, MarketplaceUpdateInput, MarketplaceUpdatePlan, MarketplaceRegistry, MarketplaceRegistryInput, MarketplaceSources, Connector, ConnectorApproval, ConnectorApprovalView, ConnectorCall, ConnectorCallPage, ConnectorTool, MarketplaceApproveInput, MarketplaceDetail, MarketplaceErrorBody, MarketplaceInstall, MarketplaceInstance, MarketplaceObject, MarketplaceRequestInput, MarketplaceSearch, MarketplaceSheet, MarketplaceSource, ChatCapabilities, ChatMode, ChatDecision, ChatEvent, ChatFolders, ChatMessagePage, ChatStartInput, ChatState, AgentEventPage, AgentSession, CheckDefinition, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckInput, Collection, CollectionInput, CommandInput, CommandSource, ComposeInspectInput, ComposeProject, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPFolder, HTTPCompareResult, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, LogResponse, NeededStack, Project, ProjectInput, PromoteRunInput, PromoteRunResult, Run, RuntimeInfo, SavedCommand, ShutdownResult, Snapshot, Stack, StackInput, Summary, Listener, TimelinePage, WorktreeInfo, WorktreeStartInput, WorkAgent, WorkBoard, WorkItemDetail, WorkItemPatch, WorkSprint, WorkspaceSettings } from '../types'
 import type { Notice } from '../notices'
 import type { PostmanCollectionDocument } from '../httpCollectionTransfer'
 import type { PostmanEnvironmentDocument } from '../environmentTransfer'
@@ -136,6 +136,13 @@ export interface AgentShellApi {
   // saveLoungeSeen bu pencerede görülenleri bildirir; sunucu bütün pencereleri birleştirir.
   saveLoungeSeen(seen: LoungeSeen): Promise<void>
   favorites(): Promise<Favorite[]>
+  flows(): Promise<FlowList>
+  saveFlow(name: string, patch: FlowPatch): Promise<Flow>
+  // deleteFlow kendi akışını siler; yerleşik akışta adımları varsayılana döndürür.
+  deleteFlow(name: string): Promise<void>
+  tryFlow(name: string): Promise<Flow>
+  // decideFlowProposal ajanın önerisini uygular ya da atar; seen okunan önerinin zamanıdır.
+  decideFlowProposal(name: string, accept: boolean, seen: string): Promise<Flow>
   setFavorite(favorite: Favorite, on: boolean): Promise<Favorite[]>
   // tryNotice deneme bildirimi gönderir ve kimin gösterdiğini döner.
   tryNotice(): Promise<'app' | 'web' | 'system' | ''>
@@ -485,6 +492,11 @@ export class HttpApi implements AgentShellApi {
   async setReplyPriority(id: number, priority: ReplyPriority) { await request(`/api/lounge/replies/${id}/priority`, { method: 'POST', body: JSON.stringify({ priority }) }) }
   async tryNotice() { return (await request<{ shown_by: 'app' | 'web' | 'system' | '' }>('/api/lounge/try-notice', { method: 'POST', body: '{}' })).shown_by }
   favorites() { return request<Favorite[]>('/api/favorites') }
+  async flows() { const list = await request<FlowList>('/api/flows'); return { ...list, flows: list.flows ?? [] } }
+  saveFlow(name: string, patch: FlowPatch) { return request<Flow>(`/api/flows/${encodeURIComponent(name)}`, { method: 'PUT', body: JSON.stringify(patch) }) }
+  async deleteFlow(name: string) { await request(`/api/flows/${encodeURIComponent(name)}`, { method: 'DELETE' }) }
+  tryFlow(name: string) { return request<Flow>(`/api/flows/${encodeURIComponent(name)}/try`, { method: 'POST', body: '{}' }) }
+  decideFlowProposal(name: string, accept: boolean, seen: string) { return request<Flow>(`/api/flows/${encodeURIComponent(name)}/proposal`, { method: 'POST', body: JSON.stringify({ accept, seen }) }) }
   setFavorite(favorite: Favorite, on: boolean) { return request<Favorite[]>('/api/favorites', { method: 'PUT', body: JSON.stringify({ ...favorite, on }) }) }
   async saveLoungeSeen(seen: LoungeSeen) {
     if (navigator.webdriver) return // ajanın tarayıcısında açılan panel, kullanıcı görmüş sayılmasın
@@ -502,6 +514,7 @@ export class HttpApi implements AgentShellApi {
     source.addEventListener('agent', handler)
     source.addEventListener('lounge', handler)
     source.addEventListener('favorites', handler)
+    source.addEventListener('flows', handler)
     source.addEventListener('marketplace', handler)
     source.addEventListener('connectors_changed', handler)
     source.addEventListener('connector_call', handler)

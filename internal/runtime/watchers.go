@@ -54,6 +54,14 @@ func (m *Manager) activeWatcher(sessionID string) (domain.Watcher, bool) {
 	return w, known && time.Since(w.CheckedAt) <= time.Duration(w.EverySeconds)*time.Second+watcherLate
 }
 
+// dropWatcher kapatılan ya da silinen akışın satırını kaldırır.
+func (m *Manager) dropWatcher(name string) {
+	m.watchers.mu.Lock()
+	delete(m.watchers.list, name)
+	m.watchers.mu.Unlock()
+	m.publishLounge(0)
+}
+
 // Watchers nöbetçilerdir, ada göre sıralı.
 func (m *Manager) Watchers() []domain.Watcher {
 	m.watchers.mu.Lock()

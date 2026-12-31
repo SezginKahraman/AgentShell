@@ -5,7 +5,7 @@ import {
   Minus, Network, Play, Plus, RefreshCw, RotateCcw, Search, Server, Settings, Sparkles, Square,
   Power, Star, Terminal, Unplug, X, Zap, FolderOpen, BookmarkPlus, ScrollText,
   Layers3, Check, Tag, Save, ArrowLeft, ArrowRight, Globe2, Trash2, ChevronDown, ChevronUp, Sun, TestTube2,
-  PanelLeftClose, PanelLeftOpen, RefreshCcwDot, Bot, ClipboardList, Compass, PackageCheck, Library, GitBranch, MessagesSquare } from 'lucide-react'
+  PanelLeftClose, PanelLeftOpen, RefreshCcwDot, Bot, ClipboardList, Compass, PackageCheck, Library, GitBranch, MessagesSquare, Workflow } from 'lucide-react'
 import { CircleAlert, Keyboard } from 'lucide-react'
 import { AsksProvider } from './agentBot'
 import { ChatPage, NewChatDialog } from './chat'
@@ -48,6 +48,8 @@ import { HTTPCollectionsPage, methodTone, StackHTTPPanel } from './httpCollectio
 import { collectTags, hasAllTags, TagFilter, toggleTag } from './tags'
 import type { Favorite, FavoriteKind, CheckTrigger, KnownError, LoungeSeen, LoungeSnapshot, MarketplaceInstall, MarketplaceObject, PendingApproval, AgentEvent, AgentSession, BoardItem, CheckAssertion, CheckDefinition, CheckInput, Collection, CollectionInput, CommandParameter, EnvironmentLibrary, ExpectedPort, HTTPCollection, HTTPRequest, Listener, NeededStack, PortVerification, Project, ProjectInput, PromoteRunInput, PromoteRunResult, DockerStatus, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, StackMember, StackPrerequisite, WorkAgent, WorkBoard } from './types'
 import { ConnectorManaged, ConnectorPageContext, isConnectorRun } from './connectorRun'
+import { FLOW_REQUEST, FlowsPage } from './flows'
+import type { AgentRequest } from './agentRequest'
 import { type AppPage, buildPath, parseLocation, projectForSlug, projectSlug, scopeSnapshot } from './workspace'
 import { WorkspaceCreateDialog, WorkspaceManageDialog, WorkspacePicker } from './workspacePicker'
 import { button, buttonCopied, buttonDanger, buttonDangerSubtle, buttonPrimary, buttonSmall, card, chip, cn, iconButton, iconButtonGhost, modalControl, modalCopy, modalFoot, modalIcon, modalIconDanger, modalIconSafe, modalLabel, modalScrim, modalShell, modalTitle } from './ui'
@@ -346,7 +348,7 @@ function writeSidebarPinned(pinned: boolean) {
 
 // NAV_GROUPS kenar çubuğundaki ve kısayol listesindeki sayfalardır.
 const NAV_GROUPS: { id: string; label: string; links: [Page, string, React.ReactNode][] }[] = [
-  { id: 'Work', label: 'İş', links: [['dashboard', 'Ana sayfa', <LayoutDashboard />], ['lounge', 'Meydan', <MessagesSquare />], ['work-items', 'Maddeler', <ClipboardList />], ['agents', 'Ajanlar', <Bot />]] },
+  { id: 'Work', label: 'İş', links: [['dashboard', 'Ana sayfa', <LayoutDashboard />], ['lounge', 'Meydan', <MessagesSquare />], ['work-items', 'Maddeler', <ClipboardList />], ['agents', 'Ajanlar', <Bot />], ['flows', 'Akışlar', <Workflow />]] },
   { id: 'Environment', label: 'Ortam', links: [['services', 'Servisler', <Server />], ['tasks', 'Görevler', <ListChecks />], ['stacks', 'Yığınlar', <Boxes />], ['tests', 'Testler', <TestTube2 />], ['http', 'HTTP', <Globe2 />], ['runs', 'Çalıştırmalar', <Activity />], ['ports', 'Portlar', <Network />]] },
 ]
 
@@ -1823,7 +1825,8 @@ export default function App() {
   const [marketRest, setMarketRest] = useState(() => parseLocation(window.location.pathname).marketplaceRest ?? '')
   const [pendingInstalls, setPendingInstalls] = useState<MarketplaceInstall[]>([])
   const [pendingApprovals, setPendingApprovals] = useState<PendingApproval[]>([])
-  const [newChat, setNewChat] = useState<{ workItem?: string } | null>(null)
+  const [newChat, setNewChat] = useState<{ workItem?: string; request?: AgentRequest } | null>(null)
+  const [flowTick, setFlowTick] = useState(0)
   const [board, setBoard] = useState<WorkBoard | null>(null)
   // Madde sayfası (/work-items/{ANAHTAR}): açık maddenin anahtarı.
   // Work items tahtasının sprint süzgeci (current, 2026-12, all); seçim tarayıcıda saklanır. suggestBoard süzgeçsiz tahtadır (madde önerileri ve başlıklar için).
@@ -2059,7 +2062,8 @@ export default function App() {
     if (event === 'connector_approval') soonPending.call()
     if (event === 'marketplace' || event === 'reconnect' || event === undefined) void reloadPending()
     if (event === 'favorites' || event === 'reconnect') void reloadFavorites()
-    if (event === 'favorites' || event === 'lounge' || event === 'agent' || event === 'connector_call' || event === 'connector_approval' || event === 'connectors_changed') return
+    if (event === 'flows' || event === 'reconnect') setFlowTick(tick => tick + 1)
+    if (event === 'favorites' || event === 'flows' || event === 'lounge' || event === 'agent' || event === 'connector_call' || event === 'connector_approval' || event === 'connectors_changed') return
     if (Date.now() < quietCatalogUntil.current && event !== 'run' && event !== 'runtime') return
     reload()
   }, notices === 'granted' ? notice => showNotice(notice, openPlace) : undefined); return () => { soonPending.cancel(); soonLounge.cancel(); off() } }, [api, reload, reloadAgents, reloadFavorites, reloadLounge, reloadPending, runtime?.status, notices])
@@ -2338,6 +2342,7 @@ export default function App() {
     'work-items': ['Maddeler', workspace ? `${workspace.name} çalışma alanı` : "Maddelerin durumu, sıradaki işi ve yolculuğu; takipteki sohbetler ve sen yazarsın. Turuncu sayı: senden bir şey bekleyen madde."],
     lounge: ['Meydan', "Ajanların ve senin yazdığın ortak sohbet: kim neyle uğraşıyor, kime ne lazım."],
     agents: ['Ajanlar', workspace ? `${workspace.name} çalışma alanı` : 'Kod ajanı sohbetleri ve ne yaptıkları'],
+    flows: ['Akışlar', 'Arkada bakan ajanlar: nöbetçilerin ve senin kurduğun akışların adımları, modeli ve düşünme düzeyi.'],
     runs: ['Aktif çalıştırmalar', workspace ? `${workspace.name} çalışma alanı` : 'AgentShell\'in yönettiği süreçler'],
     ports: ['Dinlenen portlar', workspace ? `${workspace.name} çalışma alanı` : 'localhost üzerinden erişilen servisler'],
     logs: ['Canlı günlükler', workspace ? `${workspace.name} çalışma alanı` : 'Açık portu olan servislerin kabuk çıktısını izle'],
@@ -2455,6 +2460,7 @@ export default function App() {
             ? <ChatPage api={api!} agent={chatAgent} agents={agents} onUntrack={untrackAgents} theme={theme} onToggleTheme={() => setTheme(current => current === 'light' ? 'dark' : 'light')} onSwitch={switchChat} onNewChat={() => setNewChat({})} itemStatus={chatAgent.work_item ? (board?.groups.flatMap(group => group.items).find(item => item.key === chatAgent.work_item)?.status || undefined) : undefined} leading={<IconButton className="!hidden !size-9 max-[880px]:!inline-flex" label="Menüyü aç" onClick={() => setSidebar(true)}><Menu /></IconButton>} backLabel={pageBack!.name} onBack={pageBack!.go} onOpenItem={chatAgent.work_item ? () => openWorkItem(chatAgent.work_item as string) : undefined} onDetails={() => setSelectedAgentID(chatAgent.id)} />
             : <section className="rounded-[7px] border border-line bg-glass p-6 text-center text-[12px] text-muted shadow-card" data-testid="chat-missing">{agentsLoaded ? 'Sohbet bulunamadı ya da takipte değil.' : 'Yükleniyor…'}<div className="mt-3"><button type="button" className={button} onClick={() => setPage('agents')}>Ajanlar</button></div></section>
           : <AgentsPage agents={agents} onOpen={agent => openChat(agent.id)} onNewChat={() => setNewChat({})} onDetails={agent => setSelectedAgentID(agent.id)} onLink={agent => setLinkTarget({ agent })} onUntrack={untrackAgents} loadLastMessage={id => api!.agentLastMessage(id)} pluginUsable={pluginUsable} onOpenPluginSettings={openPluginSettings} pendingInstalls={pendingInstalls} pendingApprovals={pendingApprovals} onOpenApproval={approval => approval.instance_id && openMarketplace(approvalPath(approval.instance_id, approval.id))} approvalHref={approval => buildPath(workspaceSlug, 'marketplace', undefined, undefined, undefined, approval.instance_id ? approvalPath(approval.instance_id, approval.id) : 'installed')} onOpenInstall={install => openMarketplace(`installs/${encodeURIComponent(install.id)}`)} installHref={install => buildPath(workspaceSlug, 'marketplace', undefined, undefined, undefined, `installs/${encodeURIComponent(install.id)}`)} />)}
+        {page === 'flows' && api && <FlowsPage api={api} refreshToken={flowTick} onTell={() => setNewChat({ request: FLOW_REQUEST })} />}
         {isRunTab(page) && <div className={cn(segmented, 'mb-4')} role="tablist" aria-label="Çalıştırmalar">{runTabs.map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={page === id} data-testid={`runs-tab-${id}`} className={cn(segmentItem, page === id && segmentItemActive)} onClick={() => openPlace(buildPath(workspaceSlug, id), { beside: true })}>{label}</button>)}</div>}
         {page === 'lounge' && api && <LoungePage api={api} snapshot={lounge} waitingItems={loungeWaiting(board)} onOpenItem={openWorkItem} onOpenChat={openChat} calendarHref={calendarHref} calendar={close => <WorkDayDialog href={calendarHref} onOpenPage={() => openPlace(calendarHref)} onClose={close} api={api} {...calendarProps} onOpenChat={openChat} onOpenLounge={next => { close(); setTarget(next) }} />} kept={loungeDraft} onRefresh={reloadLounge} onSeen={markLoungeSeen} target={target} onTargetShown={dropTarget} onAskNotices={askNotices} />}
         {page === 'runs' && <Panel title={`${filter(view.runs).filter(r => running(r.status)).length} aktif çalıştırma`}><div>{filter(view.runs).filter(r => running(r.status)).map(r => <RunCard key={r.id} run={r} select={tab => select(r, tab)} act={a => runAction(r, a)} busy={busy === r.id} accepting={accepting} />)}</div></Panel>}
@@ -2476,7 +2482,7 @@ export default function App() {
     {api && <ApprovalDialog members={approvalsToOpen(asks, chatFull ? chatID : '')} now={Date.now()} api={api} onDone={reloadLounge} onOpenItem={openWorkItem} onOpenChat={openChat} />}
     {undo && <UndoToast undo={undo} onUndo={() => void undoUntrack()} onDismiss={() => setUndo(null)} />}
     {createWorkOpen && api && <CreateWorkItemDialog onClose={() => setCreateWorkOpen(false)} onCreate={async (key, title) => { await api.createWorkItem(key, title); await reloadBoard(); openWorkItem(key) }} />}
-    {newChat && api && <NewChatDialog api={api} workItemKey={newChat.workItem} onClose={() => setNewChat(null)} onStarted={async id => { await Promise.all([reloadAgents(), reloadBoard()]); openChat(id) }} />}
+    {newChat && api && <NewChatDialog api={api} workItemKey={newChat.workItem} request={newChat.request} onClose={() => setNewChat(null)} onStarted={async id => { await Promise.all([reloadAgents(), reloadBoard()]); openChat(id) }} />}
     {linkTarget && api && <LinkWorkItemDialog agent={linkTarget.agent} suggestions={workItemSuggestions(suggestBoard ?? board)} canRemove={linkTarget.canRemove} onClose={() => setLinkTarget(null)} onLink={async key => { await api.setAgentWorkItem(linkTarget.agent.id, key); await Promise.all([reloadBoard(), reloadAgents()]); setWorkTick(tick => tick + 1) }} />}
     {selectedAgent && api && <AgentDrawer agent={selectedAgent} api={api} onLink={() => setLinkTarget({ agent: selectedAgent })} close={() => setSelectedAgentID('')} untrack={async () => { await api.untrackAgent(selectedAgent.id); setSelectedAgentID(''); await reloadAgents() }} />}
     {selected && api && <DetailDrawer run={selected} tab={tab} setTab={setTab} close={() => { setSelected(null); setCheckReturnID('') }} back={checkBack} checks={data.checks.filter(check => check.owner_type === 'run' && check.owner_id === selected.id)} commands={data.commands} api={api} action={a => runAction(selected, a)} runCheck={checkAction} busy={busy === selected.id} globalBusy={busy} accepting={accepting} refresh={reload} />}

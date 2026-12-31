@@ -44,6 +44,8 @@ PUT /api/watchers
 
 `tone` is `bad`, `good`, `unsure` or empty. The newest note comes first and 15 notes are kept. The state lives in memory, so a watcher writes it again after AgentShell restarts. Only the dashboard gets the list; agents that read the lounge do not.
 
+A watcher can also send its `steps`: `[{"id": "look", "title": "Reads the channel", "model": "haiku", "effort": "low", "open": false}]`. They appear on the **Akışlar** page, where the user picks the model of each one and adds steps after those with `"open": true`. Read the choice with `GET /api/flows/NAME` before every call ([how-to](flows.md)).
+
 ## Post and draft under its own name
 
 Set `AGENTSHELL_WATCHER` to the name of the watcher before calling `agentshell lounge …`. Its messages then carry its title (for example `Alerts_nöbetçisi`) instead of the name of a chat. A watcher has no chat to wake, so an answer to such a message goes to nobody.

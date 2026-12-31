@@ -36,6 +36,8 @@ func (m *Manager) StartFollowUps(checker FollowUpChecker) {
 	m.checker = checker
 	m.followUpKick = make(chan struct{}, 1)
 	_ = m.store.ReviveFollowUps(m.ctx)
+	_ = m.RegisterFlow(m.ctx, followUpFlow, "Takip saati", false, []domain.FlowStep{
+		{ID: "check", Title: "Zamanı gelen takibe bakar", Model: "sonnet", Effort: "high"}, {ID: "conditions", Title: "Beklenen koşulları yoklar", Model: "sonnet", Effort: "high"}})
 	// Kapanış önce bunu bitirir: yarıda kesilen kontrol başarısız sayılmaz, açılışta yeniden sıraya girer.
 	ctx, stop := context.WithCancel(m.ctx)
 	m.stopFollowUps = stop
@@ -215,7 +217,7 @@ func (m *Manager) checkFollowUp(ctx context.Context, f domain.FollowUp) {
 	}
 	prompt.WriteString("</veri>\n")
 
-	raw, err := m.runCheck(ctx, sessionID, f.Key, "Takip: "+cutRunes(f.Question, 60), prompt.String(), checkSchema, m.followUpDir(ctx, f))
+	raw, err := m.runCheck(ctx, sessionID, "check", f.Key, "Takip: "+cutRunes(f.Question, 60), prompt.String(), checkSchema, m.followUpDir(ctx, f))
 	if ctx.Err() != nil {
 		return // AgentShell kapanıyor: açılışta yeniden sıraya girer
 	}
@@ -321,7 +323,7 @@ func (m *Manager) checkConditions(ctx context.Context, list []domain.FollowUp) {
 		fmt.Fprintf(&prompt, "- id %d, madde %s: %s\n", f.ID, f.Key, f.Condition)
 	}
 	prompt.WriteString("</veri>\n")
-	raw, err := m.runCheck(ctx, sessionID, "", "Takip: koşullar", prompt.String(), conditionSchema, m.followUpDir(ctx, list[0]))
+	raw, err := m.runCheck(ctx, sessionID, "conditions", "", "Takip: koşullar", prompt.String(), conditionSchema, m.followUpDir(ctx, list[0]))
 	if ctx.Err() != nil {
 		return
 	}
@@ -370,14 +372,17 @@ func (m *Manager) checkConditions(ctx context.Context, list []domain.FollowUp) {
 }
 
 // runCheck kontrolü takipli bir sohbet olarak kaydedip çalıştırır: kullanıcı ne yaptığını panelden okuyabilir ve sohbeti sürdürebilir.
-func (m *Manager) runCheck(ctx context.Context, sessionID, key, title, prompt, schema, dir string) (json.RawMessage, error) {
+func (m *Manager) runCheck(ctx context.Context, sessionID, stepID, key, title, prompt, schema, dir string) (json.RawMessage, error) {
 	if err := m.RegisterChat(ctx, sessionID, title, dir, key); err != nil {
 		return nil, err
 	}
 	m.checking.Store(sessionID, true)
 	defer m.checking.Delete(sessionID)
-	runID := ""
-	raw, err := m.checker.Check(ctx, chat.CheckSpec{SessionID: sessionID, Cwd: dir, Title: title, Prompt: prompt, Schema: schema,
+	runID, step := "", m.flowStep(ctx, followUpFlow, stepID)
+	if step.Instruction != "" {
+		prompt += "\nKullanıcının ek notu:\n" + step.Instruction + "\n"
+	}
+	raw, err := m.checker.Check(ctx, chat.CheckSpec{SessionID: sessionID, Cwd: dir, Title: title, Prompt: prompt, Schema: schema, Model: step.Model, Effort: step.Effort,
 		Started: func(pid int) { runID = m.ChatRunStarted(ctx, sessionID, dir, pid) }})
 	failure := ""
 	if err != nil {

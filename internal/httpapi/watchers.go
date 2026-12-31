@@ -16,13 +16,25 @@ func (s *Server) watchersAPI(w http.ResponseWriter, r *http.Request, rest []stri
 		method(w)
 		return
 	}
-	var input domain.Watcher
+	var input struct {
+		domain.Watcher
+		// Steps nöbetçinin kendi adımları ve varsayılan modelleridir; kullanıcı bunları Akışlar sayfasında değiştirir.
+		Steps []domain.FlowStep `json:"steps"`
+		// Private adımların özel yazışma okuduğudur: ajan bu adımların görevini kendi başına değiştiremez.
+		Private bool `json:"private"`
+	}
 	if !decode(w, r, &input) {
 		return
 	}
-	if err := s.manager.SaveWatcher(input); err != nil {
+	if err := s.manager.SaveWatcher(input.Watcher); err != nil {
 		fail(w, err)
 		return
+	}
+	if len(input.Steps) > 0 { // satır yazıldıktan sonra: adım kaydı düşse de nöbetçi panelde görünür
+		if err := s.manager.RegisterFlow(r.Context(), input.Name, input.Title, input.Private, input.Steps); err != nil {
+			fail(w, err)
+			return
+		}
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

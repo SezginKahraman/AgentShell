@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronDown, ExternalLink, Eye, LoaderCircle, X } from 'lucide-react'
+import { ChevronDown, ExternalLink, Eye, LoaderCircle, Workflow, X } from 'lucide-react'
 import { clock, shortDuration } from './agents'
+import { openPlace } from './places'
+import { plainClick } from './plainClick'
 import type { Watcher, WatcherNote } from './types'
 import { cn, iconButtonGhost, modalScrim, modalShell } from './ui'
+import { buildPath, parseLocation } from './workspace'
 
 // Yazılması beklenen zamanın bu kadar aşılması nöbetçinin durduğunu düşündürür; bakışın kendisi bir iki dakika sürebilir.
 const LATE_MS = 5 * 60_000
@@ -60,6 +63,7 @@ function WatcherDialog({ item, now, onClose }: { item: Watcher; now: number; onC
     return () => document.removeEventListener('keydown', onKey)
   }, [])
   const problem = problemOf(item, now)
+  const flowHref = `${buildPath(parseLocation(window.location.pathname).workspaceSlug, 'flows')}?flow=${item.name}`
   return createPortal(<>
     <button type="button" className={modalScrim} aria-label="Pencereyi kapat" onClick={onClose} />
     <div ref={dialog} tabIndex={-1} className={cn(modalShell, 'max-h-[88vh] w-[min(820px,calc(100vw-28px))] outline-none max-[600px]:p-4')} role="dialog" aria-modal="true" aria-labelledby="watcher-title" data-testid="watcher">
@@ -69,6 +73,7 @@ function WatcherDialog({ item, now, onClose }: { item: Watcher; now: number; onC
         <span className={cn('rounded-full px-2.5 text-[14px] leading-6 font-semibold', item.live ? 'bg-green-soft text-green-strong' : 'bg-hover text-secondary')} title={item.live ? undefined : 'Bakar ve not alır, kimseye bir şey göndermez'}>{item.live ? 'canlı' : 'gölgede'}</span>
         <span className={cn('text-[15px] leading-6', problem ? 'text-amber-text' : 'text-muted')}>{stateOf(item, now)}</span>
       </div>
+      <a href={flowHref} className="mt-1 inline-flex items-center gap-1.5 text-[15px] leading-6 font-semibold text-blue-text [&_svg]:size-4" onClick={event => plainClick(event, () => openPlace(flowHref))}><Workflow aria-hidden="true" />Adımlar ve modeller</a>
       {item.error && <p className="mt-1 mb-0 text-[15px] leading-6 text-amber-text [overflow-wrap:anywhere]">{item.error}</p>}
       {item.working?.map(job => <p key={job} className="mt-1 mb-0 flex items-start gap-2 text-[15px] leading-6 text-strong"><LoaderCircle className="mt-1 size-4 shrink-0 animate-spin text-muted motion-reduce:animate-none" aria-hidden="true" /><span className="min-w-0 [overflow-wrap:anywhere]">{job}</span></p>)}
       {item.notes.length ? <ul className="mt-3 mb-0 list-none p-0">{item.notes.map(note => <NoteRow key={note.at + note.text} note={note} now={now} />)}</ul> : <p className="mt-3 mb-0 text-[15px] leading-6 text-muted">Henüz bir şey bulmadı.</p>}

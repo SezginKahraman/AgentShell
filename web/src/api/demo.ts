@@ -1,7 +1,7 @@
 import { rootOf } from '../loungeFeed'
 import type { AgentShellApi } from './client'
 import { dateKey } from '../sprints'
-import type { Favorite, LoungeSeen, DayAlarm, DayWork, MyReminder, WorkDay, LoungeSnapshot, AuthoringApproval, ChatCapabilities, ChatMode, ChatDecision, ChatEvent, ChatStartInput, AgentEvent, AgentEventKind, AgentSession, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, ComposeInspectInput, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, MarketplaceApproveInput, MarketplaceUpdateInput, MarketplaceRegistryInput, MarketplaceRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, SprintOverride, WorkItemPatch, WorktreeInfo, WorktreeStartInput, WorkPhase, WorkSprint, WorkStep, WorkspaceSettings } from '../types'
+import type { FlowPatch, Favorite, LoungeSeen, DayAlarm, DayWork, MyReminder, WorkDay, LoungeSnapshot, AuthoringApproval, ChatCapabilities, ChatMode, ChatDecision, ChatEvent, ChatStartInput, AgentEvent, AgentEventKind, AgentSession, ClaudeCodeActions, ClaudeCodeChange, ClaudeCodeIntegration, ClaudeRepairState, CheckDefinition, CheckInput, Collection, CollectionInput, CommandInput, ComposeInspectInput, ComposeProject, ContainerState, ConvertDockerResult, DockerStatus, EnvironmentLibrary, HTTPCollection, HTTPCollectionInput, HTTPCompareResult, HTTPFolder, HTTPFolderInput, HTTPHistoryEntry, HTTPRequest, HTTPRequestInput, MarketplaceApproveInput, MarketplaceUpdateInput, MarketplaceRegistryInput, MarketplaceRequestInput, Project, ProjectInput, PromoteRunInput, Run, RuntimeInfo, SavedCommand, Snapshot, Stack, StackInput, TimelinePage, WorkAgent, WorkBoard, WorkItemDetail, SprintOverride, WorkItemPatch, WorktreeInfo, WorktreeStartInput, WorkPhase, WorkSprint, WorkStep, WorkspaceSettings } from '../types'
 import { httpCollectionVars, interpolateTemplate } from '../httpInterpolate'
 import { exportPostmanCollectionDocument, parseHTTPCollectionDocument } from '../httpCollectionTransfer'
 import { importPostmanEnvironmentDocument, postmanEnvironmentDocument } from '../environmentTransfer'
@@ -9,6 +9,7 @@ import { parseCurl, rewriteURLWithVars } from '../parseCurl'
 import { assertionLine, evaluateAssertions } from '../checkAssertions'
 import { diffJSONBodies } from '../compareDiff'
 import { effectiveAgentState } from '../agents'
+import { DemoFlows } from './demoFlows'
 import { demoLounge, demoLoungeMembers, demoLoungeReplies, demoPage, demoReviews, demoWatchers } from './demoLounge'
 import { DemoChats } from './demoChat'
 import { DemoMarketplace } from './demoMarketplace'
@@ -204,6 +205,7 @@ export class DemoApi implements AgentShellApi {
   private untrackedAgents = new Set<string>()
   private claudeCLIPath = ''
   private chats = new DemoChats(() => this.emit())
+  private demoFlows = new DemoFlows(() => this.emit('flows'))
   private market = new DemoMarketplace(event => this.emit(event), typeof window === 'undefined' ? '' : new URLSearchParams(window.location.search).get('agent_install') ?? '')
   // Konuşma -> madde anahtarı bağları ve elle bağlanan, tanımı olmayan anahtarlar için üretilen boş maddeler.
   private workLinks = demoWorkLinks()
@@ -1018,6 +1020,11 @@ export class DemoApi implements AgentShellApi {
   async saveLoungeSeen(seen: LoungeSeen) { this.loungeSeen = seen }
   private starred: Favorite[] = [{ kind: 'item', id: 'HOT-38017', title: 'HOT-38017' }]
   async favorites() { return this.starred }
+  async flows() { return this.demoFlows.list() }
+  async saveFlow(name: string, patch: FlowPatch) { return this.demoFlows.save(name, patch) }
+  async deleteFlow(name: string) { this.demoFlows.remove(name) }
+  async tryFlow(name: string) { return this.demoFlows.tryOnce(name) }
+  async decideFlowProposal(name: string, accept: boolean, seen: string) { return this.demoFlows.decide(name, accept, seen) }
   async setFavorite(favorite: Favorite, on: boolean) {
     const rest = this.starred.filter(item => item.kind !== favorite.kind || item.id !== favorite.id)
     this.starred = on ? [favorite, ...rest] : rest

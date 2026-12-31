@@ -13,6 +13,8 @@ export const stateLabel = named({
 // Cümle içinde geçen durum küçük harfle yazılır.
 export const stateText = (value: string) => stateLabel(value).toLocaleLowerCase('tr-TR')
 
+export const effortName = named({ low: 'Az', medium: 'Orta', high: 'Yüksek', xhigh: 'Çok yüksek', max: 'En yüksek' })
+
 export const kindName = named({ service: 'Servis', task: 'Görev', connector: 'Bağlayıcı' })
 export const ownerKindName = named({ Stack: 'Yığın', Launcher: 'Kayıtlı komut', Run: 'Çalıştırma' })
 export const lifecycleName = named({ managed: 'Yönetilen', external: 'Harici' })
