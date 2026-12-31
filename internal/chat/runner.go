@@ -117,6 +117,8 @@ type StartSpec struct {
 	PermissionMode string
 	Title          string
 	WorkItem       string
+	// Background kullanıcı başında değilken açılan sohbettir: işi bitince süreci erken kapanır, sohbet yerlerini tutmaz.
+	Background bool
 }
 
 // Runner sohbet başına bir claude süreci çalıştırır.
@@ -429,6 +431,9 @@ func (r *Runner) Start(ctx context.Context, spec StartSpec) (string, error) {
 	c.mu.Lock()
 	err = c.spawnLocked(false)
 	if err == nil {
+		if spec.Background {
+			c.p.idleFor = min(wokenIdleTimeout, r.cfg.IdleTimeout)
+		}
 		err = c.sendLocked(prompt)
 	}
 	c.mu.Unlock()

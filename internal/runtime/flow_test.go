@@ -187,4 +187,17 @@ func TestALiveFlowOpensChatsWithTheSavedTask(t *testing.T) {
 	if _, err = m.OpenFlowChat(ctx, "duzelt", found); err != nil {
 		t.Fatalf("yer açıldı ama sohbet açılmadı: %v", err)
 	}
+	for n := range opened {
+		m.SetChatState(ctx, fmt.Sprintf("0000000%d-0000-4000-8000-000000000000", n+1), domain.AgentYourTurn)
+	}
+	private := true
+	if _, err = m.SaveFlow(ctx, "duzelt", domain.FlowPatch{Private: &private}, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = m.OpenFlowChat(ctx, "duzelt", FlowFinding{Title: "özel başlık", Text: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if spec := opened[len(opened)-1]; strings.Contains(spec.Title, "özel") || !strings.Contains(spec.Prompt, "özel yazışmasından") {
+		t.Fatalf("özel akışın sohbeti = %+v", spec)
+	}
 }

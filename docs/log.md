@@ -94,3 +94,4 @@ timestamp: 2026-08-17T17:20:00Z
 - 2026-12-31: The notch of the Mac follows you to every desktop and every full-screen app; before, a card could stay behind on one of them ([how-to](how-to/mac-app.md)).
 - 2026-12-31: A flow can open a chat that does the work, and a watcher can be stopped or slowed down from Akışlar or over MCP.
 - 2026-12-31: Finished runs are deleted after 30 days (Settings, Temizlik); all tabs of a browser share one event stream.
+- 2026-12-31: The **Kullanım** page shows how much every chat, watcher and flow step uses Claude and how near the limits of each account are ([how-to](how-to/usage.md)); ⌘K also searches work items, Meydan, its pages and chats.

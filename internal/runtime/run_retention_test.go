@@ -16,7 +16,7 @@ func TestPruneRunsKeepsActiveRecentAndLastRuns(t *testing.T) {
 	add := func(id string, days int, status domain.RunStatus, command, check string) {
 		at := now.AddDate(0, 0, -days)
 		run := &domain.Run{ID: id, Label: id, Kind: "task", Status: status, CreatedAt: at, CommandDefinitionID: command, CheckDefinitionID: check}
-		if status != domain.RunRunning {
+		if status != domain.RunRunning && status != domain.RunUnknown {
 			run.EndedAt = &at
 		}
 		if err := st.SaveRun(ctx, run); err != nil {
@@ -35,9 +35,14 @@ func TestPruneRunsKeepsActiveRecentAndLastRuns(t *testing.T) {
 	add("run_check_old", 50, domain.RunCompleted, "", "check")
 	add("run_check_last", 45, domain.RunCompleted, "", "check")
 	add("run_active", 60, domain.RunRunning, "", "")
+	add("run_lost", 60, domain.RunUnknown, "", "")
+	add("run_owner", 60, domain.RunCompleted, "", "")
+	if err := st.SaveCheck(ctx, &domain.CheckDefinition{ID: "c1", OwnerType: "run", OwnerID: "run_owner", Name: "sağlık"}); err != nil {
+		t.Fatal(err)
+	}
 	add("run_recent", 5, domain.RunCompleted, "", "")
 
-	if count, bytes := m.RunStorage(); count != 7 || bytes != 35 {
+	if count, bytes := m.RunStorage(); count != 9 || bytes != 45 {
 		t.Fatalf("yer: %d kayıt, %d bayt", count, bytes)
 	}
 	if err := st.SetRunRetentionDays(ctx, 0); err != nil {
@@ -55,7 +60,7 @@ func TestPruneRunsKeepsActiveRecentAndLastRuns(t *testing.T) {
 	if n := m.PruneRuns(ctx, now); n != 3 {
 		t.Fatalf("üç kayıt silinmeliydi: %d", n)
 	}
-	for id, kept := range map[string]bool{"run_old": false, "run_old_failed": false, "run_check_old": false, "run_last": true, "run_check_last": true, "run_active": true, "run_recent": true} {
+	for id, kept := range map[string]bool{"run_old": false, "run_old_failed": false, "run_check_old": false, "run_last": true, "run_check_last": true, "run_active": true, "run_lost": true, "run_owner": true, "run_recent": true} {
 		_, rowErr := st.Run(ctx, id)
 		_, dirErr := os.Stat(filepath.Join(m.cfg.DataDir, "runs", id))
 		if (rowErr == nil) != kept || (dirErr == nil) != kept {

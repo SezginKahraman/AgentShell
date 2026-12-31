@@ -42,10 +42,11 @@ func (s *Store) SetRunRetentionDays(ctx context.Context, days int) error {
 }
 
 // ExpiredRuns before'dan önce bitmiş çalıştırmalardır, eskiden yeniye. Kayıtlı komutun ve kontrolün son çalıştırması ne kadar eski olursa olsun kalır:
-// sayfalar son durumu ondan gösterir.
+// sayfalar son durumu ondan gösterir. Bir kontrolün bağlı olduğu ve süreci hâlâ yaşıyor olabilecek (unknown) çalıştırma da kalır.
 func (s *Store) ExpiredRuns(ctx context.Context, before time.Time, limit int) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id FROM runs WHERE status NOT IN ('starting','running','stopping') AND created_at<? AND COALESCE(NULLIF(ended_at,''),created_at)<?
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM runs WHERE status NOT IN ('starting','running','stopping') AND NOT (status='unknown' AND COALESCE(ended_at,'')='') AND created_at<? AND COALESCE(NULLIF(ended_at,''),created_at)<?
 AND id NOT IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY command_definition_id, worktree<>'' ORDER BY created_at DESC) AS place FROM runs WHERE command_definition_id<>'') WHERE place=1)
+AND id NOT IN (SELECT owner_id FROM checks WHERE owner_type='run')
 AND id NOT IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY check_definition_id ORDER BY created_at DESC) AS place FROM runs WHERE check_definition_id<>'') WHERE place=1)
 ORDER BY created_at LIMIT ?`, ts(before), ts(before), limit)
 	if err != nil {

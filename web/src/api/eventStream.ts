@@ -56,5 +56,6 @@ export function whileVisible(connect: () => () => void, onReturn: () => void): (
     else if (!close) { close = connect(); onReturn() }
   }
   document.addEventListener('visibilitychange', change)
+  change() // arka planda açılan sekme de bırakır
   return () => { document.removeEventListener('visibilitychange', change); window.clearTimeout(timer); close?.() }
 }

@@ -422,8 +422,8 @@ function PaceField({ flow, actions }: { flow: Flow; actions: Actions }) {
   const [outcome, report] = useOutcome()
   const chosen = flow.every_minutes ?? 0
   return <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-    <label className="flex items-center gap-2 text-[14px] text-muted">Ne sıklıkta baksın
-      <select className={control} value={chosen} onChange={event => void report(actions.save(flow.name, () => ({ every_minutes: Number(event.target.value) })))}>
+    <label className="flex max-w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[14px] text-muted">Ne sıklıkta baksın
+      <select className={cn(control, 'max-w-full')} value={chosen} onChange={event => void report(actions.save(flow.name, () => ({ every_minutes: Number(event.target.value) })))}>
         <option value={0}>Kendi aralığı{flow.when ? ` (${flow.when})` : ''}</option>
         {(chosen && !PACES.includes(chosen) ? [chosen, ...PACES] : PACES).map(minutes => <option key={minutes} value={minutes}>{minutesText(minutes)}</option>)}
       </select></label>

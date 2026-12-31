@@ -217,7 +217,7 @@ func serverCommand(args []string) error {
 	manager.SetChatSources(runtimepkg.ChatSources{Open: func() []domain.OpenChat {
 		return slices.DeleteFunc(chat.OpenChats(homeDir), func(c domain.OpenChat) bool { return chatRunner.Owns(c.ID, c.PID) })
 	}, Past: func() []domain.OpenChat { return chat.PastChats(homeDir) }, Running: chatRunner.Running, Release: chatRunner.Release, Start: func(ctx context.Context, spec runtimepkg.FlowChatSpec) (string, error) {
-		id, startErr := chatRunner.Start(ctx, chat.StartSpec{Cwd: spec.Folder, Prompt: spec.Prompt, Model: spec.Model, Title: spec.Title, WorkItem: spec.WorkItem})
+		id, startErr := chatRunner.Start(ctx, chat.StartSpec{Cwd: spec.Folder, Prompt: spec.Prompt, Model: spec.Model, Title: spec.Title, WorkItem: spec.WorkItem, Background: true})
 		if errors.Is(startErr, chat.ErrTooMany) {
 			return "", runtimepkg.ErrFlowBusy
 		}

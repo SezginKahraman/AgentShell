@@ -110,4 +110,10 @@ it('lets go of the connection while the page stays hidden', () => {
   expect(back).toHaveBeenCalledTimes(1)
   stop()
   expect(close).toHaveBeenCalledTimes(2)
+  // Arka planda açılan sekme.
+  hide(true); close.mockClear()
+  const late = whileVisible(connect, back)
+  vi.advanceTimersByTime(20000)
+  expect(close).toHaveBeenCalledTimes(1)
+  late(); hide(false)
 })

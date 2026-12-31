@@ -91,7 +91,7 @@ export function ShortcutsDialog({ open, onOpen, pages, finds = [], onNewAgent, o
       label: `${local.some(other => other.label.startsWith(name)) ? `${name}, içinde geçenler` : name}${group.total > group.hits.length ? ` (${group.total} sonuç)` : ''}`,
       rows: group.hits.filter(hit => group.kind !== 'work_item' || !listed.has(localID(hit))).map((hit): Row => ({
         id: `search/${group.kind}/${hit.id}`, label: group.kind === 'work_item' && !hit.title.includes(hit.id) ? `${hit.id} · ${hit.title}` : hit.title,
-        snippet: hit.text, at: hit.at, run: () => onHit?.(group.kind, hit),
+        snippet: hit.text.replace(/\*\*|`/g, ''), at: hit.at, run: () => onHit?.(group.kind, hit),
       })),
     }
   })
