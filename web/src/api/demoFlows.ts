@@ -7,7 +7,7 @@ const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
 const seed = (): Flow[] => {
   const updated_at = new Date().toISOString()
   return [
-    { name: 'slack', title: 'Slack', builtin: true, private: true, updated_at, proposal: { at: updated_at, title: 'Slack', steps: [
+    { name: 'slack', title: 'Slack', builtin: true, private: true, when: '3 dakikada bir, gece 15 dakikada bir', result: 'Onayına taslak koyar', updated_at, proposal: { at: updated_at, title: 'Slack', steps: [
       { id: 'look', title: 'Mesajlara bakar', model: HAIKU, effort: 'low', fixed: true },
       { id: 'draft', title: 'Taslağı yazar', model: OPUS, effort: 'high', fixed: true, open: true },
       { id: 'adim-1', title: 'Kontrol', model: SONNET, effort: 'medium', instruction: 'Taslakta yanlış ya da eksik bilgi var mı bak, varsa düzelt.\nTarih ve sayı geçiyorsa kaynağıyla karşılaştır; doğrulayamadığını taslaktan çıkar.' },
@@ -17,17 +17,29 @@ const seed = (): Flow[] => {
       { id: 'draft', title: 'Taslağı yazar', model: OPUS, effort: 'high', fixed: true, open: true },
       { id: 'adim-1', title: 'Kontrol', model: SONNET, effort: 'medium', instruction: 'Taslakta yanlış ya da eksik bilgi var mı bak, varsa düzelt.' },
     ] },
-    { name: 'parny', title: 'Parny', builtin: true, updated_at, steps: [
+    { name: 'parny', title: 'Parny', builtin: true, when: '3 dakikada bir', result: "Meydan'a araştırmayı yazar", updated_at, steps: [
       { id: 'look', title: 'Kanala bakar', model: HAIKU, effort: 'low', fixed: true },
       { id: 'research', title: 'Alarmı araştırır', model: SONNET, effort: 'high', fixed: true, open: true },
     ] },
-    { name: 'takip', title: 'Takip saati', builtin: true, updated_at, steps: [
+    { name: 'review', title: 'MR', builtin: true, when: '5 dakikada bir, hafta içi', result: "Meydan'a inceleme yazar", updated_at, steps: [
+      { id: 'look', title: "Kanaldaki MR'lara bakar", model: HAIKU, effort: 'low', fixed: true },
+      { id: 'review', title: "MR'ı inceler", model: OPUS, effort: 'high', fixed: true, open: true },
+    ] },
+    { name: 'takip', title: 'Takip saati', builtin: true, when: 'Takibin zamanı gelince', updated_at, steps: [
       { id: 'check', title: 'Zamanı gelen takibe bakar', model: SONNET, effort: 'high', fixed: true },
       { id: 'conditions', title: 'Beklenen koşulları yoklar', model: SONNET, effort: 'high', fixed: true },
     ] },
     { name: 'sabah-ozeti', title: 'Sabah MR özeti', mode: 'shadow', at: ['09:00', '17:30'], weekdays: true, output: 'notify', updated_at, updated_by: 'agent', steps: [
       { id: 'adim-1', title: 'Bakar ve listeler', model: HAIKU, effort: 'low', instruction: "Onay bekleyen MR'ları listele." },
       { id: 'adim-2', title: 'Özetler', model: SONNET, effort: 'medium', instruction: 'Her MR için tek cümle yaz: ne değişiyor, ne bekliyor.' },
+    ] },
+    { name: 'haftalik-rapor', title: 'Haftalık entegrasyon ve tedarikçi raporu', mode: 'off', every_minutes: 120, weekdays: true, from: '09:00', to: '18:00', output: 'lounge', updated_at, updated_by: 'user', steps: [
+      { id: 'adim-1', title: 'Açık maddeleri ve bekleyen incelemeleri toplar', model: HAIKU, effort: 'low', instruction: 'Açık maddeleri listele.' },
+      { id: 'adim-2', title: 'Tedarikçi hata oranlarını karşılaştırır', model: SONNET, effort: 'medium', instruction: 'Geçen haftaya göre değişimi yaz.' },
+      { id: 'adim-3', title: 'Kök sebep araştırır', model: OPUS, effort: 'high', instruction: 'Artışın sebebini bul.' },
+      { id: 'adim-4', title: 'Riskleri sıralar', model: 'claude-fable-5-2', effort: 'xhigh', instruction: 'En riskli üç konuyu yaz.' },
+      { id: 'adim-5', title: 'Raporu yazar', model: SONNET, effort: 'high', instruction: 'Kısa bir rapor yaz.' },
+      { id: 'adim-6', title: 'Sayıları denetler', model: SONNET, effort: 'medium', instruction: 'Sayıları kaynağıyla karşılaştır.' },
     ] },
   ]
 }

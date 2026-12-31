@@ -82,21 +82,21 @@ func (m *Manager) Flow(ctx context.Context, name string) (domain.Flow, error) {
 }
 
 // RegisterFlow betiğin kendi adımlarını yazar; kullanıcının ayarına dokunmaz. Betik her turda çağırır, değişiklik yoksa yazılmaz.
-func (m *Manager) RegisterFlow(ctx context.Context, name, title string, private bool, steps []domain.FlowStep) error {
-	next, err := domain.NewBuiltinFlow(name, title, private, steps)
+func (m *Manager) RegisterFlow(ctx context.Context, own domain.Flow) error {
+	next, err := domain.NewBuiltinFlow(own)
 	if err != nil {
 		return err
 	}
 	m.flows.mu.Lock()
 	defer m.flows.mu.Unlock()
-	record, err := m.flowRecord(ctx, name)
+	record, err := m.flowRecord(ctx, next.Name)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 	case err != nil:
 		return err
 	case !record.Flow.Builtin:
-		return domain.FlowError(fmt.Sprintf("%s adında bir kullanıcı akışı var", name))
-	case record.Flow.Title == next.Title && record.Flow.Private == next.Private && slices.Equal(record.Flow.Steps, next.Steps):
+		return domain.FlowError(fmt.Sprintf("%s adında bir kullanıcı akışı var", next.Name))
+	case record.Flow.Title == next.Title && record.Flow.When == next.When && record.Flow.Result == next.Result && record.Flow.Private == next.Private && slices.Equal(record.Flow.Steps, next.Steps):
 		return nil
 	}
 	next.UpdatedAt, next.UpdatedBy, next.Proposal = record.Flow.UpdatedAt, record.Flow.UpdatedBy, record.Flow.Proposal

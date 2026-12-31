@@ -535,7 +535,7 @@ export interface FlowTrialItem { title: string; text?: string; url?: string; sen
 export interface FlowTrial { requested_at: string; at?: string; items?: FlowTrialItem[]; error?: string }
 /** FlowProposal özel yazışma okuyan akışta ajanın istediği, kullanıcının onayını bekleyen değişikliktir; steps önerilen tam listedir. */
 export interface FlowProposal { at: string; title: string; output?: Flow['output']; steps: FlowStep[] }
-export interface Flow { proposal?: FlowProposal; name: string; title: string; builtin?: boolean; mode?: 'off' | 'shadow' | 'live'; every_minutes?: number; at?: string[]; weekdays?: boolean; from?: string; to?: string; private?: boolean; output?: 'lounge' | 'notify' | 'reply'; steps: FlowStep[]; updated_at: string; updated_by?: string; trial?: FlowTrial }
+export interface Flow { proposal?: FlowProposal; /** Yerleşik nöbetçinin ne zaman baktığı ve sonucunun nereye gittiği; betik bildirir. */ when?: string; result?: string; name: string; title: string; builtin?: boolean; mode?: 'off' | 'shadow' | 'live'; every_minutes?: number; at?: string[]; weekdays?: boolean; from?: string; to?: string; private?: boolean; output?: 'lounge' | 'notify' | 'reply'; steps: FlowStep[]; updated_at: string; updated_by?: string; trial?: FlowTrial }
 export type FlowPatch = Partial<Pick<Flow, 'title' | 'mode' | 'every_minutes' | 'at' | 'weekdays' | 'from' | 'to' | 'private' | 'output' | 'steps'>> & { seen?: string }
 /** runner akışları çalıştıran servisin son iki dakikada sorup sormadığıdır. */
 export interface FlowList { flows: Flow[]; models: FlowModel[]; efforts: string[]; runner: boolean }

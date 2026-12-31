@@ -182,7 +182,7 @@ describe('flows', () => {
     const { api } = server(slack)
     const view = render(<><div id="page-actions" /><FlowsPage api={api} refreshToken={0} onTell={() => undefined} /></>)
     await screen.findAllByTestId('flow-step')
-    fireEvent.click(view.getByRole('button', { name: 'Yeni akış' }))
+    fireEvent.click(within(document.getElementById('page-actions')!).getByRole('button', { name: 'Yeni akış' }))
     fireEvent.change(screen.getByLabelText('Akışın adı'), { target: { value: 'Slack' } })
     fireEvent.change(screen.getByLabelText('İlk adım neye baksın, neyi listelesin'), { target: { value: ' Yeni mesajları listele. ' } })
     fireEvent.click(screen.getByRole('button', { name: 'Kur' }))

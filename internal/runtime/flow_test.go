@@ -23,7 +23,7 @@ func TestTheUsersChoiceSurvivesTheNextRegistration(t *testing.T) {
 	base := []domain.FlowStep{{ID: "look", Title: "Bakar", Model: "haiku", Effort: "low"}, {ID: "draft", Title: "Yazar", Model: "opus", Effort: "high", Open: true}}
 	register := func() {
 		t.Helper()
-		if err := m.RegisterFlow(ctx, "slack", "Slack", true, base); err != nil {
+		if err := m.RegisterFlow(ctx, domain.Flow{Name: "slack", Title: "Slack", When: "3 dakikada bir", Private: true, Steps: base}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -44,7 +44,7 @@ func TestTheUsersChoiceSurvivesTheNextRegistration(t *testing.T) {
 	base[0].Effort = "medium" // betik değişti
 	register()
 	f, err := m.Flow(ctx, "slack")
-	if err != nil || len(f.Steps) != 3 || f.Steps[1].Model != "claude-haiku-5-5" || f.Steps[2].Title != "Kontrol" || !f.UpdatedAt.Equal(saved.UpdatedAt) {
+	if err != nil || len(f.Steps) != 3 || f.Steps[1].Model != "claude-haiku-5-5" || f.Steps[2].Title != "Kontrol" || f.When != "3 dakikada bir" || !f.UpdatedAt.Equal(saved.UpdatedAt) {
 		t.Fatalf("akış = %+v %v", f, err)
 	}
 	if _, err = m.SaveFlow(ctx, "slack", domain.FlowPatch{Steps: &steps, Seen: new(time.Time)}, true); !errors.Is(err, domain.ErrFlowChanged) {

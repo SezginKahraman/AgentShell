@@ -36,8 +36,8 @@ func (m *Manager) StartFollowUps(checker FollowUpChecker) {
 	m.checker = checker
 	m.followUpKick = make(chan struct{}, 1)
 	_ = m.store.ReviveFollowUps(m.ctx)
-	_ = m.RegisterFlow(m.ctx, followUpFlow, "Takip saati", false, []domain.FlowStep{
-		{ID: "check", Title: "Zamanı gelen takibe bakar", Model: "sonnet", Effort: "high"}, {ID: "conditions", Title: "Beklenen koşulları yoklar", Model: "sonnet", Effort: "high"}})
+	_ = m.RegisterFlow(m.ctx, domain.Flow{Name: followUpFlow, Title: "Takip saati", When: "Takibin zamanı gelince", Result: "Maddeye ve Meydan'a yazar", Steps: []domain.FlowStep{
+		{ID: "check", Title: "Zamanı gelen takibe bakar", Model: "sonnet", Effort: "high"}, {ID: "conditions", Title: "Beklenen koşulları yoklar", Model: "sonnet", Effort: "high"}}})
 	// Kapanış önce bunu bitirir: yarıda kesilen kontrol başarısız sayılmaz, açılışta yeniden sıraya girer.
 	ctx, stop := context.WithCancel(m.ctx)
 	m.stopFollowUps = stop

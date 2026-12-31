@@ -110,8 +110,11 @@ type Flow struct {
 	Name  string `json:"name"`
 	Title string `json:"title"`
 	// Builtin adımlarını kendi betiği koyan nöbetçidir; zamanı, kipi ve çıktısı da o betiktedir.
-	Builtin bool   `json:"builtin,omitempty"`
-	Mode    string `json:"mode,omitempty"`
+	Builtin bool `json:"builtin,omitempty"`
+	// When ve Result yerleşik nöbetçinin ne zaman baktığını ve sonucun nereye gittiğini anlatan kısa metinlerdir; betik bildirir.
+	When   string `json:"when,omitempty"`
+	Result string `json:"result,omitempty"`
+	Mode   string `json:"mode,omitempty"`
 	// EveryMinutes kaç dakikada bir bakılacağı, At günün hangi saatlerinde bakılacağıdır; biri verilir. Aralıklı akış bir şeyi bir kez bildirir, saatli akış her seferinde.
 	EveryMinutes int      `json:"every_minutes,omitempty"`
 	At           []string `json:"at,omitempty"`
@@ -392,9 +395,10 @@ func (f Flow) WithSavedSteps(saved []FlowStep) Flow {
 	return f
 }
 
-// NewBuiltinFlow betiğin bildirdiği nöbetçinin adımlarıdır.
-func NewBuiltinFlow(name, title string, private bool, steps []FlowStep) (Flow, error) {
-	f := Flow{Name: name, Title: shorten(title, 40), Private: private, Builtin: true}
+// NewBuiltinFlow betiğin bildirdiği nöbetçidir: adı, başlığı, adımları ve isteğe bağlı When, Result, Private.
+func NewBuiltinFlow(f Flow) (Flow, error) {
+	name, steps := f.Name, f.Steps
+	f = Flow{Name: name, Title: shorten(f.Title, 40), When: shorten(f.When, 80), Result: shorten(f.Result, 80), Private: f.Private, Builtin: true}
 	if !ValidFlowName(name) || f.Title == "" || len(steps) == 0 {
 		return f, flowError("yerleşik akışın adı, başlığı ve adımları gerekli")
 	}

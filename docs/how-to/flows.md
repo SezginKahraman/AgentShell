@@ -9,13 +9,13 @@ timestamp: 2026-12-31T10:00:00Z
 
 # Choose watcher models and build a flow
 
-The **Akışlar** page lists the background watchers and your own flows. A flow is a list of read-only agents that run one after the other: the first one looks, the others check or write, and the result comes to you.
+The **Akışlar** page lists the background watchers and your own flows. A flow is a list of read-only agents that run one after the other: the first one looks, the others check or write, and the result comes to you. On a wide screen the flows lie on one canvas: every flow is a row from **when** over its steps to the **result**. Drag the empty space or scroll to move, and hold Ctrl or Cmd while scrolling to zoom. Press a step or the name of a flow to edit it at the right.
 
 ## Change the model of a watcher
 
 1. Open **Akışlar** and find the watcher.
 2. Pick the model and the thinking level next to the step. The next look uses them; no restart is needed.
-3. To add a step, press **Adım ekle** below a step that accepts one. Every step sees the result of the step before it, and the last one counts.
+3. To add a step, press **+** on the line after a step that accepts one (**Adım ekle** on a narrow screen). Every step sees the result of the step before it, and the last one counts.
 
 The own steps of a watcher cannot be removed. **Varsayılana döndür** removes your choices.
 

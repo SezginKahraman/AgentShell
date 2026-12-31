@@ -11,11 +11,11 @@ func ptr[T any](v T) *T { return &v }
 
 func slackFlow(t *testing.T) Flow {
 	t.Helper()
-	f, err := NewBuiltinFlow("slack", "Slack", true, []FlowStep{
+	f, err := NewBuiltinFlow(Flow{Name: "slack", Title: "Slack", Private: true, Steps: []FlowStep{
 		{ID: "look", Title: "Mesajlara bakar", Model: "haiku", Effort: "low"},
 		{ID: "draft", Title: "Taslağı yazar", Model: "opus", Effort: "high", Open: true},
 		{ID: "news", Title: "Haber yeni mi", Model: "sonnet", Effort: "low"},
-	})
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}

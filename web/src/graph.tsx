@@ -1,7 +1,8 @@
-import { ExternalLink, Maximize2, ZoomIn, ZoomOut } from 'lucide-react'
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { ExternalLink } from 'lucide-react'
+import { useCallback, useEffect, useId, useRef } from 'react'
 import type { ReactNode } from 'react'
 import { cn } from './ui'
+import { fitView, usePanZoom, ZoomToolbar } from './usePanZoom'
 import { useWidth } from './useWidth'
 
 // GraphCanvas katmanlı bir grafı çizer: düğümler katmanlara dizilir, kenarlar SVG yoludur (etiketli, düz/kesikli/noktalı, renkli). Yığın başlatma sırası
@@ -166,33 +167,15 @@ const nodeTone: Record<GraphTone, string> = {
 }
 const edgeStroke: Record<GraphEdgeTone, string> = { neutral: 'stroke-muted', prereq: 'stroke-purple', danger: 'stroke-red', info: 'stroke-blue' }
 const edgeFill: Record<GraphEdgeTone, string> = { neutral: 'fill-muted', prereq: 'fill-purple', danger: 'fill-red', info: 'fill-blue' }
+export { fitView, zoomAt, ZOOM_MAX, ZOOM_MIN, type GraphView } from './usePanZoom'
+
 const secondaryClass = 'absolute top-1 right-1 inline-flex size-5 items-center justify-center rounded bg-surface/80 text-muted hover:text-strong focus-visible:outline-2 focus-visible:outline-blue [&_svg]:size-3'
-const zoomButton = 'inline-flex size-7 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent p-0 text-secondary hover:bg-hover hover:text-strong focus-visible:outline-2 focus-visible:outline-blue [&_svg]:size-4'
 // edgeRank bir gövdeyi paylaşan kenarlarda hangi tonun üstte kalacağını belirler: sonra çizilen görünür; engelleyen en üstte, nötr en altta.
 const edgeRank: Record<GraphEdgeTone, number> = { neutral: 0, info: 1, prereq: 2, danger: 3 }
 const dash: Record<GraphLine, string | undefined> = { solid: undefined, dashed: '6 6', dotted: '2 5' }
 
 // GraphCanvas düğüm ve kenar modellerini çizer. layerLabels katman bandının köşesine yazılan etiketlerdir ("Step 1 · parallel").
 const TOOLBAR_HEIGHT = 44
-export const ZOOM_MIN = 0.25
-export const ZOOM_MAX = 2.5
-const clampZoom = (value: number) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, value))
-
-// GraphView yakınlaştırma ve kaydırmadır: sahne translate(x, y) scale(z) ile çizilir.
-export interface GraphView { x: number; y: number; z: number }
-
-// fitView sahneyi görüntü alanına sığdırır: büyükse küçültür, küçükse %100'de ortalar.
-export function fitView(scene: { width: number; height: number }, area: { width: number; height: number }): GraphView {
-  const z = clampZoom(Math.min(1, area.width / scene.width, area.height / scene.height))
-  return { z, x: (area.width - scene.width * z) / 2, y: (area.height - scene.height * z) / 2 }
-}
-
-// zoomAt görünümü (cx, cy) noktası yerinde kalacak biçimde factor kadar yakınlaştırır.
-export function zoomAt(view: GraphView, factor: number, cx: number, cy: number): GraphView {
-  const z = clampZoom(view.z * factor)
-  const ratio = z / view.z
-  return { z, x: cx - (cx - view.x) * ratio, y: cy - (cy - view.y) * ratio }
-}
 
 export function GraphCanvas({ nodes, edges, options, layerLabels, ariaLabel, testId, className, zoomable = false, maxViewportHeight = 560 }: { nodes: GraphNodeModel[]; edges: GraphEdgeModel[]; options?: GraphOptions; layerLabels?: Record<number, string>; ariaLabel: string; testId?: string; className?: string; zoomable?: boolean; maxViewportHeight?: number }) {
   const opts = { nodeWidth: 168, nodeHeight: 60, ...options }
@@ -204,63 +187,15 @@ export function GraphCanvas({ nodes, edges, options, layerLabels, ariaLabel, tes
   // Yakınlaştırma (yalnız zoomable): düğmeler, Ctrl/Cmd + tekerlek ve iki parmakla sıkıştırma yakınlaştırır; sürükleyince kayar; "Sığdır" her şeyi görüntü alanına sığdırır.
   // Büyük ağ sığdırılmış başlar. Düğümler odaklanabilir kalır; odak görünüm dışına düşerse görünüm kaydırılır.
   const [viewportRef, areaWidth] = useWidth(0)
-  const [view, setView] = useState<GraphView>({ x: 0, y: 0, z: 1 })
+  const { view, setView, areaSize, zoomBy, handlers } = usePanZoom(viewportRef, { enabled: zoomable })
   const viewRef = useRef(view)
   viewRef.current = view
   // Araç çubuğu görüntü alanının üstündedir: sığdırılan sahne onun altına yerleşir.
   // Enine sığsın diye küçülen sahnenin altında boş alan kalmaz: yükseklik de aynı oranda kısalır.
   const shrink = areaWidth > 0 ? fitView(layout, { width: areaWidth, height: Infinity }).z : 1
   const viewportHeight = Math.round(Math.max(240, Math.min(layout.height * shrink + TOOLBAR_HEIGHT, maxViewportHeight)))
-  const areaSize = () => { const el = viewportRef.current; return el && el.clientWidth > 0 ? { width: el.clientWidth, height: el.clientHeight } : null }
-  const fit = useCallback(() => { const area = areaSize(); if (!area) return; const fitted = fitView({ width: layout.width, height: layout.height }, { width: area.width, height: area.height - TOOLBAR_HEIGHT }); setView({ ...fitted, y: fitted.y + TOOLBAR_HEIGHT }) }, [layout.width, layout.height])
+  const fit = useCallback(() => { const area = areaSize(); if (!area) return; const fitted = fitView({ width: layout.width, height: layout.height }, { width: area.width, height: area.height - TOOLBAR_HEIGHT }); setView({ ...fitted, y: fitted.y + TOOLBAR_HEIGHT }) }, [layout.width, layout.height, areaSize, setView])
   useEffect(() => { if (zoomable) fit() }, [zoomable, fit, viewportHeight])
-  const zoomBy = useCallback((factor: number) => { const area = areaSize(); if (area) setView(current => zoomAt(current, factor, area.width / 2, area.height / 2)) }, [])
-  useEffect(() => {
-    const el = viewportRef.current
-    if (!zoomable || !el) return
-    const onWheel = (event: WheelEvent) => {
-      if (!event.ctrlKey && !event.metaKey) return // düz tekerlek sayfayı kaydırır
-      event.preventDefault()
-      const rect = el.getBoundingClientRect()
-      setView(current => zoomAt(current, Math.exp(-event.deltaY * 0.01), event.clientX - rect.left, event.clientY - rect.top))
-    }
-    el.addEventListener('wheel', onWheel, { passive: false })
-    return () => el.removeEventListener('wheel', onWheel)
-  }, [zoomable])
-  const pointers = useRef(new Map<number, { x: number; y: number }>())
-  const drag = useRef({ moved: false, lastDistance: 0 })
-  const suppressClick = useRef(false)
-  const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    if ((event.target as HTMLElement).closest('[data-graph-toolbar]')) return
-    pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY })
-    drag.current = { moved: false, lastDistance: 0 }
-  }
-  const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
-    const known = pointers.current.get(event.pointerId)
-    if (!known) return
-    const rect = event.currentTarget.getBoundingClientRect()
-    const next = { x: event.clientX, y: event.clientY }
-    if (pointers.current.size === 2) {
-      const others = [...pointers.current.entries()].filter(([id]) => id !== event.pointerId).map(([, point]) => point)
-      const before = Math.hypot(known.x - others[0].x, known.y - others[0].y)
-      const after = Math.hypot(next.x - others[0].x, next.y - others[0].y)
-      pointers.current.set(event.pointerId, next)
-      if (before > 0 && after > 0) setView(current => zoomAt(current, after / before, (next.x + others[0].x) / 2 - rect.left, (next.y + others[0].y) / 2 - rect.top))
-      drag.current.moved = true
-      return
-    }
-    const dx = next.x - known.x
-    const dy = next.y - known.y
-    if (!drag.current.moved && Math.hypot(dx, dy) < 4) return
-    if (!drag.current.moved) { drag.current.moved = true; try { event.currentTarget.setPointerCapture(event.pointerId) } catch { /* yakalama desteklenmiyor */ } }
-    pointers.current.set(event.pointerId, next)
-    setView(current => ({ ...current, x: current.x + dx, y: current.y + dy }))
-  }
-  const onPointerEnd = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (!pointers.current.delete(event.pointerId)) return
-    if (drag.current.moved) suppressClick.current = true // sürüklemenin sonundaki tık düğümü açmasın
-    if (pointers.current.size === 0) window.setTimeout(() => { suppressClick.current = false }, 0)
-  }
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.key === '+' || event.key === '=') { event.preventDefault(); zoomBy(1.25) } else if (event.key === '-') { event.preventDefault(); zoomBy(0.8) } else if (event.key === '0') { event.preventDefault(); fit() }
   }
@@ -283,16 +218,11 @@ export function GraphCanvas({ nodes, edges, options, layerLabels, ariaLabel, tes
     const dy = top < margin ? margin - top : bottom > area.height - margin ? area.height - margin - bottom : 0
     if (dx || dy) setView({ ...current, x: current.x + dx, y: current.y + dy })
   }
-  const toolbar = zoomable ? <div className="absolute top-2 right-2 z-10 flex items-center gap-1 rounded-lg border border-line bg-surface/95 p-1 shadow-card" data-graph-toolbar data-testid={testId ? `${testId}-toolbar` : undefined}>
-    <button type="button" className={zoomButton} aria-label="Uzaklaştır" title="Uzaklaştır" data-testid={testId ? `${testId}-zoom-out` : undefined} onClick={() => zoomBy(0.8)}><ZoomOut /></button>
-    <span className="min-w-10 text-center text-[11px] font-semibold text-secondary tabular-nums" data-testid={testId ? `${testId}-zoom-level` : undefined} aria-live="polite">{Math.round(view.z * 100)}%</span>
-    <button type="button" className={zoomButton} aria-label="Yakınlaştır" title="Yakınlaştır" data-testid={testId ? `${testId}-zoom-in` : undefined} onClick={() => zoomBy(1.25)}><ZoomIn /></button>
-    <button type="button" className={cn(zoomButton, 'w-auto gap-1 px-2 text-[12px] font-semibold')} aria-label="Sığdır" title="Her şeyi görüntü alanına sığdır" data-testid={testId ? `${testId}-fit` : undefined} onClick={fit}><Maximize2 />Sığdır</button>
-  </div> : null
+  const toolbar = zoomable ? <ZoomToolbar zoom={view.z} zoomBy={zoomBy} fit={fit} testId={testId} /> : null
 
   return <div ref={viewportRef} className={cn('rounded-xl border border-line bg-raised', zoomable ? 'relative cursor-grab touch-none overflow-hidden select-none active:cursor-grabbing' : 'overflow-x-auto', className)} data-testid={testId}
     style={zoomable ? { height: viewportHeight } : undefined}
-    {...(zoomable ? { onPointerDown, onPointerMove, onPointerUp: onPointerEnd, onPointerCancel: onPointerEnd, onKeyDown, onFocusCapture, onClickCapture: (event: React.MouseEvent) => { if (suppressClick.current) { event.preventDefault(); event.stopPropagation(); suppressClick.current = false } } } : {})}>
+    {...(zoomable ? { ...handlers, onKeyDown, onFocusCapture } : {})}>
     {toolbar}
     <div role="group" aria-label={ariaLabel} className={zoomable ? 'absolute top-0 left-0 origin-top-left' : 'relative mx-auto'} style={zoomable ? { width: layout.width, height: layout.height, transform: `translate(${view.x}px, ${view.y}px) scale(${view.z})` } : { width: layout.width, height: layout.height }}>
       {layerLabels && layout.layers.map(band => <div key={band.layer} className="absolute rounded-xl bg-inset/70" style={{ left: band.x, top: band.y, width: band.width, height: band.height }}>

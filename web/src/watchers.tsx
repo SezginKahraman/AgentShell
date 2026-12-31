@@ -14,7 +14,7 @@ const LATE_MS = 5 * 60_000
 const stopped = (item: Watcher, now: number) => now - Date.parse(item.checked_at) > item.every_seconds * 1000 + LATE_MS
 
 // problemOf nöbetçinin neden bakamadığıdır; bakıyorsa boştur.
-function problemOf(item: Watcher, now: number) {
+export function problemOf(item: Watcher, now: number) {
   if (stopped(item, now)) return `${shortDuration(now - Date.parse(item.checked_at), true)} haber yok, durmuş olabilir`
   return item.error ? 'son turda bakamadı' : ''
 }
@@ -23,7 +23,7 @@ const isToday = (at: string, now: number) => new Date(at).toDateString() === new
 
 const lookedAgo = (item: Watcher, now: number) => { const ms = now - Date.parse(item.looked_at); return ms < 60_000 ? 'az önce baktı' : `${shortDuration(ms, true)} önce baktı` }
 
-const stateOf = (item: Watcher, now: number) => problemOf(item, now) || item.resting || (item.working?.length ? `${item.working.length} iş sürüyor` : lookedAgo(item, now))
+export const stateOf = (item: Watcher, now: number) => problemOf(item, now) || item.resting || (item.working?.length ? `${item.working.length} iş sürüyor` : lookedAgo(item, now))
 
 // watcherName kartın taslağını yazan nöbetçinin adıdır; kimlik bir sohbetinse boştur.
 export const watcherName = (items: Watcher[] = [], sessionID = '') => { const found = items.find(item => `watcher:${item.name}` === sessionID); return found && `${found.title} nöbetçisi` }
