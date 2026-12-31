@@ -22,5 +22,6 @@ tags: [docs]
 - [See the day of your agents](work-calendar.md): who works on what, which reminders ring when, and what waits for you.
 - [Look at something later](follow-ups.md): set a time or a condition on a work item; a read-only agent looks and reports.
 - [Choose watcher models and build a flow](flows.md): pick the model of every step, or tell an agent what to follow and what to bring to you.
+- [See how much Claude is used](usage.md): limits of each account, and which chat, watcher and flow step used how much.
 - [Run a read-only watcher](watchers.md): ask a short-lived, read-only agent from a script and start the script with AgentShell.
 - [Use the Mac app](mac-app.md)

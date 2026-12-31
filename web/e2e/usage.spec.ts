@@ -1,0 +1,53 @@
+import { expect, test } from '@playwright/test'
+import type { Page } from '@playwright/test'
+
+const sideways = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+
+test('the usage page shows limits, days and what used them, on a wide and a narrow screen', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  await page.getByRole('navigation', { name: 'Ana menü' }).getByRole('button', { name: 'Kullanım' }).click()
+  await expect(page).toHaveURL(/\/usage$/)
+  await expect(page.getByTestId('usage-limit')).toHaveCount(2)
+  await expect(page.getByRole('meter', { name: 'demo-ekip: 5 saatlik sınır' })).toHaveAttribute('aria-valuenow', '97')
+  await expect(page.getByTestId('usage-bar')).toHaveCount(7)
+  await page.getByTestId('usage-bar').last().hover()
+  await expect(page.getByTestId('usage-day-detail')).toContainText('Opus 5.6 %')
+  await page.getByRole('tab', { name: '30 gün' }).click()
+  await expect(page.getByTestId('usage-bar')).toHaveCount(30)
+  await page.reload()
+  await expect(page.getByRole('tab', { name: '30 gün' })).toHaveAttribute('aria-selected', 'true')
+  const slack = page.getByTestId('usage-source').filter({ has: page.getByRole('button', { name: 'Slack', exact: true }) })
+  await slack.getByRole('button', { name: 'Slack', exact: true }).click()
+  await expect(slack.getByTestId('usage-step')).toHaveCount(3)
+  expect(await sideways(page)).toBe(0)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(slack.getByTestId('usage-step').first()).toBeVisible()
+  expect(await sideways(page)).toBe(0)
+  await slack.getByRole('link', { name: 'Slack: Akışlar sayfasında aç' }).click()
+  await expect(page).toHaveURL(/\/flows\?flow=slack$/)
+  await page.goBack()
+  await page.getByRole('link', { name: 'OTS booking_room migration' }).click()
+  await expect(page).toHaveURL(/\/agents\/b71e04d2/)
+})
+
+test('Cmd+K also searches texts and opens the found message and chat', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  await expect(page.getByTestId('main-sidebar')).toBeVisible()
+  const search = async (text: string) => {
+    await page.keyboard.press('Control+k')
+    await page.getByRole('textbox', { name: 'Her yerde ara: madde, sohbet, Meydan, servis, istek' }).fill(text)
+  }
+  const dialog = page.getByTestId('shortcuts')
+  await search('yatak')
+  await expect(dialog.getByRole('group', { name: 'Sohbetlerde geçenler' })).toBeVisible()
+  await expect(dialog.getByRole('group', { name: /^Meydan/ }).locator('mark').first()).toHaveText('Yatak')
+  await dialog.getByRole('option', { name: /booking tarafındaki/ }).click()
+  await expect(page).toHaveURL(/\/lounge/)
+  await expect(page.locator('[data-message="1"]')).toBeInViewport()
+  await expect(page.locator('[data-message="1"]')).toHaveClass(/bg-amber-soft/)
+  await search('rezervasyona yazılıyor')
+  await dialog.getByRole('group', { name: 'Sohbetlerde geçenler' }).getByRole('option').click()
+  await expect(page).toHaveURL(/\/agents\/3f9c21ab/)
+})

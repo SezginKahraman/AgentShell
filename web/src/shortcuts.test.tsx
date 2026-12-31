@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ShortcutsDialog, type Find } from './shortcuts'
+import type { SearchHit, SearchResult } from './types'
 
 afterEach(cleanup)
 
@@ -42,7 +43,7 @@ describe('ShortcutsDialog', () => {
   it('opens with Cmd+K, filters and opens the chosen page', () => {
     const { meydan, done } = setup()
     press('k', { metaKey: true })
-    const box = screen.getByRole('textbox', { name: 'Madde, sohbet, servis, istek ya da sayfa ara' })
+    const box = screen.getByRole('textbox', { name: 'Her yerde ara: madde, sohbet, Meydan, servis, istek' })
     expect(box).toHaveFocus()
     fireEvent.change(box, { target: { value: 'mey' } })
     press('Enter')
@@ -90,5 +91,70 @@ describe('ShortcutsDialog', () => {
     press('Enter')
     expect(theme).toHaveBeenCalledTimes(1)
     done()
+  })
+})
+
+describe('ShortcutsDialog search', () => {
+  const type = (value: string) => fireEvent.change(screen.getByRole('textbox'), { target: { value } })
+  const wait = (ms = 250) => act(async () => { vi.advanceTimersByTime(ms) })
+  const hit = (id: string, title: string, text: string): SearchHit => ({ id, title, text, at: '2026-01-05T10:00:00' })
+  const result: SearchResult = { scanning: false, groups: [
+    { kind: 'work_item', total: 2, hits: [hit('HOT-1', 'Ödeme Sayfası', 'ödeme adımı'), hit('HOT-2', 'Kupon', 'kupon <b>ödeme</b> sırasında düşer')] },
+    { kind: 'chat', total: 12, hits: [{ ...hit('sess-1', 'Webhook', 'Ödemeyi denedim'), session_id: 'sess-1' }] },
+  ] }
+  function open(search: (query: string, signal: AbortSignal) => Promise<SearchResult>) {
+    const onHit = vi.fn(), local = vi.fn()
+    render(<ShortcutsDialog open onOpen={vi.fn()} onTheme={vi.fn()} pages={[]} finds={[{ id: 'item/HOT-1', label: 'HOT-1 · Ödeme Sayfası', where: 'madde', group: 'Maddeler', open: local }]} search={search} onHit={onHit} />)
+    return { onHit, local }
+  }
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+
+  it('asks the server from three letters, after a pause, and lists what it finds under the local rows', async () => {
+    const search = vi.fn(async (_query: string, _signal: AbortSignal) => result)
+    const { onHit } = open(search)
+    type('od')
+    await wait()
+    expect(search).not.toHaveBeenCalled()
+    type('ode')
+    await wait(200)
+    type('odem')
+    await wait(249)
+    expect(search).not.toHaveBeenCalled()
+    await wait(1)
+    expect(search).toHaveBeenCalledTimes(1)
+    expect(search.mock.calls[0][0]).toBe('odem')
+    expect(screen.getAllByRole('group').map(group => group.getAttribute('aria-label'))).toEqual(['Maddeler', 'Maddeler, içinde geçenler', 'Sohbetlerde geçenler (12 sonuç)'])
+    // Yerelde duran madde bir daha yazılmaz, seçili satır yerinde kalır.
+    const rows = screen.getAllByRole('option')
+    expect(rows).toHaveLength(3)
+    expect(rows[0]).toHaveAttribute('aria-selected', 'true')
+    expect(rows[1]).toHaveTextContent('HOT-2 · Kupon')
+    expect(rows[1]).toHaveTextContent('kupon <b>ödeme</b> sırasında düşer')
+    expect([...rows[1].querySelectorAll('mark')].map(mark => mark.textContent)).toEqual(['ödem'])
+    expect(rows[1].querySelector('b')).toBeNull()
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'ArrowDown' })
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'ArrowDown' })
+    screen.getByRole('textbox').focus()
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' })
+    expect(onHit).toHaveBeenCalledWith('chat', expect.objectContaining({ session_id: 'sess-1' }))
+  })
+
+  it('drops the answer of an older text and shows one quiet line when the search fails', async () => {
+    const answers: ((value: SearchResult) => void)[] = [], signals: AbortSignal[] = []
+    let fail = false
+    open((_query, signal) => { signals.push(signal); return fail ? Promise.reject(new Error('500')) : new Promise(resolve => { answers.push(resolve) }) })
+    type('kup')
+    await wait()
+    type('kupo')
+    expect(signals[0].aborted).toBe(true)
+    await act(async () => { answers[0](result) })
+    expect(screen.queryByText('Sohbetlerde geçenler (12 sonuç)')).toBeNull()
+    expect(screen.getByText('Aranıyor…')).toBeInTheDocument()
+    fail = true
+    type('odeme')
+    await wait()
+    expect(screen.getByRole('status')).toHaveTextContent('Metinlerde arama şu an yapılamadı.')
+    expect(screen.getByRole('option')).toHaveTextContent('HOT-1 · Ödeme Sayfası')
   })
 })

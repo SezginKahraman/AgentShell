@@ -525,6 +525,19 @@ export type FavoriteKind = 'item' | 'chat' | 'http' | 'message' | 'page'
 export interface Favorite { kind: FavoriteKind; id: string; title: string }
 
 export interface LoungeSeen { upTo: number; missed: number[] }
+// Kullanım ve arama: alan adları GET /api/usage ve /api/search yanıtlarıyla aynıdır. share 0..1 arasıdır.
+export interface UsageWindow { used: number; resets_at: string }
+export interface UsageLimit { account: string; at: string; five_hour?: UsageWindow; seven_day?: UsageWindow }
+export interface UsageModel { id: string; name: string; share: number }
+/** day gündür (2026-12-31); tek günlük dönemde saattir (2026-12-31T15). cost yalnız ağırlıktır, gösterilmez. */
+export interface UsageDay { day: string; cost: number; models: Record<string, number> }
+export interface UsageStep { id: string; title: string; model: string; share: number; calls: number }
+export interface UsageSource { source: 'chat' | 'flow' | 'check' | 'other'; id: string; title: string; share: number; calls: number; models: Record<string, number>; steps?: UsageStep[] }
+export interface Usage { since: string; limits: UsageLimit[]; models: UsageModel[]; days: UsageDay[]; sources: UsageSource[]; scanning: boolean }
+export type SearchKind = 'work_item' | 'lounge' | 'page' | 'chat'
+export interface SearchHit { id: string; title: string; text: string; at: string; session_id?: string; message_id?: number }
+export interface SearchGroup { kind: SearchKind; total: number; hits: SearchHit[] }
+export interface SearchResult { groups: SearchGroup[]; scanning: boolean }
 // Watcher arkada bakan bir nöbetçi betiğinin son durumudur (PUT /api/watchers). live değilse not alır, kimseye bir şey göndermez.
 export interface WatcherNote { at: string; text: string; detail?: string; tone?: 'bad' | 'good' | 'unsure'; url?: string }
 export interface Watcher { name: string; title: string; live: boolean; every_seconds: number; resting?: string; error?: string; working?: string[]; notes: WatcherNote[]; looked_at: string; checked_at: string }

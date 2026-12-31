@@ -10,6 +10,7 @@ import { assertionLine, evaluateAssertions } from '../checkAssertions'
 import { diffJSONBodies } from '../compareDiff'
 import { effectiveAgentState } from '../agents'
 import { DemoFlows } from './demoFlows'
+import { demoSearch, demoUsage } from './demoUsage'
 import { demoLounge, demoLoungeMembers, demoLoungeReplies, demoPage, demoReviews, demoWatchers } from './demoLounge'
 import { DemoChats } from './demoChat'
 import { DemoMarketplace } from './demoMarketplace'
@@ -1020,6 +1021,8 @@ export class DemoApi implements AgentShellApi {
   async saveLoungeSeen(seen: LoungeSeen) { this.loungeSeen = seen }
   private starred: Favorite[] = [{ kind: 'item', id: 'HOT-38017', title: 'HOT-38017' }]
   async favorites() { return this.starred }
+  async usage(days: number) { return demoUsage(days) }
+  async search(query: string) { return demoSearch(query) }
   async flows() { return this.demoFlows.list() }
   async saveFlow(name: string, patch: FlowPatch) { return this.demoFlows.save(name, patch) }
   async deleteFlow(name: string) { this.demoFlows.remove(name) }
