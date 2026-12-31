@@ -21,7 +21,27 @@ function openStream(url: string, emit: (shared: Shared) => void, resumed: boolea
 }
 
 // subscribeEvents olayları dinler. onNotice verilirse bağlantı bildirim gösterebildiğini söyler; bildirimi yalnız bağlantıyı tutan sekme gösterir.
-export function subscribeEvents(onChange: (event?: string) => void, onNotice?: (notice: Notice) => void): () => void {
+export function subscribeEvents(listener: (event?: string) => void, onNotice?: (notice: Notice) => void): () => void {
+  const [onChange, stop] = heldWhileHidden(listener)
+  const leave = connect(onChange, onNotice)
+  return () => { stop(); leave() }
+}
+
+// heldWhileHidden arkada duran sekmenin olaylarını biriktirir, sekme öne gelince her türü bir kez bildirir: her olayda bütün sekmeler listeleri yeniden okumasın.
+function heldWhileHidden(listener: (event?: string) => void) {
+  const held = new Set<string | undefined>()
+  const show = () => {
+    if (document.hidden) return
+    const events = [...held]
+    held.clear()
+    events.forEach(event => listener(event))
+  }
+  document.addEventListener('visibilitychange', show)
+  const onChange = (event?: string) => { if (document.hidden) held.add(event); else listener(event) }
+  return [onChange, () => document.removeEventListener('visibilitychange', show)] as const
+}
+
+function connect(onChange: (event?: string) => void, onNotice?: (notice: Notice) => void): () => void {
   const url = onNotice ? '/api/events?notify=web' : '/api/events'
   const deliver = (shared: Shared) => { if ('notice' in shared) onNotice?.(shared.notice); else onChange(shared.event) }
   if (typeof BroadcastChannel === 'undefined' || !navigator.locks) return openStream(url, deliver, false)

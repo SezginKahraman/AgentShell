@@ -96,6 +96,21 @@ it('connects by itself in a browser without locks', () => {
   expect(FakeSource.open).toHaveLength(0)
 })
 
+it('keeps the events of a hidden tab and reports each kind once when it is shown', async () => {
+  const tab = vi.fn()
+  const leave = subscribeEvents(tab)
+  await settle()
+  const hide = (hidden: boolean) => { Object.defineProperty(document, 'hidden', { value: hidden, configurable: true }); document.dispatchEvent(new Event('visibilitychange')) }
+  hide(true)
+  for (const type of ['run', 'run', 'lounge', 'run']) FakeSource.open[0].fire(type)
+  expect(tab).not.toHaveBeenCalled()
+  hide(false)
+  expect(tab.mock.calls).toEqual([['run'], ['lounge']])
+  hide(true); hide(false)
+  expect(tab).toHaveBeenCalledTimes(2)
+  leave()
+})
+
 it('lets go of the connection while the page stays hidden', () => {
   vi.useFakeTimers()
   const hide = (hidden: boolean) => { Object.defineProperty(document, 'hidden', { value: hidden, configurable: true }); document.dispatchEvent(new Event('visibilitychange')) }
