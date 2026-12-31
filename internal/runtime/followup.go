@@ -378,12 +378,18 @@ func (m *Manager) runCheck(ctx context.Context, sessionID, stepID, key, title, p
 	}
 	m.checking.Store(sessionID, true)
 	defer m.checking.Delete(sessionID)
+	// Kontrolün kullanımını aşağıda kendimiz bildiririz: tarayıcı konuşma dosyasından ikinci kez saymasın.
+	_ = m.store.ReportSession(ctx, sessionID, time.Time{})
+	defer func() { _ = m.store.ReportSession(context.Background(), sessionID, time.Now()) }()
 	runID, step := "", m.flowStep(ctx, followUpFlow, stepID)
 	if step.Instruction != "" {
 		prompt += "\nKullanıcının ek notu:\n" + step.Instruction + "\n"
 	}
 	raw, err := m.checker.Check(ctx, chat.CheckSpec{SessionID: sessionID, Cwd: dir, Title: title, Prompt: prompt, Schema: schema, Model: step.Model, Effort: step.Effort,
-		Started: func(pid int) { runID = m.ChatRunStarted(ctx, sessionID, dir, pid) }})
+		Started: func(pid int) { runID = m.ChatRunStarted(ctx, sessionID, dir, pid) },
+		Report: func(used chat.RunUsage) {
+			_ = m.recordUsage(context.Background(), domain.UsageCheck, key, stepID, domain.UsageReport{Account: chat.ConfigDir(), Models: used.Models, Limits: used.Limits})
+		}})
 	failure := ""
 	if err != nil {
 		failure = err.Error()

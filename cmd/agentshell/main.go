@@ -227,6 +227,13 @@ func serverCommand(args []string) error {
 		return id, startErr
 	}, Asks: chatRunner.Asks, Answer: chatRunner.Answer, DefaultApp: func() string { return chat.DefaultApp(homeDir) }})
 	manager.ResumeWakes()
+	manager.StartTranscriptScan(chat.ConfigDir(), func(ctx context.Context, account string) (*domain.Limits, error) {
+		path, _, err := resolveCLI(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return chat.Probe(ctx, path, account, *dataDir)
+	})
 	// Takvim konuşma dosyalarını ilk seferde baştan okur; kullanıcı sayfayı açınca beklemesin.
 	go func() { _, _ = manager.WorkDay(context.Background(), time.Now(), time.Now(), nil) }()
 	if self, selfErr := os.Executable(); selfErr == nil {
@@ -391,6 +398,9 @@ func baseURL() (string, error) {
 func apiTimeout(path string) time.Duration {
 	if strings.HasPrefix(path, "/api/lounge/wait") {
 		return 6 * time.Minute
+	}
+	if path == "/api/usage" {
+		return 5 * time.Second // bildirim `ask`i bekletmesin
 	}
 	if strings.HasSuffix(path, "/restart") {
 		return 90 * time.Second

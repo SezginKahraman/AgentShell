@@ -22,7 +22,7 @@ func TestCheckIsReadOnlyAndNeedsAStructuredResult(t *testing.T) {
 		}
 		return string(out), err
 	}
-	out, err := run(`{"is_error":false,"structured_output":{"outcome":"ok"}}`)
+	out, err := run(`{"type":"result","is_error":false,"structured_output":{"outcome":"ok"}}`)
 	if err != nil || out != `{"outcome":"ok"}` {
 		t.Fatalf("%s %v", out, err)
 	}
@@ -31,7 +31,7 @@ func TestCheckIsReadOnlyAndNeedsAStructuredResult(t *testing.T) {
 	if !strings.Contains(string(args), "--permission-mode=dontAsk") || !strings.Contains(string(args), `'/a b/agentshell' followup guard`) || strings.Contains(string(args), "gizli soru") || string(prompt) != "gizli soru" {
 		t.Fatalf("args = %s prompt = %s", args, prompt)
 	}
-	for _, reply := range []string{`{"is_error":true,"result":"limit doldu","structured_output":{"outcome":"ok"}}`, `{"result":"bitti"}`, `{"structured_output":null}`, `metin`} {
+	for _, reply := range []string{`{"type":"result","is_error":true,"result":"limit doldu","structured_output":{"outcome":"ok"}}`, `{"type":"result","result":"bitti"}`, `{"type":"result","structured_output":null}`, `{"structured_output":{}}`, `metin`} {
 		if _, err = run(reply); err == nil {
 			t.Errorf("sonuçsuz kontrol başarılı sayıldı: %s", reply)
 		}
@@ -40,7 +40,7 @@ func TestCheckIsReadOnlyAndNeedsAStructuredResult(t *testing.T) {
 
 func TestCheckTakesModelAndKeepsThePrivateGateClosedByDefault(t *testing.T) {
 	dir := t.TempDir()
-	_ = os.WriteFile(filepath.Join(dir, "claude"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > '"+dir+"/args'\necho '{\"structured_output\":{}}'\n"), 0o755)
+	_ = os.WriteFile(filepath.Join(dir, "claude"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > '"+dir+"/args'\necho '{\"type\":\"result\",\"structured_output\":{}}'\n"), 0o755)
 	checker := &Checker{Self: "/agentshell", CLI: func(context.Context) (string, string, error) { return filepath.Join(dir, "claude"), "", nil }}
 	args := func(spec CheckSpec) string {
 		spec.SessionID, spec.Cwd, spec.Schema = newUUID(), dir, "{}"
