@@ -23,3 +23,4 @@ timestamp: 2026-08-17T14:15:00Z
 - [Known errors](2026-12-22-known-errors-design.md): a failed run or command shows the recorded fix of an error that was solved before.
 - [Waking idle agents and follow-ups](2026-12-23-wake-and-follow-ups-design.md): a named idle agent is woken; a work item can carry a time or condition for a read-only check.
 - [Flows](2026-12-31-flows-design.md): the model of every watcher step can be changed, and agents build new flows over MCP.
+- [Usage, search, cleanup, shared events](2026-12-31-usage-search-cleanup-design.md): what each chat and watcher uses, one search over chats and Meydan, deletion of old runs, one event stream for all tabs.
